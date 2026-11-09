@@ -1649,10 +1649,18 @@ def _import_study_status_workbook(
     if ws_nglp is not None:
         ws_nglp = SheetColumns(ws_nglp, 6, "non_glp")
 
+    existing_abroad_samples: List[SampleRecord] = []
+    existing_codes: Set[str] = {
+        _clean_code(row.study_code, 0)
+        for model in (SampleRecord, Study)
+        for row in db.query(model).all()
+        if row.study_code
+    }
     historical_abroad_by_key: Dict[Tuple[str, str, str, str], List[SampleRecord]] = {}
     for existing_sample in db.query(SampleRecord).order_by(SampleRecord.id.asc()).all():
         if not _is_historical_abroad_sample(existing_sample):
             continue
+        existing_abroad_samples.append(existing_sample)
         m_key = _abroad_match_key(
             existing_sample.test_item_code,
             existing_sample.quote_no,
@@ -1710,6 +1718,7 @@ def _import_study_status_workbook(
     # 3) GLP Medikal sekmesi
     glp_parsed: List[Dict[str, Any]] = []
     skipped_rows: List[Dict[str, Any]] = []
+    initial_abroad_created = False
     glp_sheet_title = ws_glp.sheet.title.strip() or "GLP Medikal"
     for r in range(8, ws_glp.max_row + 1):
         sira_raw = ws_glp.cell(r, 1).value
@@ -1781,8 +1790,9 @@ def _import_study_status_workbook(
             continue
 
         matched_abroad_sample: Optional[SampleRecord] = None
-        if _is_missing_study_code(raw_code):
-            if _is_abroad_lab(lab_type):
+        is_explicit_abroad_code = norm_key(raw_code) == "yurt disi"
+        if _is_missing_study_code(raw_code) or is_explicit_abroad_code:
+            if is_explicit_abroad_code or _is_abroad_lab(lab_type):
                 match_key = _abroad_match_key(ti_code, quote_no, test_item, req_analysis)
                 if match_key is None:
                     skipped_rows.append(
@@ -1803,7 +1813,18 @@ def _import_study_status_workbook(
                         f"birden fazla mevcut yurt dışı kaydı eşleşiyor ({', '.join(c.study_code for c in candidates)}). "
                         "Dosya reddedildi; hiçbir değişiklik yapılmadı."
                     )
-                if len(candidates) == 0:
+                if len(candidates) == 1:
+                    matched_abroad_sample = candidates[0]
+                    study_code = _clean_code(matched_abroad_sample.study_code, 0)
+                elif (
+                    is_explicit_abroad_code
+                    and not existing_abroad_samples
+                    and not initial_abroad_created
+                    and _clean_code(raw_code, sira_no) not in existing_codes
+                ):
+                    study_code = _clean_code(raw_code, sira_no)
+                    initial_abroad_created = True
+                else:
                     skipped_rows.append(
                         {
                             "sheet": glp_sheet_title,
@@ -1814,8 +1835,6 @@ def _import_study_status_workbook(
                         }
                     )
                     continue
-                matched_abroad_sample = candidates[0]
-                study_code = _clean_code(matched_abroad_sample.study_code, 0)
             else:
                 skipped_rows.append(
                     {
@@ -1827,21 +1846,6 @@ def _import_study_status_workbook(
                     }
                 )
                 continue
-        elif norm_key(raw_code) == "yurt disi":
-            match_key = _abroad_match_key(ti_code, quote_no, test_item, req_analysis)
-            candidates = historical_abroad_by_key.get(match_key, []) if match_key is not None else []
-            if len(candidates) > 1:
-                wb.close()
-                raise ValueError(
-                    f"{glp_sheet_title} satır {r} (Sıra No {sira_no}): Yurt dışı satırı için "
-                    f"birden fazla mevcut yurt dışı kaydı eşleşiyor ({', '.join(c.study_code for c in candidates)}). "
-                    "Dosya reddedildi; hiçbir değişiklik yapılmadı."
-                )
-            if len(candidates) == 1:
-                matched_abroad_sample = candidates[0]
-                study_code = _clean_code(matched_abroad_sample.study_code, 0)
-            else:
-                study_code = _clean_code(raw_code, sira_no)
         else:
             study_code = _clean_code(raw_code, sira_no)
 

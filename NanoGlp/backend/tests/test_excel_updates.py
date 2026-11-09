@@ -663,20 +663,34 @@ class ExcelUpdates(unittest.TestCase):
                 self.assertEqual(before, self.committed_snapshot())
 
     def test_explicit_external_alias_still_imports_and_repeats(self):
-        first = self.load(workbook(code="Yurt dışı"), auto_schedule=False)
+        from openpyxl import load_workbook
+
+        # Missing quote_no (incomplete 4-field identity) must not derive a code even on initial import.
+        incomplete = self.load(workbook(code="Yurt dışı"), auto_schedule=False)
+        self.assertEqual(incomplete["created"], 0)
+        self.assertEqual(incomplete["skipped"], 1)
+        self.assertEqual(self.db.query(SampleRecord).count(), 0)
+
+        w = load_workbook(io.BytesIO(workbook(code="Yurt dışı")))
+        w.active.cell(8, 10, "Q-YD-01")
+        w.active.cell(8, 14, "Yurt Dışı (Abroad)")
+        buf = io.BytesIO()
+        w.save(buf)
+        w.close()
+        complete_bytes = buf.getvalue()
+
+        first = self.load(complete_bytes, auto_schedule=False)
         self.assertEqual(first["created"], 1)
         self.assertEqual(
             self.db.query(SampleRecord).one().study_code, "GLP2026-YD01"
         )
-        repeated = self.load(workbook(code="Yurt dışı"), auto_schedule=False)
+        repeated = self.load(complete_bytes, auto_schedule=False)
         self.assertEqual(
             (repeated["created"], repeated["updated"], repeated["auto_scheduled"]),
             (0, 0, 0),
         )
 
     def test_abroad_old_to_new_excel_preserves_identity_and_updates_without_duplicate(self):
-        from openpyxl import load_workbook
-
         def make_abroad_wb(code_val, sira_val=27, row_idx=8, payment="-", note=None):
             w = Workbook()
             s = w.active
@@ -707,30 +721,34 @@ class ExcelUpdates(unittest.TestCase):
         sample_id = sample_before.id
         study_id = study_before.id
 
-        # Updated workbook has '-' as code, different row/serial_no, and updated payment + note.
-        second = self.load(
-            make_abroad_wb("-", sira_val=42, row_idx=14, payment="Ödeme Yapıldı", note="Güncel yurt dışı notu"),
-            auto_schedule=False,
-        )
-        self.assertEqual(second["created"], 0)
-        self.assertEqual(second["updated"], 1)
-        self.assertEqual(second["skipped"], 0)
-        self.assertEqual(self.db.query(SampleRecord).count(), 1)
-        self.assertEqual(self.db.query(Study).count(), 1)
-        sample_after = self.db.query(SampleRecord).one()
-        study_after = self.db.query(Study).one()
-        self.assertEqual(sample_after.id, sample_id)
-        self.assertEqual(study_after.id, study_id)
-        self.assertEqual(sample_after.study_code, "GLP2026-YD27")
-        self.assertEqual(sample_after.payment_status, "Ödeme Yapıldı")
-        self.assertEqual(sample_after.sample_note, "Güncel yurt dışı notu")
+        # Both '-' and 'yurt dışı' with all 4 matching fields update the existing identity even when row/serial_no changes.
+        for code_input, pay_val, note_val, expected_note in (
+            ("-", "Ödeme Yapıldı", "Güncel yurt dışı notu", "Güncel yurt dışı notu"),
+            ("yurt dışı", "Ödeme Tamamlandı", "İkinci yurt dışı notu", "Yurt dışı çalışması (İkinci yurt dışı notu)"),
+        ):
+            with self.subTest(code_input=code_input):
+                upd = self.load(
+                    make_abroad_wb(code_input, sira_val=42, row_idx=14, payment=pay_val, note=note_val),
+                    auto_schedule=False,
+                )
+                self.assertEqual(upd["created"], 0)
+                self.assertEqual(upd["updated"], 1)
+                self.assertEqual(upd["skipped"], 0)
+                self.assertEqual(self.db.query(SampleRecord).count(), 1)
+                self.assertEqual(self.db.query(Study).count(), 1)
+                sample_after = self.db.query(SampleRecord).one()
+                study_after = self.db.query(Study).one()
+                self.assertEqual(sample_after.id, sample_id)
+                self.assertEqual(study_after.id, study_id)
+                self.assertEqual(sample_after.study_code, "GLP2026-YD27")
+                self.assertEqual(sample_after.payment_status, pay_val)
+                self.assertEqual(sample_after.sample_note, expected_note)
 
-        # Repeating the updated workbook produces 0 changes and 0 rescheduling.
-        third = self.load(
-            make_abroad_wb("-", sira_val=42, row_idx=14, payment="Ödeme Yapıldı", note="Güncel yurt dışı notu"),
-            auto_schedule=False,
-        )
-        self.assertEqual((third["created"], third["updated"], third["auto_scheduled"]), (0, 0, 0))
+                rep = self.load(
+                    make_abroad_wb(code_input, sira_val=42, row_idx=14, payment=pay_val, note=note_val),
+                    auto_schedule=False,
+                )
+                self.assertEqual((rep["created"], rep["updated"], rep["auto_scheduled"]), (0, 0, 0))
 
     def test_abroad_matching_requires_all_four_fields_and_rejects_ambiguous_candidates(self):
         def make_wb(rows):
@@ -754,27 +772,54 @@ class ExcelUpdates(unittest.TestCase):
             10: "QUOTE-YD-27",
             13: "TI-YD-27",
             14: "Yurt Dışı (Abroad)",
+            22: "Beklemede",
             25: "Devem eden/On going",
         }
         self.load(make_wb([base_abroad]), auto_schedule=False)
-        self.assertEqual(self.db.query(SampleRecord).one().study_code, "GLP2026-YD27")
+        existing = self.db.query(SampleRecord).one()
+        self.assertEqual(existing.study_code, "GLP2026-YD27")
 
-        # Same serial_no=27 and same TI/quote, but different test_item_name -> must NOT match or create a new code.
-        unmatched_row = {**base_abroad, 8: "-", 3: "Different Test Material"}
-        res_unmatched = self.load(make_wb([unmatched_row]), auto_schedule=False)
-        self.assertEqual(res_unmatched["created"], 0)
-        self.assertEqual(res_unmatched["updated"], 0)
-        self.assertEqual(res_unmatched["skipped"], 1)
-        self.assertIn("eşleşen mevcut yurt dışı kaydı bulunamadı", res_unmatched["skipped_rows"][0]["reason"])
-        self.assertEqual(self.db.query(SampleRecord).count(), 1)
+        for raw_code in ("-", "yurt dışı"):
+            # 1) Same serial_no=27, different item or different analysis -> existing record must NOT change.
+            for diff_col, diff_val in (
+                (3, "Different Test Material"),
+                (2, "Acute Systemic Toxicity ISO 10993-11"),
+            ):
+                with self.subTest(case="same_sira_mismatch", raw_code=raw_code, diff_col=diff_col):
+                    row_mismatch = {**base_abroad, 8: raw_code, diff_col: diff_val, 22: "Ödeme Yapıldı"}
+                    res = self.load(make_wb([row_mismatch]), auto_schedule=False)
+                    self.assertEqual((res["created"], res["updated"], res["skipped"]), (0, 0, 1))
+                    self.assertIn("eşleşen mevcut yurt dışı kaydı bulunamadı", res["skipped_rows"][0]["reason"])
+                    self.assertEqual(self.db.query(SampleRecord).count(), 1)
+                    current = self.db.query(SampleRecord).one()
+                    self.assertEqual(current.test_item_name, "Abroad Test Material")
+                    self.assertEqual(current.requested_analysis, "Irritation Test ISO 10993-23")
+                    self.assertEqual(current.payment_status, "Beklemede")
 
-        # Missing quote_no (TI alone) -> must NOT match; skipped as insufficient fields.
-        missing_quote_row = {**base_abroad, 8: "-", 10: "-"}
-        res_incomplete = self.load(make_wb([missing_quote_row]), auto_schedule=False)
-        self.assertEqual(res_incomplete["created"], 0)
-        self.assertEqual(res_incomplete["updated"], 0)
-        self.assertEqual(res_incomplete["skipped"], 1)
-        self.assertIn("eksik olduğundan aktarılmadı", res_incomplete["skipped_rows"][0]["reason"])
+            # 2) Changed serial_no=42, non-matching info -> no new derived record (GLP2026-YD42) may be created.
+            with self.subTest(case="changed_sira_mismatch", raw_code=raw_code):
+                row_new_sira = {
+                    **base_abroad,
+                    1: 42,
+                    8: raw_code,
+                    3: "Unmatched Abroad Item",
+                    13: "TI-YD-99",
+                }
+                res = self.load(make_wb([row_new_sira]), auto_schedule=False)
+                self.assertEqual((res["created"], res["updated"], res["skipped"]), (0, 0, 1))
+                self.assertIn("eşleşen mevcut yurt dışı kaydı bulunamadı", res["skipped_rows"][0]["reason"])
+                self.assertEqual(self.db.query(SampleRecord).count(), 1)
+                self.assertEqual(self.db.query(Study).count(), 1)
+
+            # 3) Missing matching field (quote, TI, item, or analysis) -> existing record must NOT change.
+            for missing_col, missing_val in ((10, "-"), (13, "Beklemede"), (3, "-"), (2, "-")):
+                with self.subTest(case="missing_field", raw_code=raw_code, missing_col=missing_col):
+                    row_incomplete = {**base_abroad, 8: raw_code, missing_col: missing_val, 22: "Ödeme Yapıldı"}
+                    res = self.load(make_wb([row_incomplete]), auto_schedule=False)
+                    self.assertEqual((res["created"], res["updated"], res["skipped"]), (0, 0, 1))
+                    self.assertIn("eksik olduğundan aktarılmadı", res["skipped_rows"][0]["reason"])
+                    self.assertEqual(self.db.query(SampleRecord).count(), 1)
+                    self.assertEqual(self.db.query(SampleRecord).one().payment_status, "Beklemede")
 
         # If a second historical abroad record has the exact same 4 fields, reject the file without changes.
         dup_abroad = SampleRecord(
@@ -789,14 +834,16 @@ class ExcelUpdates(unittest.TestCase):
         self.db.add(dup_abroad)
         self.db.commit()
         before = self.committed_snapshot()
-        ambiguous_row = {**base_abroad, 8: "-", 22: "Ödeme Yapıldı"}
-        response = self.import_via_api(make_wb([ambiguous_row]))
-        self.assertEqual(response.status_code, 422, response.text)
-        detail = response.json()["detail"]
-        self.assertIn("birden fazla mevcut yurt dışı kaydı eşleşiyor", detail)
-        for internal in ("INSERT INTO", "IntegrityError", "parameters:", "Abroad Sponsor"):
-            self.assertNotIn(internal, detail)
-        self.assertEqual(before, self.committed_snapshot())
+        for raw_code in ("-", "yurt dışı"):
+            with self.subTest(case="ambiguous", raw_code=raw_code):
+                ambiguous_row = {**base_abroad, 8: raw_code, 22: "Ödeme Yapıldı"}
+                response = self.import_via_api(make_wb([ambiguous_row]))
+                self.assertEqual(response.status_code, 422, response.text)
+                detail = response.json()["detail"]
+                self.assertIn("birden fazla mevcut yurt dışı kaydı eşleşiyor", detail)
+                for internal in ("INSERT INTO", "IntegrityError", "parameters:", "Abroad Sponsor"):
+                    self.assertNotIn(internal, detail)
+                self.assertEqual(before, self.committed_snapshot())
 
     def test_notes_header_and_excel_serial_dates_parsed_accurately(self):
         from app.services.excel_refresh import HEADERS
@@ -835,7 +882,6 @@ class ExcelUpdates(unittest.TestCase):
 
     def test_0911_workbook_transition_and_repeat_noop_and_rollback(self):
         from openpyxl import load_workbook
-        from app.models.audit_log import AuditLog
 
         old_path = Path(__file__).resolve().parents[2] / "Study Status last version (2).xlsx"
         old_bytes = old_path.read_bytes()
@@ -845,8 +891,7 @@ class ExcelUpdates(unittest.TestCase):
         yd_sample_before = self.db.query(SampleRecord).filter_by(study_code="GLP2026-YD27").one()
         yd_study_before = self.db.query(Study).filter_by(study_code="GLP2026-YD27").one()
 
-        # Add an operational protection (signature + actual start) on an ongoing study before importing 09.11.
-        protected_study = self.db.query(Study).filter_by(study_code="GLP2026-080").one()
+        # Add an operational protection (signature) on GLP2026-080 before importing the updated workbook.
         protected_sample = self.db.query(SampleRecord).filter_by(study_code="GLP2026-080").one()
         protected_sample.workflow = {
             **(protected_sample.workflow or {}),
@@ -855,41 +900,51 @@ class ExcelUpdates(unittest.TestCase):
         self.db.commit()
         sig_snapshot = copy.deepcopy(protected_sample.workflow["6"])
 
-        # Build a 09.11-equivalent workbook from the tracked baseline workbook (or use the real 09.11 file if present).
-        real_0911 = Path(r"C:\Users\Lenovo\Desktop\NanoGlp\Study Status last version09.11.xlsx")
-        if real_0911.exists():
-            new_bytes = real_0911.read_bytes()
-        else:
-            wb = load_workbook(io.BytesIO(old_bytes))
-            ws = [wb[n] for n in wb.sheetnames if "GLP" in n][0]
-            ws.cell(7, 26, "NOTLAR/NOTES\n\n")
-            ws.cell(34, 8, "-")
-            ws.cell(25, 11, 46225)
-            ws.cell(26, 11, 46098)
-            ws.cell(28, 11, 46150)
-            ws.cell(35, 26, "Ekstraksiyon tamamlandı")
-            ws.insert_rows(11)
-            ws.cell(11, 1, 4)
-            ws.cell(11, 2, "In Vivo Intrakütanöz Reaktivite Testi")
-            ws.cell(11, 3, "Dental İmplant")
-            ws.cell(11, 8, "GLP2026-XXX")
-            buf = io.BytesIO()
-            wb.save(buf)
-            wb.close()
-            new_bytes = buf.getvalue()
+        # Build the 09.11 transition workbook deterministically in-memory from the repository's tracked workbook.
+        wb = load_workbook(io.BytesIO(old_bytes))
+        ws = [wb[n] for n in wb.sheetnames if "GLP" in n][0]
+        row_by_code = {
+            ss._clean_code(ws.cell(r, 8).value, int(float(str(ws.cell(r, 1).value).strip()))): r
+            for r in range(8, ws.max_row + 1)
+            if ws.cell(r, 8).value
+        }
+        ws.cell(7, 26, "NOTLAR/NOTES\n\n")
+        ws.cell(row_by_code["GLP2026-YD27"], 8, "-")  # GLP2026-YD27 (Sıra No 27) becomes '-'
+        ws.cell(row_by_code["GLP2026-062"], 11, 46225)  # GLP2026-062 istanbul_arrival_date -> 2026-07-22
+        ws.cell(row_by_code["GLP2026-067"], 11, 46098)  # GLP2026-067 istanbul_arrival_date -> 2026-03-17
+        ws.cell(row_by_code["GLP2026-066"], 11, 46150)  # GLP2026-066 istanbul_arrival_date -> 2026-05-08
+        ws.cell(row_by_code["GLP2026-054"], 26, "Ekstraksiyon tamamlandı")  # GLP2026-054 note in Column Z
+        # Change a real planning input (planned_start / planned_end) on unprotected PLANNED draft GLP2026-082
+        # so auto-scheduling runs and exercises mid-import rollback when plan_sample raises.
+        r_082 = row_by_code["GLP2026-082"]
+        ws.cell(r_082, 18, date(2026, 11, 14))
+        ws.cell(r_082, 19, date(2026, 11, 14))
+        ws.cell(r_082, 20, date(2026, 11, 24))
+        # Insert the new placeholder row GLP2026-XXX at row 11 (Sıra No 4).
+        ws.insert_rows(11)
+        ws.cell(11, 1, 4)
+        ws.cell(11, 2, "In Vivo Intrakütanöz Reaktivite Testi")
+        ws.cell(11, 3, "Dental İmplant")
+        ws.cell(11, 8, "GLP2026-XXX")
+        buf = io.BytesIO()
+        wb.save(buf)
+        wb.close()
+        new_bytes = buf.getvalue()
 
         # Mid-import failure must roll back all writes, helpers, and AuditLog entries.
         snap_before_fail = self.committed_snapshot()
-        with patch.object(ss, "plan_sample", side_effect=RuntimeError("mid-import error")):
+        with patch.object(ss, "plan_sample", side_effect=RuntimeError("mid-import error")) as mocked_plan:
             with self.assertRaises(RuntimeError):
                 self.load(new_bytes)
+            self.assertTrue(mocked_plan.called)
         self.assertEqual(snap_before_fail, self.committed_snapshot())
 
-        # Actual 09.11 import succeeds, skips GLP2026-XXX, preserves GLP2026-YD27, reads notes & serial dates.
+        # Actual import succeeds, skips GLP2026-XXX, preserves GLP2026-YD27, reads notes & serial dates.
         r2 = self.load(new_bytes)
         self.assertEqual(r2["created"], 0)
         self.assertEqual(r2["processed_rows"], 93)
         self.assertEqual(r2["skipped"], 1)
+        self.assertEqual(r2["auto_scheduled"], 1)
         self.assertEqual(len(r2["skipped_rows"]), 1)
         self.assertEqual(r2["skipped_rows"][0]["raw_code"], "GLP2026-XXX")
         self.assertEqual(r2["skipped_rows"][0]["reason"], "Çalışma kodu bekleniyor — aktarılmadı")
@@ -916,15 +971,16 @@ class ExcelUpdates(unittest.TestCase):
             self.db.query(SampleRecord).filter_by(study_code="GLP2026-066").one().istanbul_arrival_date,
             date(2026, 5, 8),
         )
-        self.assertIsNotNone(
-            self.db.query(SampleRecord).filter_by(study_code="GLP2026-054").one().sample_note
+        self.assertEqual(
+            self.db.query(SampleRecord).filter_by(study_code="GLP2026-054").one().sample_note,
+            "Ekstraksiyon tamamlandı",
         )
         self.assertEqual(
             self.db.query(SampleRecord).filter_by(study_code="GLP2026-080").one().workflow["6"],
             sig_snapshot,
         )
 
-        # Second import of 09.11 produces 0 changes and 0 rescheduling.
+        # Second import of the updated workbook produces 0 changes and 0 rescheduling.
         r3 = self.load(new_bytes)
         self.assertEqual(r3["created"], 0)
         self.assertEqual(r3["updated"], 0)
