@@ -41,6 +41,16 @@ def _get_client_ip(request: Request) -> str:
     return client_ip(request) or "unknown"
 
 
+def _unique_login_identity(db: Session, identifier: str):
+    """Existing ambiguous emails must never select an arbitrary account."""
+    key = identifier.lower()
+    matches = db.query(User).filter(or_(
+        func.lower(User.username) == key,
+        func.lower(User.email) == key,
+    )).limit(2).all()
+    return matches[0] if len(matches) == 1 else None
+
+
 class LoginRequest(BaseModel):
     username: Optional[str] = None
     identifier: Optional[str] = None
@@ -109,13 +119,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
         except Exception:
             # A malformed locked-out request must still receive the existing 429.
             ident = None
-        known = (
-            db.query(User).filter(or_(
-                func.lower(User.username) == ident.lower(),
-                func.lower(User.email) == ident.lower(),
-            )).first()
-            if ident else None
-        )
+        known = _unique_login_identity(db, ident) if ident else None
         record_access(db, request, "LOGIN_FAILED", known, ident)
         db.add(
             AuditLog(
@@ -140,26 +144,14 @@ async def login(request: Request, db: Session = Depends(get_db)):
     ident, password = await _extract_credentials(request)
     ident_lower = ident.lower()
 
-    user = (
-        db.query(User)
-        .filter(
-            User.is_active == True,  # noqa: E712
-            or_(
-                func.lower(User.username) == ident_lower,
-                func.lower(User.email) == ident_lower,
-            ),
-        )
-        .first()
-    )
+    identity = _unique_login_identity(db, ident_lower)
+    user = identity if identity is not None and identity.is_active else None
 
     pw_valid = _verify_user_password(password, user.hashed_password) if user is not None else False
 
     if not user or not pw_valid:
         # An inactive account still has a known identity, but remains unable to log in.
-        snapshot_user = user or db.query(User).filter(or_(
-            func.lower(User.username) == ident_lower,
-            func.lower(User.email) == ident_lower,
-        )).first()
+        snapshot_user = identity
         record_access(db, request, "LOGIN_FAILED", snapshot_user, ident)
         recent = [ts for ts in _FAILED_LOGIN_ATTEMPTS.get(client_ip, []) if now - ts <= RATE_LIMIT_WINDOW_SECONDS]
         recent.append(now)

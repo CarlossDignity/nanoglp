@@ -1938,6 +1938,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         chrome_bin = next((p for p in chrome_candidates if os.path.exists(p)), None)
         if not chrome_bin:
             self.skipTest("Headless Chrome/Edge bulunamadı")
+        from app.main import FRONTEND_DIST_DIR
+        self.assertTrue(
+            (FRONTEND_DIST_DIR / "index.html").is_file(),
+            "Tarayıcı testinden önce frontend dizininde npm ci ve npm run build çalıştırın.",
+        )
 
         sd = self.people["ezgi"]
         tech = self.people["invivo_1"]
@@ -2089,7 +2094,29 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                             frame += sock.recv(plen - len(frame))
                         msg = _json.loads(frame.decode("utf-8"))
                         if msg.get("id") == msg_id:
-                            return msg.get("result", {}).get("result", {}).get("value")
+                            if msg.get("error"):
+                                raise AssertionError("Chrome CDP komutu başarısız.")
+                            result = msg.get("result", {})
+                            if result.get("exceptionDetails"):
+                                raise AssertionError("Chrome JavaScript değerlendirmesi hata verdi.")
+                            return result.get("result", {}).get("value")
+
+                # CDP can expose the tab while it still has an opaque about:blank origin.
+                expected_origin = f"http://127.0.0.1:{port}"
+                origin_ready = False
+                for _ in range(100):
+                    try:
+                        if cdp_eval(
+                            "window.location.origin === " + _json.dumps(expected_origin)
+                            + " && document.readyState !== 'loading'"
+                        ):
+                            origin_ready = True
+                            break
+                    except AssertionError:
+                        # A navigation may briefly destroy the execution context.
+                        pass
+                    _time.sleep(0.1)
+                self.assertTrue(origin_ready, "Chrome test uygulamasının origin adresine geçemedi.")
 
                 # Token'ı localStorage'a yaz ve /my-tasks ekranına git
                 cdp_eval(
@@ -3376,6 +3403,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         chrome_bin = next((p for p in chrome_candidates if os.path.exists(p)), None)
         if not chrome_bin:
             self.skipTest("Headless Chrome/Edge bulunamadı")
+        from app.main import FRONTEND_DIST_DIR
+        self.assertTrue(
+            (FRONTEND_DIST_DIR / "index.html").is_file(),
+            "Tarayıcı testinden önce frontend dizininde npm ci ve npm run build çalıştırın.",
+        )
 
         sd = self.people["ezgi"]
         tech = self.people["invivo_1"]
@@ -3540,7 +3572,29 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                             data.extend(chunk)
                         msg = _json.loads(data.decode("utf-8"))
                         if msg.get("id") == msg_id:
-                            return msg.get("result", {}).get("result", {}).get("value")
+                            if msg.get("error"):
+                                raise AssertionError("Chrome CDP komutu başarısız.")
+                            result = msg.get("result", {})
+                            if result.get("exceptionDetails"):
+                                raise AssertionError("Chrome JavaScript değerlendirmesi hata verdi.")
+                            return result.get("result", {}).get("value")
+
+                # CDP can expose the tab while it still has an opaque about:blank origin.
+                expected_origin = f"http://127.0.0.1:{port}"
+                origin_ready = False
+                for _ in range(100):
+                    try:
+                        if cdp_eval(
+                            "window.location.origin === " + _json.dumps(expected_origin)
+                            + " && document.readyState !== 'loading'"
+                        ):
+                            origin_ready = True
+                            break
+                    except AssertionError:
+                        # A navigation may briefly destroy the execution context.
+                        pass
+                    _time.sleep(0.1)
+                self.assertTrue(origin_ready, "Chrome test uygulamasının origin adresine geçemedi.")
 
                 # SD (ezgi) olarak oturum aç ve /planning?study_id=... ekranına git
                 cdp_eval(
