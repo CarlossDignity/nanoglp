@@ -1,34 +1,27 @@
-﻿
-added 160 packages, and audited 161 packages in 42s
-
-31 packages are looking for funding
-  run `npm fund` for details
-
-4 vulnerabilities (3 moderate, 1 high)
-
-To address all issues (including breaking changes), run:
-  npm audit fix --force
-
-Run `npm audit` for details.
-npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
-npm warn install-scripts   esbuild@0.21.5 (postinstall: node install.js)
-npm warn install-scripts
-npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+PR #15 Commit (fix/excel-placeholder-study-code): 37d8ad4cde8e93506c979ba1c20a6368e44e129c
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28
+================================================================================
+Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\frontend
+Command: npm.cmd run build
+Exit Code: 0
+--------------------------------------------------------------------------------
 
 > nanolab-glp-frontend@1.0.0 build
 > vite build
 
-vite v5.4.21 building for production...
+[36mvite v5.4.21 [32mbuilding for production...[36m[39m
 transforming...
-✓ 1572 modules transformed.
+[32m✓[39m 1572 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                   0.83 kB │ gzip:   0.47 kB
-dist/assets/index-B5o-ZX3e.css   54.29 kB │ gzip:   9.32 kB
-dist/assets/index-CvQ-znOv.js   637.83 kB │ gzip: 184.82 kB
+[2mdist/[22m[32mindex.html                 [39m[1m[2m  0.83 kB[22m[1m[22m[2m │ gzip:   0.47 kB[22m
+[2mdist/[22m[35massets/index-BchquzY0.css  [39m[1m[2m 54.41 kB[22m[1m[22m[2m │ gzip:   9.35 kB[22m
+[2mdist/[22m[36massets/index-BeYt2LFG.js   [39m[1m[33m640.27 kB[39m[22m[2m │ gzip: 185.55 kB[22m
+[32m✓ built in 12.56s[39m
 
+--- STDERR ---
+[33m
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
-- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 13.29s
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m

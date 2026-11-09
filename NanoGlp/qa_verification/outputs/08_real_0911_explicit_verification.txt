@@ -1,0 +1,225 @@
+PR #15 Commit (fix/excel-placeholder-study-code): 37d8ad4cde8e93506c979ba1c20a6368e44e129c
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28
+================================================================================
+{
+  "pr15_commit": "37d8ad4cde8e93506c979ba1c20a6368e44e129c",
+  "combined_candidate_commit": "5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28",
+  "old_workbook": "Study Status last version (2).xlsx",
+  "new_workbook_explicit_path": "C:\\Users\\Lenovo\\Desktop\\NanoGlp\\Study Status last version09.11.xlsx",
+  "first_import_old_summary": {
+    "created": 93,
+    "updated": 0,
+    "skipped": 0,
+    "auto_scheduled": 19,
+    "processed_rows": 93
+  },
+  "transition_import_0911_summary": {
+    "created": 0,
+    "updated": 35,
+    "skipped": 1,
+    "skipped_rows": [
+      {
+        "sheet": "GLP Medikal",
+        "row": 11,
+        "serial_no": 4,
+        "raw_code": "GLP2026-XXX",
+        "reason": "Çalışma kodu bekleniyor — aktarılmadı"
+      }
+    ],
+    "auto_scheduled": 5,
+    "processed_rows": 93
+  },
+  "abroad_identity_verification": {
+    "study_code": "GLP2026-YD27",
+    "sample_id_before": 27,
+    "sample_id_after": 27,
+    "study_id_before": 27,
+    "study_id_after": 27,
+    "total_yd_records": 1
+  },
+  "serial_date_and_note_verification": {
+    "GLP2026-062_istanbul_arrival_date": "2026-07-22",
+    "GLP2026-067_istanbul_arrival_date": "2026-03-17",
+    "GLP2026-066_istanbul_arrival_date": "2026-05-08",
+    "GLP2026-054_sample_note_populated": true,
+    "GLP2026-054_sample_note_length": 76
+  },
+  "rescheduled_5_studies": [
+    {
+      "study_code": "GLP2026-082",
+      "reason": "Taslak planlama girdileri değişti",
+      "changed_schedule_inputs": {
+        "planned_start": {
+          "before": "2026-11-10",
+          "after": "2026-11-14"
+        },
+        "planned_end": {
+          "before": "2026-11-20",
+          "after": "2026-11-24"
+        }
+      },
+      "changed_other_row_fields": {
+        "animal_procurement_date": {
+          "before": null,
+          "after": "2026-11-14"
+        },
+        "experiment_start_date": {
+          "before": null,
+          "after": "2026-11-14"
+        },
+        "experiment_end_date": {
+          "before": null,
+          "after": "2026-11-24"
+        },
+        "draft_report_date": {
+          "before": "2026-11-23",
+          "after": "2026-11-27"
+        }
+      },
+      "post_plan_sample_dates": {
+        "planned_start": "2026-11-14",
+        "planned_end": "2026-11-24"
+      }
+    },
+    {
+      "study_code": "GLP2026-081",
+      "reason": "Taslak planlama girdileri değişti",
+      "changed_schedule_inputs": {
+        "planned_start": {
+          "before": "2026-11-10",
+          "after": "2026-11-16"
+        },
+        "planned_end": {
+          "before": "2026-11-19",
+          "after": "2026-12-23"
+        }
+      },
+      "changed_other_row_fields": {
+        "animal_consumable_status": {
+          "before": "Mevcut (Karantina)",
+          "after": "Mevcut (Tekrar kullanım)"
+        },
+        "animal_procurement_date": {
+          "before": "2026-10-14",
+          "after": "2026-11-11"
+        },
+        "experiment_start_date": {
+          "before": null,
+          "after": "2026-11-16"
+        },
+        "experiment_end_date": {
+          "before": null,
+          "after": "2026-12-23"
+        },
+        "draft_report_date": {
+          "before": "2026-11-29",
+          "after": "2026-12-26"
+        }
+      },
+      "post_plan_sample_dates": {
+        "planned_start": "2026-11-16",
+        "planned_end": "2026-11-25"
+      }
+    },
+    {
+      "study_code": "GLP2026-080",
+      "reason": "Taslak planlama girdileri değişti",
+      "changed_schedule_inputs": {
+        "planned_start": {
+          "before": "2026-11-10",
+          "after": "2026-11-14"
+        },
+        "planned_end": {
+          "before": "2026-12-08",
+          "after": "2026-12-30"
+        }
+      },
+      "changed_other_row_fields": {
+        "experiment_start_date": {
+          "before": null,
+          "after": "2026-11-14"
+        },
+        "experiment_end_date": {
+          "before": null,
+          "after": "2026-12-30"
+        }
+      },
+      "post_plan_sample_dates": {
+        "planned_start": "2026-11-14",
+        "planned_end": "2026-12-12"
+      }
+    },
+    {
+      "study_code": "GLP2026-075",
+      "reason": "Taslak planlama girdileri değişti",
+      "changed_schedule_inputs": {
+        "planned_end": {
+          "before": "2026-11-14",
+          "after": "2026-11-23"
+        }
+      },
+      "changed_other_row_fields": {
+        "experiment_start_date": {
+          "before": "2026-11-06",
+          "after": "2026-11-09"
+        },
+        "experiment_end_date": {
+          "before": "2026-12-06",
+          "after": "2026-11-23"
+        },
+        "draft_report_date": {
+          "before": "2026-12-09",
+          "after": "2026-11-27"
+        }
+      },
+      "post_plan_sample_dates": {
+        "planned_start": "2026-11-06",
+        "planned_end": "2026-11-14"
+      }
+    },
+    {
+      "study_code": "GLP2026-076",
+      "reason": "Taslak planlama girdileri değişti",
+      "changed_schedule_inputs": {
+        "planned_end": {
+          "before": "2026-11-14",
+          "after": "2026-11-23"
+        }
+      },
+      "changed_other_row_fields": {
+        "experiment_start_date": {
+          "before": "2026-11-06",
+          "after": "2026-11-09"
+        },
+        "experiment_end_date": {
+          "before": "2026-12-06",
+          "after": "2026-11-23"
+        },
+        "draft_report_date": {
+          "before": "2026-12-09",
+          "after": "2026-11-27"
+        }
+      },
+      "post_plan_sample_dates": {
+        "planned_start": "2026-11-06",
+        "planned_end": "2026-11-14"
+      }
+    }
+  ],
+  "repeat_import_0911_summary": {
+    "created": 0,
+    "updated": 0,
+    "skipped": 1,
+    "skipped_rows": [
+      {
+        "sheet": "GLP Medikal",
+        "row": 11,
+        "serial_no": 4,
+        "raw_code": "GLP2026-XXX",
+        "reason": "Çalışma kodu bekleniyor — aktarılmadı"
+      }
+    ],
+    "auto_scheduled": 0,
+    "processed_rows": 93
+  }
+}

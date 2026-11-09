@@ -1,0 +1,72 @@
+PR #15 Commit (fix/excel-placeholder-study-code): 37d8ad4cde8e93506c979ba1c20a6368e44e129c
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28
+================================================================================
+Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend
+Command: C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Scripts\python.exe tests/test_excel_updates.py -v
+Exit Code: 0
+--------------------------------------------------------------------------------
+
+--- STDERR ---
+test_0911_workbook_transition_and_repeat_noop_and_rollback (__main__.ExcelUpdates.test_0911_workbook_transition_and_repeat_noop_and_rollback) ... C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\services\scheduling_engine.py:1946: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_abroad_matching_requires_all_four_fields_and_rejects_ambiguous_candidates (__main__.ExcelUpdates.test_abroad_matching_requires_all_four_fields_and_rejects_ambiguous_candidates) ... C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\user.py:113: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class UserOut(UserBase):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\user.py:143: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class RolePermissionOut(BaseModel):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\room.py:18: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class RoomOut(RoomBase):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\equipment.py:35: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class EquipmentOut(EquipmentBase):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\study_step.py:43: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class StudyStepOut(StudyStepBase):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\study.py:85: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class StudyOut(StudyBase):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\schemas\conflict.py:20: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class ConflictOut(ConflictBase):
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\api\v1\endpoints\documents.py:27: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.14/migration/
+  class DocumentOut(BaseModel):
+ok
+test_abroad_old_to_new_excel_preserves_identity_and_updates_without_duplicate (__main__.ExcelUpdates.test_abroad_old_to_new_excel_preserves_identity_and_updates_without_duplicate) ... C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_actual_on_draft_prevents_replanning (__main__.ExcelUpdates.test_actual_on_draft_prevents_replanning) ... C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_approved_actual_and_workflow_preserved (__main__.ExcelUpdates.test_approved_actual_and_workflow_preserved) ... ok
+test_blank_preserves_value (__main__.ExcelUpdates.test_blank_preserves_value) ... ok
+test_deadline_updates_without_touching_approved_schedule (__main__.ExcelUpdates.test_deadline_updates_without_touching_approved_schedule) ... ok
+test_deleted_column_does_not_shift_fields (__main__.ExcelUpdates.test_deleted_column_does_not_shift_fields) ... ok
+test_duplicate_rejected_atomically (__main__.ExcelUpdates.test_duplicate_rejected_atomically) ... ok
+test_explicit_external_alias_still_imports_and_repeats (__main__.ExcelUpdates.test_explicit_external_alias_still_imports_and_repeats) ... ok
+test_failure_rolls_back_all (__main__.ExcelUpdates.test_failure_rolls_back_all) ... ok
+test_full_workbook_repeat_is_noop (__main__.ExcelUpdates.test_full_workbook_repeat_is_noop) ... C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\services\scheduling_engine.py:1946: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_glp_placeholder_only_workbook_skips_without_helpers_or_writes (__main__.ExcelUpdates.test_glp_placeholder_only_workbook_skips_without_helpers_or_writes) ... ok
+test_imported_approval_serialization_has_no_fake_signatures (__main__.ExcelUpdates.test_imported_approval_serialization_has_no_fake_signatures) ... ok
+test_late_failure_rolls_back_helper_commits (__main__.ExcelUpdates.test_late_failure_rolls_back_helper_commits) ... ok
+test_marker_has_no_signature_or_time (__main__.ExcelUpdates.test_marker_has_no_signature_or_time) ... ok
+test_non_glp_placeholder_row_is_skipped_and_reported (__main__.ExcelUpdates.test_non_glp_placeholder_row_is_skipped_and_reported) ... ok
+test_normalized_existing_codes_share_one_study (__main__.ExcelUpdates.test_normalized_existing_codes_share_one_study) ... ok
+test_notes_header_and_excel_serial_dates_parsed_accurately (__main__.ExcelUpdates.test_notes_header_and_excel_serial_dates_parsed_accurately) ... ok
+test_official_unnamed_note_columns_follow_status (__main__.ExcelUpdates.test_official_unnamed_note_columns_follow_status) ... ok
+test_refresh_preflight_rejects_missing_identity_before_helpers (__main__.ExcelUpdates.test_refresh_preflight_rejects_missing_identity_before_helpers) ... ok
+test_repeat_preserves_steps_and_new_once (__main__.ExcelUpdates.test_repeat_preserves_steps_and_new_once) ... ok
+test_same_ti_distinct_studies_missing_row_preserved (__main__.ExcelUpdates.test_same_ti_distinct_studies_missing_row_preserved) ... ok
+test_sd_only_refresh_moves_assignees_and_detects_new_conflict (__main__.ExcelUpdates.test_sd_only_refresh_moves_assignees_and_detects_new_conflict) ... ok
+test_sd_refresh_keeps_each_operational_protection (__main__.ExcelUpdates.test_sd_refresh_keeps_each_operational_protection) ... ok
+test_unexpected_import_exception_is_not_exposed_by_api (__main__.ExcelUpdates.test_unexpected_import_exception_is_not_exposed_by_api) ... ok
+test_workflow_refresh_reaches_api_and_preserves_user_actions (__main__.ExcelUpdates.test_workflow_refresh_reaches_api_and_preserves_user_actions) ... C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\api\v1\endpoints\samples.py:393: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow().isoformat(timespec="seconds")
+ok
+test_xxx_placeholder_row_skipped_while_matched_records_update_and_protect (__main__.ExcelUpdates.test_xxx_placeholder_row_skipped_while_matched_records_update_and_protect) ... ok
+
+----------------------------------------------------------------------
+Ran 28 tests in 85.905s
+
+OK
