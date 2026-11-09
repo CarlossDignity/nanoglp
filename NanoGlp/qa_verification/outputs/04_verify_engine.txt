@@ -1,5 +1,5 @@
-PR #15 Commit (fix/excel-placeholder-study-code): 37d8ad4cde8e93506c979ba1c20a6368e44e129c
-QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28
+PR #15 Commit (fix/excel-placeholder-study-code): ad22d2b765e7e3d9a9c93b7e6ef32e7ebf883d9b
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 77916ef5b76f4da51ad3026785cffcb564e20a1f
 ================================================================================
 Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend
 Command: C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Scripts\python.exe tests/verify_engine.py
@@ -260,14 +260,14 @@ Exit Code: 0
   ✓ GET /workload & /personnel-workload: yalnızca gerçek laboratuvar personeli listeleniyor
   ✓ SYSADMIN (yigit) Çalışma Yöneticisi (SD) olarak atanamaz → 400
   ✓ Varsayılan rol matrisi: 'dashboard' sadece SYSADMIN, EXECUTIVE ve TFM rollerinde açık
-  ✓ GET /api/v1/planning/calendar 113 çalışmayı 597 ms'de döndürdü ve bozuk Non-GLP kodları temizlendi
+  ✓ GET /api/v1/planning/calendar 113 çalışmayı 502 ms'de döndürdü ve bozuk Non-GLP kodları temizlendi
 
 [17] FAZ 9.2: Geçmiş Görevlerin Kapatılması (Referans: 03.11.2026), Çakışma Kategorizasyonu (CONFIRMED vs MISSING_INFO) ve Recompute Motoru
   ✓ POST /api/v1/planning/recompute-conflicts başarıyla çalıştı
   ✓ Referans tarih 2026-11-03 baz alınarak biten çalışmalar (40) kapatıldı ve devam eden çalışmaların geçmiş adımları (15) COMPLETED yapılmadan aktif çakışmadan hariç tutuldu
   ✓ Biten çalışmaların adımları COMPLETED (uydurma saat yok); GLP2026-005 ve GLP2026-030 (Devam Eden): < 03.11.2026 geçmiş adımlar COMPLETED yapılmadan aktif çakışmadan hariç tutuldu, >= 03.11.2026 gelecekteki adımlar PENDING korundu
-  ✓ GET /api/v1/planning/steps?active_only=true yalnızca aktif/bekleyen (>= 03.11.2026) görevleri döndürdü (145 aktif / 158 toplam)
-  ✓ Açık çakışmalar 2 kategoriye ayrıldı: 18 Gerçek Çakışma + 133 Eksik Bilgi Kaynaklı = 151 Toplam
+  ✓ GET /api/v1/planning/steps?active_only=true yalnızca aktif/bekleyen (>= 03.11.2026) görevleri döndürdü (150 aktif / 163 toplam)
+  ✓ Açık çakışmalar 2 kategoriye ayrıldı: 17 Gerçek Çakışma + 153 Eksik Bilgi Kaynaklı = 170 Toplam
   ✓ Gerçek Çakışmalar (CONFIRMED_CONFLICT) eksiksiz tarih/atama içeren gerçek darboğazlardan oluşuyor
   ✓ Eksik Bilgi Sebebiyle Çakışmalar (MISSING_INFO) rozet (missing_info_badges) ve açıklama etiketleri içeriyor
   ✓ GET /api/v1/planning/summary: confirmed_conflicts, missing_info_conflicts ve doğrulanmamış geçmiş görev ayrımları (historical_excluded_tasks / historical_completed_tasks) birebir uyumlu
@@ -283,7 +283,7 @@ Exit Code: 0
   ✓ GLP2026-072 (Mevcut Karantina): 'Karantina (+7g)' rozeti ve +7 gün TAT farkı doğrulandı
   ✓ SPONSOR SÖZLŞ.-SPONSOR AGREEM. sekmesinden sözleşme/taahhüt tarihleri ve 'Sözleşme Termini Aşılıyor' uyarısı doğrulandı
   ✓ Açık geç rapor tarihi sözleşme termini uyarısı üretiyor
-  ✓ GET /api/v1/samples/export-excel başarıyla çalıştı (18958 byte .xlsx)
+  ✓ GET /api/v1/samples/export-excel başarıyla çalıştı (18957 byte .xlsx)
   ✓ İndirilen Excel (.xlsx) dosyası 1 başlık + tüm korunan çalışma satırları ve 23 kurumsal sütun içeriyor
 
 [19] FAZ 10: Güvenlik Denetimi (Auth Audit, Brute-Force 429, Şifre Değiştirme, Dosya Güvenliği, WAL Modu & Security Headers)

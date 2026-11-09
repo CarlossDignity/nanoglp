@@ -1,5 +1,5 @@
-PR #15 Commit (fix/excel-placeholder-study-code): 37d8ad4cde8e93506c979ba1c20a6368e44e129c
-QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28
+PR #15 Commit (fix/excel-placeholder-study-code): ad22d2b765e7e3d9a9c93b7e6ef32e7ebf883d9b
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 77916ef5b76f4da51ad3026785cffcb564e20a1f
 ================================================================================
 Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\frontend
 Command: npm.cmd run build
@@ -17,7 +17,7 @@ computing gzip size...
 [2mdist/[22m[32mindex.html                 [39m[1m[2m  0.83 kB[22m[1m[22m[2m │ gzip:   0.47 kB[22m
 [2mdist/[22m[35massets/index-BchquzY0.css  [39m[1m[2m 54.41 kB[22m[1m[22m[2m │ gzip:   9.35 kB[22m
 [2mdist/[22m[36massets/index-BeYt2LFG.js   [39m[1m[33m640.27 kB[39m[22m[2m │ gzip: 185.55 kB[22m
-[32m✓ built in 12.56s[39m
+[32m✓ built in 12.30s[39m
 
 --- STDERR ---
 [33m

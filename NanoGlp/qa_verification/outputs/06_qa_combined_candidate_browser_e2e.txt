@@ -1,17 +1,26 @@
-﻿<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+PR #15 Commit (fix/excel-placeholder-study-code): ad22d2b765e7e3d9a9c93b7e6ef32e7ebf883d9b
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 77916ef5b76f4da51ad3026785cffcb564e20a1f
+================================================================================
+Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp
+Command: C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Scripts\python.exe qa_verification/scripts/qa_combined_candidate_verification.py -v
+Exit Code: 0
+--------------------------------------------------------------------------------
+
+--- STDERR ---
+C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
   return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
 test_01_email_case_insensitive_uniqueness_and_legacy_duplicate_protection (__main__.CombinedCandidateQAVerification.test_01_email_case_insensitive_uniqueness_and_legacy_duplicate_protection)
-Madde 1 & 2: ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+Madde 1 & 2: ... C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
   return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
 ok
 test_02_chrome_user_management_contacts_docx_section22_and_workload_clean (__main__.CombinedCandidateQAVerification.test_02_chrome_user_management_contacts_docx_section22_and_workload_clean)
-Madde 4 & 5 (Ger�ek Headless Chrome + FastAPI frontend/dist): ... <REPO_ROOT>\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+Madde 4 & 5 (Gerçek Headless Chrome + FastAPI frontend/dist): ... C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
   now = datetime.utcnow()
 ok
 test_03_chrome_pr12_session_activity_tracking_scenarios_preserved (__main__.CombinedCandidateQAVerification.test_03_chrome_pr12_session_activity_tracking_scenarios_preserved)
-Madde 6 (Ger�ek Headless Chrome): ... ok
+Madde 6 (Gerçek Headless Chrome): ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 21.317s
+Ran 3 tests in 18.599s
 
 OK

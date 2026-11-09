@@ -1,5 +1,5 @@
-PR #15 Commit (fix/excel-placeholder-study-code): 37d8ad4cde8e93506c979ba1c20a6368e44e129c
-QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28
+PR #15 Commit (fix/excel-placeholder-study-code): ad22d2b765e7e3d9a9c93b7e6ef32e7ebf883d9b
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 77916ef5b76f4da51ad3026785cffcb564e20a1f
 ================================================================================
 Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend
 Command: C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Scripts\python.exe tests/test_excel_updates.py -v
@@ -42,6 +42,7 @@ test_blank_preserves_value (__main__.ExcelUpdates.test_blank_preserves_value) ..
 test_deadline_updates_without_touching_approved_schedule (__main__.ExcelUpdates.test_deadline_updates_without_touching_approved_schedule) ... ok
 test_deleted_column_does_not_shift_fields (__main__.ExcelUpdates.test_deleted_column_does_not_shift_fields) ... ok
 test_duplicate_rejected_atomically (__main__.ExcelUpdates.test_duplicate_rejected_atomically) ... ok
+test_example_dates_do_not_rewrite_or_replan_a_generated_draft (__main__.ExcelUpdates.test_example_dates_do_not_rewrite_or_replan_a_generated_draft) ... ok
 test_explicit_external_alias_still_imports_and_repeats (__main__.ExcelUpdates.test_explicit_external_alias_still_imports_and_repeats) ... ok
 test_failure_rolls_back_all (__main__.ExcelUpdates.test_failure_rolls_back_all) ... ok
 test_full_workbook_repeat_is_noop (__main__.ExcelUpdates.test_full_workbook_repeat_is_noop) ... C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\services\scheduling_engine.py:1946: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
@@ -51,6 +52,7 @@ test_glp_placeholder_only_workbook_skips_without_helpers_or_writes (__main__.Exc
 test_imported_approval_serialization_has_no_fake_signatures (__main__.ExcelUpdates.test_imported_approval_serialization_has_no_fake_signatures) ... ok
 test_late_failure_rolls_back_helper_commits (__main__.ExcelUpdates.test_late_failure_rolls_back_helper_commits) ... ok
 test_marker_has_no_signature_or_time (__main__.ExcelUpdates.test_marker_has_no_signature_or_time) ... ok
+test_new_plan_is_generated_without_excel_or_an_entered_finish_date (__main__.ExcelUpdates.test_new_plan_is_generated_without_excel_or_an_entered_finish_date) ... ok
 test_non_glp_placeholder_row_is_skipped_and_reported (__main__.ExcelUpdates.test_non_glp_placeholder_row_is_skipped_and_reported) ... ok
 test_normalized_existing_codes_share_one_study (__main__.ExcelUpdates.test_normalized_existing_codes_share_one_study) ... ok
 test_notes_header_and_excel_serial_dates_parsed_accurately (__main__.ExcelUpdates.test_notes_header_and_excel_serial_dates_parsed_accurately) ... ok
@@ -67,6 +69,6 @@ ok
 test_xxx_placeholder_row_skipped_while_matched_records_update_and_protect (__main__.ExcelUpdates.test_xxx_placeholder_row_skipped_while_matched_records_update_and_protect) ... ok
 
 ----------------------------------------------------------------------
-Ran 28 tests in 85.905s
+Ran 30 tests in 88.386s
 
 OK

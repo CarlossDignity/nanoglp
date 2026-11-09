@@ -1,7 +1,10 @@
-﻿<VENV_ROOT>\backend\venv\Lib\site-packages\fastapi\telemetry\_api.py:244: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
-  return function(**arguments)
-<REPO_ROOT>\backend\app\api\v1\endpoints\documents.py:114: StarletteDeprecationWarning: 'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated. Use 'HTTP_413_CONTENT_TOO_LARGE' instead.
-  content = _read_limited(file)
+PR #15 Commit (fix/excel-placeholder-study-code): ad22d2b765e7e3d9a9c93b7e6ef32e7ebf883d9b
+QA Combined Candidate Commit (qa/combined-candidate-pr13-pr12-pr14): 77916ef5b76f4da51ad3026785cffcb564e20a1f
+================================================================================
+Working Directory: C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp
+Command: C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Scripts\python.exe deploy_check.py
+Exit Code: 0
+--------------------------------------------------------------------------------
 ================================================================================
 NANOLAB EDİRNE GLP — FAZ 10 GÜVENLİK VE PRODUCTION HAZIRLIK DENETİMİ (deploy_check)
 ================================================================================
@@ -87,3 +90,9 @@ NANOLAB EDİRNE GLP — FAZ 10 GÜVENLİK VE PRODUCTION HAZIRLIK DENETİMİ (dep
 ================================================================================
 TÜM GÜVENLİK VE PRODUCTION KONTROLLERİ GEÇTİ (68 / 68 kontrol başarılı)
 ================================================================================
+
+--- STDERR ---
+C:\Users\Lenovo\Desktop\NanoGlp\backend\venv\Lib\site-packages\fastapi\telemetry\_api.py:244: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+  return function(**arguments)
+C:\Users\Lenovo\Desktop\NanoGlp_QA_Combined_Worktree\NanoGlp\backend\app\api\v1\endpoints\documents.py:114: StarletteDeprecationWarning: 'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated. Use 'HTTP_413_CONTENT_TOO_LARGE' instead.
+  content = _read_limited(file)
