@@ -670,10 +670,29 @@ export default function SampleTracking() {
       setData(res.data.data);
       const r = res.data;
       setImportResult(r);
-      setNotice(
-        `${file.name}: ${r.created} yeni, ${r.updated} değişen, ${r.unchanged ?? 0} değişmeyen, ${r.failed ?? r.errors?.length ?? 0} hatalı, ${r.review_required ?? 0} inceleme gerektiren kayıt.` +
-          (r.errors?.length ? ` Uyarılar: ${r.errors.slice(0, 3).join(' • ')}${r.errors.length > 3 ? ' …' : ''}` : '')
-      );
+      const processedCount = r.processed_rows ?? ((r.created ?? 0) + (r.updated ?? 0) + (r.unchanged ?? 0));
+      const skippedRows = r.skipped_rows || [];
+      const skippedCount = r.skipped ?? skippedRows.length;
+      const failedCount = r.failed ?? r.errors?.length ?? 0;
+      const skippedSummary = skippedRows.length
+        ? ` Aktarılmayan satırlar: ${skippedRows
+            .slice(0, 3)
+            .map((sr) => `${sr.sheet} satır ${sr.row} (${sr.raw_code}): ${sr.reason}`)
+            .join(' • ')}${skippedRows.length > 3 ? ' …' : ''}`
+        : '';
+      if (skippedCount > 0 || failedCount > 0) {
+        setNotice(
+          `Kısmi aktarım (${file.name}): ${processedCount} işlenen (${r.created} yeni, ${r.updated} değişen, ${r.unchanged ?? 0} değişmeyen), ${skippedCount} aktarılmayan` +
+            (failedCount ? `, ${failedCount} hatalı` : '') +
+            `, ${r.review_required ?? 0} inceleme gerektiren kayıt.` +
+            skippedSummary +
+            (r.errors?.length ? ` Uyarılar: ${r.errors.slice(0, 3).join(' • ')}${r.errors.length > 3 ? ' …' : ''}` : '')
+        );
+      } else {
+        setNotice(
+          `${file.name}: ${processedCount} işlenen (${r.created} yeni, ${r.updated} değişen, ${r.unchanged ?? 0} değişmeyen), 0 aktarılmayan, ${r.review_required ?? 0} inceleme gerektiren kayıt.`
+        );
+      }
     } catch (err) {
       setError(extractError(err, 'Dosya içe aktarılamadı.'));
     } finally {
@@ -740,16 +759,62 @@ export default function SampleTracking() {
 
       {error && <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 rounded">{error}</div>}
       {notice && (
-        <div className="border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 rounded flex items-start justify-between gap-3">
+        <div
+          data-testid="import-notice-banner"
+          className={`border px-3 py-2 text-xs rounded flex items-start justify-between gap-3 ${
+            importResult && ((importResult.skipped ?? importResult.skipped_rows?.length ?? 0) > 0 || (importResult.failed ?? importResult.errors?.length ?? 0) > 0)
+              ? 'border-amber-300 bg-amber-50 text-amber-900'
+              : 'border-slate-200 bg-white text-slate-700'
+          }`}
+        >
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} className="text-slate-400 hover:text-slate-700" aria-label="Kapat">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
+      {importResult && (importResult.skipped_rows?.length > 0 || (importResult.skipped ?? 0) > 0) && (
+        <div data-testid="import-skipped-rows" className="border border-amber-300 bg-amber-50/70 rounded p-3 text-xs text-amber-950 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+            <span>Aktarılmayan satırlar (çalışma kodu beklenen / eksik kayıtlar)</span>
+            <span>
+              İşlenen satır: {importResult.processed_rows ?? ((importResult.created ?? 0) + (importResult.updated ?? 0) + (importResult.unchanged ?? 0))} · Aktarılmayan satır: {importResult.skipped ?? importResult.skipped_rows?.length ?? 0}
+            </span>
+          </div>
+          {importResult.skipped_rows?.length > 0 && (
+            <div className="overflow-auto max-h-60">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-amber-200 text-amber-900">
+                    <th className="py-1 pr-3">Sekme</th>
+                    <th className="py-1 pr-3">Excel Satırı</th>
+                    <th className="py-1 pr-3">Ham Kod</th>
+                    <th className="py-1">Gerekçe</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importResult.skipped_rows.map((row, idx) => (
+                    <tr key={`${row.sheet}-${row.row}-${idx}`} className="border-t border-amber-200/70">
+                      <td className="py-1 pr-3">{row.sheet}</td>
+                      <td className="py-1 pr-3 font-mono">
+                        Satır {row.row}
+                        {row.serial_no != null ? ` (Sıra No ${row.serial_no})` : ''}
+                      </td>
+                      <td className="py-1 pr-3 font-mono font-semibold">{row.raw_code}</td>
+                      <td className="py-1">{row.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
       {importResult && (
         <details className="border rounded p-3 text-xs bg-white">
-          <summary>Excel aktarım farkları ve inceleme notları</summary>
+          <summary>
+            Excel aktarım farkları ve inceleme notları (İşlenen: {importResult.processed_rows ?? ((importResult.created ?? 0) + (importResult.updated ?? 0) + (importResult.unchanged ?? 0))}, Aktarılmayan: {importResult.skipped ?? importResult.skipped_rows?.length ?? 0})
+          </summary>
           <div className="overflow-auto max-h-96">
             <table className="w-full text-left mt-2">
               <thead><tr><th>Çalışma</th><th>Alan / kayıt</th><th>Eski değer</th><th>Excel değeri</th><th>Sonuç</th></tr></thead>
