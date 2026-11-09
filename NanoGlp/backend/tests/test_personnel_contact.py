@@ -183,6 +183,45 @@ class PersonnelContactTests(unittest.TestCase):
         )
         self.assertIn("Telephone: TBD", table.rows[1].cells[1].text)
 
+    def test_user_management_contact_write_reaches_docx_and_clear_preserves_email(self):
+        sd = self.people["ezgi"]
+        study = Study(
+            study_code="CONTACT-USERS-UI", title="User management contact",
+            test_item_name="Contact QA", study_director_id=sd.id,
+        )
+        self.db.add(study)
+        self.db.flush()
+        step = StudyStep(
+            study_id=study.id, step_name="Test", step_order=1,
+            planned_start=datetime(2026, 11, 5, 9),
+            planned_end=datetime(2026, 11, 5, 10), status=StepStatus.PENDING,
+        )
+        step.assignees = [sd]
+        self.db.add(step)
+        self.db.commit()
+        url = f"/api/v1/users/{sd.id}"
+        response = self.client.put(
+            url, headers=self.headers["admin"],
+            json={"phone": "+90 555 111 22 33", "email": "director@example.com"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.expire_all()
+        document = Document(io.BytesIO(generate_study_plan_docx(self.db, study)))
+        table = next(t for t in document.tables if t.cell(0, 0).text.strip() == "Personnel")
+        director = table.rows[1].cells[1].text
+        self.assertIn("+90 555 111 22 33", director)
+        self.assertIn("director@example.com", director)
+        response = self.client.put(
+            url, headers=self.headers["admin"], json={"phone": None},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["email"], "director@example.com")
+        self.db.expire_all()
+        document = Document(io.BytesIO(generate_study_plan_docx(self.db, study)))
+        table = next(t for t in document.tables if t.cell(0, 0).text.strip() == "Personnel")
+        self.assertIn("Telephone: TBD", table.rows[1].cells[1].text)
+        self.assertIn("director@example.com", table.rows[1].cells[1].text)
+
     def test_old_schema_addition_repeatable(self):
         old = create_engine(f"sqlite:///{TMP.name}/old.db")
         with old.begin() as c:

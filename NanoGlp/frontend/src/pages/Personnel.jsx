@@ -1,4 +1,3 @@
-import PersonnelContact from '../components/PersonnelContact';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   UserPlus,
@@ -16,7 +15,7 @@ import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { fmtMinutes, fmtTime, todayISO, ROLE_LABEL } from '../utils/format';
 
-const emptyForm = { full_name: '', email: '', role: 'TECHNICIAN', qualifications: '', max_daily_hours: 9 };
+const emptyForm = { full_name: '', role: 'TECHNICIAN', qualifications: '', max_daily_hours: 9 };
 const DAY_SHORT_TR = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 const EXCLUDED_WORKLOAD_ROLES = new Set(['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE']);
 
@@ -114,7 +113,6 @@ export default function Personnel({ onChanged }) {
     try {
       await createPersonnel({
         ...form,
-        email: form.email.trim() || null,
         max_daily_hours: Number(form.max_daily_hours),
         qualifications: form.qualifications
           .split(',')
@@ -323,7 +321,6 @@ export default function Personnel({ onChanged }) {
                   </div>
                 </button>
 
-                <PersonnelContact person={p} canEdit={!isReadOnly} onSaved={load} />
                 {open && (
                   <div className="px-12 pb-4">
                     {p.tasks.length === 0 ? (
@@ -448,7 +445,6 @@ export default function Personnel({ onChanged }) {
                   <tr key={p.personnel_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <p className="font-semibold text-slate-900">{p.full_name}</p>
-                      <PersonnelContact person={p} canEdit={!isReadOnly} onSaved={load} />
                       <p className="text-[11px] text-slate-500">{ROLE_LABEL[p.role] || p.role}</p>
                     </td>
                     {p.daily.map((cell, idx) => {
@@ -508,7 +504,6 @@ export default function Personnel({ onChanged }) {
             {formError && <div className="p-2.5 bg-red-50 text-red-700 rounded text-xs">{formError}</div>}
             {[
               ['full_name', 'Ad Soyad', 'text'],
-              ['email', 'E-posta (opsiyonel)', 'email'],
             ].map(([key, label, type]) => (
               <label key={key} className="block">
                 <span className="block text-xs font-medium text-slate-700 mb-1">{label}</span>
