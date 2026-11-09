@@ -204,8 +204,12 @@ async def import_excel(
             result = ss.import_study_status_workbook(db, content, current_user, auto_schedule=True, prune_non_excel=True)
         except ValueError as ve:
             raise HTTPException(status_code=422, detail=str(ve))
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"Study Status Excel dosyası okunamadı: {exc}")
+        except Exception:
+            # Do not expose SQL statements, customer data or bound parameters to the UI.
+            raise HTTPException(
+                status_code=422,
+                detail="Study Status Excel aktarımı tamamlanamadı. Dosya biçimini ve çalışma kodlarını kontrol edin.",
+            )
         result["data"] = _list_payload(db, perms)
         return result
     try:

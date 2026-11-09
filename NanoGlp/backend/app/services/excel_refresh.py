@@ -1,4 +1,4 @@
-"""Study Status refresh: source assertions and operational records have separate ownership."""
+"""Import example/historical records; the planning engine owns generated calendars."""
 
 import copy
 from datetime import date, datetime
@@ -19,11 +19,14 @@ SHARED = {
     "storage_condition": "test_item_storage_condition",
     "requested_analysis": "test_type",
 }
+# Source dates can describe an unplanned historical record. Once steps exist,
+# these fields belong to the generated plan, not to a later Excel upload.
 SCHEDULE = {
     "planned_start": "target_start_date",
     "planned_end": "target_end_date",
     "template_code": "template_code",
 }
+PLAN_CREATION_INPUTS = {"planned_start", "template_code"}
 
 
 def json_value(v):
@@ -44,6 +47,8 @@ class SheetColumns:
         self.sheet = sheet
         self.max_row = sheet.max_row
         self.extras = {}
+        self.extras_by_row = {}
+        wb_epoch = getattr(sheet.parent, "epoch", None)
         headers = {}
         for c in range(1, sheet.max_column + 1):
             key = norm_key(sheet.cell(header_row, c).value)
@@ -58,13 +63,21 @@ class SheetColumns:
         self.mapping = (
             {c: headers.get(key) for c, key in canonical.items()} if mapped else None
         )
-        # The official GLP template has two unnamed note columns immediately
-        # after Status. Do not treat named extension columns as notes.
-        if mapped and kind == "glp" and self.mapping.get(25):
-            for offset in (1, 2):
-                col = self.mapping[25] + offset
-                if not norm_key(sheet.cell(header_row, col).value):
-                    self.mapping[25 + offset] = col
+        # The official GLP template has note columns immediately after Status,
+        # either unnamed or with an explicit NOTLAR/NOTES header. Do not treat
+        # other named extension columns (e.g. Lot No) as notes.
+        if mapped and kind == "glp":
+            for note_key in NOTE_HEADERS:
+                if note_key in headers and not self.mapping.get(26):
+                    self.mapping[26] = headers[note_key]
+                    break
+            if self.mapping.get(25):
+                for offset in (1, 2):
+                    col = self.mapping[25] + offset
+                    col_key = norm_key(sheet.cell(header_row, col).value)
+                    if not col_key or col_key in NOTE_HEADERS:
+                        if not self.mapping.get(25 + offset):
+                            self.mapping[25 + offset] = col
         code_col = (
             self.mapping.get(8 if kind == "glp" else 14)
             if mapped
@@ -87,9 +100,9 @@ class SheetColumns:
                 extras["final_report_date"] = c
         for r in range(header_row + 1, self.max_row + 1):
             code = _clean_code(sheet.cell(r, code_col).value, r - header_row)
-            self.extras[code] = {
+            row_extras = {
                 f: (
-                    parse_date_any(sheet.cell(r, c).value)
+                    parse_date_any(sheet.cell(r, c).value, epoch=wb_epoch)
                     if f.endswith("_date")
                     and f not in ("expiry_date", "manufacture_date")
                     else (
@@ -100,19 +113,25 @@ class SheetColumns:
                 )
                 for f, c in extras.items()
             }
+            self.extras[code] = row_extras
+            self.extras_by_row[r] = row_extras
 
     def cell(self, r, c):
         col = self.mapping.get(c) if self.mapping is not None else c
         return self.sheet.cell(r, col) if col else SimpleNamespace(value=None)
 
 
-def apply_refresh(db, records, markers, user, auto_schedule, **counts):
+def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, **counts):
     from app.services import sample_service as ss
 
+    skipped_list = list(skipped_rows or [])
     codes = {}
     errors = []
-    for rec in records:
-        code = rec["study_code"]
+    for index, rec in enumerate(records, start=1):
+        code = rec.get("study_code")
+        ss._validate_import_study_code(
+            code, f"Study Status kayıt {index} (Sıra No {rec.get('serial_no', '?')})"
+        )
         if code in codes:
             errors.append(
                 f'{code}: yinelenen/çelişen çalışma kodu (sıra {codes[code]}, {rec["serial_no"]})'
@@ -125,16 +144,38 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
             unchanged=0,
             failed=len(errors),
             review_required=0,
-            skipped=len(records),
+            skipped=len(records) + len(skipped_list),
+            skipped_rows=skipped_list,
+            processed_rows=0,
             errors=errors,
             changes=[],
             reviews=[],
-            total_rows=len(records),
+            total_rows=len(records) + len(skipped_list),
             auto_scheduled=0,
             **counts,
         )
+    if not records:
+        return dict(
+            created=0,
+            updated=0,
+            unchanged=0,
+            failed=0,
+            review_required=0,
+            skipped=len(skipped_list),
+            skipped_rows=skipped_list,
+            processed_rows=0,
+            errors=[],
+            changes=[],
+            reviews=[],
+            total_rows=len(skipped_list),
+            auto_scheduled=0,
+            scheduling=[],
+            newly_completed_steps=0,
+            workflow_matched=0,
+            **counts,
+        )
     # Do not create/modify personnel before the file has passed validation.
-    ss.ensure_excel_personnel_users(db)
+    ss.ensure_excel_personnel_users(db, commit=False)
     samples = {}
     studies = {}
     for model, target in ((SampleRecord, samples), (Study, studies)):
@@ -149,11 +190,13 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
         unchanged=0,
         failed=0,
         review_required=0,
-        skipped=0,
+        skipped=len(skipped_list),
+        skipped_rows=skipped_list,
+        processed_rows=len(records),
         errors=[],
         changes=[],
         reviews=[],
-        total_rows=len(records),
+        total_rows=len(records) + len(skipped_list),
         auto_scheduled=0,
         scheduling=[],
         newly_completed_steps=0,
@@ -162,7 +205,7 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
     )
     revalidate_ids = set()
     for rec in records:
-        rec = {k: (None if v == "-" else v) for k, v in rec.items()}
+        rec = {k: (None if k != "study_code" and v == "-" else v) for k, v in rec.items()}
         code = rec["study_code"]
         sample = samples.get(code)
         study = studies.get(code)
@@ -222,6 +265,21 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
             if field == "study_code":
                 continue
             old = getattr(sample, field)
+            if steps and field in SCHEDULE:
+                # Preserve the generated calendar, including unexecuted drafts.
+                # Record changes to the historical source, not differences
+                # between an example's dates and the engine's computed dates.
+                source_before = previous.get(field)
+                if json_value(value) != source_before:
+                    if protected:
+                        report(
+                            field, source_before, value,
+                            "Mevcut plan korunuyor; tarihsel kaynak bilgisi saklandı",
+                            target="Excel kaynak verisi",
+                        )
+                    else:
+                        report(field, source_before, value, target="Excel kaynak verisi")
+                continue
             if value in (None, "", []):
                 if old not in (None, "", []):
                     report(field, old, value, "Boş veya eksik değer korunuyor")
@@ -392,10 +450,11 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
         if (
             auto_schedule
             and not protected
-            and (new or bool(changed_fields & set(SCHEDULE)))
+            and not steps
+            and (new or bool(changed_fields & PLAN_CREATION_INPUTS))
             and rec["stored_status"] in ("PLANNED", "EXPECTED")
         ):
-            reason = "Yeni taslak" if new else "Taslak planlama girdileri değişti"
+            reason = "Yeni taslak" if new else "Henüz takvimi olmayan taslak"
             ss.plan_sample(db, sample, user, preserve_status=True, existing_study=study)
             result["auto_scheduled"] += 1
             result["scheduling"].append(dict(study_code=code, reason=reason))
@@ -436,6 +495,16 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
 
 
 # Exact normalized headers from the supported Study Status workbook template.
+NOTE_HEADERS = (
+    "notlar notes",
+    "notlar",
+    "notes",
+    "not",
+    "note",
+    "numune notu",
+    "aciklama",
+)
+
 HEADERS = {
     "glp": {
         1: "sira no",
