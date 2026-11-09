@@ -1,0 +1,284 @@
+=== 1. SHEETCOLUMNS MAPPING KARŞILAŞTIRMASI (GLP Medikal) ===
+  Logical Col  1 ( A): ESKİ mapping=1 (header='SIRA NO') | YENİ mapping=1 (header='SIRA NO')
+  Logical Col  2 ( B): ESKİ mapping=2 (header='TALEP EDİLEN ANALİZLER\n(REQUESTED ANALYSES)') | YENİ mapping=2 (header='TALEP EDİLEN ANALİZLER\n(REQUESTED ANALYSES)')
+  Logical Col  3 ( C): ESKİ mapping=3 (header='TEST MADDESİNİN ADI\n(NAME OF THE TEST ITEM)') | YENİ mapping=3 (header='TEST MADDESİNİN ADI\n(NAME OF THE TEST ITEM)')
+  Logical Col  4 ( D): ESKİ mapping=4 (header='ÇALIŞMA YÖNETİCİSİ\n(STUDY DIRECTOR)') | YENİ mapping=4 (header='ÇALIŞMA YÖNETİCİSİ\n(STUDY DIRECTOR)')
+  Logical Col  5 ( E): ESKİ mapping=5 (header='FATURA  EDİLECEK FİRMA ADI\n(NAME OF THE COMPANY TO BE INVOICED)') | YENİ mapping=5 (header='FATURA  EDİLECEK FİRMA ADI\n(NAME OF THE COMPANY TO BE INVOICED)')
+  Logical Col  6 ( F): ESKİ mapping=6 (header='SPONSOR ADI\n(SPONSOR NAME)') | YENİ mapping=6 (header='SPONSOR ADI\n(SPONSOR NAME)')
+  Logical Col  7 ( G): ESKİ mapping=7 (header='İLGİLİ KİŞİLER (İSİM VE MAIL)\n(AUTHORIZED PERSON (NAME AND E-MAIL))') | YENİ mapping=7 (header='İLGİLİ KİŞİLER (İSİM VE MAIL)\n(AUTHORIZED PERSON (NAME AND E-MAIL))')
+  Logical Col  8 ( H): ESKİ mapping=8 (header='ÇALIŞMA KODU \n(Study Code)') | YENİ mapping=8 (header='ÇALIŞMA KODU \n(Study Code)')
+  Logical Col  9 ( I): ESKİ mapping=9 (header='İLGİLİ SATIŞ YÖNETİCİSİ\n(SALES PERSON)') | YENİ mapping=9 (header='İLGİLİ SATIŞ YÖNETİCİSİ\n(SALES PERSON)')
+  Logical Col 10 ( J): ESKİ mapping=10 (header='TEKLİF NO \n(OFFER NO)') | YENİ mapping=10 (header='TEKLİF NO \n(OFFER NO)')
+  Logical Col 11 ( K): ESKİ mapping=11 (header="TEST MADDESİNİN İSTANBUL'A\nGELİŞ TARİHİ \n(Test Item Arrival Date ın Istanbul)") | YENİ mapping=11 (header="TEST MADDESİNİN İSTANBUL'A\nGELİŞ TARİHİ \n(Test Item Arrival Date ın Istanbul)")
+  Logical Col 12 ( L): ESKİ mapping=12 (header='TEST MADDESİNİN LABORATUVARA \nGELİŞ TARİHİ \n(Test Item Arrival Date)') | YENİ mapping=12 (header='TEST MADDESİNİN LABORATUVARA \nGELİŞ TARİHİ \n(Test Item Arrival Date)')
+  Logical Col 13 ( M): ESKİ mapping=13 (header='TEST MADDE KODU\n(TEST ITEM CODE)') | YENİ mapping=13 (header='TEST MADDE KODU\n(TEST ITEM CODE)')
+  Logical Col 14 ( N): ESKİ mapping=14 (header='Testin Yapılacağı Laboratuvar\n(Laboratory Where the Test Will Be Performed)') | YENİ mapping=14 (header='Testin Yapılacağı Laboratuvar\n(Laboratory Where the Test Will Be Performed)')
+  Logical Col 15 ( O): ESKİ mapping=15 (header='TEST MADDESİ MİKTARI \n(Amount of Test Item)') | YENİ mapping=15 (header='TEST MADDESİ MİKTARI \n(Amount of Test Item)')
+  Logical Col 16 ( P): ESKİ mapping=16 (header='HAYVAN/SARF MALZEME YETERLİLİK DURUMU/\n(ANIMAL/CONSUMABLE AVAILABILITY STATUS )') | YENİ mapping=16 (header='HAYVAN/SARF MALZEME YETERLİLİK DURUMU/\n(ANIMAL/CONSUMABLE AVAILABILITY STATUS )')
+  Logical Col 17 ( Q): ESKİ mapping=17 (header='HAYVAN TEMİN TARİHİ (PROCUREMENT DATE)') | YENİ mapping=17 (header='HAYVAN TEMİN TARİHİ (PROCUREMENT DATE)')
+  Logical Col 18 ( R): ESKİ mapping=18 (header='Planlanan Çalışma Başlangıç Tarihi\n(Planned Study Start Date)') | YENİ mapping=18 (header='Planlanan Çalışma Başlangıç Tarihi\n(Planned Study Start Date)')
+  Logical Col 19 ( S): ESKİ mapping=19 (header='Test Başlangıç Tarihi (Çalışma Takvimi)\n(Experiment Start Date)') | YENİ mapping=19 (header='Test Başlangıç Tarihi (Çalışma Takvimi)\n(Experiment Start Date)')
+  Logical Col 20 ( T): ESKİ mapping=20 (header='Test Bitiş Tarihi \n(Experiment End Date)') | YENİ mapping=20 (header='Test Bitiş Tarihi \n(Experiment End Date)')
+  Logical Col 21 ( U): ESKİ mapping=21 (header='Taslak Rapor Teslim Tarihi \n(Draft Report Submission Date)') | YENİ mapping=21 (header='Taslak Rapor Teslim Tarihi \n(Draft Report Submission Date)')
+  Logical Col 22 ( V): ESKİ mapping=22 (header='Ödeme Durumu\n(Payment Status)') | YENİ mapping=22 (header='Ödeme Durumu\n(Payment Status)')
+  Logical Col 23 ( W): ESKİ mapping=23 (header='Final Rapor Gönderim Tarihi \n(Mailin müşteriye gönderildiği tarih) \n(Final Report Submission Date (Date the email was sent to the client))') | YENİ mapping=23 (header='Final Rapor Gönderim Tarihi \n(Mailin müşteriye gönderildiği tarih) \n(Final Report Submission Date (Date the email was sent to the client))')
+  Logical Col 24 ( X): ESKİ mapping=24 (header='ÇALIŞMA TÜRÜ \n(GLP/NONGLP)') | YENİ mapping=24 (header='ÇALIŞMA TÜRÜ \n(GLP/NONGLP)')
+  Logical Col 25 ( Y): ESKİ mapping=25 (header='Durum (Status)') | YENİ mapping=25 (header='Durum (Status)')
+  Logical Col 26 ( Z): ESKİ mapping=26 (header=None) | YENİ mapping=None (header='NOTLAR/NOTES\n\n')
+  Logical Col 27 (AA): ESKİ mapping=27 (header=None) | YENİ mapping=27 (header=None)
+  Logical Col 28 (AB): ESKİ mapping=None (header=None) | YENİ mapping=None (header=None)
+
+=== 2. GLP MEDİKAL SATIR VE KOD KARŞILAŞTIRMASI ===
+Eski GLP dolu satır sayısı: 88 | Yeni GLP dolu satır sayısı: 89
+
+--- Eski dosyada olup yeni dosyada clean_code olarak bulunmayanlar ---
+  ESKİ Row 34 (Sıra 27): raw_code='yurt dışı', clean='GLP2026-YD27', ti_code='TI-2026-0025', quote='T26012564IT', item='Tetagil Diş Granülü', company='MEDFORS FARMA TIBBİ ÜRÜNLER SAN. VE TİC. LTD. ŞTİ.', lab='Yurt Dışı (Abroad)', col_z=None
+
+--- Yeni dosyada olup eski dosyada clean_code olarak bulunmayanlar ---
+  YENİ Row 11 (Sıra 4): raw_code='GLP2026-XXX', clean='GLP2026-XXX', ti_code='-', quote='T26016056IT', item='Conflict - Flexible Injection Needle', company='Medi-Globe s.r.o', lab='Edirne Lab', col_z=None
+  YENİ Row 35 (Sıra 27): raw_code='-', clean='-', ti_code='TI-2026-0025', quote='T26012564IT', item='Tetagil Diş Granülü', company='MEDFORS FARMA TIBBİ ÜRÜNLER SAN. VE TİC. LTD. ŞTİ.', lab='Yurt Dışı (Abroad)', col_z=None
+
+--- Her iki dosyada Sıra 1..35 karşılaştırması ---
+  [ 1] ESKİ: Row  8 Sıra= 1 H='GLP2026-059' TI='-' Q='T26010156IT' Z='Test numunesi henüz teslim alınmadı. \nDaha önce teslim alınan test numunesi yalnızca kimyasal karakterizasyon çalışmaları için kullanılmıştı. Şu anda çalışma için gerekli olan numuneyi bekliyoruz./The test item has not yet been received. The previously received test item was intended only for chemical characterization studies. We are currently waiting for the sample required for the study.'  <===>  YENİ: Row  8 Sıra= 1 H='GLP2026-059' TI='-' Q='T26010156IT' Z='Test numunesi henüz teslim alınmadı. \nDaha önce teslim alınan test numunesi yalnızca kimyasal karakterizasyon çalışmaları için kullanılmıştı. Şu anda çalışma için gerekli olan numuneyi bekliyoruz./The test item has not yet been received. The previously received test item was intended only for chemical characterization studies. We are currently waiting for the sample required for the study.'
+  [ 2] ESKİ: Row  9 Sıra= 2 H='GLP2026-057' TI='-' Q='T26010156IT' Z='Test numunesi henüz teslim alınmadı. \nDaha önce teslim alınan test numunesi yalnızca kimyasal karakterizasyon çalışmaları için kullanılmıştı. Şu anda çalışma için gerekli olan numuneyi bekliyoruz./The test item has not yet been received. The previously received test item was intended only for chemical characterization studies. We are currently waiting for the sample required for the study.'  <===>  YENİ: Row  9 Sıra= 2 H='GLP2026-057' TI='-' Q='T26010156IT' Z='Test numunesi henüz teslim alınmadı. \nDaha önce teslim alınan test numunesi yalnızca kimyasal karakterizasyon çalışmaları için kullanılmıştı. Şu anda çalışma için gerekli olan numuneyi bekliyoruz./The test item has not yet been received. The previously received test item was intended only for chemical characterization studies. We are currently waiting for the sample required for the study.'
+  [ 3] ESKİ: Row 10 Sıra= 3 H='GLP2026-058' TI='-' Q='T26010156IT' Z='Test numunesi henüz teslim alınmadı. \nDaha önce teslim alınan test numunesi yalnızca kimyasal karakterizasyon çalışmaları için kullanılmıştı. Şu anda çalışma için gerekli olan numuneyi bekliyoruz./The test item has not yet been received. The previously received test item was intended only for chemical characterization studies. We are currently waiting for the sample required for the study.'  <===>  YENİ: Row 10 Sıra= 3 H='GLP2026-058' TI='-' Q='T26010156IT' Z='Test numunesi henüz teslim alınmadı. \nDaha önce teslim alınan test numunesi yalnızca kimyasal karakterizasyon çalışmaları için kullanılmıştı. Şu anda çalışma için gerekli olan numuneyi bekliyoruz./The test item has not yet been received. The previously received test item was intended only for chemical characterization studies. We are currently waiting for the sample required for the study.'
+  [ 4] ESKİ: Row 11 Sıra= 4 H='GLP2026-082' TI='TI-2026-0031' Q='T26012773IT' Z=None  <===>  YENİ: Row 11 Sıra= 4 H='GLP2026-XXX' TI='-' Q='T26016056IT' Z=None
+  [ 5] ESKİ: Row 12 Sıra= 5 H='GLP2026-081' TI='TI-2026-0031' Q='T26012773IT' Z=None  <===>  YENİ: Row 12 Sıra= 4 H='GLP2026-082' TI='TI-2026-0031' Q='T26012773IT' Z=None
+  [ 6] ESKİ: Row 13 Sıra= 6 H='GLP2026-080' TI='TI-2026-0031' Q='T26012773IT' Z=None  <===>  YENİ: Row 13 Sıra= 5 H='GLP2026-081' TI='TI-2026-0031' Q='T26012773IT' Z=None
+  [ 7] ESKİ: Row 14 Sıra= 7 H='GLP2026-077' TI='TI-2026-0021' Q='T26013711IT' Z=None  <===>  YENİ: Row 14 Sıra= 6 H='GLP2026-080' TI='TI-2026-0031' Q='T26012773IT' Z='Çalışma sonrasında yurt dışında Histopatoloji olduğu için tarih belli değil. \n(The date is not specified because it involves histopathology to abroad.)'
+  [ 8] ESKİ: Row 15 Sıra= 8 H='GLP2026-078' TI='TI-2026-0022' Q='T26013711IT' Z=None  <===>  YENİ: Row 15 Sıra= 7 H='GLP2026-077' TI='TI-2026-0021' Q='T26013711IT' Z=None
+  [ 9] ESKİ: Row 16 Sıra= 9 H='GLP2026-079' TI='TI-2026-0023' Q='T26013711IT' Z=None  <===>  YENİ: Row 16 Sıra= 8 H='GLP2026-078' TI='TI-2026-0022' Q='T26013711IT' Z=None
+  [10] ESKİ: Row 17 Sıra=10 H='GLP2026-061' TI='TI-2026-0030' Q='T26011893IT' Z=None  <===>  YENİ: Row 17 Sıra= 9 H='GLP2026-079' TI='TI-2026-0023' Q='T26013711IT' Z=None
+  [11] ESKİ: Row 18 Sıra=11 H='GLP2026-075' TI='TI-2026-0015' Q='T26008492IT' Z=None  <===>  YENİ: Row 18 Sıra=10 H='GLP2026-061' TI='TI-2026-0030' Q='T26011893IT' Z=None
+  [12] ESKİ: Row 19 Sıra=12 H='GLP2026-076' TI='TI-2026-0016' Q='T26009896IT' Z=None  <===>  YENİ: Row 19 Sıra=11 H='GLP2026-075' TI='TI-2026-0015' Q='T26008492IT' Z=None
+  [13] ESKİ: Row 20 Sıra=13 H='GLP2026-070' TI='TI-2026-0015' Q='T26008492IT' Z=None  <===>  YENİ: Row 20 Sıra=12 H='GLP2026-076' TI='TI-2026-0016' Q='T26009896IT' Z=None
+  [14] ESKİ: Row 21 Sıra=14 H='GLP2026-073' TI='TI-2026-0016' Q='T26009896IT' Z=None  <===>  YENİ: Row 21 Sıra=15 H='GLP2026-069' TI='TI-2026-0015' Q='T26008492IT' Z=None
+  [15] ESKİ: Row 22 Sıra=15 H='GLP2026-069' TI='TI-2026-0015' Q='T26008492IT' Z=None  <===>  YENİ: Row 22 Sıra=16 H='GLP2026-031' TI='TI-2026-0009' Q='T26008492IT' Z=None
+  [16] ESKİ: Row 23 Sıra=16 H='GLP2026-031' TI='TI-2026-0009' Q='T26008492IT' Z=None  <===>  YENİ: Row 23 Sıra=17 H='GLP2026-072' TI='TI-2026-0016' Q='T26009896IT' Z=None
+  [17] ESKİ: Row 24 Sıra=17 H='GLP2026-072' TI='TI-2026-0016' Q='T26009896IT' Z=None  <===>  YENİ: Row 24 Sıra=13 H='GLP2026-070' TI='TI-2026-0015' Q='T26008492IT' Z=None
+  [18] ESKİ: Row 25 Sıra=18 H='GLP2026-062' TI='TI-2026-0030' Q='T26011893IT' Z=None  <===>  YENİ: Row 25 Sıra=14 H='GLP2026-073' TI='TI-2026-0016' Q='T26009896IT' Z=None
+  [19] ESKİ: Row 26 Sıra=19 H='GLP2026-067' TI='TI-2026-0029' Q='T26005378IT' Z=None  <===>  YENİ: Row 26 Sıra=18 H='GLP2026-062' TI='TI-2026-0030' Q='T26011893IT' Z=None
+  [20] ESKİ: Row 27 Sıra=20 H='GLP2026-065' TI='TI-2026-0024' Q='T26008174IT' Z=None  <===>  YENİ: Row 27 Sıra=19 H='GLP2026-067' TI='TI-2026-0029' Q='T26005378IT' Z=None
+  [21] ESKİ: Row 28 Sıra=21 H='GLP2026-066' TI='TI-2026-0024' Q='T26008174IT' Z=None  <===>  YENİ: Row 28 Sıra=20 H='GLP2026-065' TI='TI-2026-0024' Q='T26008174IT' Z=None
+  [22] ESKİ: Row 29 Sıra=22 H='GLP2026-071' TI='TI-2026-0015' Q='T26009896IT' Z=None  <===>  YENİ: Row 29 Sıra=21 H='GLP2026-066' TI='TI-2026-0024' Q='T26008174IT' Z=None
+  [23] ESKİ: Row 30 Sıra=23 H='GLP2026-074' TI='TI-2026-0016' Q='T26009896IT' Z=None  <===>  YENİ: Row 30 Sıra=22 H='GLP2026-071' TI='TI-2026-0015' Q='T26009896IT' Z=None
+  [24] ESKİ: Row 31 Sıra=24 H='GLP2026-030' TI='TI-2026-0011' Q='T26008492IT' Z=None  <===>  YENİ: Row 31 Sıra=23 H='GLP2026-074' TI='TI-2026-0016' Q='T26009896IT' Z=None
+  [25] ESKİ: Row 32 Sıra=25 H='GLP2026-064' TI='TI-2026-0025' Q='T26012564IT' Z=None  <===>  YENİ: Row 32 Sıra=24 H='GLP2026-030' TI='TI-2026-0011' Q='T26008492IT' Z=' 6 aylık çalışma ve sonrasında yurt dışında Histopatoloji olduğu için tarih belli değil. \n(The date is not specified because it involves 6 months of work followed by histopathology.)'
+  [26] ESKİ: Row 33 Sıra=26 H='GLP2026-068' TI='TI-2026-0029' Q='T26005378IT' Z=None  <===>  YENİ: Row 33 Sıra=25 H='GLP2026-064' TI='TI-2026-0025' Q='T26012564IT' Z=None
+  [27] ESKİ: Row 34 Sıra=27 H='yurt dışı' TI='TI-2026-0025' Q='T26012564IT' Z=None  <===>  YENİ: Row 34 Sıra=26 H='GLP2026-068' TI='TI-2026-0029' Q='T26005378IT' Z=None
+  [28] ESKİ: Row 35 Sıra=30 H='GLP2026-054' TI='TI-2026-0017' Q='T26011680IT' Z=None  <===>  YENİ: Row 35 Sıra=27 H='-' TI='TI-2026-0025' Q='T26012564IT' Z=None
+  [29] ESKİ: Row 36 Sıra=31 H='GLP2026-055' TI='TI-2026-0018' Q='T26011680IT' Z=None  <===>  YENİ: Row 36 Sıra=32 H='GLP2026-037\n\n' TI='TI-2026-0028' Q='T26010216IT\n\n' Z='Taslak rapor müşteriden geri döndü, detaylı inceleniyor./\nThe draft report was returned from the client and is being reviewed in detail.'
+  [30] ESKİ: Row 37 Sıra=32 H='GLP2026-037\n\n' TI='TI-2026-0028' Q='T26010216IT\n\n' Z='Taslak rapor müşteriden geri döndü, detaylı inceleniyor./\nThe draft report was returned from the client and is being reviewed in detail.'  <===>  YENİ: Row 37 Sıra=33 H='GLP2026-060' TI='TI-2026-0026' Q='T26012306ED' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [31] ESKİ: Row 38 Sıra=33 H='GLP2026-060' TI='TI-2026-0026' Q='-' Z=None  <===>  YENİ: Row 38 Sıra=34 H='GLP2026-056' TI='TI-2026-0027' Q='T26012306ED' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [32] ESKİ: Row 39 Sıra=34 H='GLP2026-056' TI='TI-2026-0027' Q='-' Z=None  <===>  YENİ: Row 39 Sıra=35 H='GLP2026-044' TI='TI-2026-0019' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [33] ESKİ: Row 40 Sıra=35 H='GLP2026-044' TI='TI-2026-0019' Q='T26011680IT' Z=None  <===>  YENİ: Row 40 Sıra=36 H='GLP2026-043' TI='TI-2026-0018' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [34] ESKİ: Row 41 Sıra=36 H='GLP2026-043' TI='TI-2026-0018' Q='T26011680IT' Z=None  <===>  YENİ: Row 41 Sıra=37 H='GLP2026-042' TI='TI-2026-0017' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [35] ESKİ: Row 42 Sıra=37 H='GLP2026-042' TI='TI-2026-0017' Q='T26011680IT' Z=None  <===>  YENİ: Row 42 Sıra=38 H='GLP2026-041' TI='TI-2026-0020' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [36] ESKİ: Row 43 Sıra=38 H='GLP2026-041' TI='TI-2026-0020' Q='T26011680IT' Z=None  <===>  YENİ: Row 43 Sıra=39 H='GLP2026-040' TI='TI-2026-0020' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [37] ESKİ: Row 44 Sıra=39 H='GLP2026-040' TI='TI-2026-0020' Q='T26011680IT' Z=None  <===>  YENİ: Row 44 Sıra=40 H='GLP2026-039' TI='TI-2026-0019' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [38] ESKİ: Row 45 Sıra=40 H='GLP2026-039' TI='TI-2026-0019' Q='T26011680IT' Z=None  <===>  YENİ: Row 45 Sıra=41 H='GLP2026-048' TI='TI-2026-0019' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [39] ESKİ: Row 46 Sıra=41 H='GLP2026-048' TI='TI-2026-0019' Q='T26011680IT' Z=None  <===>  YENİ: Row 46 Sıra=42 H='GLP2026-045' TI='TI-2026-0020' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [40] ESKİ: Row 47 Sıra=42 H='GLP2026-045' TI='TI-2026-0020' Q='T26011680IT' Z=None  <===>  YENİ: Row 47 Sıra=43 H='GLP2026-046' TI='TI-2026-0017' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [41] ESKİ: Row 48 Sıra=43 H='GLP2026-046' TI='TI-2026-0017' Q='T26011680IT' Z=None  <===>  YENİ: Row 48 Sıra=44 H='GLP2026-047' TI='TI-2026-0018' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [42] ESKİ: Row 49 Sıra=44 H='GLP2026-047' TI='TI-2026-0018' Q='T26011680IT' Z=None  <===>  YENİ: Row 49 Sıra=45 H='GLP2026-038' TI='TI-2026-0019' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [43] ESKİ: Row 50 Sıra=45 H='GLP2026-038' TI='TI-2026-0019' Q='T26011680IT' Z=None  <===>  YENİ: Row 50 Sıra=46 H='GLP2026-049' TI='TI-2026-0020' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [44] ESKİ: Row 51 Sıra=46 H='GLP2026-049' TI='TI-2026-0020' Q='T26011680IT' Z=None  <===>  YENİ: Row 51 Sıra=47 H='GLP2026-050' TI='TI-2026-0017' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [45] ESKİ: Row 52 Sıra=47 H='GLP2026-050' TI='TI-2026-0017' Q='T26011680IT' Z=None  <===>  YENİ: Row 52 Sıra=48 H='GLP2026-051' TI='TI-2026-0018' Q='T26011680IT' Z='Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+  [46] ESKİ: Row 53 Sıra=48 H='GLP2026-051' TI='TI-2026-0018' Q='T26011680IT' Z=None  <===>  YENİ: Row 53 Sıra=50 H='GLP2026-005' TI='TI-2026-0003' Q='T25HTT2906' Z='Yurt dışından Histopatoloji raporu bekleniyor. \n(A histopathology report is pending from abroad.)'
+  [47] ESKİ: Row 54 Sıra=50 H='GLP2026-005' TI='TI-2026-0003' Q='T25HTT2906' Z=None  <===>  YENİ: Row 54 Sıra=30 H='GLP2026-054' TI='TI-2026-0017' Q='T26011680IT' Z='Final rapor müşteriye gönderildi./\nThe final report was sent to the sponsor.'
+  [48] ESKİ: Row 55 Sıra=49 H='GLP2026-028' TI='TI-2026-0010' Q='T26008492IT' Z=None  <===>  YENİ: Row 55 Sıra=31 H='GLP2026-055' TI='TI-2026-0018' Q='T26011680IT' Z='Final rapor müşteriye gönderildi./\nThe final report was sent to the sponsor.'
+  [49] ESKİ: Row 56 Sıra=28 H='GLP2026-052' TI='TI-2026-0019' Q='T26011680IT' Z='Final rapor müşteriye gönderildi,\n ödeme durumu kontrol edilecek. /\nThe final report has been sent to the client,\n payment status will be checked.'  <===>  YENİ: Row 56 Sıra=49 H='GLP2026-028' TI='TI-2026-0010' Q='T26008492IT' Z=None
+  [50] ESKİ: Row 57 Sıra=29 H='GLP2026-053' TI='TI-2026-0020' Q='T26011680IT' Z='Final rapor müşteriye gönderildi,\n ödeme durumu kontrol edilecek. /\nThe final report has been sent to the client,\n payment status will be checked.'  <===>  YENİ: Row 57 Sıra=28 H='GLP2026-052' TI='TI-2026-0019' Q='T26011680IT' Z=None
+  [51] ESKİ: Row 58 Sıra=51 H='GLP2026-035' TI='TI-2026-0011' Q='T26008492IT' Z=None  <===>  YENİ: Row 58 Sıra=29 H='GLP2026-053' TI='TI-2026-0020' Q='T26011680IT' Z=None
+  [52] ESKİ: Row 59 Sıra=52 H='GLP2026-034' TI='TI-2026-0009' Q='T26008492IT' Z=None  <===>  YENİ: Row 59 Sıra=51 H='GLP2026-035' TI='TI-2026-0011' Q='T26008492IT' Z=None
+  [53] ESKİ: Row 60 Sıra=53 H='GLP2026-033' TI='TI-2026-0010' Q='T26008492IT' Z=None  <===>  YENİ: Row 60 Sıra=52 H='GLP2026-034' TI='TI-2026-0009' Q='T26008492IT' Z=None
+  [54] ESKİ: Row 61 Sıra=54 H='GLP2026-029' TI='TI-2026-0012' Q='T26005413IT' Z=None  <===>  YENİ: Row 61 Sıra=53 H='GLP2026-033' TI='TI-2026-0010' Q='T26008492IT' Z=None
+  [55] ESKİ: Row 62 Sıra=55 H='GLP2026-027' TI='TI-2026-0011' Q='T26008492IT' Z=None  <===>  YENİ: Row 62 Sıra=54 H='GLP2026-029' TI='TI-2026-0012' Q='T26005413IT' Z=None
+  [56] ESKİ: Row 63 Sıra=56 H='GLP2026-025' TI=None Q='T26008492IT' Z=None  <===>  YENİ: Row 63 Sıra=55 H='GLP2026-027' TI='TI-2026-0011' Q='T26008492IT' Z=None
+  [57] ESKİ: Row 64 Sıra=57 H='GLP2026-026' TI='TI-2026-0009' Q='T26008492IT' Z=None  <===>  YENİ: Row 64 Sıra=56 H='GLP2026-025' TI=None Q='T26008492IT' Z=None
+  [58] ESKİ: Row 65 Sıra=58 H='GLP2026-024' TI='TI-2026-0009' Q='T26008492IT' Z=None  <===>  YENİ: Row 65 Sıra=57 H='GLP2026-026' TI='TI-2026-0009' Q='T26008492IT' Z=None
+  [59] ESKİ: Row 66 Sıra=59 H='GLP2026-023' TI='TI-2026-0010' Q='T26008492IT' Z=None  <===>  YENİ: Row 66 Sıra=58 H='GLP2026-024' TI='TI-2026-0009' Q='T26008492IT' Z=None
+  [60] ESKİ: Row 67 Sıra=60 H='GLP2026-020' TI='TI-2026-0007' Q='T26003687IT' Z=None  <===>  YENİ: Row 67 Sıra=59 H='GLP2026-023' TI='TI-2026-0010' Q='T26008492IT' Z=None
+  [61] ESKİ: Row 68 Sıra=61 H='GLP2026-032' TI='TI-2026-0014' Q='T26008780IT' Z=None  <===>  YENİ: Row 68 Sıra=60 H='GLP2026-020' TI='TI-2026-0007' Q='T26003687IT' Z=None
+  [62] ESKİ: Row 69 Sıra=62 H='GLP2026-021' TI='TI-2026-0007' Q='T26004641IT' Z=None  <===>  YENİ: Row 69 Sıra=61 H='GLP2026-032' TI='TI-2026-0014' Q='T26008780IT' Z=None
+  [63] ESKİ: Row 70 Sıra=63 H='GLP2026-019' TI='TI-2026-0007' Q='T26004641IT' Z=None  <===>  YENİ: Row 70 Sıra=62 H='GLP2026-021' TI='TI-2026-0007' Q='T26004641IT' Z=None
+  [64] ESKİ: Row 71 Sıra=64 H='GLP2026-018' TI='TI-2026-0007' Q='T26004641IT' Z=None  <===>  YENİ: Row 71 Sıra=63 H='GLP2026-019' TI='TI-2026-0007' Q='T26004641IT' Z=None
+  [65] ESKİ: Row 72 Sıra=65 H='GLP2026-017' TI='TI-2026-0007' Q='T26004641IT' Z=None  <===>  YENİ: Row 72 Sıra=64 H='GLP2026-018' TI='TI-2026-0007' Q='T26004641IT' Z=None
+  [66] ESKİ: Row 73 Sıra=66 H='GLP2026-012' TI='TI-2026-0006' Q='T26002489IT' Z='Payment conditions - 30% ( Study start), 30% ( Experiment end ) 40%( draft report or final report )'  <===>  YENİ: Row 73 Sıra=65 H='GLP2026-017' TI='TI-2026-0007' Q='T26004641IT' Z=None
+  [67] ESKİ: Row 74 Sıra=67 H='GLP2026-015' TI='TI-2026-0006' Q='T26002489IT' Z=None  <===>  YENİ: Row 74 Sıra=66 H='GLP2026-012' TI='TI-2026-0006' Q='T26002489IT' Z='Payment conditions - 30% ( Study start), 30% ( Experiment end ) 40%( draft report or final report )'
+  [68] ESKİ: Row 75 Sıra=68 H='GLP2026-014' TI='TI-2026-0006' Q='T26002489IT' Z=None  <===>  YENİ: Row 75 Sıra=67 H='GLP2026-015' TI='TI-2026-0006' Q='T26002489IT' Z=None
+  [69] ESKİ: Row 76 Sıra=69 H='GLP2026-016' TI='TI-2026-0006' Q='T26002489IT' Z=None  <===>  YENİ: Row 76 Sıra=68 H='GLP2026-014' TI='TI-2026-0006' Q='T26002489IT' Z=None
+  [70] ESKİ: Row 77 Sıra=70 H='GLP2026-013' TI='TI-2026-0006' Q='T26002489IT' Z=None  <===>  YENİ: Row 77 Sıra=69 H='GLP2026-016' TI='TI-2026-0006' Q='T26002489IT' Z=None
+  [71] ESKİ: Row 78 Sıra=71 H='26/0033-26/0034-26/0035-26/0036-26/0037-26/0038' TI='TI-2026-0004' Q='T25AY0660-1' Z=None  <===>  YENİ: Row 78 Sıra=70 H='GLP2026-013' TI='TI-2026-0006' Q='T26002489IT' Z=None
+  [72] ESKİ: Row 79 Sıra=72 H='26/0039-26/0040-26/0041-26/0042-26/0043-26/0044' TI='TI-2026-0004' Q='T25AY0660-1' Z=None  <===>  YENİ: Row 79 Sıra=71 H='26/0033-26/0034-26/0035-26/0036-26/0037-26/0038' TI='TI-2026-0004' Q='T25AY0660-1' Z=None
+  [73] ESKİ: Row 80 Sıra=73 H='26/0045-26/0046-26-0047-26/0048-26/0049-26/0050' TI='TI-2026-0004' Q='T25AY0660-1' Z=None  <===>  YENİ: Row 80 Sıra=72 H='26/0039-26/0040-26/0041-26/0042-26/0043-26/0044' TI='TI-2026-0004' Q='T25AY0660-1' Z=None
+  [74] ESKİ: Row 81 Sıra=74 H='GLP2026-006/007/008/\n009/010/\n26/0051' TI='TI-2026-0004' Q='T25AY0660-1' Z=None  <===>  YENİ: Row 81 Sıra=73 H='26/0045-26/0046-26-0047-26/0048-26/0049-26/0050' TI='TI-2026-0004' Q='T25AY0660-1' Z=None
+  [75] ESKİ: Row 82 Sıra=75 H='GLP2026-001/003' TI=None Q='T25ND3921' Z=None  <===>  YENİ: Row 82 Sıra=74 H='GLP2026-006/007/008/\n009/010/\n26/0051' TI='TI-2026-0004' Q='T25AY0660-1' Z=None
+  [76] ESKİ: Row 83 Sıra=76 H='GLP2026-002/004' TI=None Q='T25ND3927' Z=None  <===>  YENİ: Row 83 Sıra=75 H='GLP2026-001/003' TI=None Q='T25ND3921' Z=None
+  [77] ESKİ: Row 84 Sıra=77 H='E-NGLP2025-14/ E-NGLP2025-15' TI=None Q='T25IT0434' Z=None  <===>  YENİ: Row 84 Sıra=76 H='GLP2026-002/004' TI=None Q='T25ND3927' Z=None
+  [78] ESKİ: Row 85 Sıra=78 H='GLP2025-36' TI='TI-2025-0002' Q='T25IT0460' Z=None  <===>  YENİ: Row 85 Sıra=77 H='E-NGLP2025-14/ E-NGLP2025-15' TI=None Q='T25IT0434' Z=None
+  [79] ESKİ: Row 86 Sıra=79 H='GLP2025-35' TI='TI-2025-0003' Q='T25IT0460' Z=None  <===>  YENİ: Row 86 Sıra=78 H='GLP2025-36' TI='TI-2025-0002' Q='T25IT0460' Z=None
+  [80] ESKİ: Row 87 Sıra=80 H='E-NGLP2025-16' TI=None Q='T25AY0966' Z=None  <===>  YENİ: Row 87 Sıra=79 H='GLP2025-35' TI='TI-2025-0003' Q='T25IT0460' Z=None
+  [81] ESKİ: Row 88 Sıra=81 H='GLP2024-021' TI=None Q='T24IT0123' Z=None  <===>  YENİ: Row 88 Sıra=80 H='E-NGLP2025-16' TI=None Q='T25AY0966' Z=None
+  [82] ESKİ: Row 89 Sıra=82 H='GLP2025-030' TI=None Q='T25DK3303' Z=None  <===>  YENİ: Row 89 Sıra=81 H='GLP2024-021' TI=None Q='T24IT0123' Z=None
+  [83] ESKİ: Row 90 Sıra=83 H='NGLP2025-009' TI=None Q='T25HTT3050' Z=None  <===>  YENİ: Row 90 Sıra=82 H='GLP2025-030' TI=None Q='T25DK3303' Z=None
+  [84] ESKİ: Row 91 Sıra=84 H='GLP2025-031' TI=None Q='T25HTT3055' Z=None  <===>  YENİ: Row 91 Sıra=83 H='NGLP2025-009' TI=None Q='T25HTT3050' Z=None
+  [85] ESKİ: Row 92 Sıra=85 H='E-NGLP2025-010' TI=None Q='T25HTT2934-4' Z=None  <===>  YENİ: Row 92 Sıra=84 H='GLP2025-031' TI=None Q='T25HTT3055' Z=None
+  [86] ESKİ: Row 93 Sıra=86 H='E-NGLP2025-011' TI=None Q='T25HTT2934-4' Z=None  <===>  YENİ: Row 93 Sıra=85 H='E-NGLP2025-010' TI=None Q='T25HTT2934-4' Z=None
+  [87] ESKİ: Row 94 Sıra=87 H='E-NGLP2025-012' TI=None Q='T24AY0749' Z=None  <===>  YENİ: Row 94 Sıra=86 H='E-NGLP2025-011' TI=None Q='T25HTT2934-4' Z=None
+  [88] ESKİ: Row 95 Sıra=88 H='GLP2025-033/034' TI=None Q='T25ND3921' Z=None  <===>  YENİ: Row 95 Sıra=87 H='E-NGLP2025-012' TI=None Q='T24AY0749' Z=None
+
+--- Her iki dosyada tüm satırlarda raw_code standart dışı (GLP/NGLP/E-NGLP ile başlamayan veya XXX içeren) olanlar ---
+  ESKİ:
+    Row 34 (Sıra 27, H34): raw_code='yurt dışı' | clean_code='GLP2026-YD27' | ti_code='TI-2026-0025' | quote='T26012564IT' | lab='Yurt Dışı (Abroad)' | Z=None | AA=None
+    Row 78 (Sıra 71, H78): raw_code='26/0033-26/0034-26/0035-26/0036-26/0037-26/0038' | clean_code='26/0033-26/0034-26/0035-26/0036-26/0037-26/0038' | ti_code='TI-2026-0004' | quote='T25AY0660-1' | lab='Edirne Lab' | Z=None | AA=None
+    Row 79 (Sıra 72, H79): raw_code='26/0039-26/0040-26/0041-26/0042-26/0043-26/0044' | clean_code='26/0039-26/0040-26/0041-26/0042-26/0043-26/0044' | ti_code='TI-2026-0004' | quote='T25AY0660-1' | lab='Edirne Lab' | Z=None | AA=None
+    Row 80 (Sıra 73, H80): raw_code='26/0045-26/0046-26-0047-26/0048-26/0049-26/0050' | clean_code='26/0045-26/0046-26-0047-26/0048-26/0049-26/0050' | ti_code='TI-2026-0004' | quote='T25AY0660-1' | lab='Edirne Lab' | Z=None | AA=None
+    Row 90 (Sıra 83, H90): raw_code='NGLP2025-009' | clean_code='NGLP2025-009' | ti_code=None | quote='T25HTT3050' | lab='Edirne Lab' | Z=None | AA=None
+  YENİ:
+    Row 11 (Sıra 4, H11): raw_code='GLP2026-XXX' | clean_code='GLP2026-XXX' | ti_code='-' | quote='T26016056IT' | lab='Edirne Lab' | Z=None | AA=None
+    Row 35 (Sıra 27, H35): raw_code='-' | clean_code='-' | ti_code='TI-2026-0025' | quote='T26012564IT' | lab='Yurt Dışı (Abroad)' | Z=None | AA=None
+    Row 79 (Sıra 71, H79): raw_code='26/0033-26/0034-26/0035-26/0036-26/0037-26/0038' | clean_code='26/0033-26/0034-26/0035-26/0036-26/0037-26/0038' | ti_code='TI-2026-0004' | quote='T25AY0660-1' | lab='Edirne Lab' | Z=None | AA=None
+    Row 80 (Sıra 72, H80): raw_code='26/0039-26/0040-26/0041-26/0042-26/0043-26/0044' | clean_code='26/0039-26/0040-26/0041-26/0042-26/0043-26/0044' | ti_code='TI-2026-0004' | quote='T25AY0660-1' | lab='Edirne Lab' | Z=None | AA=None
+    Row 81 (Sıra 73, H81): raw_code='26/0045-26/0046-26-0047-26/0048-26/0049-26/0050' | clean_code='26/0045-26/0046-26-0047-26/0048-26/0049-26/0050' | ti_code='TI-2026-0004' | quote='T25AY0660-1' | lab='Edirne Lab' | Z=None | AA=None
+    Row 91 (Sıra 83, H91): raw_code='NGLP2025-009' | clean_code='NGLP2025-009' | ti_code=None | quote='T25HTT3050' | lab='Edirne Lab' | Z=None | AA=None
+
+--- Her iki dosyada aynı clean_code altında gerçek içerik farkı olan çalışmalar ---
+  GLP2026-005 (Eski Row 54/Sıra 50 -> Yeni Row 53/Sıra 50):
+    - col_z_note: None -> 'Yurt dışından Histopatoloji raporu bekleniyor. \n(A histopathology report is pending from abroad.)'
+    - Col23(W): 'Yurt dışından Histopatoloji raporu bekleniyor. (A histopathology report is pending from abroad.)' -> '-'
+  GLP2026-030 (Eski Row 31/Sıra 24 -> Yeni Row 32/Sıra 24):
+    - col_z_note: None -> ' 6 aylık çalışma ve sonrasında yurt dışında Histopatoloji olduğu için tarih belli değil. \n(The date is not specified because it involves 6 months of work followed by histopathology.)'
+    - Col16(P): 'Mevcut (Karantina)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 14, 0, 0) -> 'Mevcut '
+    - Col18(R): datetime.datetime(2026, 10, 23, 0, 0) -> datetime.datetime(2026, 11, 13, 0, 0)
+    - Col19(S): datetime.datetime(2026, 10, 23, 0, 0) -> datetime.datetime(2026, 11, 13, 0, 0)
+    - Col23(W): ' 6 aylık çalışma ve sonrasında Histopatoloji olduğu için tarih belli değil. \n(The date is not specified because it involves 6 months of work followed by histopathology.)' -> '-'
+  GLP2026-038 (Eski Row 50/Sıra 45 -> Yeni Row 49/Sıra 45):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-039 (Eski Row 45/Sıra 40 -> Yeni Row 44/Sıra 40):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-040 (Eski Row 44/Sıra 39 -> Yeni Row 43/Sıra 39):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-041 (Eski Row 43/Sıra 38 -> Yeni Row 42/Sıra 38):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-042 (Eski Row 42/Sıra 37 -> Yeni Row 41/Sıra 37):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-043 (Eski Row 41/Sıra 36 -> Yeni Row 40/Sıra 36):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-044 (Eski Row 40/Sıra 35 -> Yeni Row 39/Sıra 35):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-045 (Eski Row 47/Sıra 42 -> Yeni Row 46/Sıra 42):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-046 (Eski Row 48/Sıra 43 -> Yeni Row 47/Sıra 43):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-047 (Eski Row 49/Sıra 44 -> Yeni Row 48/Sıra 44):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col21(U): datetime.datetime(2026, 11, 2, 0, 0) -> datetime.datetime(2026, 11, 3, 0, 0)
+  GLP2026-048 (Eski Row 46/Sıra 41 -> Yeni Row 45/Sıra 41):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col21(U): datetime.datetime(2026, 11, 2, 0, 0) -> datetime.datetime(2026, 11, 3, 0, 0)
+  GLP2026-049 (Eski Row 51/Sıra 46 -> Yeni Row 50/Sıra 46):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-050 (Eski Row 52/Sıra 47 -> Yeni Row 51/Sıra 47):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-051 (Eski Row 53/Sıra 48 -> Yeni Row 52/Sıra 48):
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-052 (Eski Row 56/Sıra 28 -> Yeni Row 57/Sıra 28):
+    - col_z_note: 'Final rapor müşteriye gönderildi,\n ödeme durumu kontrol edilecek. /\nThe final report has been sent to the client,\n payment status will be checked.' -> None
+    - Col22(V): '-' -> 'Ön ödeme alındı'
+  GLP2026-053 (Eski Row 57/Sıra 29 -> Yeni Row 58/Sıra 29):
+    - col_z_note: 'Final rapor müşteriye gönderildi,\n ödeme durumu kontrol edilecek. /\nThe final report has been sent to the client,\n payment status will be checked.' -> None
+    - Col22(V): '-' -> 'Ön ödeme alındı'
+  GLP2026-054 (Eski Row 35/Sıra 30 -> Yeni Row 54/Sıra 30):
+    - status: 'Devem eden/On going\n\n' -> 'Biten/Finished  \n\n'
+    - col_z_note: None -> 'Final rapor müşteriye gönderildi./\nThe final report was sent to the sponsor.'
+    - Col22(V): '-' -> 'Ön ödeme alındı'
+    - Col23(W): '-' -> datetime.datetime(2026, 11, 4, 0, 0)
+  GLP2026-055 (Eski Row 36/Sıra 31 -> Yeni Row 55/Sıra 31):
+    - status: 'Devem eden/On going\n\n' -> 'Biten/Finished  \n\n'
+    - col_z_note: None -> 'Final rapor müşteriye gönderildi./\nThe final report was sent to the sponsor.'
+    - Col22(V): '-' -> 'Ön ödeme alındı'
+    - Col23(W): '-' -> datetime.datetime(2026, 11, 4, 0, 0)
+  GLP2026-056 (Eski Row 39/Sıra 34 -> Yeni Row 38/Sıra 34):
+    - quote_no: '-' -> 'T26012306ED'
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col11(K): '-' -> datetime.datetime(2026, 8, 18, 0, 0)
+    - Col22(V): '-' -> 'Ön ödeme alındı'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-059 (Eski Row 8/Sıra 1 -> Yeni Row 8/Sıra 1):
+    - Col12(L): '-' -> None
+  GLP2026-060 (Eski Row 38/Sıra 33 -> Yeni Row 37/Sıra 33):
+    - quote_no: '-' -> 'T26012306ED'
+    - col_z_note: None -> 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)'
+    - Col11(K): '-' -> datetime.datetime(2026, 8, 24, 0, 0)
+    - Col22(V): '-' -> 'Ön ödeme alındı'
+    - Col23(W): 'Taslak rapor müşteriye gönderildi, ödeme bilgisi ve müşteri onayı bekleniyor. \n(The draft report has been sent to the client; payment information and client approval are pending.)' -> '-'
+  GLP2026-062 (Eski Row 25/Sıra 18 -> Yeni Row 26/Sıra 18):
+    - Col11(K): datetime.datetime(2026, 7, 22, 0, 0) -> 46225
+    - Col16(P): 'Mevcut (Karantina)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 14, 0, 0) -> 'Mevcut '
+  GLP2026-064 (Eski Row 32/Sıra 25 -> Yeni Row 33/Sıra 25):
+    - Col16(P): 'Mevcut (Karantina)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 14, 0, 0) -> 'Mevcut '
+  GLP2026-065 (Eski Row 27/Sıra 20 -> Yeni Row 28/Sıra 20):
+    - Col16(P): 'Mevcut (Tekrar kullanım)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 26, 0, 0) -> 'Mevcut '
+    - Col20(T): datetime.datetime(2026, 11, 28, 0, 0) -> datetime.datetime(2026, 11, 5, 0, 0)
+    - Col21(U): datetime.datetime(2026, 12, 1, 0, 0) -> datetime.datetime(2026, 11, 10, 0, 0)
+  GLP2026-066 (Eski Row 28/Sıra 21 -> Yeni Row 29/Sıra 21):
+    - Col11(K): datetime.datetime(2026, 5, 8, 0, 0) -> 46150
+  GLP2026-067 (Eski Row 26/Sıra 19 -> Yeni Row 27/Sıra 19):
+    - Col11(K): datetime.datetime(2026, 3, 17, 0, 0) -> 46098
+    - Col16(P): 'Mevcut (Tekrar kullanım)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 26, 0, 0) -> 'Mevcut '
+    - Col20(T): datetime.datetime(2026, 11, 28, 0, 0) -> datetime.datetime(2026, 11, 5, 0, 0)
+    - Col21(U): datetime.datetime(2026, 12, 1, 0, 0) -> datetime.datetime(2026, 11, 10, 0, 0)
+  GLP2026-070 (Eski Row 20/Sıra 13 -> Yeni Row 24/Sıra 13):
+    - status: 'Planlanan/Planning' -> 'Devem eden/On going\n\n'
+  GLP2026-071 (Eski Row 29/Sıra 22 -> Yeni Row 30/Sıra 22):
+    - Col16(P): 'Mevcut (Karantina)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 14, 0, 0) -> 'Mevcut '
+  GLP2026-073 (Eski Row 21/Sıra 14 -> Yeni Row 25/Sıra 14):
+    - status: 'Planlanan/Planning' -> 'Devem eden/On going\n\n'
+  GLP2026-074 (Eski Row 30/Sıra 23 -> Yeni Row 31/Sıra 23):
+    - Col16(P): 'Mevcut (Karantina)' -> 'Mevcut '
+    - Col17(Q): datetime.datetime(2026, 10, 14, 0, 0) -> 'Mevcut '
+  GLP2026-075 (Eski Row 18/Sıra 11 -> Yeni Row 19/Sıra 11):
+    - Col19(S): datetime.datetime(2026, 11, 6, 0, 0) -> datetime.datetime(2026, 11, 9, 0, 0)
+    - Col20(T): datetime.datetime(2026, 12, 6, 0, 0) -> datetime.datetime(2026, 11, 23, 0, 0)
+    - Col21(U): datetime.datetime(2026, 12, 9, 0, 0) -> datetime.datetime(2026, 11, 27, 0, 0)
+  GLP2026-076 (Eski Row 19/Sıra 12 -> Yeni Row 20/Sıra 12):
+    - Col19(S): datetime.datetime(2026, 11, 6, 0, 0) -> datetime.datetime(2026, 11, 9, 0, 0)
+    - Col20(T): datetime.datetime(2026, 12, 6, 0, 0) -> datetime.datetime(2026, 11, 23, 0, 0)
+    - Col21(U): datetime.datetime(2026, 12, 9, 0, 0) -> datetime.datetime(2026, 11, 27, 0, 0)
+  GLP2026-080 (Eski Row 13/Sıra 6 -> Yeni Row 14/Sıra 6):
+    - col_z_note: None -> 'Çalışma sonrasında yurt dışında Histopatoloji olduğu için tarih belli değil. \n(The date is not specified because it involves histopathology to abroad.)'
+    - Col18(R): '-' -> datetime.datetime(2026, 11, 14, 0, 0)
+    - Col19(S): '-' -> datetime.datetime(2026, 11, 14, 0, 0)
+    - Col20(T): '-' -> datetime.datetime(2026, 12, 30, 0, 0)
+  GLP2026-081 (Eski Row 12/Sıra 5 -> Yeni Row 13/Sıra 5):
+    - Col16(P): 'Mevcut (Karantina)' -> 'Mevcut (Tekrar kullanım)'
+    - Col17(Q): datetime.datetime(2026, 10, 14, 0, 0) -> datetime.datetime(2026, 11, 11, 0, 0)
+    - Col18(R): '-' -> datetime.datetime(2026, 11, 16, 0, 0)
+    - Col19(S): '-' -> datetime.datetime(2026, 11, 16, 0, 0)
+    - Col20(T): '-' -> datetime.datetime(2026, 12, 23, 0, 0)
+    - Col21(U): '-' -> datetime.datetime(2026, 12, 26, 0, 0)
+  GLP2026-082 (Eski Row 11/Sıra 4 -> Yeni Row 12/Sıra 4):
+    - Col17(Q): '-' -> datetime.datetime(2026, 11, 14, 0, 0)
+    - Col18(R): '-' -> datetime.datetime(2026, 11, 14, 0, 0)
+    - Col19(S): '-' -> datetime.datetime(2026, 11, 14, 0, 0)
+    - Col20(T): '-' -> datetime.datetime(2026, 11, 24, 0, 0)
+    - Col21(U): '-' -> datetime.datetime(2026, 11, 27, 0, 0)
