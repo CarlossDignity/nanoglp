@@ -3,9 +3,16 @@ import {
   getMe,
   loginApi,
   logoutApi,
+  openActivityApi,
+  heartbeatActivityApi,
   TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
 } from '../services/api';
+
+import {
+  ACTIVITY_STORAGE_KEY, activityId, ensureActivitySession,
+  newActivitySession, readActivitySession, startActivityTracker,
+} from '../services/activity';
 
 const AuthContext = createContext(null);
 
@@ -61,7 +68,12 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => readStoredUser());
   const [authChecking, setAuthChecking] = useState(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
 
+  const activityTracker = useRef(null);
+  const activityOpening = useRef(null);
+
   const clearSession = useCallback(() => {
+    activityTracker.current?.stop();
+    localStorage.removeItem(ACTIVITY_STORAGE_KEY);
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(USER_STORAGE_KEY);
     setToken(null);
@@ -75,12 +87,28 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('nanolab:unauthorized', onUnauthorized);
   }, [clearSession]);
 
+  useEffect(() => {
+    const syncAuth = event => {
+      if (event.key !== TOKEN_STORAGE_KEY && event.key !== null) return;
+      const nextToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+      if (nextToken === token) return;
+      activityTracker.current?.stop();
+      setAuthChecking(Boolean(nextToken));
+      setUser(nextToken ? readStoredUser() : null);
+      setToken(nextToken);
+    };
+    window.addEventListener('storage', syncAuth);
+    return () => window.removeEventListener('storage', syncAuth);
+  }, [token]);
+
   const logoutRequest = useRef(null);
   const logout = useCallback(async () => {
     if (logoutRequest.current) return logoutRequest.current;
+    activityTracker.current?.stop();
+    const session = readActivitySession();
     const request = (async () => {
       try {
-        if (localStorage.getItem(TOKEN_STORAGE_KEY)) await logoutApi();
+        if (localStorage.getItem(TOKEN_STORAGE_KEY)) await logoutApi(session?.id);
       } catch {
         // Explicit local logout always completes, even offline or after expiry.
       } finally {
@@ -130,12 +158,35 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (username, password) => {
     const res = await loginApi(username, password);
     const { access_token: newToken, user: loggedUser } = res.data;
+    newActivitySession(loggedUser.id);
     localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(loggedUser));
     setToken(newToken);
     setUser(loggedUser);
     return loggedUser;
   }, []);
+
+  const activityUserId = user?.id;
+  useEffect(() => {
+    if (!token || !activityUserId || authChecking) return;
+    const session = ensureActivitySession(activityUserId);
+    if (activityOpening.current?.sessionId !== session.id) {
+      activityOpening.current = { sessionId: session.id, id: activityId() };
+    }
+    const tracker = startActivityTracker({
+      sessionId: session.id,
+      openingId: activityOpening.current.id,
+      open: openActivityApi,
+      heartbeat: heartbeatActivityApi,
+      isCurrent: () => localStorage.getItem(TOKEN_STORAGE_KEY) === token
+        && readActivitySession()?.id === session.id,
+    });
+    activityTracker.current = tracker;
+    return () => {
+      tracker.stop();
+      if (activityTracker.current === tracker) activityTracker.current = null;
+    };
+  }, [token, activityUserId, authChecking]);
 
   const value = useMemo(() => {
     const role = user?.role || null;

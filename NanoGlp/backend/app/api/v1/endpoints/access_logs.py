@@ -8,6 +8,7 @@ from app.models.user_access_log import UserAccessLog
 from app.models.user import User
 from app.utils.security import require_sysadmin
 from app.utils.facility_time import FACILITY_TZ
+from app.services.user_activity import activity_presence
 
 router = APIRouter(prefix="/access-logs", tags=["Sistem Yöneticisi Erişim Kayıtları"])
 
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/access-logs", tags=["Sistem Yöneticisi Erişim Kay�
 def list_access_logs(
     user_id: Optional[int] = None,
     user: Optional[str] = Query(None, max_length=255),
-    event_type: Optional[Literal["LOGIN", "LOGIN_FAILED", "LOGOUT"]] = None,
+    event_type: Optional[Literal["LOGIN", "LOGIN_FAILED", "LOGOUT", "APP_OPEN"]] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     page: int = Query(1, ge=1),
@@ -87,3 +88,14 @@ def list_access_logs(
             for r in rows
         ],
     }
+
+
+@router.get("/presence")
+def list_activity_presence(
+    user: Optional[str] = Query(None, max_length=255),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_sysadmin),
+):
+    return activity_presence(db, user_search=user, page=page, page_size=page_size)

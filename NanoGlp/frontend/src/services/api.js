@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { ACTIVITY_STORAGE_KEY } from './activity';
 
 export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
 export const USER_STORAGE_KEY = 'nanolab_glp_user';
@@ -25,6 +26,7 @@ api.interceptors.response.use(
     if (error?.response?.status === 401 && !url.includes('/auth/login')) {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
       localStorage.removeItem(USER_STORAGE_KEY);
+      localStorage.removeItem(ACTIVITY_STORAGE_KEY);
       window.dispatchEvent(new Event('nanolab:unauthorized'));
     }
     return Promise.reject(error);
@@ -34,7 +36,16 @@ api.interceptors.response.use(
 // Kimlik Doğrulama (FAZ 5, 5.1 & FAZ 10 Auth & RBAC)
 export const loginApi = (username, password) =>
   api.post('/auth/login', { username, password });
-export const logoutApi = () => api.post('/auth/logout', {}, { timeout: 5000 });
+export const logoutApi = (sessionId) => api.post(
+  '/auth/logout', sessionId ? { session_id: sessionId } : undefined, { timeout: 5000 }
+);
+export const openActivityApi = (sessionId, openingId) => api.post(
+  '/auth/activity/open', { session_id: sessionId, opening_id: openingId }, { timeout: 5000 }
+);
+export const heartbeatActivityApi = (sessionId) => api.post(
+  '/auth/activity/heartbeat', { session_id: sessionId }, { timeout: 5000 }
+);
+export const getAccessPresence = (params) => api.get('/access-logs/presence', { params });
 export const getAccessLogs = (params) => api.get('/access-logs', { params });
 export const getMe = () => api.get('/auth/me');
 export const changePasswordApi = (currentPassword, newPassword) =>
