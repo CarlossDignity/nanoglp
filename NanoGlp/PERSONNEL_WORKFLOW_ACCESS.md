@@ -7,7 +7,12 @@ Yeni personel modeli yoktur: `User.email` kullanılır, `User.phone` nullable ol
 yalnız `email` ve `phone` kabul eder. Gönderilmeyen alanlar korunur, null/boş metin
 alanı temizler. E-posta biçimi ve büyük/küçük harften bağımsız benzersizlik denetlenir.
 Bu yol rol/parola/hesap güncellemesi kabul etmez; `/users` yetkileri değişmez.
-Günlük/haftalık iş yükü yanıtları ve personel ekranı iki alanı da taşır.
+İletişim bilgileri arayüzde Kullanıcı Yönetimi'nden düzenlenir: kişinin adına veya
+Düzenle düğmesine basın; aynı formda Kurumsal e-posta ve Telefon alanları bulunur.
+Yeni kullanıcı formu da telefonu kabul eder. Boş telefon null olarak kaydedilir.
+Personel İş Yükü ekranında ve hızlı personel ekleme formunda iletişim alanı bulunmaz.
+Günlük/haftalık API yanıtları uyumluluk için mevcut alanları taşımaya devam eder.
+Mevcut /users ve personel iletişim API yetkileri değiştirilmez.
 
 DOCX Bölüm 22'de yönetici atanmış User'dan; diğer personel mevcut seçim kuralıyla
 iptal edilmemiş adımlara atanmış, yönetici dışındaki tekil User'lardan alınır.
