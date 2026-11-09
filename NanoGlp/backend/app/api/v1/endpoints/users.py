@@ -2,6 +2,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
@@ -217,7 +218,8 @@ def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"'{user_in.username}' kullanıcı adı zaten kullanımda.",
         )
-    if user_in.email and db.query(User).filter(func.lower(User.email) == user_in.email.lower()).first():
+    email = user_in.email.lower() if user_in.email else None
+    if email and db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Bu e-posta adresi ile kayıtlı bir kullanıcı zaten mevcut.",
@@ -226,7 +228,7 @@ def create_user(
     raw_password = (user_in.password or "").strip() or DEFAULT_PASSWORD
     user = User(
         username=user_in.username,
-        email=user_in.email,
+        email=email,
         phone=user_in.phone,
         full_name=user_in.full_name.strip(),
         role=user_in.role,
@@ -237,7 +239,11 @@ def create_user(
         hashed_password=get_password_hash(raw_password),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "Kullanıcı adı veya e-posta başka bir kullanıcıda kayıtlı.")
     db.refresh(user)
 
     role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
@@ -268,6 +274,8 @@ def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı.")
 
+    contact_before = {"email": user.email, "phone": user.phone}
+
     is_protected_yigit = (user.username or "").strip().lower() == "yigit"
     curr_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
     is_self_sysadmin = user.id == current_user.id and curr_role.upper() == "SYSADMIN"
@@ -281,7 +289,7 @@ def update_user(
         user.username = user_in.username
 
     if "email" in user_in.model_fields_set:
-        clean_email = user_in.email.strip() if user_in.email else None
+        clean_email = user_in.email.lower() if user_in.email else None
         if clean_email:
             conflict = db.query(User).filter(func.lower(User.email) == clean_email.lower(), User.id != user_id).first()
             if conflict:
@@ -324,11 +332,26 @@ def update_user(
             entity_name="User",
             entity_id=user.id,
             action="UPDATE_USER",
-            new_values={"username": user.username, "full_name": user.full_name, "role": role_val, "is_active": user.is_active},
+            old_values={
+                key: value for key, value in contact_before.items()
+                if getattr(user, key) != value
+            } or None,
+            new_values={
+                "username": user.username, "full_name": user.full_name,
+                "role": role_val, "is_active": user.is_active,
+                **{
+                    key: getattr(user, key) for key, value in contact_before.items()
+                    if getattr(user, key) != value
+                },
+            },
             reason=f"{current_user.username} tarafından '{user.username}' kullanıcısı güncellendi.",
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "Kullanıcı adı veya e-posta başka bir kullanıcıda kayıtlı.")
     db.refresh(user)
     enrich_user_with_permissions(user, db)
     return user

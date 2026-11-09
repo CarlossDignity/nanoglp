@@ -67,7 +67,8 @@ def create_personnel(
     else:
         username = _derive_unique_username(db, user_in.full_name)
 
-    if user_in.email and db.query(User).filter(User.email == user_in.email).first():
+    email = user_in.email.lower() if user_in.email else None
+    if email and db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Bu e-posta adresi ile kayıtlı bir personel zaten var.",
@@ -75,7 +76,7 @@ def create_personnel(
     raw_password = (user_in.password or "").strip() or DEFAULT_PASSWORD
     user = User(
         username=username,
-        email=user_in.email,
+        email=email,
         phone=user_in.phone,
         full_name=user_in.full_name,
         role=user_in.role,
@@ -85,7 +86,11 @@ def create_personnel(
         hashed_password=get_password_hash(raw_password),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "Kullanıcı adı veya e-posta başka bir kullanıcıda kayıtlı.")
     db.refresh(user)
     return user
 
@@ -101,6 +106,8 @@ def update_personnel_contact(
     if user is None or _role_str(user) in EXCLUDED_PERSONNEL_ROLES:
         raise HTTPException(status_code=404, detail="Personel bulunamadı.")
     values = payload.model_dump(exclude_unset=True)
+    if values.get("email"):
+        values["email"] = values["email"].lower()
     if values.get("email") and db.query(User).filter(
         func.lower(User.email) == values["email"].lower(), User.id != user_id
     ).first():
