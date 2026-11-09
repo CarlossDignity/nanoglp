@@ -503,6 +503,176 @@ class ExcelUpdates(unittest.TestCase):
         self.assertEqual((repeated["updated"], repeated["auto_scheduled"]), (0, 0))
 
 
+    def committed_snapshot(self):
+        """Read every mapped table through a fresh Session, including audit/workflow data."""
+        from app.database import Base
+
+        with SessionLocal() as observer:
+            return {
+                table.name: sorted(
+                    repr(tuple(row)) for row in observer.execute(table.select()).all()
+                )
+                for table in Base.metadata.sorted_tables
+            }
+
+    def import_via_api(self, content):
+        from fastapi.testclient import TestClient
+        from app.main import app
+        from app.database import get_db
+        from app.api.v1.endpoints.samples import require_samples_access
+
+        # Authentication is outside this import regression; bypass it without
+        # login logs/role initialization changing the before/after snapshot.
+        with patch.dict(
+            app.dependency_overrides,
+            {get_db: lambda: self.db, require_samples_access: lambda: self.user},
+        ):
+            return TestClient(app).post(
+                "/api/v1/samples/import-excel",
+                files={
+                    "file": (
+                        "study-status.xlsx",
+                        content,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                },
+            )
+
+    def test_glp_placeholder_codes_rejected_before_helpers(self):
+        from openpyxl import load_workbook
+
+        before = self.committed_snapshot()
+        for code in (None, "", "-", " - ", "–", "—"):
+            with self.subTest(code=code):
+                w = load_workbook(io.BytesIO(workbook(code=code)))
+                w.active.cell(8, 1).value = 27
+                output = io.BytesIO()
+                w.save(output)
+                w.close()
+                with patch.object(ss, "ensure_excel_personnel_users") as personnel:
+                    with self.assertRaisesRegex(
+                        ValueError, r"GLP Medikal satır 8 \(Sıra No 27\).*Çalışma Kodu"
+                    ):
+                        self.load(output.getvalue(), auto_schedule=False)
+                    personnel.assert_not_called()
+                self.assertEqual(before, self.committed_snapshot())
+
+    def test_later_placeholder_row_preserves_all_existing_data(self):
+        from openpyxl import load_workbook
+
+        self.load()
+        study = self.db.query(Study).one()
+        sample = self.db.query(SampleRecord).one()
+        step = self.db.query(StudyStep).first()
+        study.status = StudyStatus.IN_PROGRESS
+        step.status = StepStatus.IN_PROGRESS
+        step.actual_start = datetime(2026, 12, 7, 9, 30)
+        sample.workflow = {
+            **(sample.workflow or {}),
+            "6": {"approvals": {"CY": {"by": "Real", "at": "2026-12-01T09:00:00"}}},
+        }
+        self.db.commit()
+        before = self.committed_snapshot()
+
+        w = load_workbook(io.BytesIO(workbook(lot="SHOULD-NOT-BE-SAVED")))
+        w.active.cell(8, 3).value = "Changed first valid row"
+        for col in range(1, w.active.max_column + 1):
+            w.active.cell(9, col).value = w.active.cell(8, col).value
+        w.active.cell(9, 1).value = 27
+        w.active.cell(9, 8).value = "-"
+        output = io.BytesIO()
+        w.save(output)
+        w.close()
+
+        with self.assertRaisesRegex(ValueError, r"satır 9 \(Sıra No 27\)"):
+            self.load(output.getvalue())
+        self.assertEqual(before, self.committed_snapshot())
+
+    def test_non_glp_placeholder_rejects_the_whole_workbook(self):
+        from openpyxl import load_workbook
+
+        before = self.committed_snapshot()
+        w = load_workbook(io.BytesIO(workbook()))
+        sheet = w.create_sheet("Fiziksel Kimyasal Non-GLP")
+        sheet.cell(7, 1, 27)
+        sheet.cell(7, 14, "-")
+        output = io.BytesIO()
+        w.save(output)
+        w.close()
+        with self.assertRaisesRegex(
+            ValueError, r"Non-GLP satır 7 \(Sıra No 27\).*Çalışma Kodu"
+        ):
+            self.load(output.getvalue(), auto_schedule=False)
+        self.assertEqual(before, self.committed_snapshot())
+
+    def test_refresh_preflight_rejects_missing_identity_before_helpers(self):
+        from app.services.excel_refresh import apply_refresh
+
+        before = self.committed_snapshot()
+        invalid = [
+            {"serial_no": 27},
+            {"serial_no": 27, "study_code": None},
+            {"serial_no": 27, "study_code": "-"},
+        ]
+        for record in invalid:
+            with self.subTest(record=record):
+                with patch.object(ss, "ensure_excel_personnel_users") as personnel:
+                    with self.assertRaisesRegex(ValueError, "Çalışma Kodu"):
+                        apply_refresh(
+                            self.db, [record], {}, self.user, auto_schedule=False
+                        )
+                    personnel.assert_not_called()
+                self.assertEqual(before, self.committed_snapshot())
+
+    def test_explicit_external_alias_still_imports_and_repeats(self):
+        first = self.load(workbook(code="Yurt dışı"), auto_schedule=False)
+        self.assertEqual(first["created"], 1)
+        self.assertEqual(
+            self.db.query(SampleRecord).one().study_code, "GLP2026-YD01"
+        )
+        repeated = self.load(workbook(code="Yurt dışı"), auto_schedule=False)
+        self.assertEqual(
+            (repeated["created"], repeated["updated"], repeated["auto_scheduled"]),
+            (0, 0, 0),
+        )
+
+    def test_placeholder_api_returns_row_error_without_sql_or_writes(self):
+        from openpyxl import load_workbook
+        from app.main import app  # Finish module setup before taking the snapshot.
+
+        w = load_workbook(io.BytesIO(workbook(code="-")))
+        w.active.cell(8, 1).value = 27
+        output = io.BytesIO()
+        w.save(output)
+        w.close()
+        before = self.committed_snapshot()
+        response = self.import_via_api(output.getvalue())
+        self.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()["detail"]
+        self.assertIn("GLP Medikal satır 8", detail)
+        self.assertIn("Sıra No 27", detail)
+        self.assertIn("Çalışma Kodu", detail)
+        for internal in ("INSERT INTO", "IntegrityError", "parameters:", "Company"):
+            self.assertNotIn(internal, detail)
+        self.assertEqual(before, self.committed_snapshot())
+
+    def test_unexpected_import_exception_is_not_exposed_by_api(self):
+        from app.main import app  # Finish module setup before taking the snapshot.
+
+        before = self.committed_snapshot()
+        private = "INSERT INTO sample_records; parameters: private-customer-marker"
+        with patch.object(
+            ss, "import_study_status_workbook", side_effect=RuntimeError(private)
+        ):
+            response = self.import_via_api(workbook())
+        self.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()["detail"]
+        self.assertIn("aktarım", detail)
+        for internal in ("INSERT INTO", "sample_records", "private-customer-marker"):
+            self.assertNotIn(internal, detail)
+        self.assertEqual(before, self.committed_snapshot())
+
+
 if __name__ == "__main__":
     try:
         unittest.main(verbosity=2)

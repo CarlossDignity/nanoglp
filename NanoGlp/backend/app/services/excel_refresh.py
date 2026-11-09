@@ -111,8 +111,11 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
 
     codes = {}
     errors = []
-    for rec in records:
-        code = rec["study_code"]
+    for index, rec in enumerate(records, start=1):
+        code = rec.get("study_code")
+        ss._validate_import_study_code(
+            code, f"Study Status kayıt {index} (Sıra No {rec.get('serial_no', '?')})"
+        )
         if code in codes:
             errors.append(
                 f'{code}: yinelenen/çelişen çalışma kodu (sıra {codes[code]}, {rec["serial_no"]})'
@@ -162,7 +165,7 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
     )
     revalidate_ids = set()
     for rec in records:
-        rec = {k: (None if v == "-" else v) for k, v in rec.items()}
+        rec = {k: (None if k != "study_code" and v == "-" else v) for k, v in rec.items()}
         code = rec["study_code"]
         sample = samples.get(code)
         study = studies.get(code)

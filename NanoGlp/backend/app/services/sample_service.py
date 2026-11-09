@@ -1504,6 +1504,16 @@ def _build_default_workflow_for_status(
     )
 
 
+def _validate_import_study_code(code: Any, location: str) -> None:
+    # A display placeholder cannot identify a study or safely match an existing row.
+    text = str(code).strip() if code is not None else ""
+    if not text or text in {"-", "–", "—"}:
+        raise ValueError(
+            f"{location}: Çalışma Kodu boş veya yer tutucu. "
+            "Gerçek çalışma kodunu doldurun; bu dosyanın aktarımı yapılmadı."
+        )
+
+
 def _clean_code(raw: Any, sira_no: int) -> str:
     s = str(raw or "").strip()
     if norm_key(s) == "yurt disi":
@@ -1620,8 +1630,9 @@ def _import_study_status_workbook(
             continue
         raw_code = ws_glp.cell(r, 8).value
         study_code = _clean_code(raw_code, sira_no)
-        if not study_code:
-            raise ValueError(f"GLP Medikal satır {r}: çalışma kodu eksik")
+        _validate_import_study_code(
+            study_code, f"GLP Medikal satır {r} (Sıra No {sira_no})"
+        )
         req_analysis = re.sub(r"\s+", " ", str(ws_glp.cell(r, 2).value or "")).strip() or None
         test_item = re.sub(r"\s+", " ", str(ws_glp.cell(r, 3).value or "")).strip() or None
         sd_name = normalize_study_director_name(ws_glp.cell(r, 4).value)
@@ -1746,6 +1757,9 @@ def _import_study_status_workbook(
             except Exception:
                 sira_no = r - 6
             study_code = re.sub(r"\s+", "", str(raw_code)).upper()
+            _validate_import_study_code(
+                study_code, f"Non-GLP satır {r} (Sıra No {sira_no})"
+            )
             billing = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 2).value or "")).strip() or None
             sponsor = billing
             person_mail_raw = str(ws_nglp.cell(r, 3).value or "").strip()
