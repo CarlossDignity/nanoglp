@@ -1,4 +1,4 @@
-# Birleşik QA Aday Doğrulaması (`qa/combined-candidate-pr13-pr12-pr14`)
+﻿# Birleşik QA Aday Doğrulaması (`qa/combined-candidate-pr13-pr12-pr14`)
 
 Bu dizin, `cdd5bb75e3df761a27467f5ce6896223048c1ead` tabanı üzerine sırasıyla birleştirilen üç PR'ın (**PR #13 → PR #12 → PR #14**) izole QA doğrulama scriptlerini, önceki tekrar üretici (reproducer) scriptleri ve hassas/yerel veri içermeyen gerçek test çıktılarını içerir.
 
@@ -20,12 +20,12 @@ Bu dizin, `cdd5bb75e3df761a27467f5ce6896223048c1ead` tabanı üzerine sırasıyl
 - [`qa_pr12_browser_e2e.py`](scripts/qa_pr12_browser_e2e.py): PR #12 (`2b31070`) oturum ve aktivite takibi gerçek Headless Chrome E2E doğrulama scripti.
 
 ### `outputs/` (Hassas Veri İçermeyen Gerçek Test Çıktıları)
-- [`01_frontend_build.log`](outputs/01_frontend_build.log): `frontend` dizininde `npm ci` ve `npm run build` çıktısı (`frontend/dist/index.html` üretimi).
-- [`02_frontend_node_tests.log`](outputs/02_frontend_node_tests.log): Frontend Node test paketi çıktısı (**71 / 71** geçti).
-- [`03_backend_unittest_discover.log`](outputs/03_backend_unittest_discover.log): Backend `unittest discover -s tests -p "test_*.py" -v` çıktısı (`test_17` ve `test_20` Chrome testleri dahil **125 / 125** geçti).
-- [`04_verify_engine.log`](outputs/04_verify_engine.log): `tests/verify_engine.py` çıktısı (**262 / 262** kontrol geçti).
-- [`05_deploy_check.log`](outputs/05_deploy_check.log): İzole `deploy_check.py` çıktısı (**68 / 68** kontrol geçti).
-- [`06_qa_combined_candidate_browser_e2e.log`](outputs/06_qa_combined_candidate_browser_e2e.log): `qa_combined_candidate_verification.py` gerçek tarayıcı ve API doğrulama çıktısı (**3 / 3** kapsamlı senaryo grubu geçti).
+- [`01_frontend_build.txt`](outputs/01_frontend_build.txt): `frontend` dizininde `npm ci` ve `npm run build` çıktısı (`frontend/dist/index.html` üretimi).
+- [`02_frontend_node_tests.txt`](outputs/02_frontend_node_tests.txt): Frontend Node test paketi çıktısı (**71 / 71** geçti).
+- [`03_backend_unittest_discover.txt`](outputs/03_backend_unittest_discover.txt): Backend `unittest discover -s tests -p "test_*.py" -v` çıktısı (`test_17` ve `test_20` Chrome testleri dahil **125 / 125** geçti).
+- [`04_verify_engine.txt`](outputs/04_verify_engine.txt): `tests/verify_engine.py` çıktısı (**262 / 262** kontrol geçti).
+- [`05_deploy_check.txt`](outputs/05_deploy_check.txt): İzole `deploy_check.py` çıktısı (**68 / 68** kontrol geçti).
+- [`06_qa_combined_candidate_browser_e2e.txt`](outputs/06_qa_combined_candidate_browser_e2e.txt): `qa_combined_candidate_verification.py` gerçek tarayıcı ve API doğrulama çıktısı (**3 / 3** kapsamlı senaryo grubu geçti).
 
 ## 3. Özet Sonuç Tablosu
 

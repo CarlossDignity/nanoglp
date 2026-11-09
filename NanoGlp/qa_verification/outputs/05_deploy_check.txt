@@ -1,0 +1,89 @@
+﻿<VENV_ROOT>\backend\venv\Lib\site-packages\fastapi\telemetry\_api.py:244: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+  return function(**arguments)
+<REPO_ROOT>\backend\app\api\v1\endpoints\documents.py:114: StarletteDeprecationWarning: 'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated. Use 'HTTP_413_CONTENT_TOO_LARGE' instead.
+  content = _read_limited(file)
+================================================================================
+NANOLAB EDİRNE GLP — FAZ 10 GÜVENLİK VE PRODUCTION HAZIRLIK DENETİMİ (deploy_check)
+================================================================================
+
+[1] TÜM API UÇLARINDA ANONİM ERİŞİM REDDİ (401) VE ROL YETKİ DENETİMİ (403)
+  ✓ GET /api/v1/health anonim erişime açık (200)
+  ✓ GET /api/health anonim erişime açık (200)
+  ✓ Anonim GET /api/v1/auth/me → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/samples → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/samples → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/samples/next-code → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/samples/export-excel → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/summary → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/calendar → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/workload → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/workload-weekly → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/conflicts → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/templates → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/calibration → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/steps → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/planning/my-tasks → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/studies/ → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/documents → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/documents/dossiers → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/documents/dossier → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/users → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/users → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/users/roles → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/restrictions → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/room-capacities → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/long-equipment → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/personnel/ → 401 Unauthorized (alınan: 401)
+  ✓ Anonim GET /api/v1/equipment → 401 Unauthorized (alınan: 401)
+  ✓ Anonim POST /api/v1/samples → 401 Unauthorized (alınan: 401)
+  ✓ Anonim POST /api/v1/planning/schedule-study → 401 Unauthorized (alınan: 401)
+  ✓ Anonim POST /api/v1/planning/recompute-conflicts → 401 Unauthorized (alınan: 401)
+  ✓ Anonim PUT /api/v1/planning/calibration → 401 Unauthorized (alınan: 401)
+  ✓ Anonim POST /api/v1/users → 401 Unauthorized (alınan: 401)
+  ✓ Anonim POST /api/v1/restrictions → 401 Unauthorized (alınan: 401)
+  ✓ Anonim PUT /api/v1/room-capacities/RABBIT → 401 Unauthorized (alınan: 401)
+  ✓ Anonim PUT /api/v1/long-equipment/EQ-WB-001 → 401 Unauthorized (alınan: 401)
+  ✓ Anonim POST /api/v1/auth/change-password → 401 Unauthorized (alınan: 401)
+  ✓ TFM POST /restrictions → 403 (Sadece SYSADMIN)
+  ✓ QA PUT /room-capacities → 403 (Salt Okunur)
+  ✓ QA PUT /long-equipment → 403 (Salt Okunur)
+  ✓ QA POST /users → 403
+  ✓ QA DELETE /samples/{id} → 403
+  ✓ Teknisyen POST /samples/import-excel → 403
+
+[2] BRUTE-FORCE (RATE LIMITING -> HTTP 429) VE ŞİFRE DEĞİŞTİRME TESTİ
+  ✓ Aynı IP'den 60 sn içinde >5 başarısız giriş → HTTP 429 Too Many Requests + 5 dk IP kilidi
+  ✓ Brute-Force IP kilitleme olayı AuditLog tablosuna kaydedildi (2 kayıt)
+  ✓ Hatalı mevcut şifre ile şifre değiştirme → 400 Bad Request
+  ✓ 8 karakterden kısa yeni şifre → 422 Unprocessable Entity
+  ✓ POST /api/v1/auth/change-password geçerli yeni şifreyi bcrypt ile kaydetti (200)
+  ✓ Şifre değiştirme işlemi AuditLog tablosuna kaydedildi
+
+[3] DOSYA YÜKLEME GÜVENLİĞİ (PATH TRAVERSAL, MAGIC BYTES, .EXE/.SH/.PHP REDDİ & 25 MB SINIRI)
+  ✓ Path Traversal ('../../etc/passwd.txt') reddedildi → 400
+  ✓ Zararlı/çalıştırılabilir dosya 'trojan.exe' reddedildi → 415
+  ✓ Zararlı/çalıştırılabilir dosya 'exploit.sh' reddedildi → 415
+  ✓ Zararlı/çalıştırılabilir dosya 'webshell.php' reddedildi → 415
+  ✓ Zararlı/çalıştırılabilir dosya 'script.bat' reddedildi → 415
+  ✓ Zararlı/çalıştırılabilir dosya 'payload.js' reddedildi → 415
+  ✓ PDF uzantılı çalıştırılabilir (MZ magic bytes) sahte dosya reddedildi → 415
+  ✓ Geçersiz başlığa sahip sahte .xlsx dosyası reddedildi → 415
+  ✓ Boyut sınırını aşan yükleme → HTTP 413 Request Entity Too Large
+
+[4] SQLITE ÇOKLU KULLANICI PERFORMANSI (WAL MODE) VE GÜVENLİK BAŞLIKLARI (SECURITY HEADERS)
+  ✓ SQLite PRAGMA journal_mode = 'wal' (WAL modu aktif)
+  ✓ SQLite PRAGMA foreign_keys = 1 (Foreign Keys aktif)
+  ✓ SQLite connect_args doğrulandı: {'check_same_thread': False, 'timeout': 15}
+  ✓ HTTP Security Headers (nosniff, DENY, XSS-Protection, Referrer-Policy) tüm yanıtlarda aktif
+  ✓ ENV=production modunda /docs, /redoc ve /openapi.json otomatik olarak devre dışı (404)
+
+[5] TEK PORT CANLI ORTAM SUNUMU (FastAPI + frontend/dist) VE DOCKER PAKETİ KONTROLÜ
+  ✓ .env.example dosyası mevcut
+  ✓ Dockerfile dosyası mevcut
+  ✓ docker-compose.yml dosyası mevcut
+  ✓ frontend/dist/index.html derlenmiş canlı arayüz paketi mevcut
+  ✓ FastAPI tek port (8000) üzerinden SPA rotalarını (frontend/dist/index.html) doğrudan sunuyor
+
+================================================================================
+TÜM GÜVENLİK VE PRODUCTION KONTROLLERİ GEÇTİ (68 / 68 kontrol başarılı)
+================================================================================

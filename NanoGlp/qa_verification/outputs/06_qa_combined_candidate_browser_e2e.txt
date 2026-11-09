@@ -1,0 +1,17 @@
+﻿<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+test_01_email_case_insensitive_uniqueness_and_legacy_duplicate_protection (__main__.CombinedCandidateQAVerification.test_01_email_case_insensitive_uniqueness_and_legacy_duplicate_protection)
+Madde 1 & 2: ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_02_chrome_user_management_contacts_docx_section22_and_workload_clean (__main__.CombinedCandidateQAVerification.test_02_chrome_user_management_contacts_docx_section22_and_workload_clean)
+Madde 4 & 5 (Ger�ek Headless Chrome + FastAPI frontend/dist): ... <REPO_ROOT>\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_03_chrome_pr12_session_activity_tracking_scenarios_preserved (__main__.CombinedCandidateQAVerification.test_03_chrome_pr12_session_activity_tracking_scenarios_preserved)
+Madde 6 (Ger�ek Headless Chrome): ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 21.317s
+
+OK

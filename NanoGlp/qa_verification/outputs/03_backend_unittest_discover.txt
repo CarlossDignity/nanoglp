@@ -1,0 +1,226 @@
+﻿Command exited with code 0.
+
+Command output:
+test_excel_refresh_preserves_order_and_receipt (test_animal_order.AnimalOrderTests.test_excel_refresh_preserves_order_and_receipt) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<REPO_ROOT>\backend\app\api\v1\endpoints\samples.py:389: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow().isoformat(timespec="seconds")
+<REPO_ROOT>\backend\app\services\animal_order.py:13: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow().isoformat(timespec="seconds")
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_two_users_idempotency_undo_and_no_plan_or_docx_change (test_animal_order.AnimalOrderTests.test_two_users_idempotency_undo_and_no_plan_or_docx_change) ... ok
+test_validation_permissions_and_legacy_compatibility (test_animal_order.AnimalOrderTests.test_validation_permissions_and_legacy_compatibility) ... ok
+test_cancelled_completed_and_historical_scope_matches_engine (test_dashboard_water_bath.DashboardWaterBath.test_cancelled_completed_and_historical_scope_matches_engine) ... ok
+test_completed_setup_retains_72h_and_calendar_is_read_only (test_dashboard_water_bath.DashboardWaterBath.test_completed_setup_retains_72h_and_calendar_is_read_only) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_half_open_boundary_and_overload_agree_with_engine (test_dashboard_water_bath.DashboardWaterBath.test_half_open_boundary_and_overload_agree_with_engine) ... ok
+test_usage_and_recorded_capacity_match_backend (test_dashboard_water_bath.DashboardWaterBath.test_usage_and_recorded_capacity_match_backend) ... ok
+test_explicit_links_and_record_precedence (test_docx_isolation.DocxIsolation.test_explicit_links_and_record_precedence) ... ok
+test_export_does_not_mutate_operational_state (test_docx_isolation.DocxIsolation.test_export_does_not_mutate_operational_state) ... ok
+test_media_nested_tables_and_headers_are_preserved (test_docx_isolation.DocxIsolation.test_media_nested_tables_and_headers_are_preserved) ... ok
+test_non_ic_export_is_read_only_and_keeps_template_protocol (test_docx_isolation.DocxIsolation.test_non_ic_export_is_read_only_and_keeps_template_protocol) ... ok
+test_placeholder_in_picture_run_preserves_image_relationship (test_docx_isolation.DocxIsolation.test_placeholder_in_picture_run_preserves_image_relationship) ... ok
+test_real_assignee_names_matching_template_examples_are_preserved (test_docx_isolation.DocxIsolation.test_real_assignee_names_matching_template_examples_are_preserved) ... ok
+test_real_x_values_are_preserved_in_records_and_linked_documents (test_docx_isolation.DocxIsolation.test_real_x_values_are_preserved_in_records_and_linked_documents) ... ok
+test_sample_download_without_schedule_does_not_plan (test_docx_isolation.DocxIsolation.test_sample_download_without_schedule_does_not_plan) ... ok
+test_shared_sponsor_ti_and_partial_codes_are_not_links (test_docx_isolation.DocxIsolation.test_shared_sponsor_ti_and_partial_codes_are_not_links) ... ok
+test_template_roles_and_missing_slots_are_distinct_from_literal_data (test_docx_isolation.DocxIsolation.test_template_roles_and_missing_slots_are_distinct_from_literal_data) ... ok
+test_unrelated_docs_and_demo_values_never_fill_missing_fields (test_docx_isolation.DocxIsolation.test_unrelated_docs_and_demo_values_never_fill_missing_fields) ... ok
+test_all_contact_write_paths_canonicalize_and_partial_phone_keeps_email (test_email_identity.EmailIdentityTests.test_all_contact_write_paths_canonicalize_and_partial_phone_keeps_email) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_blank_contact_values_remain_nullable (test_email_identity.EmailIdentityTests.test_blank_contact_values_remain_nullable) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_canonical_stored_email_is_protected_by_existing_unique_constraint (test_email_identity.EmailIdentityTests.test_canonical_stored_email_is_protected_by_existing_unique_constraint) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_duplicate_email_rejected_on_users_create_and_both_update_routes (test_email_identity.EmailIdentityTests.test_duplicate_email_rejected_on_users_create_and_both_update_routes) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_inactive_duplicate_does_not_shadow_active_account (test_email_identity.EmailIdentityTests.test_inactive_duplicate_does_not_shadow_active_account) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_legacy_ambiguous_email_never_authenticates_or_logs_wrong_identity (test_email_identity.EmailIdentityTests.test_legacy_ambiguous_email_never_authenticates_or_logs_wrong_identity) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_legacy_mixed_case_owner_is_detected_without_rewriting_it (test_email_identity.EmailIdentityTests.test_legacy_mixed_case_owner_is_detected_without_rewriting_it) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_locked_ambiguous_email_failures_have_no_arbitrary_user_snapshot (test_email_identity.EmailIdentityTests.test_locked_ambiguous_email_failures_have_no_arbitrary_user_snapshot) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_personnel_case_variant_duplicate_rejected_without_new_record (test_email_identity.EmailIdentityTests.test_personnel_case_variant_duplicate_rejected_without_new_record) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_user_contact_changes_keep_old_and_new_values_in_existing_audit (test_email_identity.EmailIdentityTests.test_user_contact_changes_keep_old_and_new_values_in_existing_audit) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_actual_on_draft_prevents_replanning (test_excel_updates.ExcelUpdates.test_actual_on_draft_prevents_replanning) ... <REPO_ROOT>\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_approved_actual_and_workflow_preserved (test_excel_updates.ExcelUpdates.test_approved_actual_and_workflow_preserved) ... ok
+test_blank_preserves_value (test_excel_updates.ExcelUpdates.test_blank_preserves_value) ... ok
+test_deadline_updates_without_touching_approved_schedule (test_excel_updates.ExcelUpdates.test_deadline_updates_without_touching_approved_schedule) ... ok
+test_deleted_column_does_not_shift_fields (test_excel_updates.ExcelUpdates.test_deleted_column_does_not_shift_fields) ... ok
+test_duplicate_rejected_atomically (test_excel_updates.ExcelUpdates.test_duplicate_rejected_atomically) ... ok
+test_failure_rolls_back_all (test_excel_updates.ExcelUpdates.test_failure_rolls_back_all) ... ok
+test_full_workbook_repeat_is_noop (test_excel_updates.ExcelUpdates.test_full_workbook_repeat_is_noop) ... <REPO_ROOT>\backend\app\services\scheduling_engine.py:1946: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_imported_approval_serialization_has_no_fake_signatures (test_excel_updates.ExcelUpdates.test_imported_approval_serialization_has_no_fake_signatures) ... ok
+test_late_failure_rolls_back_helper_commits (test_excel_updates.ExcelUpdates.test_late_failure_rolls_back_helper_commits) ... ok
+test_marker_has_no_signature_or_time (test_excel_updates.ExcelUpdates.test_marker_has_no_signature_or_time) ... ok
+test_normalized_existing_codes_share_one_study (test_excel_updates.ExcelUpdates.test_normalized_existing_codes_share_one_study) ... ok
+test_official_unnamed_note_columns_follow_status (test_excel_updates.ExcelUpdates.test_official_unnamed_note_columns_follow_status) ... ok
+test_repeat_preserves_steps_and_new_once (test_excel_updates.ExcelUpdates.test_repeat_preserves_steps_and_new_once) ... ok
+test_same_ti_distinct_studies_missing_row_preserved (test_excel_updates.ExcelUpdates.test_same_ti_distinct_studies_missing_row_preserved) ... ok
+test_sd_only_refresh_moves_assignees_and_detects_new_conflict (test_excel_updates.ExcelUpdates.test_sd_only_refresh_moves_assignees_and_detects_new_conflict) ... ok
+test_sd_refresh_keeps_each_operational_protection (test_excel_updates.ExcelUpdates.test_sd_refresh_keeps_each_operational_protection) ... ok
+test_workflow_refresh_reaches_api_and_preserves_user_actions (test_excel_updates.ExcelUpdates.test_workflow_refresh_reaches_api_and_preserves_user_actions) ... <REPO_ROOT>\backend\app\api\v1\endpoints\samples.py:389: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow().isoformat(timespec="seconds")
+ok
+test_arrival_and_computed_status_use_the_same_facility_day (test_live_facility_date.LiveFacilityDate.test_arrival_and_computed_status_use_the_same_facility_day) ... ok
+test_historical_cutoff_and_operational_records_stay_fixed_as_time_advances (test_live_facility_date.LiveFacilityDate.test_historical_cutoff_and_operational_records_stay_fixed_as_time_advances) ... ok
+test_missing_dates_completed_cancelled_and_future_plan_commitment (test_live_facility_date.LiveFacilityDate.test_missing_dates_completed_cancelled_and_future_plan_commitment) ... ok
+test_sample_list_uses_one_day_even_if_clock_rolls_during_serialization (test_live_facility_date.LiveFacilityDate.test_sample_list_uses_one_day_even_if_clock_rolls_during_serialization) ... ok
+test_sequential_requests_cross_midnight_without_restart_or_writes (test_live_facility_date.LiveFacilityDate.test_sequential_requests_cross_midnight_without_restart_or_writes) ... ok
+test_utc_midnight_boundary_past_today_future_and_summary (test_live_facility_date.LiveFacilityDate.test_utc_midnight_boundary_past_today_future_and_summary) ... ok
+test_daily_filter_status_people_and_plan_times (test_operation_plan_xlsx.OperationPlanXlsx.test_daily_filter_status_people_and_plan_times) ... ok
+test_downloads_are_read_only_with_existing_conflicts_and_actuals (test_operation_plan_xlsx.OperationPlanXlsx.test_downloads_are_read_only_with_existing_conflicts_and_actuals) ... ok
+test_empty_period_and_unknown_filter_still_produce_clear_workbook (test_operation_plan_xlsx.OperationPlanXlsx.test_empty_period_and_unknown_filter_still_produce_clear_workbook) ... ok
+test_historical_calendar_scope_and_completed_reporting_studies_preserved (test_operation_plan_xlsx.OperationPlanXlsx.test_historical_calendar_scope_and_completed_reporting_studies_preserved) ... ok
+test_permissions_and_request_validation (test_operation_plan_xlsx.OperationPlanXlsx.test_permissions_and_request_validation) ... ok
+test_setup_duration_is_not_72_hour_reservation_and_matches_read_only_workload (test_operation_plan_xlsx.OperationPlanXlsx.test_setup_duration_is_not_72_hour_reservation_and_matches_read_only_workload) ... ok
+test_user_values_stay_literal_text_in_excel (test_operation_plan_xlsx.OperationPlanXlsx.test_user_values_stay_literal_text_in_excel) ... ok
+test_week_normalizes_to_monday_clips_and_splits_half_open_intervals (test_operation_plan_xlsx.OperationPlanXlsx.test_week_normalizes_to_monday_clips_and_splits_half_open_intervals) ... ok
+test_docx_contacts_dedup_tbd_and_unchanged_objective (test_personnel_contact.PersonnelContactTests.test_docx_contacts_dedup_tbd_and_unchanged_objective) ... ok
+test_old_schema_addition_repeatable (test_personnel_contact.PersonnelContactTests.test_old_schema_addition_repeatable) ... ok
+test_partial_contact_validation_authorization_and_login (test_personnel_contact.PersonnelContactTests.test_partial_contact_validation_authorization_and_login) ... ok
+test_user_management_contact_write_reaches_docx_and_clear_preserves_email (test_personnel_contact.PersonnelContactTests.test_user_management_contact_write_reaches_docx_and_clear_preserves_email) ... ok
+test_users_api_contact_partial_and_clear (test_personnel_contact.PersonnelContactTests.test_users_api_contact_partial_and_clear) ... ok
+test_engine_rejects_each_execution_signal_without_mutation (test_replan_execution_guard.ReplanExecutionGuard.test_engine_rejects_each_execution_signal_without_mutation) ... ok
+test_plan_sample_late_engine_rejection_must_not_commit_fields (test_replan_execution_guard.ReplanExecutionGuard.test_plan_sample_late_engine_rejection_must_not_commit_fields) ... ok
+test_plan_sample_rejects_before_field_commit_even_with_allow_non_draft (test_replan_execution_guard.ReplanExecutionGuard.test_plan_sample_rejects_before_field_commit_even_with_allow_non_draft) ... ok
+test_planning_api_id_and_code_reject_before_dossier_commit (test_replan_execution_guard.ReplanExecutionGuard.test_planning_api_id_and_code_reject_before_dossier_commit) ... ok
+test_planning_api_late_engine_rejection_must_not_commit_dossier (test_replan_execution_guard.ReplanExecutionGuard.test_planning_api_late_engine_rejection_must_not_commit_dossier) ... ok
+test_sample_api_rejects_without_mutation (test_replan_execution_guard.ReplanExecutionGuard.test_sample_api_rejects_without_mutation) ... ok
+test_unexecuted_drafts_still_replan_on_all_paths (test_replan_execution_guard.ReplanExecutionGuard.test_unexecuted_drafts_still_replan_on_all_paths) ... ok
+test_ambiguous_normalized_study_code_rejects_without_partial_changes (test_sample_study_sync.SampleStudySync.test_ambiguous_normalized_study_code_rejects_without_partial_changes) ... ok
+test_database_failure_on_related_study_rolls_back_all_records (test_sample_study_sync.SampleStudySync.test_database_failure_on_related_study_rolls_back_all_records) ... ok
+test_existing_edit_permissions_are_enforced (test_sample_study_sync.SampleStudySync.test_existing_edit_permissions_are_enforced) ... ok
+test_explicit_clears_nullable_fields_and_rejects_required_name_atomically (test_sample_study_sync.SampleStudySync.test_explicit_clears_nullable_fields_and_rejects_required_name_atomically) ... ok
+test_failure_in_response_serialization_rolls_back_all_records (test_sample_study_sync.SampleStudySync.test_failure_in_response_serialization_rolls_back_all_records) ... ok
+test_normalized_code_and_missing_study (test_sample_study_sync.SampleStudySync.test_normalized_code_and_missing_study) ... ok
+test_only_sent_fields_change_and_repeated_save_does_not_plan (test_sample_study_sync.SampleStudySync.test_only_sent_fields_change_and_repeated_save_does_not_plan) ... ok
+test_related_scope_off_and_on_uses_each_study_and_existing_trm_scope (test_sample_study_sync.SampleStudySync.test_related_scope_off_and_on_uses_each_study_and_existing_trm_scope) ... ok
+test_sent_field_can_repair_study_drift_without_touching_omitted_fields (test_sample_study_sync.SampleStudySync.test_sent_field_can_repair_study_drift_without_touching_omitted_fields) ... ok
+test_shared_values_match_in_sample_study_and_word (test_sample_study_sync.SampleStudySync.test_shared_values_match_in_sample_study_and_word) ... ok
+test_10_datetime_timezone_normalization_and_validation_422 (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_10_datetime_timezone_normalization_and_validation_422) ... <REPO_ROOT>\backend\app\api\v1\planning.py:1259: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  utc_now = datetime.utcnow()
+<REPO_ROOT>\backend\app\api\v1\planning.py:1262: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+  parsed_start = _parse_step_dt(payload.actual_start, fallback_date, field_name="actual_start")
+<VENV_ROOT>\backend\venv\Lib\site-packages\fastapi\telemetry\_api.py:244: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+  return function(**arguments)
+ok
+test_11_reference_time_api_contract_for_task_workflow (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_11_reference_time_api_contract_for_task_workflow) ... ok
+test_12_unknown_extraction_info_not_assumed_polar (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_12_unknown_extraction_info_not_assumed_polar) ... ok
+test_13_mytasks_no_fabricated_actuals_and_separate_action_semantics (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_13_mytasks_no_fabricated_actuals_and_separate_action_semantics) ... ok
+test_14_excel_import_preserves_non_excel_records_without_code_guessing (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_14_excel_import_preserves_non_excel_records_without_code_guessing) ... ok
+test_15_auto_operational_timestamps_use_facility_local_time_standard (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_15_auto_operational_timestamps_use_facility_local_time_standard) ... ok
+test_16_historical_excel_import_ongoing_to_completed_transition (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_16_historical_excel_import_ongoing_to_completed_transition) ... ok
+test_17_mytasks_headless_browser_e2e_verification (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_17_mytasks_headless_browser_e2e_verification) ... <VENV_ROOT>\backend\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+  warnings.warn(
+<REPO_ROOT>\backend\app\api\v1\planning.py:1259: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  utc_now = datetime.utcnow()
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<REPO_ROOT>\backend\app\services\scheduling_engine.py:1946: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+<VENV_ROOT>\backend\venv\Lib\site-packages\fastapi\telemetry\_api.py:244: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+  return function(**arguments)
+ok
+test_18_mytasks_same_task_late_transition_and_consistency (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_18_mytasks_same_task_late_transition_and_consistency) ... <REPO_ROOT>\backend\app\services\scheduling_engine.py:2062: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_19_biological_plan_revision_workflow_and_atomicity (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_19_biological_plan_revision_workflow_and_atomicity) ... <REPO_ROOT>\backend\app\services\scheduling_engine.py:3433: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+<REPO_ROOT>\backend\app\services\scheduling_engine.py:3986: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+<REPO_ROOT>\backend\app\services\scheduling_engine.py:4364: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_1_missing_personnel_preserved_on_revalidation_and_blocks_approval (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_1_missing_personnel_preserved_on_revalidation_and_blocks_approval) ... <REPO_ROOT>\backend\app\api\v1\planning.py:829: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+ok
+test_20_biological_revision_headless_browser_e2e (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_20_biological_revision_headless_browser_e2e) ... ok
+test_21_biological_revision_review_fixes_isolation_token_delayed_and_concurrency (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_21_biological_revision_review_fixes_isolation_token_delayed_and_concurrency) ... ok
+test_22_equipment_peak_concurrent_usage_and_half_open_boundary (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_22_equipment_peak_concurrent_usage_and_half_open_boundary)
+C�HAZ KAPAS�TES�NDE GER�EK E�ZAMANLI TEPE KULLANIM (PEAK CONCURRENT USAGE), YARI-A�IK ARALIK [start, end), ... ok
+test_2_water_bath_reservation_persists_after_setup_step_completed (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_2_water_bath_reservation_persists_after_setup_step_completed) ... ok
+test_3_biological_reference_delay_propagates_to_dependent_steps_without_silent_mutation (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_3_biological_reference_delay_propagates_to_dependent_steps_without_silent_mutation) ... ok
+test_4_recompute_does_not_auto_complete_past_steps_or_fabricate_actual_times (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_4_recompute_does_not_auto_complete_past_steps_or_fabricate_actual_times) ... ok
+test_5_capacity_check_exception_surfaces_error_and_blocks_clean_or_approval (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_5_capacity_check_exception_surfaces_error_and_blocks_clean_or_approval) ... ok
+test_6_historical_cleanup_scope_ongoing_preservation_and_unverified_stats (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_6_historical_cleanup_scope_ongoing_preservation_and_unverified_stats) ... ok
+test_7_source_step_and_dependent_observation_tolerances_separated (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_7_source_step_and_dependent_observation_tolerances_separated) ... ok
+test_8_dependent_observation_actual_reference_time_verification (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_8_dependent_observation_actual_reference_time_verification) ... ok
+test_9_cross_study_and_intra_study_expected_biological_window_consistency (test_scheduling_engine_fixes.SchedulingEngineFixRound1Tests.test_9_cross_study_and_intra_study_expected_biological_window_consistency) ... ok
+test_allowed_late_records_and_unknown_times_preserve_validation (test_task_execution_approval.TaskExecutionApproval.test_allowed_late_records_and_unknown_times_preserve_validation) ... ok
+test_allowed_studies_normal_start_complete_and_reference (test_task_execution_approval.TaskExecutionApproval.test_allowed_studies_normal_start_complete_and_reference) ... ok
+test_closed_studies_reject_every_payload_without_any_write (test_task_execution_approval.TaskExecutionApproval.test_closed_studies_reject_every_payload_without_any_write) ... ok
+test_draft_pending_cannot_start_or_record_reference (test_task_execution_approval.TaskExecutionApproval.test_draft_pending_cannot_start_or_record_reference) ... ok
+test_existing_role_and_assignment_permissions_remain (test_task_execution_approval.TaskExecutionApproval.test_existing_role_and_assignment_permissions_remain) ... ok
+test_failed_records_survive_401_and_429_and_spoof_cannot_evade_limit (test_user_access_logs.UserAccessTests.test_failed_records_survive_401_and_429_and_spoof_cannot_evade_limit) ... ok
+test_inactive_identity_and_malformed_locked_request (test_user_access_logs.UserAccessTests.test_inactive_identity_and_malformed_locked_request) ... ok
+test_istanbul_date_filter_pagination_and_explicit_utc (test_user_access_logs.UserAccessTests.test_istanbul_date_filter_pagination_and_explicit_utc) ... ok
+test_login_failed_logout_snapshots_and_no_secrets (test_user_access_logs.UserAccessTests.test_login_failed_logout_snapshots_and_no_secrets) ... ok
+test_new_log_table_startup_repeat_and_user_deletion_preserve_snapshot (test_user_access_logs.UserAccessTests.test_new_log_table_startup_repeat_and_user_deletion_preserve_snapshot) ... ok
+test_proxy_priority_validation_ipv4_ipv6_and_chain_boundary (test_user_access_logs.UserAccessTests.test_proxy_priority_validation_ipv4_ipv6_and_chain_boundary) ... ok
+test_strict_roles_even_when_users_menu_granted (test_user_access_logs.UserAccessTests.test_strict_roles_even_when_users_menu_granted) ... ok
+test_identity_validation_and_admin_only_presence (test_user_activity.UserActivityTests.test_identity_validation_and_admin_only_presence) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_logout_before_open_blocks_delayed_requests_without_fake_seen_time (test_user_activity.UserActivityTests.test_logout_before_open_blocks_delayed_requests_without_fake_seen_time) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_logout_committed_by_another_session_wins_before_touch (test_user_activity.UserActivityTests.test_logout_committed_by_another_session_wins_before_touch) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_multiple_tabs_and_devices_aggregate_and_logout_only_this_browser (test_user_activity.UserActivityTests.test_multiple_tabs_and_devices_aggregate_and_logout_only_this_browser) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_new_tables_do_not_change_existing_logs_and_restart_preserves_tracking (test_user_activity.UserActivityTests.test_new_tables_do_not_change_existing_logs_and_restart_preserves_tracking) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_no_signal_uses_last_seen_and_never_invents_a_logout (test_user_activity.UserActivityTests.test_no_signal_uses_last_seen_and_never_invents_a_logout) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_open_events_filter_and_current_presence_filters (test_user_activity.UserActivityTests.test_open_events_filter_and_current_presence_filters) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_opening_id_cannot_be_reused_for_another_session_and_failure_rolls_back (test_user_activity.UserActivityTests.test_opening_id_cannot_be_reused_for_another_session_and_failure_rolls_back) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+<VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+test_restored_login_open_retry_refresh_and_heartbeat_are_distinct (test_user_activity.UserActivityTests.test_restored_login_open_retry_refresh_and_heartbeat_are_distinct) ... <VENV_ROOT>\backend\venv\Lib\site-packages\sqlalchemy\sql\schema.py:4296: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore[call-arg, no-any-return, no-untyped-call]  # noqa: E501
+ok
+
+----------------------------------------------------------------------
+Ran 125 tests in 366.230s
+
+OK

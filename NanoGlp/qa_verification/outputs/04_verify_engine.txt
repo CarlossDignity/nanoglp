@@ -1,0 +1,309 @@
+﻿Command exited with code 0.
+
+Command output:
+<VENV_ROOT>\backend\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+  warnings.warn(
+  ✓ 7 kurumsal kullanıcı (admin, emine, ezgi, koray, invivo_1, invivo_2, qa_user) seed edildi
+  ✓ admin rolü SYSADMIN
+  ✓ Tüm personelin parolası 'Nanolab2026!' olarak bcrypt ile şifrelendi
+  ✓ koray rolü PLANNING_COORDINATOR
+
+[1] ISO 10993-23 şablonu — Gün 0 Pazartesi, boş takvim
+  ✓ Gün dizilimi [0, 4, 7, 8, 9, 10]
+  ✓ Gün 0 esnek, Gün 4/7/8/9/10 biyolojik kilitli
+  ✓ Her adım tarihi = Gün 0 + ofset
+  ✓ Roller: Gün 0 TFM, Gün 7 SD+Teknisyen, diğerleri Teknisyen
+  ✓ Çalışma boyunca tek teknisyen (skorlama tutarlılığı)
+  ✓ 24/48/72. saat gözlemleri aynı referans saate kilitli
+  ✓ Boş takvimde çakışma yok
+
+[2] Taslak ↔ taslak — aynı Gün 0 ile ikinci taslak (FAZ 6.4: Esnek G0 boş saate yerleşir, Kilitli G7 PERSONNEL_OVERLAP)
+  ✓ Diğer DRAFT çalışma kıyas kümesinde
+  ✓ Boştaki 2. teknisyen seçildi (saat kaydırılmadan)
+  ✓ Esnek Gün 0 (TFM) 09:00-11:00 dolu olduğu için otomatik 11:00-13:00 boş dilimine yerleştirildi
+  ✓ Gün 7'de SD iki taslakta (başka aktif SD yok) → PERSONNEL_OVERLAP
+  ✓ Çakışmalar karşı taslağı (T-A) işaret ediyor
+  ✓ Tümü CRITICAL
+  ✓ T-A saatleri değişmedi
+
+[3] Hafta sonu — Gün 0 Çarşamba
+  ✓ Gün 4 (Pazar) ve Gün 10 (Cumartesi) → BIOLOGICAL_TIME_VIOLATION, saat kaydırılmadı
+  ✓ Gün 4 Pazar'da kaldı (öteleme yok)
+
+[4] 9 saat kuralı — iki teknisyen de Gün 8'de 510 dk dolu
+  ✓ 570 dk (>540) → CRITICAL PERSONNEL_OVERLAP
+  ✓ 9 saat çakışması ilgili adıma bağlı (Gantt vurgusu için)
+  ✓ APPROVED çalışma dokunulmayanlar listesinde
+  ✓ APPROVED çalışmanın saatleri değişmedi
+
+[5] Non-destructive — onaylı çalışma yeniden planlanamaz
+  ✓ APPROVED çalışma → PermissionError
+
+[6] Taslak yeniden planlama — eski kayıtlar SUPERSEDED
+  ✓ 2 eski çakışma SUPERSEDED olarak kapatıldı
+  ✓ Adımlar yenilendi (tekrar 6, birikme yok)
+  ✓ T-B için yalnızca güncel analiz açık
+  ✓ Eski kayıtlar silinmedi, denetim izi için saklandı
+
+[7] FAZ 5 & 5.1: JWT Auth, RBAC ve /api/v1/users Kullanıcı Yönetimi
+  ✓ Token olmadan GET /summary → 401
+  ✓ Token olmadan GET /users → 401
+  ✓ Hatalı şifre → 401
+  ✓ GET /auth/me (SYSADMIN)
+  ✓ GET /auth/me (emine/TFM)
+  ✓ GET /templates (PK)
+  ✓ POST /schedule-study (SD yetkili)
+  ✓ Onaylı çalışma kodu → 409
+  ✓ SYSADMIN GET /users → 200
+  ✓ TFM GET /users → 200
+  ✓ SD GET /users → 403
+  ✓ PK GET /users → 403
+  ✓ Boşluklu username → 422 Validation Error
+  ✓ POST /users yeni kullanıcı oluşturdu
+  ✓ Yeni oluşturulan kullanıcı kendi şifresiyle giriş yapabildi
+  ✓ PUT /users/{id} TFM tarafından güncellendi
+  ✓ DELETE /users/{id} SYSADMIN tarafından silindi
+  ✓ QA GET /summary → 200 (Read-Only)
+  ✓ QA GET /users → 403
+  ✓ QA POST /schedule-study → 403 (Yazma engellendi)
+  ✓ Teknisyen GET /summary → 403 (Yönetim ekranı engellendi)
+  ✓ Teknisyen GET /users → 403
+  ✓ Teknisyen GET /my-tasks kendi görevlerini döndürüyor
+  ✓ Teknisyen kendisine atanmış görevin durumunu güncelleyebiliyor
+  ✓ QA görev durumu güncelleyemez → 403
+
+[8] FAZ 6: Belge yükleme ve AI ayrıştırma (OpenAI çağrısı mock — ücretsiz, deterministik)
+  ✓ POST /documents/upload → 200 (200)
+  ✓ JSON: study_code + requested_start_date (YYYY-MM-DD) döndü
+  ✓ Test türü → ISO_10993_23_IC şablon önerisi
+  ✓ Alıntılar belgede doğrulandı → PARSED
+  ✓ Belge metni modele veri sınırlayıcı içinde gönderildi
+  ✓ Orijinal dosya SHA-256 ile saklandı
+  ✓ Yükleme + AI sonucu denetim izine yazıldı
+  ✓ Belgede geçmeyen çalışma kodu → NEEDS_REVIEW (uydurma veri işaretlendi)
+  ✓ Geçersiz tarih (2026-13-45) reddedildi, alan boş bırakıldı
+  ✓ Desteklenmeyen tür (.exe) → 415
+  ✓ QA belge yükleyemez → 403
+  ✓ Teknisyen belge yükleyemez → 403
+  ✓ QA belge listesini görebilir
+  ✓ API anahtarı yoksa → 503 + açıklayıcı mesaj (FAILED kaydı tutuldu)
+  ✓ Belgeden gelen verilerle plan oluşturuldu (source_document_id)
+  ✓ PLAN_FROM_AI_DOCUMENT denetim kaydı oluştu
+  ✓ PyMuPDF Vision PDF yükleme → 200
+  ✓ PyMuPDF Vision kullanıldı (PDF_VISION)
+  ✓ TIIS belgesinde study_code olmasa bile kendi alanları doluysa PARSED (sahte hata yok)
+  ✓ GPT-4o Vision'a base64 PNG görüntü (image_url) gönderildi
+  ✓ GET /api/v1/documents/dossier → 200
+  ✓ Dossier birleştirme: Lot No TIIS belgesinden kaynak rozetiyle alındı
+  ✓ Dossier birleştirme: Aklimatizasyon tarihi FM.083 belgesinden kaynak rozetiyle alındı
+  ✓ Dual-Source Check: Menşei Sertifikası ve FM.083 doğum tarihi eşleşti (MATCH)
+  ✓ Birleştirilmiş Dossier ile planlama → 200
+  ✓ Birleştirilmiş Dossier verileri (Sponsor, Lot, Polar/Apolar) Study tablosuna kaydedildi
+
+[9] FAZ 6.2: SD Devir, Hafta Sonu Çözüm Motoru, Su Banyosu Kilidi, Dossier İzolasyonu ve .docx Üretici
+  ✓ Belgedeki eski SD 'Yiğit BABAOĞLU' aktif SD listesinde yok → devir uyarısı + aktif SD önerisi
+  ✓ Eski çalışan 'Yiğit BABAOĞLU' veritabanına aktif kullanıcı olarak EKLENMEDİ
+  ✓ Çalışma paketleri (dossier_key) izole olarak listelendi
+  ✓ Dossier izolasyonu: farklı paketlerin belgeleri birbirine karışmadı
+  ✓ 08.08.2026 (Cmt G9) ve 09.08.2026 (Paz G10) gözlemleri WARNING seviyesinde üretildi
+  ✓ Hafta sonu uyarısında her iki Tek Tık Çözüm Butonu mevcut
+  ✓ Çözüm 1 ('Hafta Sonu Nöbetçi Personeli Onayla') tüm hafta sonu uyarılarını RESOLVED yaptı
+  ✓ Çözüm 2 ('Ekstraksiyonu Cuma'ya Hizala') ile 0 hafta sonu insan görevi oluştu
+  ✓ G0 sabit (30.07), Ekstraksiyon Cuma (07.08), Enjeksiyon Pazartesi (10.08), Gözlemler Salı-Çarşamba-Perşembe
+  ✓ Çalkalamalı Su Banyosu 1 (EQ-WB-001, Polar Max: 3, Apolar Max: 1) veritabanında tanımlı
+  ✓ Aynı 72s pencerede 2. Apolar çalışma → CRITICAL EQUIPMENT_OVERLAP ('Çalkalamalı Su Banyosu Apolar Kapasite Aşımı (Max: 1)')
+  ✓ Cihaz Çözüm Butonu ('Cihazın Boşaldığı İlk Güne Kaydır') ekstraksiyonu boş güne kaydırdı ve cihaz çakışmasını çözdü
+  ✓ GET /api/v1/studies/{id}/export-study-plan → 200 (.docx Word belgesi döndü)
+  ✓ Üretilen .docx içinde Çalışma Kodu, Sponsor, Test Maddesi, Lot, Polar/Apolar Çözücüler, Aktif SD 'Ezgi Nur AKIN', TFM 'Emine ARMUTOĞLU', gerçek görev atamaları ve Takvim yer alıyor; atanmamış şablon kişileri yerine TBD kullanılıyor
+  ✓ FAZ 6.5: DOCX alanları kayıt değerlerini koruyor; eksik tamamlanma tarihi TBD
+
+[10] FAZ 6.3: Kalıcı Master Takvim (/calendar), Haftalık İş Yükü (/workload-weekly) ve Taslak Onayı (/approve)
+  ✓ GET /api/v1/planning/calendar → 200
+  ✓ Master Takvim (/calendar) tüm çalışmaları, adımları ve görev olan aktif tarih/haftaları döndürüyor
+  ✓ POST /api/v1/planning/studies/{id}/approve → DRAFT çalışmayı APPROVED statüsüne geçirdi
+  ✓ Onay sonrası Dashboard 'Aktif Çalışmalar' sayacı +1 arttı, 'Taslak Çalışma' sayacı -1 azaldı
+  ✓ GET /api/v1/planning/workload-weekly → 7 günlük (Pzt-Paz) personel iş yükü matrisi döndü
+  ✓ GET /api/v1/planning/steps?include_all=true → geçmiş/taslak dahil tüm biyolojik kilometre taşlarını döndürdü
+
+[11] FAZ 6.4: 4 Şablon, Kanonik Sözleşme Eşleştirmesi, Canlı Kalibrasyon DB (/calibration) ve Çözüm Sonrası Re-Validation
+  ✓ 4 GLP test şablonu (ISO 10993-23, 10993-5, 10993-10, 10993-11) aktif
+  ✓ GET /api/v1/planning/calibration → şablon görev süreleri ve EQ-WB-001 kapasiteleri veritabanından okundu
+  ✓ PUT /api/v1/planning/calibration → veritabanını güncelledi ve AuditLog kaydı üretti
+
+[12] FAZ 7.2: EXECUTIVE (Üst Yönetim) Rolü, Dinamik Rol & Ekran Yetki Matrisi (/users/roles) ve Salt Okunur Koruması
+  ✓ GET /api/v1/users/roles → 200
+  ✓ EXECUTIVE rolü varsayılan olarak Salt Okunur ve sadece izleme ekranları (dashboard, samples, planning, personnel, studies, conflicts) açık<VENV_ROOT>\backend\venv\Lib\site-packages\fastapi\telemetry\_api.py:244: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+  return function(**arguments)
+
+  ✓ EXECUTIVE kullanıcısı (ozkan.bey) oluşturuldu
+  ✓ EXECUTIVE GET /summary (İzleme) → 200
+  ✓ EXECUTIVE GET /calendar (İzleme) → 200
+  ✓ EXECUTIVE POST /schedule-study → 403 (Salt Okunur İzleme Modu yazmayı engelledi)
+  ✓ EXECUTIVE GET /users → 403
+  ✓ SYSADMIN POST /users/roles ile yeni özel rol oluşturdu
+  ✓ SYSADMIN PUT /users/roles/{code} ile ekran yetkilerini güncelledi
+  ✓ TFM rol matrisini değiştiremez (Sadece SYSADMIN) → 403
+
+[13] FAZ 8.1: Test Kısıtlama Takvimi, Kafes + Dr. Anoop Esneklik %, 24-72s Cihaz Motoru, 5 Şablon, Numune & Çalışma Takip
+  ✓ QA (salt okunur) test kısıtlaması ekleyemez → 403
+  ✓ TFM test kısıtlaması ekleyemez (Sadece SYSADMIN) → 403
+  ✓ Bitiş tarihi başlangıçtan önce olan kısıtlama → 422
+  ✓ POST /restrictions (SYSADMIN) → kısıtlama kaydı oluşturuldu
+  ✓ EXECUTIVE kısıtlamaları görüntüleyebilir (GET → 200)
+  ✓ Gün 0 (07.12) kısıtlı aralıkta → restricted_until + 1 = 18.12.2026'ya ötelendi
+  ✓ Otomatik tarih planlaması bilgisi tam metinle kaydedildi
+  ✓ Takvimin G0 adımı yeni Gün 0'a taşındı
+  ✓ Bilgi çalışma kaydına (description) yazıldı
+  ✓ ALL kısıtlaması + takma ad (ISO_10993_5_CYT): Cuma biten kısıtlama → hafta sonu atlanıp Pazartesi'ye öteleme
+  ✓ Kısıtlama yalnızca ilgili test şablonunu etkiler (sitotoksisite ötelenmedi)
+  ✓ ISO_10993_5_CYT takma adı kanonik şablona çözüldü
+  ✓ DELETE /restrictions/{id} (SYSADMIN) → kısıtlama silindi
+  ✓ Kısıtlama silinince aynı çalışma talep edilen tarihe planlandı ve otomatik tarih notu temizlendi
+  ✓ Oda kafes tablosu: Tavşan 100/%100→200, Rat 100/%40→140, Kobay 100/%50→150, Fare 120/%50→180
+  ✓ PUT /room-capacities: 120 × (1 + %50) = 180 Kafes
+  ✓ QA kafes kapasitesini değiştiremez → 403
+  ✓ Doluluk ≤ Fiziksel Kafes → OK (3 kafes)
+  ✓ Fiziksel < Doluluk ≤ Planlama Kapasitesi → yalnızca bilgi etiketi (çalışma engellenmedi)
+  ✓ Doluluk > Sistem Planlama Kapasitesi → kapasite uyarısı (ROOM_CAPACITY_EXCEEDED)
+  ✓ Uyarıda 'İlk Boşalan Tarihe Kaydır' çözüm butonu var
+  ✓ Çözüm uygulandı: Gün 0 ilk boşalan tarihe kaydırıldı ve kapasite uyarısı kalktı
+  ✓ Yalnızca 24-72s darboğaz cihazlar tanımlı: EQ-WB-001, EQ-INC-001, EQ-OVN-001
+  ✓ Sitotoksisite: 0 kafes, ilk çalışma CO2 inkübatör / etüv kapasitesinde
+  ✓ 2. sitotoksisite aynı 24s pencerede → EQ-INC-001 CO2 İnkübatör kapasite aşımı
+  ✓ ISO_10993_6_IMP: 10 biyolojik adım, 3 tavşan kafesi
+  ✓ Kafes gereksinimleri: IC 3, IMP 3, SENS 3 (kobay), SYS 2 (kemirgen), CYT 0
+  ✓ İmplantasyon takvimi G0,G4,G7,G8,G9,G10,G14,G21,G28,G35
+  ✓ ISO 10993-6 için .docx Study Plan üretildi (başlık, standart ve Annex A uyarlandı)
+  ✓ Örnek veri tohumlandı: 6 numune/çalışma kaydı, 4 kullanıcı (Ayşe Özgür, Burcu DİGER KULAK, İlknur Toklu, TRM Kabul)
+  ✓ Tohumlama idempotent (ikinci çalıştırmada kayıt eklenmedi)
+  ✓ GET /samples → 6 kayıt + özet şeridi
+  ✓ Özet: Beklenen / Planlanan / Devam eden / Gecikmiş + ÇY bazında açık çalışmalar
+  ✓ Çalışma Yöneticisi bazında: Ezgi Nur AKIN, Ayşe Özgür, Burcu DİGER KULAK, Atanmamış
+  ✓ /api/samples kısa yolu da çalışıyor
+  ✓ Durumlar: 078 Beklenen, 072 Planlanan, 031 Devam eden
+  ✓ GLP2026-026: final rapor süresi geçti → Gecikmiş iş
+  ✓ Teknisyen Numune Takip ekranına giremez → 403
+  ✓ Satış rolü satış bilgilerini (Teklif No) düzenleyebilir
+  ✓ Satış rolü numune kabul (TRM) alanlarını düzenleyemez → 403
+  ✓ TRM Kabul rolü satış alanlarını düzenleyemez → 403
+  ✓ TRM Kabul: 'Aynı numuneyi kullanan diğer çalışmalar' (076, 073) ortak güncellendi
+  ✓ Bağlantılı çalışmalar listesi (TI-2026-0016) ve ortak Lot doğrulandı
+  ✓ EXECUTIVE (GM/GMY) numune kaydını düzenleyemez → 403
+  ✓ EXECUTIVE otomatik takvim oluşturamaz → 403
+  ✓ EXECUTIVE numune detayını görüntüleyebilir
+  ✓ Satış rolü Dashboard özetini görebilir ancak çalışma takvimi oluşturamaz (403)
+  ✓ İş Akışı & Takvimi Planla: 072 için otomatik taslak çalışma + takvim oluştu
+  ✓ Taslak rapor = bitiş + 3 gün, Final rapor = bitiş + 7 gün
+  ✓ 11 adımlı iş akışı: sözleşme, numune kabulü ve taslak plan otomatik tamamlandı
+  ✓ Çalışma kaydı numune verileriyle oluştu (ISO_10993_6_IMP)
+  ✓ Satırdan Study Plan (.docx) indirildi (GM/GMY salt okunur dahil)
+  ✓ Takvimi olmayan satırda salt okunur rol için açıklayıcı 409 döner
+  ✓ ÇY, KG onayını veremez → 403
+  ✓ Plan onayı: ÇY · KG · TBY imzaları kişi adı ve tarihiyle kaydedildi → adım 6 tamamlandı
+  ✓ Satış, Çalışma Yöneticisi adımını (Etik kurul) tamamlayamaz → 403
+  ✓ Satış, 'Ödemenin tamamlanması' adımını tamamlayabilir
+  ✓ Tüm Planlananları Otomatik Takvimle: 076 (Sitotoksisite) ve 073 (Sensitizasyon) takvimlendi
+  ✓ 076 çalışması Ayşe Özgür'e atandı ve takvimlendi
+  ✓ Excel (.xlsx) içe aktarma: başlık satırı otomatik bulundu, 2 kayıt oluştu
+  ✓ CSV (;) içe aktarma: mevcut kayıt güncellendi
+  ✓ İçe aktarma: analiz adından şablon (sitotoksisite) çıkarıldı, tarih ve alanlar eşlendi
+  ✓ EXECUTIVE Excel içe aktaramaz → 403
+
+[14] FAZ 8.2: Şablona Özgü Study Plan (.docx) Bölüm 6–10 Metinleri ve Çekmeceden TIIS / CoA / FM.083 PDF Yükleme + Otomatik Doldurma
+  ✓ ISO 10993-6 .docx: bölüm metinleri şablona göre dinamik (eksik=[], kalan=[])
+  ✓ ISO 10993-6 .docx: protokol metni hedef standarda uyarlandı; referans şeklin özgün kaynak açıklaması korundu
+  ✓ ISO 10993-6 .docx: eksik lot ve tamamlanma tarihi alanları TBD
+  ✓ ISO 10993-5 .docx: bölüm metinleri şablona göre dinamik (eksik=[], kalan=[])
+  ✓ ISO 10993-5 .docx: protokol metni hedef standarda uyarlandı; referans şeklin özgün kaynak açıklaması korundu
+  ✓ ISO 10993-5 .docx: eksik lot ve tamamlanma tarihi alanları TBD
+  ✓ ISO 10993-10 .docx: bölüm metinleri şablona göre dinamik (eksik=[], kalan=[])
+  ✓ ISO 10993-10 .docx: protokol metni hedef standarda uyarlandı; referans şeklin özgün kaynak açıklaması korundu
+  ✓ ISO 10993-10 .docx: eksik lot ve tamamlanma tarihi alanları TBD
+  ✓ ISO 10993-11 .docx: bölüm metinleri şablona göre dinamik (eksik=[], kalan=[])
+  ✓ ISO 10993-11 .docx: protokol metni hedef standarda uyarlandı; referans şeklin özgün kaynak açıklaması korundu
+  ✓ ISO 10993-11 .docx: eksik lot ve tamamlanma tarihi alanları TBD
+  ✓ EXECUTIVE (salt okunur) çekmeceden belge yükleyemez → 403
+  ✓ Teknisyen belge yükleyemez → 403
+  ✓ TRM Kabul çekmeceden 2 PDF (TIIS + CoA) yükledi → Vision OCR ile okundu
+  ✓ Lot / SKT / Üretim Tarihi / Saklama Koşulu PDF'ten SampleRecord'a yazıldı
+  ✓ Polar / Apolar ekstraksiyon çözücüleri PDF'ten okunup kaydedildi
+  ✓ Sponsor ve Test Maddesi Adı doldu ('(Numune bekleniyor)' yer tutucusu değiştirildi)
+  ✓ Belgeler çalışmanın klasörüne (dossier_key = study_code) kaydedildi
+  ✓ GET /samples/{id}/documents klasördeki belgeleri listeledi
+  ✓ Desteklenmeyen dosya türü satır bazında hata döner (diğer dosyalar etkilenmez)
+  ✓ Belgelerden dolan Lot ve çözücü bilgileri planlamada Study kaydına aktarıldı
+  ✓ Kayıtta dolu olan Lot, belgedekinden farklıysa ezilmeden 'fark' olarak bildirildi
+  ✓ Dolu alan korundu, boş SKT belgeden dolduruldu
+  ✓ Bağlı Study kaydı (alanlar + dossier_metadata.document_autofill) güncellendi
+  ✓ Aynı TI kodunu paylaşan 076 ve 073 çalışmalarının boş alanlarına yayıldı
+  ✓ overwrite=true ile Lot belgedeki değerle güncellendi
+  ✓ Study.test_item_batch de eşitlendi
+  ✓ Study Plan .docx belgesi yüklenen belgedeki Lot ile dolduruldu
+
+[15] FAZ 8.3: Study Status last version (2).xlsx Tam İçe Aktarım (88 GLP + 5 Non-GLP + 47 İş Akışı), 12 Şablon TAT/Hayvan Akıbeti ve Otomatik Takvimleme
+  ✓ IN VIVO TEST SÜRELERİ & TEKRAR KULLANIM: 12 şablon eksiksiz tanımlı
+  ✓ TAT (karantinalı/karantinasız) ve maksimum hayvan sayıları Excel ile birebir uyumlu
+  ✓ Tesiste mevcut hayvan stok bilgisi (Guinea pig: 152, Rabbit: 98, Mouse: 20, Rat: 19) doğrulandı
+  ✓ Study Status last version (2).xlsx: 88 GLP + 5 Non-GLP = 93 çalışma ve 47 numune iş akışı içe aktarıldı
+  ✓ Excel satırları aktarıldı; dosyada olmayan kayıtlar korundu
+  ✓ 88 GLP durum dağılımı birebir: 3 Beklenen, 14 Planlanan, 30 Devam Eden, 41 Biten ({'PLANNED': 14, 'COMPLETED': 41, 'EXPECTED': 3, 'ONGOING': 30})
+  ✓ 5 Non-GLP durum dağılımı birebir: 2 Planlanan, 3 Devam Eden ({'ONGOING': 3, 'PLANNED': 2})
+  ✓ Eski ÇY Yiğit Babaoğlu pasif (is_active=False) olarak korundu, aktif SYSADMIN hesabına dokunulmadı
+  ✓ Devam eden 030 görevleri korundu; yeni Beklenen 059 taslağı takvimlendi
+  ✓ Beklenen/Planlanan/Devam Eden tüm satırlarda Study Plan İndir (.docx) sorunsuz çalışıyor
+
+[16] FAZ 8.4: yigit SYSADMIN Koruması, Test Kısıtlama SYSADMIN Yetkisi, Personel/ÇY Rol Filtresi, Dashboard Erişim Matrisi ve Hızlı Takvim Motoru
+  ✓ /api/v1/auth/me → SYSADMIN rolü, aktif durumu ve allowed_menus senkronize
+  ✓ PUT /api/v1/users/{id}: aktif SYSADMIN kendi rolünü düşüremez → 400
+  ✓ PUT /api/users/{id}: aktif SYSADMIN kendi hesabını pasife alamaz → 400
+  ✓ GET /api/v1/personnel: SYSADMIN, EXECUTIVE, SALES ve TRM_KABUL hariç tutuldu
+  ✓ GET /workload & /personnel-workload: yalnızca gerçek laboratuvar personeli listeleniyor
+  ✓ SYSADMIN (yigit) Çalışma Yöneticisi (SD) olarak atanamaz → 400
+  ✓ Varsayılan rol matrisi: 'dashboard' sadece SYSADMIN, EXECUTIVE ve TFM rollerinde açık
+  ✓ GET /api/v1/planning/calendar 113 çalışmayı 549 ms'de döndürdü ve bozuk Non-GLP kodları temizlendi
+
+[17] FAZ 9.2: Geçmiş Görevlerin Kapatılması (Referans: 03.11.2026), Çakışma Kategorizasyonu (CONFIRMED vs MISSING_INFO) ve Recompute Motoru
+  ✓ POST /api/v1/planning/recompute-conflicts başarıyla çalıştı
+  ✓ Referans tarih 2026-11-03 baz alınarak biten çalışmalar (40) kapatıldı ve devam eden çalışmaların geçmiş adımları (15) COMPLETED yapılmadan aktif çakışmadan hariç tutuldu
+  ✓ Biten çalışmaların adımları COMPLETED (uydurma saat yok); GLP2026-005 ve GLP2026-030 (Devam Eden): < 03.11.2026 geçmiş adımlar COMPLETED yapılmadan aktif çakışmadan hariç tutuldu, >= 03.11.2026 gelecekteki adımlar PENDING korundu
+  ✓ GET /api/v1/planning/steps?active_only=true yalnızca aktif/bekleyen (>= 03.11.2026) görevleri döndürdü (145 aktif / 158 toplam)
+  ✓ Açık çakışmalar 2 kategoriye ayrıldı: 18 Gerçek Çakışma + 133 Eksik Bilgi Kaynaklı = 151 Toplam
+  ✓ Gerçek Çakışmalar (CONFIRMED_CONFLICT) eksiksiz tarih/atama içeren gerçek darboğazlardan oluşuyor
+  ✓ Eksik Bilgi Sebebiyle Çakışmalar (MISSING_INFO) rozet (missing_info_badges) ve açıklama etiketleri içeriyor
+  ✓ GET /api/v1/planning/summary: confirmed_conflicts, missing_info_conflicts ve doğrulanmamış geçmiş görev ayrımları (historical_excluded_tasks / historical_completed_tasks) birebir uyumlu
+  ✓ POST /api/v1/samples/{id}/plan ile GLP2026-031 başlangıç tarihi teyit edildi
+  ✓ Başlangıç tarihi girilip Recompute çalıştırıldığında GLP2026-031 için 'MISSING_START_DATE' eksik bilgi rozeti kalktı
+
+[18] FAZ 9.3: Otomatik GLP Sayacı (GLP2026-083), Devam Eden (11 Sahada / 22 Rapor-QA), Hayvan/Sarf & Sözleşme ve Excel Dışa Aktarım
+  ✓ Otomatik sıradaki çalışma kodu sayacı: korunan 090/091 sonrası GLP2026-092 (GLP) ve NGLP-2026-012 (Non-GLP)
+  ✓ Korunan operasyonel durumlar dahil numune özeti listedeki kayıtlarla uyumlu
+  ✓ Planlama özeti korunan numune operasyon durumlarıyla uyumlu
+  ✓ Excel 16. Sütun dağılımı: 3 Sarf Malzeme Bekleniyor, 10 Karantina (+7g), 6 Tekrar Kullanım (Vet/HADYEK)
+  ✓ GLP2026-077, 078, 079 (DiSERA): '⚠️ Sarf Malzeme Bekleniyor' uyarı rozeti doğrulandı
+  ✓ GLP2026-072 (Mevcut Karantina): 'Karantina (+7g)' rozeti ve +7 gün TAT farkı doğrulandı
+  ✓ SPONSOR SÖZLŞ.-SPONSOR AGREEM. sekmesinden sözleşme/taahhüt tarihleri ve 'Sözleşme Termini Aşılıyor' uyarısı doğrulandı
+  ✓ Açık geç rapor tarihi sözleşme termini uyarısı üretiyor
+  ✓ GET /api/v1/samples/export-excel başarıyla çalıştı (18961 byte .xlsx)
+  ✓ İndirilen Excel (.xlsx) dosyası 1 başlık + tüm korunan çalışma satırları ve 23 kurumsal sütun içeriyor
+
+[19] FAZ 10: Güvenlik Denetimi (Auth Audit, Brute-Force 429, Şifre Değiştirme, Dosya Güvenliği, WAL Modu & Security Headers)
+  ✓ Token olmadan GET /api/v1/samples → 401
+  ✓ Token olmadan GET /api/v1/planning/calendar → 401
+  ✓ Token olmadan GET /api/v1/studies/ → 401
+  ✓ Token olmadan GET /api/v1/documents → 401
+  ✓ Token olmadan GET /api/v1/restrictions → 401
+  ✓ Token olmadan GET /api/v1/room-capacities → 401
+  ✓ Token olmadan GET /api/v1/long-equipment → 401
+  ✓ Token olmadan GET /api/v1/personnel/ → 401
+  ✓ Brute-Force Koruması: 60 sn içinde >5 başarısız giriş → HTTP 429 Too Many Requests + AuditLog
+  ✓ POST /auth/change-password: hatalı mevcut şifre → 400
+  ✓ POST /auth/change-password: <8 karakter şifre → 422
+  ✓ POST /auth/change-password: şifre bcrypt ile güncellendi ve AuditLog'a yazıldı
+  ✓ Path Traversal ('../../etc/passwd.txt') reddedildi → 400
+  ✓ Magic Bytes kontrolü: PDF uzantılı çalıştırılabilir (MZ) sahte dosya reddedildi → 415
+  ✓ import-excel: çalıştırılabilir (.php) dosya reddedildi → 415
+  ✓ SQLite WAL modu ('wal') ve foreign_keys (1) aktif
+  ✓ HTTP Security Headers (nosniff, DENY, XSS-Protection, Referrer-Policy) doğrulandı
+  ✓ ENV=production modunda /docs, /redoc ve /openapi.json devre dışı (404)
+
+TÜM TESTLER GEÇTİ (262 kontrol) — gerçek veritabanına dokunulmadı.
