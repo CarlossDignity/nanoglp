@@ -123,3 +123,84 @@ test('planning menu permission stays in force while operational status remains v
     readOnlyResult(ctx);
   } finally { ctx.view.unmount(); }
 });
+
+test('Excel import with skipped placeholder row shows partial import notice and unimported row details', async () => {
+  const sample = {
+    id: 9,
+    study_code: 'GLP-TEST-9',
+    status: 'PLANNED',
+    dates: {},
+    progress: 0,
+    contacts: [],
+    related: [],
+    study: { id: 19, status: 'DRAFT', has_schedule: true },
+    scheduled: true,
+    workflow: [approval(6, false), approval(11, false)],
+  };
+  const f = (globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples', 'planning'] },
+    routes: [],
+    calls: [],
+    request: async (name, args) => {
+      f.calls.push({ name, args });
+      if (name === 'getSamples') {
+        return { data: { items: [sample], permissions: { can_plan: true, can_import: true } } };
+      }
+      if (name === 'importSamplesExcel') {
+        return {
+          data: {
+            created: 0,
+            updated: 16,
+            unchanged: 77,
+            failed: 0,
+            review_required: 2,
+            processed_rows: 93,
+            skipped: 1,
+            skipped_rows: [
+              {
+                sheet: 'GLP Medikal',
+                row: 11,
+                serial_no: 4,
+                raw_code: 'GLP2026-XXX',
+                reason: 'Çalışma kodu bekleniyor — aktarılmadı',
+              },
+            ],
+            changes: [],
+            reviews: [],
+            errors: [],
+            scheduling: [],
+            data: { items: [sample], permissions: { can_plan: true, can_import: true } },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${name}`);
+    },
+  });
+  let view;
+  await act(async () => {
+    view = create(React.createElement(SampleTracking));
+  });
+  try {
+    const fileInput = view.root.findAllByType('input').find((inp) => inp.props.type === 'file');
+    await act(async () => {
+      await fileInput.props.onChange({
+        target: { files: [{ name: 'Study Status last version09.11.xlsx' }], value: 'x' },
+      });
+    });
+    const noticeBanner = text(view.root.findByProps({ 'data-testid': 'import-notice-banner' }));
+    assert.match(noticeBanner, /Kısmi aktarım/);
+    assert.match(noticeBanner, /93 işlenen/);
+    assert.match(noticeBanner, /1 aktarılmayan/);
+    assert.match(noticeBanner, /GLP2026-XXX/);
+    assert.match(noticeBanner, /Çalışma kodu bekleniyor — aktarılmadı/);
+
+    const skippedCard = text(view.root.findByProps({ 'data-testid': 'import-skipped-rows' }));
+    assert.match(skippedCard, /İşlenen satır: 93 · Aktarılmayan satır: 1/);
+    assert.match(skippedCard, /GLP Medikal/);
+    assert.match(skippedCard, /Satır 11 \(Sıra No 4\)/);
+    assert.match(skippedCard, /GLP2026-XXX/);
+    assert.match(skippedCard, /Çalışma kodu bekleniyor — aktarılmadı/);
+  } finally {
+    view.unmount();
+  }
+});

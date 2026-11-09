@@ -98,13 +98,23 @@ def norm_key(s: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", _ascii(s).lower()).strip()
 
 
-def parse_date_any(v: Any) -> Optional[date]:
-    if v is None or v == "":
+def parse_date_any(v: Any, epoch: Any = None) -> Optional[date]:
+    if v is None or v == "" or isinstance(v, bool):
         return None
     if isinstance(v, datetime):
         return v.date()
     if isinstance(v, date):
         return v
+    if isinstance(v, (int, float)):
+        if 1 <= float(v) <= 2958465:
+            from openpyxl.utils.datetime import WINDOWS_EPOCH, from_excel
+
+            dt = from_excel(v, epoch=epoch or WINDOWS_EPOCH)
+            if isinstance(dt, datetime):
+                return dt.date()
+            if isinstance(dt, date):
+                return dt
+        return None
     s = re.sub(r"\s+", " ", str(v)).strip()
     if not s or s == "-" or norm_key(s) in ("baslandi", "baslanmadi", "planning", "beklemede"):
         return None
@@ -1324,7 +1334,7 @@ def normalize_study_director_name(raw: Optional[str]) -> Optional[str]:
     return s
 
 
-def ensure_excel_personnel_users(db: Session) -> Dict[str, Any]:
+def ensure_excel_personnel_users(db: Session, commit: bool = True) -> Dict[str, Any]:
     """Excel'deki tüm personel için kullanıcı hesaplarını (varsayılan şifre NanoLab2026!) oluşturur/günceller."""
     from app.models.role_permission import ensure_default_role_permissions
     from app.utils.security import get_password_hash
@@ -1360,7 +1370,10 @@ def ensure_excel_personnel_users(db: Session) -> Dict[str, Any]:
                 changed = True
             if changed:
                 updated.append(username)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return {"created": created, "updated": updated}
 
 
@@ -1504,14 +1517,78 @@ def _build_default_workflow_for_status(
     )
 
 
+def _is_missing_study_code(code: Any) -> bool:
+    text = str(code).strip() if code is not None else ""
+    return not text or text in {"-", "–", "—"}
+
+
+def _is_placeholder_study_code(code: Any) -> bool:
+    cleaned = re.sub(r"\s+", "", str(code or "")).upper()
+    if not cleaned:
+        return False
+    return bool(
+        re.search(r"(^|[-_/])X{2,}$", cleaned)
+        or cleaned in {"XXX", "XX", "TBD", "PENDING", "BEKLEMEDE"}
+    )
+
+
 def _validate_import_study_code(code: Any, location: str) -> None:
     # A display placeholder cannot identify a study or safely match an existing row.
-    text = str(code).strip() if code is not None else ""
-    if not text or text in {"-", "–", "—"}:
+    if _is_missing_study_code(code) or _is_placeholder_study_code(code):
         raise ValueError(
             f"{location}: Çalışma Kodu boş veya yer tutucu. "
             "Gerçek çalışma kodunu doldurun; bu dosyanın aktarımı yapılmadı."
         )
+
+
+def _is_abroad_lab(lab_value: Any) -> bool:
+    k = norm_key(lab_value)
+    return "yurt disi" in k or "abroad" in k
+
+
+def _is_historical_abroad_sample(sample: SampleRecord) -> bool:
+    code = str(sample.study_code or "").strip().upper()
+    return (
+        code.startswith("GLP2026-YD")
+        or _is_abroad_lab(sample.test_laboratory)
+        or "yurt disi calismasi" in norm_key(sample.sample_note)
+    )
+
+
+def _clean_match_text(raw: Any) -> Optional[str]:
+    if raw is None:
+        return None
+    s = re.sub(r"\s+", " ", str(raw)).strip()
+    if not s or s in {"-", "–", "—"}:
+        return None
+    return s
+
+
+def _clean_quote_no(raw: Any) -> Optional[str]:
+    s = _clean_match_text(raw)
+    if not s or norm_key(s) in ("beklemede", "waiting", "pending", "yok"):
+        return None
+    return s
+
+
+def _abroad_match_key(
+    ti_code: Any,
+    quote_no: Any,
+    test_item_name: Any,
+    requested_analysis: Any,
+) -> Optional[Tuple[str, str, str, str]]:
+    cleaned_ti = _clean_ti_code(ti_code)
+    cleaned_quote = _clean_quote_no(quote_no)
+    cleaned_item = _clean_match_text(test_item_name)
+    cleaned_analysis = _clean_match_text(requested_analysis)
+    if not (cleaned_ti and cleaned_quote and cleaned_item and cleaned_analysis):
+        return None
+    return (
+        re.sub(r"\s+", "", cleaned_ti).upper(),
+        re.sub(r"\s+", "", cleaned_quote).upper(),
+        cleaned_item.casefold(),
+        cleaned_analysis.casefold(),
+    )
 
 
 def _clean_code(raw: Any, sira_no: int) -> str:
@@ -1557,6 +1634,7 @@ def _import_study_status_workbook(
     from openpyxl import load_workbook
 
     wb = load_workbook(io.BytesIO(content), data_only=True)
+    wb_epoch = getattr(wb, "epoch", None)
 
     ws_glp = next((wb[n] for n in wb.sheetnames if "glp medikal" in norm_key(n)), None)
     ws_nglp = next((wb[n] for n in wb.sheetnames if "non glp" in norm_key(n)), None)
@@ -1571,6 +1649,19 @@ def _import_study_status_workbook(
     if ws_nglp is not None:
         ws_nglp = SheetColumns(ws_nglp, 6, "non_glp")
 
+    historical_abroad_by_key: Dict[Tuple[str, str, str, str], List[SampleRecord]] = {}
+    for existing_sample in db.query(SampleRecord).order_by(SampleRecord.id.asc()).all():
+        if not _is_historical_abroad_sample(existing_sample):
+            continue
+        m_key = _abroad_match_key(
+            existing_sample.test_item_code,
+            existing_sample.quote_no,
+            existing_sample.test_item_name,
+            existing_sample.requested_analysis,
+        )
+        if m_key is not None:
+            historical_abroad_by_key.setdefault(m_key, []).append(existing_sample)
+
     # 1) Sponsor sözleşme sekmesinden yedek iletişim / sözleşme tarihi sözlüğü
     sponsor_lookup: Dict[str, Dict[str, Any]] = {}
     if ws_sp is not None:
@@ -1582,7 +1673,7 @@ def _import_study_status_workbook(
             fk = _wf_firm_cat(firm or sp_col)
             person = ws_sp.cell(r, 5).value
             mail = ws_sp.cell(r, 6).value
-            ag_date = parse_date_any(ws_sp.cell(r, 12).value)
+            ag_date = parse_date_any(ws_sp.cell(r, 12).value, epoch=wb_epoch)
             if fk and fk not in sponsor_lookup and (person or mail or ag_date):
                 sponsor_lookup[fk] = {
                     "person": str(person).strip() if person else "",
@@ -1616,25 +1707,29 @@ def _import_study_status_workbook(
                 }
             )
 
-    # 3) GLP Medikal sekmesi (satır 8..95 -> 88 GLP çalışması)
+    # 3) GLP Medikal sekmesi
     glp_parsed: List[Dict[str, Any]] = []
+    skipped_rows: List[Dict[str, Any]] = []
+    glp_sheet_title = ws_glp.sheet.title.strip() or "GLP Medikal"
     for r in range(8, ws_glp.max_row + 1):
         sira_raw = ws_glp.cell(r, 1).value
-        if sira_raw is None or str(sira_raw).strip() == "":
-            if not ws_glp.cell(r, 8).value:
-                continue
-            sira_raw = r - 7
-        try:
-            sira_no = int(float(str(sira_raw).strip()))
-        except ValueError:
-            continue
         raw_code = ws_glp.cell(r, 8).value
-        study_code = _clean_code(raw_code, sira_no)
-        _validate_import_study_code(
-            study_code, f"GLP Medikal satır {r} (Sıra No {sira_no})"
-        )
         req_analysis = re.sub(r"\s+", " ", str(ws_glp.cell(r, 2).value or "")).strip() or None
         test_item = re.sub(r"\s+", " ", str(ws_glp.cell(r, 3).value or "")).strip() or None
+        if (
+            (sira_raw is None or str(sira_raw).strip() == "")
+            and (raw_code is None or str(raw_code).strip() == "")
+            and not req_analysis
+            and not test_item
+        ):
+            continue
+        if sira_raw is None or str(sira_raw).strip() == "":
+            sira_no = r - 7
+        else:
+            try:
+                sira_no = int(float(str(sira_raw).strip()))
+            except ValueError:
+                continue
         sd_name = normalize_study_director_name(ws_glp.cell(r, 4).value)
         billing = re.sub(r"\s+", " ", str(ws_glp.cell(r, 5).value or "")).strip() or None
         raw_sp = re.sub(r"\s+", " ", str(ws_glp.cell(r, 6).value or "")).strip()
@@ -1644,8 +1739,8 @@ def _import_study_status_workbook(
         quote_no = re.sub(r"\s+", " ", str(ws_glp.cell(r, 10).value or "")).strip() or None
         if quote_no == "-":
             quote_no = None
-        ist_date = parse_date_any(ws_glp.cell(r, 11).value)
-        lab_date = parse_date_any(ws_glp.cell(r, 12).value)
+        ist_date = parse_date_any(ws_glp.cell(r, 11).value, epoch=wb_epoch)
+        lab_date = parse_date_any(ws_glp.cell(r, 12).value, epoch=wb_epoch)
         ti_code = _clean_ti_code(ws_glp.cell(r, 13).value)
         lab_type = str(ws_glp.cell(r, 14).value or "").strip() or None
         qty_val = ws_glp.cell(r, 15).value
@@ -1655,15 +1750,15 @@ def _import_study_status_workbook(
         anim_status = re.sub(r"\s+", " ", str(ws_glp.cell(r, 16).value or "")).strip() or None
         if anim_status == "-":
             anim_status = None
-        anim_date = parse_date_any(ws_glp.cell(r, 17).value)
-        plan_st = parse_date_any(ws_glp.cell(r, 18).value)
-        exp_st = parse_date_any(ws_glp.cell(r, 19).value)
-        exp_end = parse_date_any(ws_glp.cell(r, 20).value)
-        draft_dt = parse_date_any(ws_glp.cell(r, 21).value)
+        anim_date = parse_date_any(ws_glp.cell(r, 17).value, epoch=wb_epoch)
+        plan_st = parse_date_any(ws_glp.cell(r, 18).value, epoch=wb_epoch)
+        exp_st = parse_date_any(ws_glp.cell(r, 19).value, epoch=wb_epoch)
+        exp_end = parse_date_any(ws_glp.cell(r, 20).value, epoch=wb_epoch)
+        draft_dt = parse_date_any(ws_glp.cell(r, 21).value, epoch=wb_epoch)
         pay_status = re.sub(r"\s+", " ", str(ws_glp.cell(r, 22).value or "")).strip() or None
         if pay_status == "-":
             pay_status = None
-        final_dt = parse_date_any(ws_glp.cell(r, 23).value)
+        final_dt = parse_date_any(ws_glp.cell(r, 23).value, epoch=wb_epoch)
         raw_status = re.sub(r"\s+", " ", str(ws_glp.cell(r, 25).value or "")).strip() or None
         notes_parts = [
             re.sub(r"\s+", " ", str(ws_glp.cell(r, c).value or "")).strip()
@@ -1671,8 +1766,92 @@ def _import_study_status_workbook(
             if ws_glp.cell(r, c).value and str(ws_glp.cell(r, c).value).strip() != "-"
         ]
         note_col = " | ".join(notes_parts) if notes_parts else None
+
+        raw_code_display = str(raw_code).strip() if raw_code is not None and str(raw_code).strip() else "-"
+        if _is_placeholder_study_code(raw_code):
+            skipped_rows.append(
+                {
+                    "sheet": glp_sheet_title,
+                    "row": r,
+                    "serial_no": sira_no,
+                    "raw_code": raw_code_display,
+                    "reason": "Çalışma kodu bekleniyor — aktarılmadı",
+                }
+            )
+            continue
+
+        matched_abroad_sample: Optional[SampleRecord] = None
+        if _is_missing_study_code(raw_code):
+            if _is_abroad_lab(lab_type):
+                match_key = _abroad_match_key(ti_code, quote_no, test_item, req_analysis)
+                if match_key is None:
+                    skipped_rows.append(
+                        {
+                            "sheet": glp_sheet_title,
+                            "row": r,
+                            "serial_no": sira_no,
+                            "raw_code": raw_code_display,
+                            "reason": "Çalışma kodu bekleniyor — yurt dışı eşleştirmesi için TI kodu, teklif no, test maddesi ve analiz alanları eksik olduğundan aktarılmadı",
+                        }
+                    )
+                    continue
+                candidates = historical_abroad_by_key.get(match_key, [])
+                if len(candidates) > 1:
+                    wb.close()
+                    raise ValueError(
+                        f"{glp_sheet_title} satır {r} (Sıra No {sira_no}): Kodu eksik yurt dışı satırı için "
+                        f"birden fazla mevcut yurt dışı kaydı eşleşiyor ({', '.join(c.study_code for c in candidates)}). "
+                        "Dosya reddedildi; hiçbir değişiklik yapılmadı."
+                    )
+                if len(candidates) == 0:
+                    skipped_rows.append(
+                        {
+                            "sheet": glp_sheet_title,
+                            "row": r,
+                            "serial_no": sira_no,
+                            "raw_code": raw_code_display,
+                            "reason": "Çalışma kodu bekleniyor — eşleşen mevcut yurt dışı kaydı bulunamadı, aktarılmadı",
+                        }
+                    )
+                    continue
+                matched_abroad_sample = candidates[0]
+                study_code = _clean_code(matched_abroad_sample.study_code, 0)
+            else:
+                skipped_rows.append(
+                    {
+                        "sheet": glp_sheet_title,
+                        "row": r,
+                        "serial_no": sira_no,
+                        "raw_code": raw_code_display,
+                        "reason": "Çalışma kodu bekleniyor — aktarılmadı",
+                    }
+                )
+                continue
+        elif norm_key(raw_code) == "yurt disi":
+            match_key = _abroad_match_key(ti_code, quote_no, test_item, req_analysis)
+            candidates = historical_abroad_by_key.get(match_key, []) if match_key is not None else []
+            if len(candidates) > 1:
+                wb.close()
+                raise ValueError(
+                    f"{glp_sheet_title} satır {r} (Sıra No {sira_no}): Yurt dışı satırı için "
+                    f"birden fazla mevcut yurt dışı kaydı eşleşiyor ({', '.join(c.study_code for c in candidates)}). "
+                    "Dosya reddedildi; hiçbir değişiklik yapılmadı."
+                )
+            if len(candidates) == 1:
+                matched_abroad_sample = candidates[0]
+                study_code = _clean_code(matched_abroad_sample.study_code, 0)
+            else:
+                study_code = _clean_code(raw_code, sira_no)
+        else:
+            study_code = _clean_code(raw_code, sira_no)
+
+        _validate_import_study_code(
+            study_code, f"{glp_sheet_title} satır {r} (Sıra No {sira_no})"
+        )
         if norm_key(raw_code) == "yurt disi":
             note_col = f"Yurt dışı çalışması ({note_col})" if note_col else "Yurt dışı çalışması (Excel çalışma kodu: yurt dışı)"
+        elif matched_abroad_sample is not None and not note_col and matched_abroad_sample.sample_note == "Yurt dışı çalışması (Excel çalışma kodu: yurt dışı)":
+            note_col = matched_abroad_sample.sample_note
 
         fk = _wf_firm_cat(sponsor or billing)
         sp_fallback = sponsor_lookup.get(fk, {})
@@ -1689,6 +1868,7 @@ def _import_study_status_workbook(
         stored_status = _map_status(raw_status, bool(lab_date or ist_date))
         glp_parsed.append(
             {
+                "_excel_row": r,
                 "serial_no": sira_no,
                 "glp_type": "GLP",
                 "study_code": study_code,
@@ -1747,15 +1927,35 @@ def _import_study_status_workbook(
     # 5) Fiziksel Kimyasal non-GLP sekmesi (satır 7..11 -> 5 Non-GLP çalışması)
     nglp_parsed: List[Dict[str, Any]] = []
     if ws_nglp is not None:
+        nglp_sheet_title = ws_nglp.sheet.title.strip() or "Fiziksel Kimyasal Non-GLP"
         for r in range(7, ws_nglp.max_row + 1):
             raw_code = ws_nglp.cell(r, 14).value
-            if not raw_code or not str(raw_code).strip():
-                continue
             sira_raw = ws_nglp.cell(r, 1).value
+            firm_raw = ws_nglp.cell(r, 2).value
+            proj_raw = ws_nglp.cell(r, 6).value
+            if (
+                (raw_code is None or not str(raw_code).strip())
+                and (sira_raw is None or not str(sira_raw).strip())
+                and not firm_raw
+                and not proj_raw
+            ):
+                continue
             try:
                 sira_no = int(float(str(sira_raw).strip()))
             except Exception:
                 sira_no = r - 6
+            if _is_missing_study_code(raw_code) or _is_placeholder_study_code(raw_code):
+                raw_code_display = str(raw_code).strip() if raw_code is not None and str(raw_code).strip() else "-"
+                skipped_rows.append(
+                    {
+                        "sheet": nglp_sheet_title,
+                        "row": r,
+                        "serial_no": sira_no,
+                        "raw_code": raw_code_display,
+                        "reason": "Çalışma kodu bekleniyor — aktarılmadı",
+                    }
+                )
+                continue
             study_code = re.sub(r"\s+", "", str(raw_code)).upper()
             _validate_import_study_code(
                 study_code, f"Non-GLP satır {r} (Sıra No {sira_no})"
@@ -1770,16 +1970,16 @@ def _import_study_status_workbook(
             req_analysis = f"{proj_name} — {anal_name}".strip(" —") or "FİZİKSEL-KİMYASAL Monogram Testler"
             lab_type = str(ws_nglp.cell(r, 9).value or "Edirne Lab").strip()
             sd_name = normalize_study_director_name(ws_nglp.cell(r, 10).value) or "Burcu DİGER KULAKSIZ"
-            ag_date = parse_date_any(ws_nglp.cell(r, 11).value)
+            ag_date = parse_date_any(ws_nglp.cell(r, 11).value, epoch=wb_epoch)
             test_item = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 12).value or "")).strip() or None
             qty_val = ws_nglp.cell(r, 13).value
             qty_str = str(qty_val).strip() if qty_val is not None else None
-            lab_date = parse_date_any(ws_nglp.cell(r, 15).value)
-            plan_st = parse_date_any(ws_nglp.cell(r, 16).value) or parse_date_any(ws_nglp.cell(r, 18).value)
-            exp_st = parse_date_any(ws_nglp.cell(r, 19).value) or parse_date_any(ws_nglp.cell(r, 17).value)
-            exp_end = parse_date_any(ws_nglp.cell(r, 21).value) or parse_date_any(ws_nglp.cell(r, 20).value)
+            lab_date = parse_date_any(ws_nglp.cell(r, 15).value, epoch=wb_epoch)
+            plan_st = parse_date_any(ws_nglp.cell(r, 16).value, epoch=wb_epoch) or parse_date_any(ws_nglp.cell(r, 18).value, epoch=wb_epoch)
+            exp_st = parse_date_any(ws_nglp.cell(r, 19).value, epoch=wb_epoch) or parse_date_any(ws_nglp.cell(r, 17).value, epoch=wb_epoch)
+            exp_end = parse_date_any(ws_nglp.cell(r, 21).value, epoch=wb_epoch) or parse_date_any(ws_nglp.cell(r, 20).value, epoch=wb_epoch)
             draft_dt = None
-            final_dt = parse_date_any(ws_nglp.cell(r, 24).value)
+            final_dt = parse_date_any(ws_nglp.cell(r, 24).value, epoch=wb_epoch)
             col17_str = str(ws_nglp.cell(r, 17).value or "").strip()
             col23_str = str(ws_nglp.cell(r, 23).value or "").strip()
             note_col = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 25).value or "")).strip() or None
@@ -1796,6 +1996,7 @@ def _import_study_status_workbook(
                 contacts.append({"name": name_part or (emails[0] if emails else person_mail_raw), "email": ", ".join(emails)})
             nglp_parsed.append(
                 {
+                    "_excel_row": r,
                     "serial_no": sira_no,
                     "glp_type": "NON-GLP",
                     "study_code": study_code,
@@ -1832,13 +2033,27 @@ def _import_study_status_workbook(
     for sheet, records, start in ((ws_glp, glp_parsed, 8), (ws_nglp, nglp_parsed, 7)):
         if sheet is not None:
             for rec in records:
-                rec.update(sheet.extras.get(rec["study_code"], {}))
+                excel_row = rec.pop("_excel_row", None)
+                row_extras = (
+                    sheet.extras_by_row.get(excel_row)
+                    if excel_row is not None and hasattr(sheet, "extras_by_row")
+                    else sheet.extras.get(rec["study_code"], {})
+                )
+                rec.update(row_extras or {})
     wb.close()
 
     all_parsed = glp_parsed + nglp_parsed
     from app.services.excel_refresh import apply_refresh
-    return apply_refresh(db, all_parsed, wf_by_code, user, auto_schedule,
-                         glp_count=len(glp_parsed), non_glp_count=len(nglp_parsed))
+    return apply_refresh(
+        db,
+        all_parsed,
+        wf_by_code,
+        user,
+        auto_schedule,
+        skipped_rows=skipped_rows,
+        glp_count=len(glp_parsed),
+        non_glp_count=len(nglp_parsed),
+    )
 
 
 class _ExcelTransactionSession(Session):

@@ -44,6 +44,8 @@ class SheetColumns:
         self.sheet = sheet
         self.max_row = sheet.max_row
         self.extras = {}
+        self.extras_by_row = {}
+        wb_epoch = getattr(sheet.parent, "epoch", None)
         headers = {}
         for c in range(1, sheet.max_column + 1):
             key = norm_key(sheet.cell(header_row, c).value)
@@ -58,13 +60,21 @@ class SheetColumns:
         self.mapping = (
             {c: headers.get(key) for c, key in canonical.items()} if mapped else None
         )
-        # The official GLP template has two unnamed note columns immediately
-        # after Status. Do not treat named extension columns as notes.
-        if mapped and kind == "glp" and self.mapping.get(25):
-            for offset in (1, 2):
-                col = self.mapping[25] + offset
-                if not norm_key(sheet.cell(header_row, col).value):
-                    self.mapping[25 + offset] = col
+        # The official GLP template has note columns immediately after Status,
+        # either unnamed or with an explicit NOTLAR/NOTES header. Do not treat
+        # other named extension columns (e.g. Lot No) as notes.
+        if mapped and kind == "glp":
+            for note_key in NOTE_HEADERS:
+                if note_key in headers and not self.mapping.get(26):
+                    self.mapping[26] = headers[note_key]
+                    break
+            if self.mapping.get(25):
+                for offset in (1, 2):
+                    col = self.mapping[25] + offset
+                    col_key = norm_key(sheet.cell(header_row, col).value)
+                    if not col_key or col_key in NOTE_HEADERS:
+                        if not self.mapping.get(25 + offset):
+                            self.mapping[25 + offset] = col
         code_col = (
             self.mapping.get(8 if kind == "glp" else 14)
             if mapped
@@ -87,9 +97,9 @@ class SheetColumns:
                 extras["final_report_date"] = c
         for r in range(header_row + 1, self.max_row + 1):
             code = _clean_code(sheet.cell(r, code_col).value, r - header_row)
-            self.extras[code] = {
+            row_extras = {
                 f: (
-                    parse_date_any(sheet.cell(r, c).value)
+                    parse_date_any(sheet.cell(r, c).value, epoch=wb_epoch)
                     if f.endswith("_date")
                     and f not in ("expiry_date", "manufacture_date")
                     else (
@@ -100,15 +110,18 @@ class SheetColumns:
                 )
                 for f, c in extras.items()
             }
+            self.extras[code] = row_extras
+            self.extras_by_row[r] = row_extras
 
     def cell(self, r, c):
         col = self.mapping.get(c) if self.mapping is not None else c
         return self.sheet.cell(r, col) if col else SimpleNamespace(value=None)
 
 
-def apply_refresh(db, records, markers, user, auto_schedule, **counts):
+def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, **counts):
     from app.services import sample_service as ss
 
+    skipped_list = list(skipped_rows or [])
     codes = {}
     errors = []
     for index, rec in enumerate(records, start=1):
@@ -128,16 +141,38 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
             unchanged=0,
             failed=len(errors),
             review_required=0,
-            skipped=len(records),
+            skipped=len(records) + len(skipped_list),
+            skipped_rows=skipped_list,
+            processed_rows=0,
             errors=errors,
             changes=[],
             reviews=[],
-            total_rows=len(records),
+            total_rows=len(records) + len(skipped_list),
             auto_scheduled=0,
             **counts,
         )
+    if not records:
+        return dict(
+            created=0,
+            updated=0,
+            unchanged=0,
+            failed=0,
+            review_required=0,
+            skipped=len(skipped_list),
+            skipped_rows=skipped_list,
+            processed_rows=0,
+            errors=[],
+            changes=[],
+            reviews=[],
+            total_rows=len(skipped_list),
+            auto_scheduled=0,
+            scheduling=[],
+            newly_completed_steps=0,
+            workflow_matched=0,
+            **counts,
+        )
     # Do not create/modify personnel before the file has passed validation.
-    ss.ensure_excel_personnel_users(db)
+    ss.ensure_excel_personnel_users(db, commit=False)
     samples = {}
     studies = {}
     for model, target in ((SampleRecord, samples), (Study, studies)):
@@ -152,11 +187,13 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
         unchanged=0,
         failed=0,
         review_required=0,
-        skipped=0,
+        skipped=len(skipped_list),
+        skipped_rows=skipped_list,
+        processed_rows=len(records),
         errors=[],
         changes=[],
         reviews=[],
-        total_rows=len(records),
+        total_rows=len(records) + len(skipped_list),
         auto_scheduled=0,
         scheduling=[],
         newly_completed_steps=0,
@@ -439,6 +476,16 @@ def apply_refresh(db, records, markers, user, auto_schedule, **counts):
 
 
 # Exact normalized headers from the supported Study Status workbook template.
+NOTE_HEADERS = (
+    "notlar notes",
+    "notlar",
+    "notes",
+    "not",
+    "note",
+    "numune notu",
+    "aciklama",
+)
+
 HEADERS = {
     "glp": {
         1: "sira no",
