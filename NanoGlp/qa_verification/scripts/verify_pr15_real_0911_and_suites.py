@@ -33,7 +33,7 @@ def run_explicit_real_0911_check(real_0911_path: Path, pr15_sha: str, combined_s
     if str(BACKEND_DIR) not in sys.path:
         sys.path.insert(0, str(BACKEND_DIR))
 
-    from app.database import SessionLocal, engine
+    from app.database import Base, SessionLocal, engine
     from app.models.audit_log import AuditLog
     from app.models.sample import SampleRecord
     from app.models.study import Study
@@ -41,20 +41,33 @@ def run_explicit_real_0911_check(real_0911_path: Path, pr15_sha: str, combined_s
     from app.seed import reset_schema, seed_personnel
     import app.services.sample_service as ss
 
-    schedule_input_fields = (
-        "planned_start",
-        "planned_end",
-        "template_code",
-        "requested_analysis",
-        "study_director_name",
-    )
-    extra_date_fields = (
-        "animal_consumable_status",
-        "animal_procurement_date",
-        "experiment_start_date",
-        "experiment_end_date",
-        "draft_report_date",
-    )
+    def database_snapshot():
+        with SessionLocal() as observer:
+            return {
+                table.name: sorted(repr(tuple(row)) for row in observer.execute(table.select()).all())
+                for table in Base.metadata.sorted_tables
+            }
+
+    def calendar_snapshot():
+        calendars = {}
+        for study in db.query(Study).order_by(Study.id):
+            steps = db.query(StudyStep).filter_by(study_id=study.id).order_by(StudyStep.id).all()
+            if not steps:
+                continue
+            sample = db.query(SampleRecord).filter_by(study_code=study.study_code).one()
+            calendars[study.study_code] = (
+                study.id, study.status, study.template_code,
+                study.acclimatization_start_date, study.target_start_date, study.target_end_date,
+                sample.planned_start, sample.planned_end, sample.template_code,
+                tuple(
+                    (
+                        tuple(getattr(step, col.name) for col in StudyStep.__table__.columns),
+                        tuple(sorted(person.id for person in step.assignees)),
+                    )
+                    for step in steps
+                ),
+            )
+        return calendars
 
     with patch("app.utils.facility_time.facility_now", return_value=datetime(2026, 11, 5, 12)):
         reset_schema()
@@ -71,30 +84,30 @@ def run_explicit_real_0911_check(real_0911_path: Path, pr15_sha: str, combined_s
             yd27_sample_id = yd27_before.id
             yd27_study_id = yd27_study_before.id
 
-            before_by_code = {}
-            for s in db.query(SampleRecord).all():
-                before_by_code[s.study_code] = {
-                    f: getattr(s, f) for f in (*schedule_input_fields, *extra_date_fields)
-                }
+            calendar_before = calendar_snapshot()
+            state_before_fail = database_snapshot()
+            original_flush = ss._ExcelTransactionSession.flush
+            injected = []
 
-            def snapshot_counts():
-                return (
-                    db.query(SampleRecord).count(),
-                    db.query(Study).count(),
-                    db.query(StudyStep).count(),
-                    db.query(AuditLog).count(),
-                )
+            def fail_on_import_audit(worker, *args, **kwargs):
+                if any(
+                    isinstance(obj, AuditLog) and obj.action == "STUDY_STATUS_WORKBOOK_IMPORT"
+                    for obj in worker.new
+                ):
+                    injected.append(True)
+                    raise RuntimeError("mid-import error")
+                return original_flush(worker, *args, **kwargs)
 
-            counts_before_fail = snapshot_counts()
-            with patch.object(ss, "plan_sample", side_effect=RuntimeError("mid-import error")) as mocked_plan:
+            with patch.object(ss._ExcelTransactionSession, "flush", new=fail_on_import_audit):
                 try:
                     ss.import_study_status_workbook(db, new_bytes, user)
                 except RuntimeError:
                     pass
                 else:
-                    raise AssertionError("Expected RuntimeError from patched plan_sample")
-                assert mocked_plan.called, "Expected plan_sample to be invoked during real 09.11 import"
-            assert snapshot_counts() == counts_before_fail, "Atomic rollback failed on mid-import error"
+                    raise AssertionError("Expected RuntimeError at the final import flush")
+            assert injected, "Import must reach the injected persistence failure"
+            assert database_snapshot() == state_before_fail, "Atomic rollback changed persisted data"
+            assert calendar_snapshot() == calendar_before, "Failed import changed an existing calendar"
 
             r2 = ss.import_study_status_workbook(db, new_bytes, user)
 
@@ -102,7 +115,8 @@ def run_explicit_real_0911_check(real_0911_path: Path, pr15_sha: str, combined_s
             assert r2["processed_rows"] == 93, f"Expected processed_rows=93, got {r2['processed_rows']}"
             assert r2["updated"] > 0, f"Expected updated>0, got {r2['updated']}"
             assert r2["skipped"] == 1, f"Expected skipped=1, got {r2['skipped']}"
-            assert r2["auto_scheduled"] == 5, f"Expected auto_scheduled=5, got {r2['auto_scheduled']}"
+            assert r2["auto_scheduled"] == 0, f"Expected no replanning of generated calendars, got {r2['auto_scheduled']}"
+            assert calendar_snapshot() == calendar_before, "Example dates rewrote an existing generated calendar"
             assert db.query(SampleRecord).filter_by(study_code="GLP2026-XXX").count() == 0
             assert db.query(Study).filter_by(study_code="GLP2026-XXX").count() == 0
 
@@ -117,39 +131,13 @@ def run_explicit_real_0911_check(real_0911_path: Path, pr15_sha: str, combined_s
             note_054 = db.query(SampleRecord).filter_by(study_code="GLP2026-054").one().sample_note
             assert note_054 is not None and len(note_054.strip()) > 0
 
-            rescheduled_details = []
-            changes_by_code = {}
-            for ch in r2.get("changes", []):
-                changes_by_code.setdefault(ch["study_code"], []).append(ch)
-            for item in r2.get("scheduling", []):
-                code = item["study_code"]
-                s_after = db.query(SampleRecord).filter_by(study_code=code).one()
-                schedule_diffs = {}
-                other_diffs = {}
-                for ch in changes_by_code.get(code, []):
-                    fld = ch["field"]
-                    if fld in schedule_input_fields:
-                        schedule_diffs[fld] = {"before": ch["old_value"], "after": ch["excel_value"]}
-                    elif fld in extra_date_fields:
-                        other_diffs[fld] = {"before": ch["old_value"], "after": ch["excel_value"]}
-                rescheduled_details.append(
-                    {
-                        "study_code": code,
-                        "reason": item.get("reason"),
-                        "changed_schedule_inputs": schedule_diffs,
-                        "changed_other_row_fields": other_diffs,
-                        "post_plan_sample_dates": {
-                            "planned_start": str(s_after.planned_start),
-                            "planned_end": str(s_after.planned_end),
-                        },
-                    }
-                )
-
             r3 = ss.import_study_status_workbook(db, new_bytes, user)
             assert r3["created"] == 0, f"Expected repeat created=0, got {r3['created']}"
             assert r3["updated"] == 0, f"Expected repeat updated=0, got {r3['updated']}"
             assert r3["skipped"] == 1, f"Expected repeat skipped=1, got {r3['skipped']}"
             assert r3["auto_scheduled"] == 0, f"Expected repeat auto_scheduled=0, got {r3['auto_scheduled']}"
+
+            assert calendar_snapshot() == calendar_before, "Repeated import changed a generated calendar"
 
             report = {
                 "pr15_commit": pr15_sha,
@@ -192,7 +180,8 @@ def run_explicit_real_0911_check(real_0911_path: Path, pr15_sha: str, combined_s
                     "GLP2026-054_sample_note_populated": bool(note_054),
                     "GLP2026-054_sample_note_length": len(note_054),
                 },
-                "rescheduled_5_studies": rescheduled_details,
+                "existing_generated_calendars_unchanged": calendar_snapshot() == calendar_before,
+                "generated_calendar_count": len(calendar_before),
                 "repeat_import_0911_summary": {
                     "created": r3["created"],
                     "updated": r3["updated"],

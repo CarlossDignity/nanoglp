@@ -1,4 +1,4 @@
-"""Study Status refresh: source assertions and operational records have separate ownership."""
+"""Import example/historical records; the planning engine owns generated calendars."""
 
 import copy
 from datetime import date, datetime
@@ -19,11 +19,14 @@ SHARED = {
     "storage_condition": "test_item_storage_condition",
     "requested_analysis": "test_type",
 }
+# Source dates can describe an unplanned historical record. Once steps exist,
+# these fields belong to the generated plan, not to a later Excel upload.
 SCHEDULE = {
     "planned_start": "target_start_date",
     "planned_end": "target_end_date",
     "template_code": "template_code",
 }
+PLAN_CREATION_INPUTS = {"planned_start", "template_code"}
 
 
 def json_value(v):
@@ -262,6 +265,21 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
             if field == "study_code":
                 continue
             old = getattr(sample, field)
+            if steps and field in SCHEDULE:
+                # Preserve the generated calendar, including unexecuted drafts.
+                # Record changes to the historical source, not differences
+                # between an example's dates and the engine's computed dates.
+                source_before = previous.get(field)
+                if json_value(value) != source_before:
+                    if protected:
+                        report(
+                            field, source_before, value,
+                            "Mevcut plan korunuyor; tarihsel kaynak bilgisi saklandı",
+                            target="Excel kaynak verisi",
+                        )
+                    else:
+                        report(field, source_before, value, target="Excel kaynak verisi")
+                continue
             if value in (None, "", []):
                 if old not in (None, "", []):
                     report(field, old, value, "Boş veya eksik değer korunuyor")
@@ -432,10 +450,11 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
         if (
             auto_schedule
             and not protected
-            and (new or bool(changed_fields & set(SCHEDULE)))
+            and not steps
+            and (new or bool(changed_fields & PLAN_CREATION_INPUTS))
             and rec["stored_status"] in ("PLANNED", "EXPECTED")
         ):
-            reason = "Yeni taslak" if new else "Taslak planlama girdileri değişti"
+            reason = "Yeni taslak" if new else "Henüz takvimi olmayan taslak"
             ss.plan_sample(db, sample, user, preserve_status=True, existing_study=study)
             result["auto_scheduled"] += 1
             result["scheduling"].append(dict(study_code=code, reason=reason))

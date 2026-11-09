@@ -74,6 +74,97 @@ class ExcelUpdates(unittest.TestCase):
             self.db, data or workbook(), self.user, **kw
         )
 
+    def calendar_snapshot(self):
+        """Capture generated plans, task identity and assignments without source metadata."""
+        result = {}
+        for study in self.db.query(Study).order_by(Study.id):
+            steps = (
+                self.db.query(StudyStep)
+                .filter_by(study_id=study.id)
+                .order_by(StudyStep.id)
+                .all()
+            )
+            if not steps:
+                continue
+            sample = self.db.query(SampleRecord).filter_by(study_code=study.study_code).one()
+            result[study.study_code] = {
+                "study": (
+                    study.id, study.status, study.template_code,
+                    study.acclimatization_start_date,
+                    study.target_start_date, study.target_end_date,
+                ),
+                "sample_plan": (sample.planned_start, sample.planned_end, sample.template_code),
+                "steps": [
+                    (
+                        tuple(getattr(step, col.name) for col in StudyStep.__table__.columns),
+                        tuple(sorted(person.id for person in step.assignees)),
+                    )
+                    for step in steps
+                ],
+            }
+        return result
+
+    def test_example_dates_do_not_rewrite_or_replan_a_generated_draft(self):
+        from openpyxl import load_workbook
+
+        self.load()
+        before = self.calendar_snapshot()
+        sample = self.db.query(SampleRecord).one()
+        old_plan = (sample.planned_start, sample.planned_end, sample.template_code)
+        w = load_workbook(io.BytesIO(workbook()))
+        w.active.cell(8, 18).value = date(2027, 1, 4)
+        w.active.cell(8, 19).value = date(2027, 1, 11)
+        w.active.cell(8, 20).value = date(2027, 2, 15)
+        b = io.BytesIO()
+        w.save(b)
+        w.close()
+        content = b.getvalue()
+
+        with patch.object(ss, "plan_sample") as planner:
+            result = self.load(content)
+            planner.assert_not_called()
+        self.assertEqual(result["auto_scheduled"], 0)
+        self.assertEqual(before, self.calendar_snapshot())
+        self.assertEqual((sample.planned_start, sample.planned_end, sample.template_code), old_plan)
+        self.assertEqual(sample.experiment_end_date, date(2027, 2, 15))
+        self.assertEqual(sample.workflow["_excel_source"]["planned_start"], "2027-01-04")
+        self.assertEqual(sample.workflow["_excel_source"]["planned_end"], "2027-02-15")
+        source_changes = [c for c in result["changes"] if c["field"] in ("planned_start", "planned_end")]
+        self.assertTrue(source_changes)
+        self.assertTrue(all(c["target"] == "Excel kaynak verisi" for c in source_changes))
+        self.assertFalse(any(r["field"] in ("planned_start", "planned_end") for r in result["reviews"]))
+
+        repeated = self.load(content)
+        self.assertEqual((repeated["updated"], repeated["auto_scheduled"]), (0, 0))
+        self.assertEqual(before, self.calendar_snapshot())
+
+    def test_new_plan_is_generated_without_excel_or_an_entered_finish_date(self):
+        sample = SampleRecord(
+            study_code="GLP2026-950",
+            requested_analysis="Intracutaneous Reactivity",
+            test_item_name="New study without an Excel file",
+            study_director_name=self.user.full_name,
+            stored_status="PLANNED",
+            workflow={},
+        )
+        self.db.add(sample)
+        self.db.commit()
+        self.assertIsNone(sample.planned_end)
+
+        result = ss.plan_sample(self.db, sample, self.user, start_date=date(2026, 12, 7))
+        study = self.db.get(Study, result["study_id"])
+        steps = self.db.query(StudyStep).filter_by(study_id=study.id).all()
+        self.assertTrue(steps)
+        self.assertIsNotNone(study.target_end_date)
+        self.assertGreater(study.target_end_date, study.acclimatization_start_date)
+        self.assertEqual(sample.planned_end, study.target_end_date)
+        self.assertIsNone(sample.experiment_end_date)
+        self.assertNotIn("_excel_source", sample.workflow or {})
+        self.assertTrue(all(
+            step.actual_start is None and step.actual_end is None
+            and step.actual_reference_time is None for step in steps
+        ))
+
     def test_repeat_preserves_steps_and_new_once(self):
         self.load()
         ids = [s.id for s in self.db.query(StudyStep)]
@@ -882,6 +973,7 @@ class ExcelUpdates(unittest.TestCase):
 
     def test_0911_workbook_transition_and_repeat_noop_and_rollback(self):
         from openpyxl import load_workbook
+        from app.models.audit_log import AuditLog
 
         old_path = Path(__file__).resolve().parents[2] / "Study Status last version (2).xlsx"
         old_bytes = old_path.read_bytes()
@@ -914,8 +1006,8 @@ class ExcelUpdates(unittest.TestCase):
         ws.cell(row_by_code["GLP2026-067"], 11, 46098)  # GLP2026-067 istanbul_arrival_date -> 2026-03-17
         ws.cell(row_by_code["GLP2026-066"], 11, 46150)  # GLP2026-066 istanbul_arrival_date -> 2026-05-08
         ws.cell(row_by_code["GLP2026-054"], 26, "Ekstraksiyon tamamlandı")  # GLP2026-054 note in Column Z
-        # Change a real planning input (planned_start / planned_end) on unprotected PLANNED draft GLP2026-082
-        # so auto-scheduling runs and exercises mid-import rollback when plan_sample raises.
+        # Change dates in the historical source for an unexecuted generated draft.
+        # The engine's existing calendar must survive these example-date changes.
         r_082 = row_by_code["GLP2026-082"]
         ws.cell(r_082, 18, date(2026, 11, 14))
         ws.cell(r_082, 19, date(2026, 11, 14))
@@ -931,20 +1023,36 @@ class ExcelUpdates(unittest.TestCase):
         wb.close()
         new_bytes = buf.getvalue()
 
-        # Mid-import failure must roll back all writes, helpers, and AuditLog entries.
+        # Fail at the final import flush after row updates. Existing plans are
+        # deliberately not regenerated, so inject at persistence, not planning.
+        calendar_before = self.calendar_snapshot()
         snap_before_fail = self.committed_snapshot()
-        with patch.object(ss, "plan_sample", side_effect=RuntimeError("mid-import error")) as mocked_plan:
+        original_flush = ss._ExcelTransactionSession.flush
+        injected = []
+
+        def fail_on_import_audit(worker, *args, **kwargs):
+            if any(
+                isinstance(obj, AuditLog) and obj.action == "STUDY_STATUS_WORKBOOK_IMPORT"
+                for obj in worker.new
+            ):
+                injected.append(True)
+                raise RuntimeError("mid-import error")
+            return original_flush(worker, *args, **kwargs)
+
+        with patch.object(ss._ExcelTransactionSession, "flush", new=fail_on_import_audit):
             with self.assertRaises(RuntimeError):
                 self.load(new_bytes)
-            self.assertTrue(mocked_plan.called)
+        self.assertTrue(injected)
         self.assertEqual(snap_before_fail, self.committed_snapshot())
+        self.assertEqual(calendar_before, self.calendar_snapshot())
 
         # Actual import succeeds, skips GLP2026-XXX, preserves GLP2026-YD27, reads notes & serial dates.
         r2 = self.load(new_bytes)
         self.assertEqual(r2["created"], 0)
         self.assertEqual(r2["processed_rows"], 93)
         self.assertEqual(r2["skipped"], 1)
-        self.assertEqual(r2["auto_scheduled"], 1)
+        self.assertEqual(r2["auto_scheduled"], 0)
+        self.assertEqual(calendar_before, self.calendar_snapshot())
         self.assertEqual(len(r2["skipped_rows"]), 1)
         self.assertEqual(r2["skipped_rows"][0]["raw_code"], "GLP2026-XXX")
         self.assertEqual(r2["skipped_rows"][0]["reason"], "Çalışma kodu bekleniyor — aktarılmadı")

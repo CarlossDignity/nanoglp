@@ -1,40 +1,30 @@
-﻿# Birleşik QA Aday Doğrulaması (`qa/combined-candidate-pr13-pr12-pr14`)
+# Birleşik QA adayı
 
-Bu dizin, `cdd5bb75e3df761a27467f5ce6896223048c1ead` tabanı üzerine sırasıyla birleştirilen üç PR'ın (**PR #13 → PR #12 → PR #14**) izole QA doğrulama scriptlerini, önceki tekrar üretici (reproducer) scriptleri ve hassas/yerel veri içermeyen gerçek test çıktılarını içerir.
+## Güncel kapsam ve doğrulama durumu
 
-## 1. Birleştirilen Sürümler ve Sıra
-- **Taban (Baseline):** `cdd5bb75e3df761a27467f5ce6896223048c1ead`
-- **1. Birleştirme — PR #13:** `b0b46871eefc0d1019623ece2e435c98890aec04` (`fix(qa): protect email identity and wait for browser origin`)
-- **2. Birleştirme — PR #12:** `2b3107052cde6b915003c3092fb1668a4efa6d6d` (`feat(activity): distinguish app openings, last seen and explicit logout`)
-- **3. Birleştirme — PR #14:** `ad21cd493f235719ebac0d9417d116980bc621e6` (`fix(ui): move personnel contacts to user management`)
+Ürün akışı: belgelerden çalışma bilgileri → protokol ve kaynak kurallarıyla sistemin ürettiği plan → DOCX / günlük-haftalık XLSX çıktıları. Study Status Excel ilk kurulum, örnek ve tarihsel veri aktarımıdır; Excel'in eski planına göre canlı takvim düzeltilmez.
 
-> **Not:** Üretim koduna hiçbir yeni değişiklik/düzeltme yapılmamıştır. Canlı `nanolab_glp.db`, `uploads` ve uzak sunucuya dokunulmamıştır.
+PR #15 kapsam düzeltmesi: `ad22d2b765e7e3d9a9c93b7e6ef32e7ebf883d9b`.
+Bu değişiklik mevcut adımları üretilmiş planları Excel tekrar aktarımından korur; örnek dosyadaki başlangıç/bitiş/şablon değişikliği tam yeniden planlama yapmaz. Tarih kıyas uyarısı ekleme görevi iptal edilmiştir. Motorun protokol süreleri değiştirilmemiştir.
 
-## 2. İçerik Yapısı
+**Bu kapsam düzeltmesinin testleri bu ortamda çalıştırılamadı.** Windows sandbox provisioning erişim engeli sürmektedir. Mevcut ham çıktılar yalnız kendi başlıklarında yazan eski commitler için kanıttır; güncel adaya başarılı test sonucu olarak aktarılmamalıdır.
 
-### `scripts/` (Tekrar Üretici ve Doğrulama Scriptleri)
-- [`qa_combined_candidate_verification.py`](scripts/qa_combined_candidate_verification.py): Birleşik aday (`#13 + #12 + #14`) üzerinde 6 öncelikli doğrulama maddesini izole geçici SQLite + gerçek Headless Chrome (CDP) + FastAPI `frontend/dist` sunumuyla uçtan uca doğrulayan ana script.
-- [`diag_test20_origin_race.py`](scripts/diag_test20_origin_race.py): Başlangıç sürümünde (`cdd5bb7`) tespit edilen `test_20` / `test_17` Chrome CDP `about:blank` origin yarış durumunu (race condition) tekrar üreten tanı scripti.
-- [`qa_baseline_independent_verification.py`](scripts/qa_baseline_independent_verification.py): Başlangıç sürümünde (`cdd5bb7`) 6 ana iş akışını ve Bulgu #1'i (farklı harf büyüklüğüyle yinelenen e-posta kaydı/girişi) doğrulayan ve tekrar üreten script.
-- [`qa_baseline_browser_e2e.py`](scripts/qa_baseline_browser_e2e.py): Başlangıç sürümü (`cdd5bb7`) gerçek Headless Chrome E2E doğrulama scripti.
-- [`qa_pr12_browser_e2e.py`](scripts/qa_pr12_browser_e2e.py): PR #12 (`2b31070`) oturum ve aktivite takibi gerçek Headless Chrome E2E doğrulama scripti.
+## Test edilecek aday
 
-### `outputs/` (Hassas Veri İçermeyen Gerçek Test Çıktıları)
-- [`01_frontend_build.txt`](outputs/01_frontend_build.txt): `frontend` dizininde `npm ci` ve `npm run build` çıktısı (`frontend/dist/index.html` üretimi).
-- [`02_frontend_node_tests.txt`](outputs/02_frontend_node_tests.txt): Frontend Node test paketi çıktısı (**71 / 71** geçti).
-- [`03_backend_unittest_discover.txt`](outputs/03_backend_unittest_discover.txt): Backend `unittest discover -s tests -p "test_*.py" -v` çıktısı (`test_17` ve `test_20` Chrome testleri dahil **125 / 125** geçti).
-- [`04_verify_engine.txt`](outputs/04_verify_engine.txt): `tests/verify_engine.py` çıktısı (**262 / 262** kontrol geçti).
-- [`05_deploy_check.txt`](outputs/05_deploy_check.txt): İzole `deploy_check.py` çıktısı (**68 / 68** kontrol geçti).
-- [`06_qa_combined_candidate_browser_e2e.txt`](outputs/06_qa_combined_candidate_browser_e2e.txt): `qa_combined_candidate_verification.py` gerçek tarayıcı ve API doğrulama çıktısı (**3 / 3** kapsamlı senaryo grubu geçti).
+QA dalı #13 + #12 + #14 + güncel #15'i bir araya getirir. `scripts/verify_pr15_real_0911_and_suites.py` güncel kurala göre:
+- Eski örnek → güncel örnek aktarımında mevcut takvimlerin, görev kimliklerinin ve atamalarının korunmasını;
+- Gerçek 09.11 geçişinde mevcut planlar için `auto_scheduled=0` olmasını;
+- Tekrar aktarımda sıfır değişiklik ve sıfır yeniden planlamayı;
+- Aktarım sonunda hata halinde tüm tablo durumunun geri alınmasını sınar.
 
-## 3. Özet Sonuç Tablosu
+Birim test artık örnek Excel veya elle girilmiş bitiş olmadan yeni plan üretimini de kapsar. Gerçek 09.11 XLSX'i `--real-0911-path` ile açıkça verilir. Yeni koşu için gerçek PR/QA commitlerini argümanlara geçir; önce varsayılan `frontend/dist` derlemesini oluştur. Başarısız/atlanan/çalıştırılmayan kontrolleri ayrı raporla. Gerçek DB/uploads veya sunucu kullanılmaz.
 
-| Kontrol Paketi | Geçen (Passed) | Başarısız (Failed) | Atlanan (Skipped) | Çalıştırılmayan (Not Run) |
-| :--- | :---: | :---: | :---: | :---: |
-| Frontend Prod Build (`npm ci && npm run build` -> `frontend/dist`) | 1 | 0 | 0 | 0 |
-| Frontend Node Testleri (`node --test tests/*.test.mjs`) | 71 | 0 | 0 | 0 |
-| Backend Unittest Paketi (`unittest discover -s tests -p "test_*.py" -v`) | 125 | 0 | 0 | 0 |
-| Planlama ve Güvenlik Motoru (`python tests/verify_engine.py`) | 262 | 0 | 0 | 0 |
-| İzole Canlı Ortam ve Güvenlik Denetimi (`python deploy_check.py`) | 68 | 0 | 0 | 0 |
-| Birleşik Aday Özel QA + Chrome E2E (`qa_combined_candidate_verification.py`) | 3 (6/6 madde) | 0 | 0 | 0 |
-| Uzak Canlı Sunucu / SSH / Canlı DB (`nanolab_glp.db`) | 0 | 0 | 0 | Kapsam dışı (Kısıt gereği çalıştırılmadı) |
+## Önceki doğrulama kanıtları
+
+`outputs/` altındaki 01–04 ve 07–08 dosyaları PR `37d8ad4cde8e93506c979ba1c20a6368e44e129c` ve birleşik aday `5c71ce48bbd458f7a57a70d63e1e2cd6aa8c2e28` için kaydedilmiştir: 135 backend, 72 frontend, 28 hedefli Excel ve 262 motor kontrolü; build başarılı. Bu eski koşudaki beş yeniden planlama beklentisi yeni ürün kapsamı için geçerli değildir.
+
+05–06 dosyaları daha önceki #13/#12/#14 adayına aittir. Eski inceleme scriptleri ve dosya karşılaştırma çıktıları tarihsel kanıttır; tarih uyuşmazlıklarını yeni ürün gereksinimi haline getirmez.
+
+## Sınırlar
+
+Canlı veritabanı, uploads, kullanıcılar ve 03.11.2026 tarihsel sınırı değiştirilmez. Merge/deploy yapılmaz. Geçmiş çalışmaları gizleme/arşivleme konusunda kullanıcı henüz karar vermemiştir; bu değişiklik kayıt silmez veya arşiv politikası uygulamaz.
