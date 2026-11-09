@@ -74,6 +74,7 @@ const EMPTY_FORM = {
   username: '',
   full_name: '',
   email: '',
+  phone: '',
   role: 'TECHNICIAN',
   password: '',
   max_daily_hours: 9,
@@ -158,6 +159,7 @@ export default function UserManagement({ onChanged }) {
       username: u.username,
       full_name: u.full_name,
       email: u.email || '',
+      phone: u.phone || '',
       role: u.role,
       password: '',
       max_daily_hours: u.max_daily_hours ?? 9,
@@ -193,6 +195,7 @@ export default function UserManagement({ onChanged }) {
         username: cleanUsername.toLowerCase(),
         full_name: cleanFullName,
         email: form.email.trim() || null,
+        phone: form.phone.trim() || null,
         role: form.role,
         max_daily_hours: Number(form.max_daily_hours) || 9,
         is_active: Boolean(form.is_active),
@@ -498,8 +501,14 @@ export default function UserManagement({ onChanged }) {
                           )}
                         </td>
                         <td className="px-5 py-3 text-slate-900 font-medium">
-                          {u.full_name}
+                          <button type="button"
+                            aria-label={`${u.full_name} kullanıcısını düzenle`}
+                            className="text-left hover:text-blue-700 hover:underline"
+                            onClick={() => openEditModal(u)}>
+                            {u.full_name}
+                          </button>
                           {u.email && <p className="text-xs text-slate-400 font-normal">{u.email}</p>}
+                          {u.phone && <p className="text-xs text-slate-400 font-normal">{u.phone}</p>}
                         </td>
                         <td className="px-5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -686,7 +695,7 @@ export default function UserManagement({ onChanged }) {
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <form
             onSubmit={handleSave}
-            className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4 text-sm border border-slate-200"
+            className="bg-white rounded-lg shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 text-sm border border-slate-200"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-900">
@@ -772,12 +781,25 @@ export default function UserManagement({ onChanged }) {
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                E-posta (Opsiyonel)
+                Kurumsal E-posta (Opsiyonel)
               </label>
               <input
                 type="email"
+                aria-label="Kurumsal e-posta"
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
+                placeholder="Boş bırakılabilir"
+                className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="user-phone" className="block text-xs font-medium text-slate-700 mb-1">
+                Telefon (Opsiyonel)
+              </label>
+              <input id="user-phone" aria-label="Telefon" type="tel" autoComplete="tel"
+                maxLength={60} value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 placeholder="Boş bırakılabilir"
                 className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
