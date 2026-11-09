@@ -1,3 +1,4 @@
+from app.models.user_activity import UserActivitySession, UserActivityOpen
 from app.models.user_access_log import UserAccessLog
 from app.models.user import User, UserRole
 from app.models.room import Room
@@ -34,4 +35,6 @@ __all__ = [
     "ConflictSeverity",
     "AuditLog",
     "UserAccessLog",
+    "UserActivitySession",
+    "UserActivityOpen",
 ]

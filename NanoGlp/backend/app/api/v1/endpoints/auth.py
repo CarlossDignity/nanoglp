@@ -1,14 +1,17 @@
 import time
 from typing import Dict, List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.utils.client_ip import client_ip
 from app.services.access_log import record_access
+from app.services.user_activity import open_activity, heartbeat_activity, close_activity
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.schemas.user import UserOut
@@ -279,8 +282,64 @@ def get_me(current_user: User = Depends(get_current_user)):
     return current_user
 
 
+class ActivitySessionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: UUID
+
+
+class ActivityOpenIn(ActivitySessionIn):
+    opening_id: UUID
+
+
+class ActivityLogoutIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: Optional[UUID] = None
+
+
+def _commit_activity(db, action):
+    # Unique keys make duplicate opens safe across workers and request retries.
+    for attempt in range(2):
+        try:
+            result = action()
+            db.commit()
+            return result
+        except IntegrityError:
+            db.rollback()
+            if attempt:
+                raise HTTPException(409, "Bağlantı kaydı eşzamanlı değişti; tekrar deneyin.")
+        except Exception:
+            db.rollback()
+            raise
+
+
+@router.post("/activity/open", summary="Mevcut Oturumla Uygulama Açılışını Kaydet")
+def activity_open(
+    payload: ActivityOpenIn, request: Request,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    return _commit_activity(db, lambda: open_activity(
+        db, request, current_user, str(payload.session_id), str(payload.opening_id)
+    ))
+
+
+@router.post("/activity/heartbeat", summary="Son Görülme Zamanını Güncelle")
+def activity_heartbeat(
+    payload: ActivitySessionIn,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    return _commit_activity(db, lambda: heartbeat_activity(
+        db, current_user, str(payload.session_id)
+    ))
+
+
 @router.post("/logout", summary="Kullanıcının Açık Çıkış Eylemini Kaydet")
-def logout(request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    record_access(db, request, "LOGOUT", current_user)
-    db.commit()
-    return {"status": "ok"}
+def logout(
+    request: Request, payload: Optional[ActivityLogoutIn] = None,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    def apply_logout():
+        if payload is not None and payload.session_id is not None:
+            close_activity(db, current_user, str(payload.session_id))
+        record_access(db, request, "LOGOUT", current_user)
+        return {"status": "ok"}
+    return _commit_activity(db, apply_logout)
