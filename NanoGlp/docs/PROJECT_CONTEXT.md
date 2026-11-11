@@ -1,0 +1,155 @@
+# Proje bağlamı ve kabul planı
+
+Son güncelleme: 11.11.2026 (Europe/Istanbul).
+İncelenen uygulama tabanı: `549ca4a08ac20eb0c0af1f26a460090fcd8d3e6b`.
+Bu belge ürün kararlarını, açık soruları ve doğrulama planını tutar. Planlanan bir özellik mevcut özellik olarak raporlanmaz. Uygulama ilerledikçe bu kayıt güncellenir; doğrulama kanıtı için tam commit ve test çıktısı belirtilir.
+
+## 1. Kullanıcının doğruladığı ana akış
+
+1. Sponsor agreement, sample request form ve atama yazısı çalışmaya yüklenir.
+2. Study starting date Anoop tarafından girilir. Sistem başlangıcı kendisi seçmez.
+3. Sistem bu başlangıç ve doğrulanmış test/protokol kurallarıyla Study Schedule ve Study Plan üretir.
+4. Deney yürütülürken ölçüm ve gözlemler kağıda kaydedilir; taranmış raw data dosyaları ilgili çalışmada birikir.
+5. AI bu taramaları okuyarak rapor alanları için veri çıkarır. Okunamayan alanlar tahminle tamamlanmaz; doğrulama gerektirir.
+6. Doğrulanmış verilerden Draft Report hazırlanır.
+7. Müşteri ilgili taslağı onayladığında Final Report hazırlanır.
+
+Kağıt/tarama akışı esastır. Her ölçümü personelin ayrıca çevrimiçi girmesi veya bir LIMS kurulması bu kararın parçası değildir.
+Planlama motoru protokol ofsetlerini ve bitişi hesaplamaya devam eder; elle bitiş tarihi girişi yeni planın ön şartı değildir.
+Anoop'un başlangıç tarihinin tam anlamı (resmi çalışma başlangıcı, aklimatizasyon/Gün 0 veya deney başlangıcı) henüz kesinleşmemiştir. Bu alanlar aynı kabul edilerek geliştirme yapılmaz.
+Kısıtlar/çakışmalar başlangıcı otomatik değiştirme gerekçesi değildir; sorun ve alternatif kullanıcıya sunulur.
+
+## 2. Mevcut uygulama: doğrulanmış durum ve eksikler
+
+| Parça | İncelenen tabandaki durum |
+| --- | --- |
+| Belge saklama ve Vision çıkarımı | Mevcut; dosya hash'i, çalışma/dossier ilişkisi ve sponsor/ürün/lot gibi hazırlık alanları bulunuyor. Gerçek sample request form eşlemesi ayrıca doğrulanmalı. |
+| Tarih girişi | Planlama formunda Gün 0 girişi var. Ancak numune planlama, toplu takvimleme ve bazı Word indirme yollarında otomatik başlangıç seçimi; kısıtlama halinde otomatik öteleme bulunuyor. Yeni kuralla uyumlu hale getirilecek. |
+| Başlangıç yetkisi | EXECUTIVE planlama yazımında engelleniyor. Anoop'un gerçek hesabı/rolü bu incelemede kontrol edilmedi. Gerekirse yalnız ilgili işlem için uygun yetki tasarlanacak; bütün rolün yetkileri topluca açılmayacak. |
+| Study Schedule | Tekil çalışma takvimi/API'si ve Study Plan içi schedule tablosu var. Günlük/haftalık operasyon XLSX'i ayrı çıktıdır; kurumsal tam çalışma Study Schedule çıktısı ayrıca doğrulanacak/tamamlanacak. |
+| Study Plan | DOCX üretimi var. Ana Word şablonu ve protokol uyarlamaları mevcut; Anoop'un belge/alan bazında kabulü henüz bu yeni akış için alınmadı. |
+| Raw data | Genel dosya yükleme var; hayvan/ölçüm/zaman/birim bazlı çıkarım, kontrol ve rapor besleme akışı yok. |
+| Draft/Final Report | Gönderim işaretleri ve iç rol onayları var; gerçek deney sonuçlarından Draft/Final rapor üreten servis/çıktı akışı bulunmuyor. |
+| Müşteri onayı | İlgili Draft Report sürümüne bağlı müşteri onayı/final serbest bırakma mekanizması henüz yok. İç CY/KG/TBY imzaları bunun yerine sayılmaz. |
+
+Somut inceleme noktaları:
+- `backend/app/services/sample_service.py`: `default_start_for_sample`, `plan_sample`, `auto_schedule_excel_studies`.
+- `backend/app/api/v1/endpoints/samples.py`: isteğe bağlı `PlanIn.start_date` ve Study yokken planlama başlatabilen DOCX yolu.
+- `backend/app/services/scheduling_engine.py`: `schedule_new_study` içindeki `apply_restriction_shift`.
+- `backend/app/services/study_plan_docx.py`: `Study Initiation Date` ve `Experiment Start Date` aynı Gün 0'a bağlanıyor. Tarih anlamları netleşince birlikte düzeltilecek.
+- `backend/app/services/document_parser.py`: örnek çalışma kodları/dosya adları ve belirli ürün/lot öncelikleri genel belge girişinden ayrılmalı. Mevcut JSON şeması ham ölçümleri içermiyor.
+- PDF Vision ilk altı sayfayı görsel işler; kalan sayfalarda yalnız gömülü metin kullanılır. Çok sayfalı taranmış raw data bu yolla eksiksiz işlenmiş sayılamaz.
+- `frontend/src/pages/Upload.jsx`: örneğe özel kişi adı dönüşümü var; gerçek atama kararının yerine kullanılmamalı.
+
+Bu liste bütün uygulamayı yeniden yazma veya ilgisiz modülleri genişletme görevi değildir.
+
+## 3. Numune ve çalışma takip ekranı
+
+Öneri: Mevcut ekran korunsun; çalışma listesi, çalışma dosyası, belgeler ve çıktılar için giriş noktası olarak kullanılsın.
+Ekranın kaldırılması veya yeniden tasarlanması bu belgeyle yapılmış değildir.
+Ana kullanıcı yolunun belgeler -> başlangıç -> Schedule/Plan -> raw data -> Draft -> müşteri onayı -> Final olması hedeflenir.
+Excel düğmeleri ve ayrıntılı operasyon alanlarının görünürlüğü ihtiyaç doğrulanınca sadeleştirilebilir; bu, eski kayıtları silme veya mevcut işlevleri hemen kaldırma kararı değildir.
+Hayvan siparişi/kabulü, ödeme ve benzeri mevcut alanlar gerekli oldukları yerlerde korunabilir; rapor üretiminin önüne ilgisiz yeni zorunlu girişler eklenmez.
+
+## 4. Cevap bekleyen sorular
+
+| Kimden | Soru | Etkisi |
+| --- | --- | --- |
+| Anoop | Study starting date hangi olayı ifade ediyor: resmi Study Initiation, aklimatizasyon/Gün 0, yoksa deney/uygulama başlangıcı mı? Bu tarihler arasındaki ilişki nedir? | Motorun ofsetleri, Schedule ve Word tarih alanları. |
+| Anoop | İlk pilot hangi tek test türü/versiyonu olacak? Aynı çalışmanın mevcut Schedule, Plan, ham veri ve raporları referans olarak kullanılabilir mi? | İlk uçtan uca testin kapsamı ve doğru sonuçları. |
+| Anoop / raporu hazırlayan kişi | Raw data formundaki hangi alan hangi rapor alanına taşınır; hangi hesaplama/skorlama kuralları kullanılır; okunamayan/eksik kayıt kime gider? | Ölçüm şeması, hesaplamalar ve insan kontrolü. |
+| Anoop / QA | Draft müşteriye gitmeden kim kontrol eder? Müşteri onayı nasıl belgelenir; değişen taslak yeniden onaylanır mı; Final'i kim serbest bırakır? | Taslak sürümü, müşteri onayı ve iç onay ayrımı. |
+| Kullanıcı / Anoop | Anoop'un sistemde kullanacağı hesap ve rol hangisi? | Başlangıç belirleme yetkisinin doğru yere verilmesi. |
+
+Yanıtlar kişi, tarih ve dayanakla aşağıdaki karar günlüğüne eklenir; cevaplanmamış soru için geliştirici kendi protokol kuralını icat etmez.
+
+## 5. Tek çalışmaya ait referans belge paketi
+
+Yeni bir müşteri çalışması gerekmez. Önceden tamamlanmış bir çalışma kullanılabilir.
+Elimizdeki dosyalar önce listelenir; aynı dosyaları yeniden hazırlama/yükleme istenmez. Dosya konumu ve erişilebilirliği doğrulanmayan belge var sayılmaz.
+
+Gerekli set:
+- Sponsor agreement, gerçek sample request form ve atama yazısı.
+- Anoop'un bu çalışma için belirlediği başlangıç tarihi ve tarihin anlamı.
+- İnsan tarafından hazırlanmış referans Study Schedule ve Study Plan.
+- Aynı çalışmanın raw data taramaları; ilk küçük pilot için tek ölçüm/gözlem formu yeterlidir, bütün süreç kabulü için ilgili tam set gerekir.
+- Aynı çalışmanın referans Draft Report'u ve varsa Final Report'u.
+- Kullanılan boş/ana Schedule, Plan ve rapor şablonları; referans dosyalardan şablon yeterince çıkarılabiliyorsa yeniden belge üretimi istenmez.
+- Müşteri onayının nasıl kaydedildiğine ilişkin örnek veya süreç açıklaması; yeni gerçek müşteri onayı oluşturulmaz.
+
+Envanterde belge rolü, çalışma kodu, yerel/izinli dosya konumu, SHA-256 ve varsa sürüm/form kodu tutulur.
+Hassas taramalar, müşteri belgeleri, API anahtarları, gerçek DB ve uploads bu dokümantasyon görevi için Git'e eklenmez.
+Mevcut repoda bulunan dosyalar bu kararla silinmez veya topluca yeniden yüklenmez.
+
+## 6. Uygulama ve kabul sırası
+
+### A. Belgeler + manuel başlangıç -> Schedule / Plan
+
+- Başlangıç boşken yeni operasyonel plan üretilememesi.
+- Anoop'un belirlediği başlangıcın sistem tarafından değiştirilmemesi; engellerin kullanıcıya gösterilmesi.
+- Doğru sözleşme/form/atama bilgilerinin doğru çalışmaya taşınması; başka çalışma/örnek veri sızıntısı olmaması.
+- Protokol sürümü ve adım ofsetleriyle tarihler/saatlerin beklenen referansa uyması.
+- Başlangıç, deney başlangıcı ve bitişin Schedule ile Plan'da tutarlı olması.
+- Study Schedule'ın istenen bağımsız dosya biçiminde; Study Plan'ın mevcut kurumsal biçimde üretimi.
+- Mevcut yürütülmüş/onaylanmış çalışmanın planı veya gerçekleşmesinin bu testle değişmemesi.
+- Bitişin motor tarafından hesaplanması; örnek Excel bitiş tarihinin planı belirlememesi.
+
+### B. Raw data -> doğrulanmış veriler -> Draft Report
+
+Önce tek test türü ve tek form, ardından aynı çalışmanın tam raw data paketi:
+- Her ölçümde çalışma/hayvan veya numune kimliği, zaman, ölçüm türü, değer ve birim doğru olmalı.
+- Çıkarılan bilgi kaynak dosya ve sayfaya geri izlenebilmeli; belirsiz değer kontrol beklemeli.
+- Çok sayfalı taramada hiçbir sayfa sessizce atlanmamalı.
+- Tekrar yükleme/yeniden işleme aynı ölçümü ikinci kez toplamamalı.
+- Düzeltme ve ek dosya önceki doğrulanmış sonucu sessizce ezmemeli.
+- Önce alan çıkarımı ve hesaplama sayısal olarak, ardından gerçek üretilen rapor tabloları ve metni referansla karşılaştırılmalı.
+- Protokol hesapları/skorları doğrulanmış kurallarla yapılmalı; LLM'in serbest hesaplaması doğru sonuç kanıtı sayılmamalı.
+- Raw data yükleme onaylı Study Plan'ı veya planlanan saatleri değiştirmemeli.
+
+### C. Müşteri onayı -> Final Report
+
+- Taslak rapor sürümü ve o sürüme ait onay kaydı belli olmalı.
+- Eksik müşteri onayıyla Final üretimi/serbest bırakma kurala uygun şekilde engellenmeli.
+- Final onaylanan taslağın verilerine dayanmalı; içerik değişikliğinde onay geçerliliği açık olmalı.
+- Mevcut iç kontrol/imza adımları müşteri onayıyla karıştırılmamalı.
+- Ayrı müşteri portalı, otomatik e-posta veya otomatik imza bu ilk kabulün şartı değildir.
+
+Her aşamanın kabulünde gerçek üretilmiş çıktı Anoop/ilgili sorumlu tarafından incelenir.
+Python/Node testlerinin geçmesi bilimsel içerik ve el yazısı doğruluğunun tek başına onayı değildir.
+Kritik sayısal/tarih/kimlik farkları düzeltilmeden aşama kabul edildi denmez.
+
+## 7. Test ortamı ve kanıt kuralları
+
+- Geçici SQLite, geçici uploads ve test kullanıcıları kullanılır. Mevcut `nanolab_glp.db`, uploads ve gerçek kullanıcılar üzerinde test yapılmaz.
+- Gerçek AI belge denemeleri onaylı örnek dosya/kopyalarla yapılır; izinli API anahtarı sadece uygun ortam yapılandırmasında tutulur, loga veya Git'e yazılmaz.
+- AI'ı taklit eden regresyon testi ile gerçek OCR/alan çıkarımı ayrı raporlanır.
+- İncelenen 137 backend, 72 frontend, 262 motor ve 68 güvenlik kontrolüne ilişkin önceki QA kanıtı `220e34dbbdbbac3ad68479c4c6eeb186eef2c252` commit'indeki `NanoGlp/qa_verification/outputs/` altındadır. Bu, yeni raw data/raporlama akışının kabul edildiği anlamına gelmez.
+- 11.11.2026 incelemesinde uygulama testleri yeniden çalıştırılmadı; yerel komut ortamı sandbox kilidi nedeniyle açılamadı. GitHub kaynak kodu ve önceki ham QA çıktıları incelendi.
+- Son görülen sunucu sürümü `cdd5bb75e3df761a27467f5ce6896223048c1ead`; güncel sunucu durumu bu incelemede doğrulanmadı.
+- Son doğrulanan sunucu çıktısında OpenAI API anahtarı tanımlı değildi. Sonradan eklenip eklenmediği bilinmiyor; AI pilotundan önce anahtarın değeri paylaşılmadan uygunluğu kontrol edilmeli.
+- Her koşuda tam kod SHA, test komutu, fixture sürümü/hash'i, geçen/başarısız/atlanan/çalıştırılmayan durum, çıktı konumu ve kalan sapmalar kaydedilir.
+- Test yapılmadıysa geçmiş gibi yazılmaz. Merge, sunucu güncelleme ve deploy birbirinden ayrı işlemlerdir.
+
+## 8. Korunacak önceki kararlar
+
+- Study Status Excel ilk kurulum/örnek/tarihsel kaynaktır; yeni operasyonun ana kaynağı değildir.
+- Üretilmiş takvimler sonraki örnek Excel yüklemesiyle değiştirilmez veya yeniden planlanmaz.
+- 03.11.2026 tarihsel Excel sınırı korunur. Geçmiş çalışmaların görünürlüğü/arşivi hakkında yeni karar verilmemiştir.
+- Gerçekleşme saatleri, ölçümler, imzalar ve onaylar uydurulmaz.
+- Mevcut belge izolasyonu, atomik geri alma ve yürütülmüş çalışma yeniden planlama korumaları korunur.
+- Yeni raw data/report işi SD biyolojik revizyon akışını yeniden tasarlama görevi değildir.
+- Pilot bitmeden ilave operasyon özellikleri veya geniş ekran tasarımı kapsamı açılmaz.
+
+## 9. Devam ederken güncelleme düzeni
+
+Bu belgeye her anlamlı değişiklikte kısa bir kayıt eklenir:
+- Karar: ne değişti, neden, kim/tarih, yerine geçtiği eski karar.
+- Uygulama: PR ve tam commit, değişen ana davranış.
+- Doğrulama: gerçek komut, sonuç, kaynak/çıktı konumu, inceleyen kişi.
+- Açık iş: yalnız sonraki somut adım ve gerekli karar/belge.
+Ayrıntılı ham loglar yerine buradan ilgili kanıta bağlantı verilir. Sırf aynı bilgiyi tekrarlamak için yeni rapor dosyaları açılmaz.
+
+| Tarih | Kayıt | Durum |
+| --- | --- | --- |
+| 11.11.2026 | Kullanıcı yeni akışı açıkladı: üç giriş belgesi + Anoop başlangıcı -> Schedule/Plan -> taranmış raw data -> Draft -> müşteri onayı -> Final. | Ürün akışı doğrulandı; tarih anlamı ve pilot referansları açık. |
+| 11.11.2026 | Uygulama tabanı ve eksikler kaynak koddan incelendi. Kullanıcı kalıcı kayıt ve gerçek çıktı kabul testleriyle ilerlemeyi istedi. | Dokümantasyon oluşturuldu; uygulama kodu, canlı DB ve sunucu değiştirilmedi. |
