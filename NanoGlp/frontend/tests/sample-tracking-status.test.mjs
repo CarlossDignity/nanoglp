@@ -204,3 +204,59 @@ test('Excel import with skipped placeholder row shows partial import notice and 
     view.unmount();
   }
 });
+
+test('SampleTracking empty state displays zero counts and GLP2026-001 instead of historical demo counts', async () => {
+  const f = (globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples', 'planning'] },
+    routes: [],
+    calls: [],
+    request: async (name) => {
+      if (name === 'getSamples') {
+        return {
+          data: {
+            items: [],
+            summary: {
+              expected: 0,
+              planned: 0,
+              planned_unscheduled: 0,
+              ongoing: 0,
+              ongoing_in_experiment: 0,
+              ongoing_in_reporting: 0,
+              ongoing_overdue_draft: 0,
+              overdue: 0,
+              total: 0,
+              next_glp_code: 'GLP2026-001',
+              next_non_glp_code: 'NGLP-2026-001',
+              by_study_director: [],
+            },
+            permissions: { can_plan: true, can_import: true, can_edit_sales: true },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${name}`);
+    },
+  });
+  let view;
+  await act(async () => {
+    view = create(React.createElement(SampleTracking));
+  });
+  try {
+    const fullText = text(view.root);
+    assert.match(fullText, /0 Sahada Deneyde · 0 Rapor \/ QA Aşamasında/);
+    assert.doesNotMatch(fullText, /11 Sahada Deneyde/);
+    assert.doesNotMatch(fullText, /22 Rapor \/ QA Aşamasında/);
+    assert.doesNotMatch(fullText, /GLP2026-083/);
+
+    const newBtn = view.root
+      .findAllByType('button')
+      .find((b) => text(b).includes('Yeni Kayıt'));
+    await act(async () => {
+      newBtn.props.onClick();
+    });
+    const drawerText = text(view.root);
+    assert.match(drawerText, /GLP2026-001 \(GLP\)/);
+    assert.match(drawerText, /NGLP-2026-001 \(Non-GLP\)/);
+  } finally {
+    view.unmount();
+  }
+});

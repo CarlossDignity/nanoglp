@@ -412,11 +412,11 @@ def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
 
 def compute_next_study_codes(db: Session) -> Dict[str, str]:
     """
-    FAZ 9.3: Gerçek sıralı GLP2026-001..082 ve NGLP-2026-001..011 serilerine göre
-    sıradaki boş çalışma kodunu hesaplar (> 150 olan test kalıntılarını yoksayar).
+    Mevcut GLP2026-xxx ve NGLP-2026-xxx kayıtlarına göre sıradaki boş çalışma kodunu hesaplar
+    (boş veritabanında GLP2026-001 ve NGLP-2026-001 döner; > 150 olan test kalıntılarını yoksayar).
     """
-    glp_max = 82
-    nglp_max = 11
+    glp_max = 0
+    nglp_max = 0
     all_codes: List[str] = [r.study_code for r in db.query(SampleRecord.study_code).all() if r.study_code]
     all_codes.extend(r.study_code for r in db.query(Study.study_code).all() if r.study_code)
     for raw in all_codes:
@@ -768,8 +768,8 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
     ordered = [{"name": n, "open_count": sd_counts.get(n, 0)} for n in preferred]
     ordered += [{"name": n, "open_count": c} for n, c in sd_counts.items() if n not in preferred]
 
-    glp_max = 82
-    nglp_max = 11
+    glp_max = 0
+    nglp_max = 0
     for i in items:
         c = str(i.get("study_code") or "").strip().upper()
         if c.startswith("GLP2026-"):
@@ -1240,14 +1240,14 @@ SEED_SAMPLES: Tuple[Dict[str, Any], ...] = (
 )
 
 
-def seed_sample_tracking(db: Session) -> Dict[str, int]:
-    """Numune takip örnek kullanıcılarını ve kayıtlarını (yoksa) ekler. Mevcut kayıtlara dokunmaz."""
+def seed_sample_tracking_users(db: Session, commit: bool = True) -> int:
+    """Numune takip rol izinlerini ve varsayılan personel kullanıcılarını (yoksa) ekler; örnek çalışma eklemez."""
     from app.models.role_permission import ensure_default_role_permissions
     from app.seed import DEFAULT_PASSWORD  # noqa: F401
     from app.utils.security import get_password_hash
 
     ensure_default_role_permissions(db)
-    new_users = new_samples = 0
+    new_users = 0
     hashed = None
     for username, full_name, role in SEED_USERS:
         if db.query(User).filter(User.username == username).first():
@@ -1260,11 +1260,32 @@ def seed_sample_tracking(db: Session) -> Dict[str, int]:
             )
         )
         new_users += 1
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    return new_users
+
+
+def seed_demo_samples(db: Session, commit: bool = True) -> int:
+    """Açıkça çağrıldığında demo numune/çalışma kayıtlarını (yoksa) ekler. Normal başlangıçta çağrılmaz."""
+    new_samples = 0
     for rec in SEED_SAMPLES:
         if db.query(SampleRecord).filter(SampleRecord.study_code == rec["study_code"]).first():
             continue
         db.add(SampleRecord(contacts=[], **copy.deepcopy(rec)))
         new_samples += 1
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    return new_samples
+
+
+def seed_sample_tracking(db: Session, include_samples: bool = True) -> Dict[str, int]:
+    """Numune takip örnek kullanıcılarını ve (include_samples=True ise) demo kayıtlarını ekler."""
+    new_users = seed_sample_tracking_users(db, commit=False)
+    new_samples = seed_demo_samples(db, commit=False) if include_samples else 0
     db.commit()
     return {"users": new_users, "samples": new_samples}
 

@@ -21,7 +21,7 @@ from app.utils.security import require_management_read, require_management_write
 router = APIRouter(prefix="/documents", tags=["Belge Yükleme, Vision OCR ve Dosya Birleştirme (FAZ 6.1 & 6.2)"])
 
 DEFAULT_DOSSIER_KEY = "DOSSIER-ELISA-2026"
-DEFAULT_DOSSIER_LABEL = "ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034"
+DEFAULT_DOSSIER_LABEL = "Varsayılan Çalışma Klasörü"
 
 
 class DocumentOut(BaseModel):

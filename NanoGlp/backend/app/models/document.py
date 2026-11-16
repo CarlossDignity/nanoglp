@@ -22,7 +22,7 @@ class Document(Base):
 
     # FAZ 6.2: Çalışma Paketi (Dossier) İzolasyonu
     dossier_key = Column(String(100), nullable=True, index=True, default="DOSSIER-ELISA-2026")
-    dossier_label = Column(String(255), nullable=True, default="ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034")
+    dossier_label = Column(String(255), nullable=True, default="Varsayılan Çalışma Klasörü")
 
     # Belge kategorisi: CONTRACT_ORDER | TIIS_FORM | COA_CERTIFICATE | ANIMAL_ORIGIN_CERT | FM083_ACCLIMATIZATION | SD_ASSIGNMENT | OTHER
     doc_category = Column(String(60), nullable=True, index=True)

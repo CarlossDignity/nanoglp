@@ -387,7 +387,7 @@ export default function SampleTracking() {
       setDetail({ contacts: [], related: [], workflow: [], dates: {}, status: 'EXPECTED' });
       setEditing('sales');
       setForm({
-        study_code: summary?.next_glp_code || 'GLP2026-083',
+        study_code: summary?.next_glp_code || 'GLP2026-001',
         glp_type: 'GLP',
         contacts: [{ name: '', email: '' }],
       });
@@ -705,7 +705,12 @@ export default function SampleTracking() {
     setBusyKey('export', true);
     try {
       await exportSamplesExcel();
-      setNotice(t('93 çalışmanın güncel takip listesi Excel (.xlsx) olarak indirildi.', 'Current tracking list of 93 studies downloaded as Excel (.xlsx).'));
+      setNotice(
+        t(
+          `${items.length} çalışmanın güncel takip listesi Excel (.xlsx) olarak indirildi.`,
+          `Current tracking list of ${items.length} studies downloaded as Excel (.xlsx).`
+        )
+      );
     } catch (err) {
       setError(await extractBlobError(err, t('Excel dosyası indirilemedi.', 'Excel file could not be downloaded.')));
     } finally {
@@ -872,8 +877,8 @@ export default function SampleTracking() {
               dot: STATUS_META.ONGOING.dot,
               sub: summary
                 ? t(
-                    `${summary.ongoing_in_experiment ?? 11} Sahada Deneyde · ${summary.ongoing_in_reporting ?? 22} Rapor / QA Aşamasında`,
-                    `${summary.ongoing_in_experiment ?? 11} In Experiment · ${summary.ongoing_in_reporting ?? 22} In Reporting / QA`
+                    `${summary.ongoing_in_experiment ?? 0} Sahada Deneyde · ${summary.ongoing_in_reporting ?? 0} Rapor / QA Aşamasında`,
+                    `${summary.ongoing_in_experiment ?? 0} In Experiment · ${summary.ongoing_in_reporting ?? 0} In Reporting / QA`
                   )
                 : 'Test / raporlama sürüyor',
             },
@@ -970,27 +975,27 @@ export default function SampleTracking() {
           ))}
         </div>
 
-        {/* FAZ 9.3: Sahada Deneyde (11) · Rapor / QA Aşamasında (22) · Taslak Raporu Geciken (17) hızlı alt filtre hapları */}
+        {/* FAZ 9.3: Sahada Deneyde · Rapor / QA Aşamasında · Taslak Raporu Geciken hızlı alt filtre hapları */}
         <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-200 pl-3">
           {[
             {
               key: 'IN_EXPERIMENT',
               label: t('Sahada Deneyde', 'In Experiment'),
-              count: summary?.ongoing_in_experiment ?? 11,
+              count: summary?.ongoing_in_experiment ?? 0,
               activeCls: 'bg-emerald-600 text-white border-emerald-600',
               idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
             },
             {
               key: 'IN_REPORTING_QA',
               label: t('Rapor / QA Aşamasında', 'In Reporting / QA'),
-              count: summary?.ongoing_in_reporting ?? 22,
+              count: summary?.ongoing_in_reporting ?? 0,
               activeCls: 'bg-blue-600 text-white border-blue-600',
               idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
             },
             {
               key: 'OVERDUE_DRAFT',
               label: t('Taslak Raporu Geciken', 'Overdue Draft Report'),
-              count: summary?.ongoing_overdue_draft ?? 17,
+              count: summary?.ongoing_overdue_draft ?? 0,
               activeCls: 'bg-red-600 text-white border-red-600',
               idleCls: 'border-red-200 bg-red-50/70 text-red-800 hover:bg-red-100',
             },
@@ -1310,23 +1315,23 @@ export default function SampleTracking() {
                                 className={`${inputCls} font-mono`}
                                 value={form.study_code || ''}
                                 onChange={(e) => setForm({ ...form, study_code: e.target.value.toUpperCase() })}
-                                placeholder={summary?.next_glp_code || 'GLP2026-083'}
+                                placeholder={summary?.next_glp_code || 'GLP2026-001'}
                               />
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                 <span className="text-slate-500">{t('Sıradaki otomatik kod:', 'Next auto code:')}</span>
                                 <button
                                   type="button"
-                                  onClick={() => setForm({ ...form, study_code: summary?.next_glp_code || 'GLP2026-083', glp_type: 'GLP' })}
+                                  onClick={() => setForm({ ...form, study_code: summary?.next_glp_code || 'GLP2026-001', glp_type: 'GLP' })}
                                   className="font-mono font-semibold rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-blue-700 hover:bg-blue-100"
                                 >
-                                  {summary?.next_glp_code || 'GLP2026-083'} (GLP)
+                                  {summary?.next_glp_code || 'GLP2026-001'} (GLP)
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setForm({ ...form, study_code: summary?.next_non_glp_code || 'NGLP-2026-012', glp_type: 'NON-GLP' })}
+                                  onClick={() => setForm({ ...form, study_code: summary?.next_non_glp_code || 'NGLP-2026-001', glp_type: 'NON-GLP' })}
                                   className="font-mono font-semibold rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-slate-700 hover:bg-slate-100"
                                 >
-                                  {summary?.next_non_glp_code || 'NGLP-2026-012'} (Non-GLP)
+                                  {summary?.next_non_glp_code || 'NGLP-2026-001'} (Non-GLP)
                                 </button>
                               </div>
                             </div>

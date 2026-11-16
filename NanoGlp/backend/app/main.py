@@ -76,16 +76,8 @@ def _ensure_sqlite_columns() -> None:
                 conn.execute(
                     text(
                         "UPDATE documents SET dossier_key = 'DOSSIER-ELISA-2026', "
-                        "dossier_label = 'ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034' "
-                        "WHERE (dossier_key IS NULL OR dossier_key = '') AND original_filename LIKE 'IMG_20261027_%'"
-                    )
-                )
-                conn.execute(
-                    text(
-                        "UPDATE documents SET dossier_key = 'DOSSIER-REF-ARCHIVE', "
-                        "dossier_label = 'Referans Standartlar ve Arşiv Belgeleri' "
-                        "WHERE (dossier_key IS NULL OR dossier_key = '' OR dossier_key = 'DOSSIER-ELISA-2026') "
-                        "AND original_filename NOT LIKE 'IMG_20261027_%'"
+                        "dossier_label = 'Varsayılan Çalışma Klasörü' "
+                        "WHERE dossier_key IS NULL OR dossier_key = ''"
                     )
                 )
         db = SessionLocal()
@@ -93,7 +85,7 @@ def _ensure_sqlite_columns() -> None:
             seed_default_equipment(db)
             ensure_default_calibrations(db)
             ensure_default_role_permissions(db)
-            seed_sample_tracking(db)
+            seed_sample_tracking(db, include_samples=settings.SEED_DEMO_SAMPLES)
             _migrate_faz84_yigit_and_cleanups(db)
         finally:
             db.close()

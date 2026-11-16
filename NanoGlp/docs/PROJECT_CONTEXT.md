@@ -153,6 +153,7 @@ Ayrıntılı ham loglar yerine buradan ilgili kanıta bağlantı verilir. Sırf 
 | --- | --- | --- |
 | 11.11.2026 | Kullanıcı yeni akışı açıkladı: üç giriş belgesi + Anoop başlangıcı -> Schedule/Plan -> taranmış raw data -> Draft -> müşteri onayı -> Final. | Ürün akışı doğrulandı; tarih anlamı ve pilot referansları açık. |
 | 11.11.2026 | Uygulama tabanı ve eksikler kaynak koddan incelendi. Kullanıcı kalıcı kayıt ve gerçek çıktı kabul testleriyle ilerlemeyi istedi. | Dokümantasyon oluşturuldu; uygulama kodu, canlı DB ve sunucu değiştirilmedi. |
+| 16.11.2026 | Kullanıcı izniyle yerel pilot ortamı (`C:\Users\Lenovo\Desktop\NanoGlp`) tutarlı SQLite + `uploads` yedeği alınarak eski çalışma/belge verilerinden temizlendi; normal açılışta demo numune tohumlaması kapatıldı (`SEED_DEMO_SAMPLES=False`). | Yerel pilot ortamı boş çalışma verisiyle hazır; sunucuya dokunulmadı. |
 
 ## 10. Referans rapor incelemesi — 16.11.2026
 
@@ -167,3 +168,28 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
 - Sonuç/yorum metni veriyle tutarlı oluşturulmalı; yokluk/boşluk sıfır, normal, sapma yok veya kabul edildi diye doldurulmaz. İmzalar, QA denetimi veya müşteri onayı belge metninden gerçekleşmiş sayılmaz.
 - Metin 36 sayfanın tamamı için okundu. Görsel okuma isteğinde bazı sayfalar yalnız metin döndü; eklerde gömülü görseller bulunduğu görüldü, ancak özgün Word yerleşimi ve bu eklerin görsel içeriği tam doğrulanmadı.
 - Sıradaki somut ihtiyaç: aynı çalışmanın onaylı Study Plan/Schedule'ı ve ilgili raw data taramalarını bu raporla eşleştirmek; belgenin hedef şablon/referans olarak kullanılmasını ve tarih/süre farklarını Anoop'a teyit ettirmek. Bu tek belgenin gelişi tüm kaynak paketin tamamlandığı veya rapor üreticisinin uygulandığı anlamına gelmez.
+
+## 11. Temiz yerel pilot başlangıcı ve yedek/geri dönüş kaydı — 16.11.2026
+
+- **Karar:** Toplanacak 2–3 çalışmanın belgeleriyle yapılacak pilot öncesinde, yalnız aktif yerel çalışma ortamında (`C:\Users\Lenovo\Desktop\NanoGlp`) Excel'den aktarılmış eski çalışmaların ve önceki belge denemelerinin yedeklenerek sıfırlanmasına açık kullanıcı izni verildi (16.11.2026). Uzak sunucuya veya başka klasörlerdeki veritabanlarına dokunulmadı.
+- **Yedek ve bütünlük doğrulaması (işlem öncesi):**
+  - Yedek dizini (Git'e eklenmez): `C:\Users\Lenovo\Desktop\NanoGlp\backups\pre_pilot_clean_20261116_113600\`
+  - SQLite yedeği (`sqlite3.Connection.backup()` online yedekleme API'si ile WAL dahil tutarlı alındı): `nanolab_glp_20261116_113600.db` (`6.234.112` bayt, SHA-256: `18c15ed3af2e8f1086c59e12db9097e3a244b2b8d89d3d2042848cee93438638`, `PRAGMA integrity_check: ok`, `PRAGMA foreign_key_check: 0`).
+  - Uploads arşivi: `uploads_20261116_113600.zip` (`18` PDF dosyası, `14.787.374` bayt, SHA-256: `8b104c1035eeb7ab48a519fdbc98b47255280256b269a1884a9b3f44292bc40c`, `zipfile.testzip()` doğrulandı).
+  - Manifest: `backup_manifest_20261116_113600.json`.
+  - **Geri dönüş (rollback) adımları:** Uygulama durdurulur -> `C:\Users\Lenovo\Desktop\NanoGlp\backend\nanolab_glp.db` (`-wal` ve `-shm` varsa silinerek) yedekteki `nanolab_glp_20261116_113600.db` dosyasından `sqlite3.Connection.backup()` veya dosya kopyasıyla geri yüklenir -> `uploads_20261116_113600.zip` içeriği `C:\Users\Lenovo\Desktop\NanoGlp\backend\uploads\` dizinine açılır -> `PRAGMA integrity_check` ve tablo sayıları (`sample_records=93`, `studies=93`, `study_steps=272`, `study_step_assignees=328`, `conflicts=6542`, `documents=17`) doğrulanır.
+- **Temizlenen ve korunan yerel veriler (`C:\Users\Lenovo\Desktop\NanoGlp\backend\nanolab_glp.db` & `uploads`):**
+  - Sıfırlanan çalışma/belge verileri (önce -> sonra): `sample_records: 93 -> 0`, `studies: 93 -> 0`, `study_steps: 272 -> 0`, `study_step_assignees: 328 -> 0`, `conflicts: 6542 -> 0`, `documents: 17 -> 0`, çalışma/belge `audit_logs` kayıtları: `305 -> 0`, aktif `backend/uploads` dosyaları: `18 -> 0`.
+  - Korunan sistem/kullanıcı verileri (önce -> sonra): `users: 22 -> 22` (tüm kullanıcı hesapları, bcrypt parola hash'leri, roller, aktiflik durumları ve iletişim bilgileri korundu), `role_permissions: 13 -> 13`, `system_calibrations: 66 -> 66`, `equipment: 3 -> 3` (`EQ-WB-001`, `EQ-INC-001`, `EQ-OVN-001`), `animal_room_capacities: 4 -> 4` (`RABBIT_ROOM`, `RAT_ROOM`, `GUINEA_PIG_ROOM`, `MOUSE_ROOM`), sistem/kullanıcı/rol `audit_logs` kayıtları: `68 -> 68`, `backend/.env` yapılandırması.
+- **Uygulama değişiklikleri (`fix/clean-pilot-startup` dalı):**
+  - `backend/app/config.py`: `SEED_DEMO_SAMPLES: bool = False` (varsayılan kapalı) eklendi.
+  - `backend/app/services/sample_service.py`: Kullanıcı/yetki başlatma (`seed_sample_tracking_users`) ile örnek çalışma ekleme (`seed_demo_samples`) birbirinden ayrıldı; `compute_next_study_codes` ve `build_summary` boş veritabanında `82`/`11` yerine `0`'dan başlayarak `GLP2026-001` ve `NGLP-2026-001` döndürecek şekilde güncellendi.
+  - `backend/app/main.py`: Başlangıçtaki `_ensure_sqlite_columns()` içinde `seed_sample_tracking(db, include_samples=settings.SEED_DEMO_SAMPLES)` çağrılarak normal açılışta örnek numune/çalışma eklenmesi engellendi; `documents` tablosunda mevcut klasör anahtarlarını her açılışta `DOSSIER-REF-ARCHIVE` olarak ezen eski güncelleme yalnız boş `dossier_key` kayıtlarını dolduracak şekilde sınırlandırıldı.
+  - `frontend/src/pages/Dashboard.jsx`, `SampleTracking.jsx`, `Upload.jsx` ve `backend/app/api/v1/endpoints/documents.py`: Boş durumda eski Excel'den kalan sabit yedek sayılar (`11`, `22`, `17`, `93`, `GLP2026-083`, `NGLP-2026-012`, `15 PDF`) ve eski örnek klasör etiketi (`ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034`) kaldırılarak gerçek boş durum (`0` ve `GLP2026-001` / `Varsayılan Çalışma Klasörü`) gösterilmesi sağlandı.
+- **Doğrulama (geçici DB/uploads üzerinde):**
+  - `python tests/test_clean_pilot_startup.py -v`: `3/3 PASS`
+  - `python -m unittest discover -s tests -p "test_*.py" -v`: `140/140 PASS` (`0 fail, 0 skipped`)
+  - `python tests/verify_engine.py`: `262/262 PASS`
+  - `python ../deploy_check.py`: `68/68 PASS`
+  - `node --test tests/*.test.mjs` ve `npm.cmd run build`: `73/73 PASS`, `frontend/dist` derlemesi başarılı.
+- **Sonraki somut adım:** Gelecek 2–3 pilot çalışmanın belgeleri (Sponsor Agreement, Sample Request Form / TIIS, SD atama yazısı) ve Anoop'un belirlediği başlangıç tarihiyle önce **Schedule / Study Plan**, ardından **Raw Data -> Draft Report** doğrulamasını yapmak.

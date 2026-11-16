@@ -111,13 +111,13 @@ export default function Upload() {
   const [dossierPackages, setDossierPackages] = useState([
     {
       dossier_key: 'DOSSIER-ELISA-2026',
-      dossier_label: 'ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034',
+      dossier_label: 'Varsayılan Çalışma Klasörü',
       document_count: 0,
     },
   ]);
   const [activeDossierKey, setActiveDossierKey] = useState('DOSSIER-ELISA-2026');
   const [activeDossierLabel, setActiveDossierLabel] = useState(
-    'ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034'
+    'Varsayılan Çalışma Klasörü'
   );
   const [showNewDossierForm, setShowNewDossierForm] = useState(false);
   const [newDossierKey, setNewDossierKey] = useState('');
@@ -423,14 +423,14 @@ export default function Upload() {
   const crossCheckIssues = (dossier?.cross_checks || []).filter((c) => c.status !== 'MATCH');
   const glpWarningCount = crossCheckIssues.length;
 
-  // Sıradaki boş GLP çalışma kodunu hesapla (gerçek seri GLP2026-001..082 -> GLP2026-083)
+  // Sıradaki boş GLP çalışma kodunu hesapla
   const nextSuggestedGlpCode = (() => {
     if (dossier?.next_glp_code) return dossier.next_glp_code;
     const codes = [
       ...(dossier?.study_codes || []),
       ...dossierPackages.flatMap((p) => p.study_codes || []),
     ];
-    let maxSeq = 82;
+    let maxSeq = 0;
     codes.forEach((raw) => {
       const m = String(raw).match(/^GLP\d{4}-(\d{2,3})$/i);
       if (m) {
@@ -811,7 +811,7 @@ export default function Upload() {
                   </span>
                 </span>
                 <span className="text-[11px] font-medium text-blue-700">
-                  {showDossierDetails ? 'Daraltmak için tıklayın' : 'Sponsor, TIIS/CoA, Hayvan & 15 PDF listesini aç'}
+                  {showDossierDetails ? 'Daraltmak için tıklayın' : `Sponsor, TIIS/CoA, Hayvan & ${docCount} belge listesini aç`}
                 </span>
               </button>
             </div>

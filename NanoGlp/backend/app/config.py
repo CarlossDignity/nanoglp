@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Nanolab Edirne GLP Operasyonel Planlama ve Çakışma Yönetimi"
     ENV: str = "development"
     APP_ENV: str = "development"
+    SEED_DEMO_SAMPLES: bool = False
     API_V1_STR: str = "/api/v1"
     DATABASE_URL: str = DEFAULT_SQLITE_PATH
     TRUSTED_PROXY_CIDRS: str = ""
