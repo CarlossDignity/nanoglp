@@ -1,6 +1,6 @@
 # Proje bağlamı ve kabul planı
 
-Son güncelleme: 11.11.2026 (Europe/Istanbul).
+Son güncelleme: 16.11.2026 (Europe/Istanbul).
 İncelenen uygulama tabanı: `549ca4a08ac20eb0c0af1f26a460090fcd8d3e6b`.
 Bu belge ürün kararlarını, açık soruları ve doğrulama planını tutar. Planlanan bir özellik mevcut özellik olarak raporlanmaz. Uygulama ilerledikçe bu kayıt güncellenir; doğrulama kanıtı için tam commit ve test çıktısı belirtilir.
 
@@ -153,3 +153,17 @@ Ayrıntılı ham loglar yerine buradan ilgili kanıta bağlantı verilir. Sırf 
 | --- | --- | --- |
 | 11.11.2026 | Kullanıcı yeni akışı açıkladı: üç giriş belgesi + Anoop başlangıcı -> Schedule/Plan -> taranmış raw data -> Draft -> müşteri onayı -> Final. | Ürün akışı doğrulandı; tarih anlamı ve pilot referansları açık. |
 | 11.11.2026 | Uygulama tabanı ve eksikler kaynak koddan incelendi. Kullanıcı kalıcı kayıt ve gerçek çıktı kabul testleriyle ilerlemeyi istedi. | Dokümantasyon oluşturuldu; uygulama kodu, canlı DB ve sunucu değiştirilmedi. |
+
+## 10. Referans rapor incelemesi — 16.11.2026
+
+Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intrakütanöz reaktivite Draft Study Report örneği metin olarak incelendi. Özgün müşteri belgesi, kişisel iletişim bilgileri ve taramalar Git'e eklenmedi. Bu inceleme uygulama veya gerçek AI çıkarımı testi değildir.
+
+- Belge, raw data giriş formu veya Study Plan değil; hazırlık belgeleri, onaylı plan, gerçekleşen deney kayıtları, hesaplamalar, QA/kurum kayıtları ve eklerin birleştiği hedef rapor örneğidir.
+- Kaynak eşlemesi: sponsor/ürün/lot/atama -> başlangıç belgeleri ve doğrulanmış çalışma bilgileri; yöntem -> ilgili onaylı protokol/SOP; gerçekleşen tarihler, hayvan kimlikleri/ağırlıkları, gözlemler, ekstraksiyon/uygulama kayıtları ve reaksiyon skorları -> ilgili raw data; özet tablolar -> doğrulanmış veriler ve hesaplar; QA denetim/imza tarihleri ve amendment/deviation -> gerçek onay/denetim/değişiklik kayıtları; su/yem analizleri ve sertifikalar -> ilgili geçerli ek belgeler.
+- Rapor Bölüm 22.1–22.7 (s.22–27) ilk raw data alan eşlemesi ve çıktı kabulü için somut referans veriyor. Hesap yöntemi Bölüm 11.5 ve 15'te anlatılıyor; uygulamaya alınmadan Anoop/ilgili sorumlu tarafından doğrulanacak.
+- Bölüm 4 (s.11) resmi çalışma başlangıcı, deney/aklimatizasyon başlangıcı, uygulama, deney bitişi ve çalışma tamamlanmasını ayrı gösteriyor. Anoop'un gireceği başlangıcın hangisi olduğu halen açık; tüm tarihler tek Gün 0'a bağlanmaz. Raporun gerçekleşen tarihleri planlanan tarihlerden otomatik kopyalanmaz.
+- Kaynak belgedeki kontrol noktaları: aklimatizasyon süresiyle tarih/gün tablosu arasındaki fark; ağırlık aralığındaki birim/sayı yazımı; dosya adı/üst-altbilgideki taslak ve nüsha açıklamaları. Bunlar bilimsel hata veya geçerli protokol değişikliği olarak varsayılmadan kaynak raw data ve sorumlu kişiyle doğrulanacak.
+- Örnekteki sonuçlar başka çalışmalara varsayılan olarak taşınmaz. Yalnız sıfır skorlu örneği geçmek hesap doğruluğuna yetmez; ayrı sentetik testlerle sıfır olmayan ve eksik/okunaksız değerler de sınanır.
+- Sonuç/yorum metni veriyle tutarlı oluşturulmalı; yokluk/boşluk sıfır, normal, sapma yok veya kabul edildi diye doldurulmaz. İmzalar, QA denetimi veya müşteri onayı belge metninden gerçekleşmiş sayılmaz.
+- Metin 36 sayfanın tamamı için okundu. Görsel okuma isteğinde bazı sayfalar yalnız metin döndü; eklerde gömülü görseller bulunduğu görüldü, ancak özgün Word yerleşimi ve bu eklerin görsel içeriği tam doğrulanmadı.
+- Sıradaki somut ihtiyaç: aynı çalışmanın onaylı Study Plan/Schedule'ı ve ilgili raw data taramalarını bu raporla eşleştirmek; belgenin hedef şablon/referans olarak kullanılmasını ve tarih/süre farklarını Anoop'a teyit ettirmek. Bu tek belgenin gelişi tüm kaynak paketin tamamlandığı veya rapor üreticisinin uygulandığı anlamına gelmez.
