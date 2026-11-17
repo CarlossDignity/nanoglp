@@ -540,10 +540,10 @@ def main(_facility_clock):
                 "Eski çalışan 'Yiğit BABAOĞLU' veritabanına aktif kullanıcı olarak EKLENMEDİ",
             )
 
-            # 9b) Dossier İzolasyonu: DOSSIER-ELISA-TEST ile varsayılan DOSSIER-ELISA-2026 birbirine karışmaz
+            # 9b) Dossier İzolasyonu: DOSSIER-ELISA-TEST ile varsayılan DOSSIER-DEFAULT birbirine karışmaz
             dossiers_list = client.get("/api/v1/documents/dossiers", headers=h_tfm).json()
             pkg_keys = [p["dossier_key"] for p in dossiers_list["dossiers"]]
-            check("DOSSIER-ELISA-TEST" in pkg_keys and "DOSSIER-ELISA-2026" in pkg_keys,
+            check("DOSSIER-ELISA-TEST" in pkg_keys and "DOSSIER-DEFAULT" in pkg_keys,
                   "Çalışma paketleri (dossier_key) izole olarak listelendi")
             check(dos_elisa["total_documents"] == 1 and dos_elisa["study_codes"] == ["GLP2026-026"],
                   "Dossier izolasyonu: farklı paketlerin belgeleri birbirine karışmadı")

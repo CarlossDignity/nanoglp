@@ -110,12 +110,12 @@ export default function Upload() {
   const [items, setItems] = useState([]);
   const [dossierPackages, setDossierPackages] = useState([
     {
-      dossier_key: 'DOSSIER-ELISA-2026',
+      dossier_key: 'DOSSIER-DEFAULT',
       dossier_label: 'Varsayılan Çalışma Klasörü',
       document_count: 0,
     },
   ]);
-  const [activeDossierKey, setActiveDossierKey] = useState('DOSSIER-ELISA-2026');
+  const [activeDossierKey, setActiveDossierKey] = useState('DOSSIER-DEFAULT');
   const [activeDossierLabel, setActiveDossierLabel] = useState(
     'Varsayılan Çalışma Klasörü'
   );

@@ -72,14 +72,6 @@ def _ensure_sqlite_columns() -> None:
                     if col.name not in existing_cols:
                         col_type = col.type.compile(dialect=engine.dialect)
                         conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {col.name} {col_type}"))
-            if insp.has_table("documents"):
-                conn.execute(
-                    text(
-                        "UPDATE documents SET dossier_key = 'DOSSIER-ELISA-2026', "
-                        "dossier_label = 'Varsayılan Çalışma Klasörü' "
-                        "WHERE dossier_key IS NULL OR dossier_key = ''"
-                    )
-                )
         db = SessionLocal()
         try:
             seed_default_equipment(db)

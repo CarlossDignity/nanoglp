@@ -21,7 +21,7 @@ class Document(Base):
     sha256 = Column(String(64), nullable=False, index=True)
 
     # FAZ 6.2: Çalışma Paketi (Dossier) İzolasyonu
-    dossier_key = Column(String(100), nullable=True, index=True, default="DOSSIER-ELISA-2026")
+    dossier_key = Column(String(100), nullable=True, index=True, default="DOSSIER-DEFAULT")
     dossier_label = Column(String(255), nullable=True, default="Varsayılan Çalışma Klasörü")
 
     # Belge kategorisi: CONTRACT_ORDER | TIIS_FORM | COA_CERTIFICATE | ANIMAL_ORIGIN_CERT | FM083_ACCLIMATIZATION | SD_ASSIGNMENT | OTHER
