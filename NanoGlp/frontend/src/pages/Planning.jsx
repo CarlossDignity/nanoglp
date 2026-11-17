@@ -182,10 +182,10 @@ export default function Planning({ onScheduled }) {
   const [studySearchQuery, setStudySearchQuery] = useState('');
   const [studyStatusFilter, setStudyStatusFilter] = useState('ALL');
   const [studyCode, setStudyCode] = useState(() => prefill?.study_code || '');
-  const [startDate, setStartDate] = useState(() => prefill?.start_date || todayISO());
+  const [startDate, setStartDate] = useState('');
   const [activeSds, setActiveSds] = useState(() => prefill?.sd_resolution?.active_sds || []);
   const [selectedSdId, setSelectedSdId] = useState(
-    () => String(prefill?.study_director_id || prefill?.sd_resolution?.suggested_sd_id || '')
+    () => String(prefill?.study_director_id || prefill?.sd_resolution?.matched_sd_id || '')
   );
 
   // FAZ 6.3: Kalıcı Master Operasyon Takvimi state'i
@@ -304,7 +304,6 @@ export default function Planning({ onScheduled }) {
         const sds = (res.data || []).filter((p) => p.role === 'STUDY_DIRECTOR' && p.is_active !== false);
         if (sds.length > 0) {
           setActiveSds(sds);
-          setSelectedSdId((curr) => curr || String(sds[0].id));
         }
       })
       .catch(() => {});
@@ -316,7 +315,8 @@ export default function Planning({ onScheduled }) {
   const clearPrefill = () => {
     setPrefill(null);
     setStudyCode('');
-    setStartDate(todayISO());
+    setStartDate('');
+    setSelectedSdId('');
     navigate(location.pathname, { replace: true, state: null });
   };
 
@@ -1083,6 +1083,7 @@ export default function Planning({ onScheduled }) {
                       onChange={(e) => setSelectedSdId(e.target.value)}
                       className="border border-amber-400 bg-white text-slate-900 font-semibold rounded px-2.5 py-1 text-xs"
                     >
+                      <option value="">Atama yazısındaki SD'yi seçin</option>
                       {activeSds.map((sd) => (
                         <option key={sd.id} value={sd.id}>
                           {sd.full_name}
@@ -1194,7 +1195,7 @@ export default function Planning({ onScheduled }) {
                 </div>
                 <div>
                   <label htmlFor="startDate" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Aklimatizasyon Başlangıcı (Gün 0)
+                    Deney Başlangıç Tarihi
                   </label>
                   <input
                     id="startDate"
@@ -1205,9 +1206,20 @@ export default function Planning({ onScheduled }) {
                     className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
+                <div>
+                  <label htmlFor="studyDirector" className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Çalışma Yöneticisi (Atama Yazısı)
+                  </label>
+                  <select id="studyDirector" required value={selectedSdId}
+                    onChange={(e) => setSelectedSdId(e.target.value)}
+                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm">
+                    <option value="">Çalışma Yöneticisini seçin</option>
+                    {activeSds.map((sd) => <option key={sd.id} value={sd.id}>{sd.full_name}</option>)}
+                  </select>
+                </div>
                 <button
                   type="submit"
-                  disabled={isReadOnly || submitting || !templateCode}
+                  disabled={isReadOnly || submitting || !templateCode || !startDate || !selectedSdId}
                   title={isReadOnly ? 'QA rolü salt okunur yetkiye sahiptir' : undefined}
                   className="flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 text-white text-sm font-medium rounded-md px-5 py-2.5"
                 >

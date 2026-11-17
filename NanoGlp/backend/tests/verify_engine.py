@@ -191,7 +191,7 @@ def main(_facility_clock):
         tpl = client.get("/api/v1/planning/templates", headers=h_pk).json()
         check(tpl["default"] == "ISO_10993_23_IC" and len(tpl["templates"][0]["steps"]) == 6, "GET /templates (PK)")
         r = client.post("/api/v1/planning/schedule-study", headers=h_sd,
-                        json={"study_code": "T-API", "acclimatization_start_date": "2027-01-04"})
+                        json={"study_code": "T-API", "acclimatization_start_date": "2027-01-04", "study_director_id": sd.id})
         check(r.status_code == 200 and r.json()["total_new_steps"] == 6, "POST /schedule-study (SD yetkili)")
         check(client.post("/api/v1/planning/schedule-study", headers=h_tfm,
                           json={"study_code": "T-BUSY", "acclimatization_start_date": "2027-01-04"}).status_code == 409,
@@ -345,7 +345,7 @@ def main(_facility_clock):
             # Belgeden planlama: kaynak belge denetim izine bağlanır
             pl = client.post("/api/v1/planning/schedule-study", headers=h_tfm, json={
                 "study_code": data["study_code"], "acclimatization_start_date": data["requested_start_date"],
-                "template_code": data["suggested_template_code"], "source_document_id": body["id"]})
+                "template_code": data["suggested_template_code"], "source_document_id": body["id"], "study_director_id": sd.id})
             check(pl.status_code == 200 and pl.json()["source_document_id"] == body["id"],
                   "Belgeden gelen verilerle plan oluşturuldu (source_document_id)")
             check(db.query(AuditLog).filter(AuditLog.action == "PLAN_FROM_AI_DOCUMENT").count() == 1,
@@ -470,6 +470,7 @@ def main(_facility_clock):
             # Birleştirilmiş Dossier verileriyle çalışma ve plan oluşturma
             pl_dossier = client.post("/api/v1/planning/schedule-study", headers=h_tfm, json={
                 "study_code": "26/0221-T02-2",
+                "study_director_id": sd.id,
                 "acclimatization_start_date": "2026-10-20",
                 "template_code": "ISO_10993_23_IC",
                 "sponsor_name": mf["sponsor_name"]["value"],
@@ -623,6 +624,7 @@ def main(_facility_clock):
             # GLP2026-024 çalışmasını GLP2026-026 ile aynı ekstraksiyon penceresine (07.08.2026 Cuma = G0 03.08.2026 Pzt) koyalım
             pl_024 = client.post("/api/v1/planning/schedule-study", headers=h_tfm, json={
                 "study_code": "GLP2026-024",
+                "study_director_id": sd.id,
                 "acclimatization_start_date": "2026-08-03",
                 "extraction_polar": True,
                 "extraction_non_polar": True,
@@ -826,7 +828,7 @@ def main(_facility_clock):
 
             def sched(code, start, tpl="ISO_10993_23_IC", headers=None):
                 r = client.post("/api/v1/planning/schedule-study", headers=headers or h_tfm,
-                                json={"study_code": code, "acclimatization_start_date": start, "template_code": tpl})
+                                json={"study_code": code, "acclimatization_start_date": start, "template_code": tpl, "study_director_id": sd.id})
                 assert r.status_code == 200, f"{code}: {r.status_code} {r.text}"
                 return r.json()
 
@@ -850,15 +852,16 @@ def main(_facility_clock):
             check(rs.status_code == 201 and rs.json()["is_active"] is True, "POST /restrictions (SYSADMIN) → kısıtlama kaydı oluşturuldu")
             rs_id = rs.json()["id"]
             check(client.get("/api/v1/restrictions", headers=h_exec).status_code == 200, "EXECUTIVE kısıtlamaları görüntüleyebilir (GET → 200)")
-            shifted = sched("T-BLK-1", "2026-12-07")
-            exp_notice = ("OTOMATİK TARİH PLANLAMASI: İntrakütanöz Reaktivite Testi (ISO 10993-23), 'Tavşan tedarikçisi sevkiyat aksaklığı' "
-                          "nedeniyle 17.12.2026 tarihine kadar kısıtlı olduğu için başlangıç tarihi otomatik olarak 18.12.2026 tarihine planlanmıştır.")
-            check(shifted["acclimatization_start_date"] == "2026-12-18", "Gün 0 (07.12) kısıtlı aralıkta → restricted_until + 1 = 18.12.2026'ya ötelendi")
-            check((shifted["auto_schedule_notice"] or {}).get("text") == exp_notice, "Otomatik tarih planlaması bilgisi tam metinle kaydedildi")
-            check(datetime.fromisoformat(shifted["steps"][0]["planned_start"]).date() == date(2026, 12, 18), "Takvimin G0 adımı yeni Gün 0'a taşındı")
-            blk_study = db.query(Study).filter(Study.study_code == "T-BLK-1").first()
-            db.refresh(blk_study)
-            check(exp_notice in (blk_study.description or ""), "Bilgi çalışma kaydına (description) yazıldı")
+            blocked = client.post("/api/v1/planning/schedule-study", headers=h_tfm, json={
+                "study_code": "T-BLK-1", "acclimatization_start_date": "2026-12-07",
+                "template_code": "ISO_10993_23_IC", "study_director_id": sd.id})
+            check(blocked.status_code == 409, "Kısıtlı deney başlangıcı değiştirilmeden reddedildi")
+            check("2026-12-18" in blocked.json()["detail"], "İlk uygun alternatif gösterildi; kullanıcı seçimi gerekli")
+            check(db.query(Study).filter(Study.study_code == "T-BLK-1").first() is None,
+                  "Reddedilen başlangıç çalışma kaydı veya takvim oluşturmadı")
+            shifted = sched("T-BLK-1", "2026-12-18")
+            check(shifted["acclimatization_start_date"] == "2026-12-18" and shifted["auto_schedule_notice"] is None,
+                  "Kullanıcının açıkça seçtiği alternatif tarih aynen korundu; otomatik öteleme yapılmadı")
             sat_case = client.post("/api/v1/restrictions", headers=h_admin, json={
                 "template_code": "ALL", "test_name": "Tüm Testler", "restricted_from": "2027-02-01",
                 "restricted_until": "2027-02-05", "reason": "Tesis bakımı"})
@@ -981,7 +984,7 @@ def main(_facility_clock):
                   and client.post("/api/v1/planning/schedule-study", headers=h_sales, json={}).status_code == 403,
                   "Satış rolü Dashboard özetini görebilir ancak çalışma takvimi oluşturamaz (403)")
             # Otomatik takvim + tarihler
-            plan = client.post(f"/api/v1/samples/{sid['GLP2026-072']}/plan", headers=h_sd, json={})
+            plan = client.post(f"/api/v1/samples/{sid['GLP2026-072']}/plan", headers=h_sd, json={"start_date": "2026-12-08"})
             check(plan.status_code == 200 and plan.json()["plan"]["study_id"] and plan.json()["sample"]["scheduled"] is True,
                   "İş Akışı & Takvimi Planla: 072 için otomatik taslak çalışma + takvim oluştu")
             s72 = plan.json()["sample"]
@@ -1014,9 +1017,12 @@ def main(_facility_clock):
                   "Satış, 'Ödemenin tamamlanması' adımını tamamlayabilir")
             # Tümünü otomatik takvimle
             allp = client.post("/api/v1/samples/auto-schedule-all", headers=h_tfm)
-            ok_codes = sorted(r["study_code"] for r in allp.json()["results"] if r["ok"])
-            check(allp.status_code == 200 and ok_codes == ["GLP2026-073", "GLP2026-076"],
-                  "Tüm Planlananları Otomatik Takvimle: 076 (Sitotoksisite) ve 073 (Sensitizasyon) takvimlendi")
+            check(allp.status_code == 409,
+                  "Toplu otomatik başlangıç seçimi engellendi; her çalışmada deney başlangıcı gerekli")
+            for code in ("GLP2026-073", "GLP2026-076"):
+                manual = client.post(f"/api/v1/samples/{sid[code]}/plan", headers=h_tfm,
+                                     json={"start_date": "2026-12-08"})
+                assert manual.status_code == 200, manual.text
             s76 = client.get(f"/api/v1/samples/{sid['GLP2026-076']}", headers=h_tfm).json()
             check(s76["scheduled"] and s76["study_director_name"] == "Ayşe Özgür", "076 çalışması Ayşe Özgür'e atandı ve takvimlendi")
             # Excel / CSV içe aktarma
@@ -1153,7 +1159,9 @@ def main(_facility_clock):
             check(bad_up.status_code == 200 and bad_up.json()["failed_count"] == 1, "Desteklenmeyen dosya türü satır bazında hata döner (diğer dosyalar etkilenmez)")
 
             # Planlama: belgelerden dolan alanlar yeni çalışma kaydına aktarılır
-            pl78 = client.post(f"/api/v1/samples/{sid['GLP2026-078']}/plan", headers=h_tfm, json={})
+            client.put(f"/api/v1/samples/{sid['GLP2026-078']}", headers=h_tfm,
+                       json={"study_director_name": sd.full_name})
+            pl78 = client.post(f"/api/v1/samples/{sid['GLP2026-078']}/plan", headers=h_tfm, json={"start_date": "2026-12-08"})
             study78 = db.query(Study).filter(Study.study_code == "GLP2026-078").first()
             db.refresh(study78)
             check(pl78.status_code == 200 and study78.test_item_batch == "LOT-2026-77" and study78.extraction_polar is True

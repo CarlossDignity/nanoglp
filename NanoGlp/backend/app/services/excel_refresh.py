@@ -455,7 +455,8 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
             and rec["stored_status"] in ("PLANNED", "EXPECTED")
         ):
             reason = "Yeni taslak" if new else "Henüz takvimi olmayan taslak"
-            ss.plan_sample(db, sample, user, preserve_status=True, existing_study=study)
+            ss.plan_sample(db, sample, user, preserve_status=True, existing_study=study,
+                           historical_import=True)
             result["auto_scheduled"] += 1
             result["scheduling"].append(dict(study_code=code, reason=reason))
         if not new and incoming != previous and not differences:

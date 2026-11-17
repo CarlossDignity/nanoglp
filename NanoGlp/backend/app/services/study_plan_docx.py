@@ -551,7 +551,10 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     exp_end_date = study.target_end_date or (max(st.planned_end for st in steps).date() if steps else None)
     def date_text(value):
         return value.strftime("%d.%m.%Y") if value else "TBD"
-    init_date_str = exp_start_str = date_text(g0_date)
+    # The manually chosen experiment start is not the formal Study Initiation.
+    # No independent initiation date is persisted yet; keep it unknown.
+    init_date_str = "TBD"
+    exp_start_str = date_text(g0_date)
     exp_end_str = date_text(exp_end_date)
     # There is no persisted study-completion plan field; do not invent end + 14d.
     study_comp_str = "TBD"

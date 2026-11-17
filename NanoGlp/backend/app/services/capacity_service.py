@@ -94,6 +94,17 @@ def apply_restriction_shift(db: Session, template_code: str, requested_g0: date)
     }
 
 
+def require_available_manual_start(db: Session, template_code: str, requested_start: date) -> None:
+    """Offer an alternative without changing or persisting the selected start."""
+    shift = apply_restriction_shift(db, template_code, requested_start)
+    if shift["shifted"]:
+        reasons = "; ".join(r["reason"] for r in shift["restrictions"])
+        raise PermissionError(
+            f"Seçilen deney başlangıcı {requested_start.isoformat()} için kısıtlama var: {reasons}. "
+            f"Önerilen alternatif: {shift['g0'].isoformat()}. Tarih değiştirilmedi; yeni tarihi siz seçin."
+        )
+
+
 def _chain_finals(applied: List[TestRestriction], requested_g0: date) -> List[Tuple[TestRestriction, date]]:
     """Her kısıtlama için, o kısıtlamanın ötelediği Yeni Gün 0 tarihini döner."""
     out = []

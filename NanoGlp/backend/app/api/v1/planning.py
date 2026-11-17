@@ -17,6 +17,7 @@ from app.models.calibration import SystemCalibration
 from app.schemas.conflict import ConflictOut
 from app.seed import seed_default_equipment
 from app.services.document_parser import CANONICAL_STUDY_CODE_MAPPINGS
+from app.services.capacity_service import require_available_manual_start
 from app.services.scheduling_engine import (
     COMPARED_STUDY_STATUSES,
     EXCLUDED_WORKLOAD_ROLES,
@@ -317,6 +318,8 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
+    require_available_manual_start(db, template.code, payload.acclimatization_start_date)
+
     if payload.study_director_id is not None:
         sd_check = db.query(User).filter(User.id == payload.study_director_id).first()
         if sd_check and not is_eligible_lab_personnel(sd_check):
@@ -350,19 +353,10 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
             db.refresh(study)
         return study
 
-    # Çalışma Yöneticisi: açıkça verilen ya da sistemdeki ilk aktif SD
+    # New studies require the director identified from the assignment/review.
     director_id = payload.study_director_id
     if director_id is None:
-        sds = [
-            u for u in db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True).order_by(User.id).all()  # noqa: E712
-            if is_eligible_lab_personnel(u)
-        ]
-        if not sds:
-            raise HTTPException(
-                status_code=400,
-                detail="Sistemde aktif bir Çalışma Yöneticisi (STUDY_DIRECTOR) yok. Önce SD tanımlayın."
-            )
-        director_id = sds[0].id
+        raise HTTPException(status_code=422, detail="Atama yazısındaki Çalışma Yöneticisini seçin; otomatik kişi atanmaz.")
 
     study = Study(
         study_code=code,
@@ -408,6 +402,7 @@ def api_schedule_new_study(
             template_code=payload.template_code,
             extraction_start_offset_days=payload.extraction_start_offset_days,
             align_extraction_to_friday=payload.align_extraction_to_friday,
+            apply_restrictions=False,
         )
     except PermissionError as pe:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(pe))
