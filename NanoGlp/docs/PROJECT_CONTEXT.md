@@ -154,6 +154,7 @@ Ayrıntılı ham loglar yerine buradan ilgili kanıta bağlantı verilir. Sırf 
 | 11.11.2026 | Kullanıcı yeni akışı açıkladı: üç giriş belgesi + Anoop başlangıcı -> Schedule/Plan -> taranmış raw data -> Draft -> müşteri onayı -> Final. | Ürün akışı doğrulandı; tarih anlamı ve pilot referansları açık. |
 | 11.11.2026 | Uygulama tabanı ve eksikler kaynak koddan incelendi. Kullanıcı kalıcı kayıt ve gerçek çıktı kabul testleriyle ilerlemeyi istedi. | Dokümantasyon oluşturuldu; uygulama kodu, canlı DB ve sunucu değiştirilmedi. |
 | 16.11.2026 | Kullanıcı izniyle yerel pilot ortamı (`C:\Users\Lenovo\Desktop\NanoGlp`) tutarlı SQLite + `uploads` yedeği alınarak eski çalışma/belge verilerinden temizlendi; normal açılışta demo numune tohumlaması kapatıldı (`SEED_DEMO_SAMPLES=False`). | Yerel pilot ortamı boş çalışma verisiyle hazır; sunucuya dokunulmadı. |
+| 17.11.2026 | Normal pilot klasörü (`DOSSIER-DEFAULT` — `Varsayılan Çalışma Klasörü`) eski `DOSSIER-ELISA-2026` demo kurallarından ayrıldı (`002e69a6e477ca939ea8df98610cb83549add27c`): belgede olmayan `GLP2026-024/026/031/034` kodlarının eklenmesi, `IMG_20261027_` dosya adı filtresi ve örnek ürün/lot öncelik kaydırması kaldırıldı. | PR #18 (`fix/clean-pilot-startup`) güncellendi; yerel DB/kullanıcılar/ayarlar ve sunucu değiştirilmedi. |
 
 ## 10. Referans rapor incelemesi — 16.11.2026
 
@@ -181,15 +182,21 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
 - **Temizlenen ve korunan yerel veriler (`C:\Users\Lenovo\Desktop\NanoGlp\backend\nanolab_glp.db` & `uploads`):**
   - Sıfırlanan çalışma/belge verileri (önce -> sonra): `sample_records: 93 -> 0`, `studies: 93 -> 0`, `study_steps: 272 -> 0`, `study_step_assignees: 328 -> 0`, `conflicts: 6542 -> 0`, `documents: 17 -> 0`, çalışma/belge `audit_logs` kayıtları: `305 -> 0`, aktif `backend/uploads` dosyaları: `18 -> 0`.
   - Korunan sistem/kullanıcı verileri (önce -> sonra): `users: 22 -> 22` (tüm kullanıcı hesapları, bcrypt parola hash'leri, roller, aktiflik durumları ve iletişim bilgileri korundu), `role_permissions: 13 -> 13`, `system_calibrations: 66 -> 66`, `equipment: 3 -> 3` (`EQ-WB-001`, `EQ-INC-001`, `EQ-OVN-001`), `animal_room_capacities: 4 -> 4` (`RABBIT_ROOM`, `RAT_ROOM`, `GUINEA_PIG_ROOM`, `MOUSE_ROOM`), sistem/kullanıcı/rol `audit_logs` kayıtları: `68 -> 68`, `backend/.env` yapılandırması.
-- **Uygulama değişiklikleri (`fix/clean-pilot-startup` dalı, commit: `7baa59a417bc8cb03e42731f96f00c3151a44186`):**
+- **Uygulama değişiklikleri (`fix/clean-pilot-startup` dalı, PR #18, commitler: `7baa59a417bc8cb03e42731f96f00c3151a44186` ve `002e69a6e477ca939ea8df98610cb83549add27c`):**
   - `backend/app/config.py`: `SEED_DEMO_SAMPLES: bool = False` (varsayılan kapalı) eklendi.
   - `backend/app/services/sample_service.py`: Kullanıcı/yetki başlatma (`seed_sample_tracking_users`) ile örnek çalışma ekleme (`seed_demo_samples`) birbirinden ayrıldı; `compute_next_study_codes` ve `build_summary` boş veritabanında `82`/`11` yerine `0`'dan başlayarak `GLP2026-001` ve `NGLP-2026-001` döndürecek şekilde güncellendi.
-  - `backend/app/main.py`: Başlangıçtaki `_ensure_sqlite_columns()` içinde `seed_sample_tracking(db, include_samples=settings.SEED_DEMO_SAMPLES)` çağrılarak normal açılışta örnek numune/çalışma eklenmesi engellendi; `documents` tablosunda mevcut klasör anahtarlarını her açılışta `DOSSIER-REF-ARCHIVE` olarak ezen eski güncelleme yalnız boş `dossier_key` kayıtlarını dolduracak şekilde sınırlandırıldı.
-  - `frontend/src/pages/Dashboard.jsx`, `SampleTracking.jsx`, `Upload.jsx` ve `backend/app/api/v1/endpoints/documents.py`: Boş durumda eski Excel'den kalan sabit yedek sayılar (`11`, `22`, `17`, `93`, `GLP2026-083`, `NGLP-2026-012`, `15 PDF`) ve eski örnek klasör etiketi (`ELISA TIBBI GEREÇLER — GLP2026-024/026/031/034`) kaldırılarak gerçek boş durum (`0` ve `GLP2026-001` / `Varsayılan Çalışma Klasörü`) gösterilmesi sağlandı.
-- **Doğrulama (geçici DB/uploads üzerinde):**
-  - `python tests/test_clean_pilot_startup.py -v`: `3/3 PASS`
-  - `python -m unittest discover -s tests -p "test_*.py" -v`: `140/140 PASS` (`0 fail, 0 skipped`)
-  - `python tests/verify_engine.py`: `262/262 PASS`
-  - `python ../deploy_check.py`: `68/68 PASS`
-  - `node --test tests/*.test.mjs` ve `npm.cmd run build`: `73/73 PASS`, `frontend/dist` derlemesi başarılı.
+  - `backend/app/main.py`: Başlangıçtaki `_ensure_sqlite_columns()` içinde `seed_sample_tracking(db, include_samples=settings.SEED_DEMO_SAMPLES)` çağrılarak normal açılışta örnek numune/çalışma eklenmesi engellendi; `documents` tablosundaki mevcut kayıtların `dossier_key`/`dossier_label` ilişkilerini başlangıçta değiştiren `UPDATE documents` sorgusu kaldırıldı.
+  - `backend/app/api/v1/endpoints/documents.py`, `backend/app/models/document.py`, `frontend/src/pages/Upload.jsx` ve `backend/app/services/document_parser.py` (`aggregate_dossier`, `suggest_template`):
+    - Varsayılan çalışma klasörü anahtarı `DOSSIER-ELISA-2026` yerine `DOSSIER-DEFAULT` (`Varsayılan Çalışma Klasörü`) yapıldı.
+    - `aggregate_dossier` içinde belgede bulunmayan `GLP2026-024/026/031/034` kodlarını kendiliğinden ekleyen ve belge test türünü örnek verisiyle ezen `CANONICAL_STUDY_CODE_MAPPINGS` bloğu kaldırıldı; `suggest_template` içinde belgenin kendi `test_type`/`guideline` bilgisi önceliklendirildi ve `ISO 10993-6` (`implant`) eşlemesi eklendi.
+    - `IMG_20261027_` ile başlamayan diğer kaynak belgeleri dışlayan dosya adı filtresi kaldırıldı.
+    - Örneğe özel ürün/lot metinlerine (`hyaluronik asit`, `30 mg/ml`, `edc-no-230586`) verilen `-10` öncelik bonusu ve `merken aqua` dışlaması kaldırılarak alan seçiminin yalnız `FIELD_CATEGORY_PRIORITY` belge kategorisi önceliğine göre çalışması sağlandı.
+  - `frontend/src/pages/Dashboard.jsx`, `SampleTracking.jsx`, `Upload.jsx`: Boş durumda eski Excel'den kalan sabit yedek sayılar (`11`, `22`, `17`, `93`, `GLP2026-083`, `NGLP-2026-012`, `15 PDF`) kaldırılarak gerçek boş durum (`0` ve `GLP2026-001` / `Varsayılan Çalışma Klasörü`) gösterilmesi sağlandı.
+- **Doğrulama (17.11.2026, geçici DB/uploads üzerinde, kod commit: `002e69a6e477ca939ea8df98610cb83549add27c`):**
+  - `python tests/test_clean_pilot_startup.py -v`: `6/6 PASS` (`6.31s` — boş başlangıç, yeniden başlatma, tek çalışmalı belgede yalnız kaynak kodun dönmesi ve mevcut klasör bağlarının korunması, `IMG_20261027_` + normal adlı TIIS birleşiminde lot korunumu, örnek ürün/lot metninin `TIIS_FORM` kaynak önceliğini ezememesi).
+  - `python -m unittest tests/test_clean_pilot_startup.py tests/test_docx_isolation.py tests/test_personnel_contact.py -v`: `20/20 PASS`.
+  - `python tests/verify_engine.py`: `262/262 PASS`.
+  - `python ../deploy_check.py`: `68/68 PASS`.
+  - `npm.cmd run build` ve `node --test tests/*.test.mjs`: `73/73 PASS` (`2.32s`), `frontend/dist` derlemesi başarılı (`6.30s`).
+  - *Bu turda çalıştırılmayanlar:* Belge/klasör değişikliğinden etkilenmeyen diğer backend birim test modülleri (`test_excel_updates.py`, `test_scheduling_engine_fixes.py`, `test_user_activity.py`, `test_email_identity.py` vb. — önceki `7baa59a` koşusunda `140/140 PASS`) bu odaklı turda yeniden koşulmadı.
 - **Sonraki somut adım:** Gelecek 2–3 pilot çalışmanın belgeleri (Sponsor Agreement, Sample Request Form / TIIS, SD atama yazısı) ve Anoop'un belirlediği başlangıç tarihiyle önce **Schedule / Study Plan**, ardından **Raw Data -> Draft Report** doğrulamasını yapmak.
