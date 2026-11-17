@@ -110,7 +110,7 @@ class ReplanExecutionGuard(unittest.TestCase):
             test_item_name="Replacement item",
             lot_no="Replacement lot",
             sponsor_name="Replacement sponsor",
-            study_director_name=self.user.full_name,
+            study_director_name=self.people["ezgi"].full_name,
             template_code="ISO_10993_6_IMP",
             planned_start=date(2028, 12, 4),
             stored_status="PLANNED",
@@ -297,6 +297,10 @@ class ReplanExecutionGuard(unittest.TestCase):
                     )
                     self.assertEqual(response.status_code, 200, response.text)
                 with SessionLocal() as check:
+                    self.assertEqual(
+                        check.get(Study, study.id).study_director_id,
+                        self.people["ezgi"].id,
+                    )
                     steps = check.query(StudyStep).filter_by(study_id=study.id).all()
                     self.assertGreater(len(steps), 1)
                     self.assertTrue(all(s.step_name != "Original task" for s in steps))

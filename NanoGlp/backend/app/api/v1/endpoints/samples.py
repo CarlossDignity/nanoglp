@@ -228,27 +228,7 @@ def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depend
     perms = ss.sample_permissions(current_user)
     if not perms["can_plan"]:
         raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (SD / PK / TFM / SYSADMIN).")
-    samples = db.query(SampleRecord).order_by(SampleRecord.study_code.asc()).all()
-    results: List[Dict[str, Any]] = []
-    for s in samples:
-        info = ss.serialize_sample(db, s, perms, all_samples=samples, detailed=False)
-        if info["status"] != "PLANNED" or info["scheduled"]:
-            continue
-        try:
-            plan = ss.plan_sample(db, s, current_user)
-            results.append({"study_code": s.study_code, "ok": True, **plan})
-        except (PermissionError, ValueError) as exc:
-            db.rollback()
-            results.append({"study_code": s.study_code, "ok": False, "error": str(exc)})
-        except Exception as exc:  # beklenmeyen hata tek kaydı durdurmasın
-            db.rollback()
-            results.append({"study_code": s.study_code, "ok": False, "error": f"Beklenmeyen hata: {exc}"})
-    return {
-        "scheduled": sum(1 for r in results if r["ok"]),
-        "failed": sum(1 for r in results if not r["ok"]),
-        "results": results,
-        "data": _list_payload(db, perms),
-    }
+    raise HTTPException(status_code=409, detail="Her çalışma için deney başlangıcı ayrı seçilmelidir. Toplu otomatik başlangıç belirleme kapalıdır.")
 
 
 @router.get("/next-code", summary="Sıradaki Önerilen GLP ve Non-GLP Çalışma Kodu (FAZ 9.3)")
@@ -357,6 +337,8 @@ def plan_one(
     if not perms["can_plan"]:
         raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (SD / PK / TFM / SYSADMIN).")
     sample = _get_or_404(db, sample_id)
+    if payload.start_date is None:
+        raise HTTPException(status_code=422, detail="Deney başlangıç tarihi seçilmelidir.")
     try:
         plan = ss.plan_sample(db, sample, current_user, start_date=payload.start_date)
     except PermissionError as pe:
@@ -563,18 +545,10 @@ def download_study_plan(
     # must not create/rebuild a schedule merely because planned dates are absent.
     has_ready_study = study is not None
     if not has_ready_study:
-        if not perms["can_plan"]:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Bu çalışma için henüz takvim oluşturulmamış. Önce yetkili bir kullanıcı (SD / PK / TFM) planlamalıdır.",
-            )
-        try:
-            ss.plan_sample(db, sample, current_user, allow_non_draft=True)
-        except PermissionError as pe:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(pe))
-        except ValueError as ve:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-        study = ss.find_study(db, sample.study_code)
+        raise HTTPException(
+            status_code=409,
+            detail="Önce deney başlangıcını ve Çalışma Yöneticisini seçerek plan oluşturun; belge indirmek planlama başlatmaz.",
+        )
     docx_bytes = generate_study_plan_docx(db, study)
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code)
     filename = f"GLP_Study_Plan_Draft_{safe}.docx"

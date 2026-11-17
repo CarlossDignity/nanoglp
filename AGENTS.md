@@ -6,7 +6,7 @@ Başlamadan önce [proje bağlamını ve kabul planını](NanoGlp/docs/PROJECT_C
 
 - Sponsor agreement + sample request form + atama yazısı + Anoop'un açıkça girdiği başlangıç -> Study Schedule ve Study Plan.
 - Kağıda yazılıp taranan raw data -> doğrulanmış veriler -> Draft Report -> ilgili taslağa müşteri onayı -> Final Report.
-- Tarih alanının resmi başlangıç, aklimatizasyon/Gün 0 veya deney başlangıcı anlamı henüz açık karardır; bunları varsayımla eşitlemeyin.
+- Kullanıcı 17.11.2026 tarihinde giriş tarihini deney başlangıcı olarak netleştirdi. Bunu resmi Study Initiation veya uygulama günüyle eşitlemeyin; iç motor Gün 0 etiketi belge Gün 0 anlamını belirlemez.
 - Excel örnek/tarihsel kaynaktır. Yeni çalışma planı için Excel veya elle bitiş tarihi gerekmemelidir.
 - Numune ve çalışma takip ekranını kaldırma kararı alınmadı. Ölçümlerin ayrıca personelce çevrimiçi girilmesini şart koşmayın.
 - Yeni özellik veya eski bir kararın uygulandığını, mevcut koddan doğrulamadan raporlamayın.

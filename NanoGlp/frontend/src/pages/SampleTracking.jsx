@@ -8,7 +8,6 @@ import {
   createSample,
   updateSample,
   planSample,
-  autoScheduleAllSamples,
   importSamplesExcel,
   exportSamplesExcel,
   sampleWorkflowAction,
@@ -283,6 +282,7 @@ export default function SampleTracking() {
   const [saving, setSaving] = useState(false);
   const [drawerError, setDrawerError] = useState(null);
   const [lastPlan, setLastPlan] = useState(null);
+  const [planStartDate, setPlanStartDate] = useState('');
   const [docBusy, setDocBusy] = useState(false);
   const [docResult, setDocResult] = useState(null);
   const [docList, setDocList] = useState([]);
@@ -374,6 +374,7 @@ export default function SampleTracking() {
 
   /* ---------------- Çekmece ---------------- */
   const openDrawer = async (id) => {
+    setPlanStartDate('');
     setDrawerId(id);
     setEditing(null);
     setDrawerError(null);
@@ -604,23 +605,8 @@ export default function SampleTracking() {
       setNotice('Bu çalışmanın takvimi henüz oluşturulmadı; yetkili bir Çalışma Yöneticisi / Planlama Koordinatörü planlamalıdır.');
       return;
     }
-    setBusyKey(`plan-${row.id}`, true);
-    try {
-      const res = await planSample(row.id);
-      const p = res.data.plan;
-      setLastPlan(p);
-      await load();
-      if (canOpenPlanning) {
-        navigate('/planning', { state: { selectedStudyId: p.study_id } });
-      } else {
-        await openDrawer(row.id);
-        setLastPlan(p);
-      }
-    } catch (err) {
-      setError(extractError(err, 'Otomatik takvim oluşturulamadı.'));
-    } finally {
-      setBusyKey(`plan-${row.id}`, false);
-    }
+    await openDrawer(row.id);
+    setNotice('Deney başlangıcını seçip çalışma planını oluşturun. Uygulama ve bitiş tarihleri protokolden hesaplanır.');
   };
 
   const handleDocx = async (row) => {
@@ -633,27 +619,6 @@ export default function SampleTracking() {
       setError(await extractBlobError(err, 'Study Plan indirilemedi.'));
     } finally {
       setBusyKey(`docx-${row.id}`, false);
-    }
-  };
-
-  const handleAutoAll = async () => {
-    setError(null);
-    setNotice(null);
-    setBulkResult(null);
-    setBusyKey('all', true);
-    try {
-      const res = await autoScheduleAllSamples();
-      setData(res.data.data);
-      setBulkResult(res.data);
-      setNotice(
-        res.data.scheduled === 0 && res.data.failed === 0
-          ? 'Takvimi çıkarılmamış planlanan çalışma bulunmuyor.'
-          : `${res.data.scheduled} çalışma otomatik takvimlendi${res.data.failed ? `, ${res.data.failed} çalışma takvimlenemedi` : ''}.`
-      );
-    } catch (err) {
-      setError(extractError(err, 'Toplu otomatik takvim oluşturulamadı.'));
-    } finally {
-      setBusyKey('all', false);
     }
   };
 
@@ -746,12 +711,6 @@ export default function SampleTracking() {
             <button type="button" className={ghostBtn} disabled={busy.import} onClick={() => fileRef.current?.click()}>
               {busy.import && <Loader2 className="w-3 h-3 animate-spin" />}
               Excel (.xlsx / .csv) İçe Aktar
-            </button>
-          )}
-          {perms.can_plan && (
-            <button type="button" className={solidBtn} disabled={busy.all} onClick={handleAutoAll}>
-              {busy.all && <Loader2 className="w-3 h-3 animate-spin" />}
-              Tüm Planlananları Otomatik Takvimle
             </button>
           )}
           {perms.can_import && (
@@ -1710,17 +1669,24 @@ export default function SampleTracking() {
                             {lastPlan.capacity_info.cage.message}
                           </p>
                         )}
+                        {perms.can_plan && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
+                          <label className="block mt-3 text-xs text-slate-700">
+                            Deney Başlangıç Tarihi
+                            <input type="date" aria-label="Deney başlangıç tarihi" value={planStartDate}
+                              onChange={(e) => setPlanStartDate(e.target.value)} className={`${inputCls} mt-1 max-w-xs`} />
+                          </label>
+                        )}
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           {perms.can_plan && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
                             <button
                               type="button"
                               className={ghostBtn}
-                              disabled={busy[`plan-${detail.id}`]}
+                              disabled={busy[`plan-${detail.id}`] || !planStartDate}
                               onClick={async () => {
                                 setBusyKey(`plan-${detail.id}`, true);
                                 setDrawerError(null);
                                 try {
-                                  const res = await planSample(detail.id);
+                                  const res = await planSample(detail.id, { start_date: planStartDate });
                                   setLastPlan(res.data.plan);
                                   setDetail(res.data.sample);
                                   await load();
@@ -1732,7 +1698,7 @@ export default function SampleTracking() {
                               }}
                             >
                               {busy[`plan-${detail.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
-                              {detail.scheduled ? 'Takvimi Yeniden Hesapla' : 'Otomatik Taslak Takvim Oluştur'}
+                              {detail.scheduled ? 'Seçilen Başlangıçla Yeniden Planla' : 'Çalışma Planını Oluştur'}
                             </button>
                           )}
                           {detail.scheduled && detail.study?.id && canOpenPlanning && (

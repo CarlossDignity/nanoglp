@@ -22,7 +22,7 @@ from app.models.study import Study, StudyStatus
 from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User, UserRole
 from app.utils.facility_time import facility_today
-from app.services.capacity_service import get_auto_schedule_notice, next_business_day
+from app.services.capacity_service import get_auto_schedule_notice, next_business_day, require_available_manual_start
 from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, get_template, resolve_template_code
 
 SUPER_ROLES = {"SYSADMIN", "ADMIN", "TFM"}
@@ -892,6 +892,7 @@ def plan_sample(
     preserve_status: bool = False,
     allow_non_draft: bool = False,
     existing_study: Optional[Study] = None,
+    historical_import: bool = False,
 ) -> Dict[str, Any]:
     from app.services.scheduling_engine import ensure_no_execution_for_full_replan, schedule_new_study
 
@@ -900,10 +901,16 @@ def plan_sample(
         # Must precede field updates, the DRAFT override and the early commit.
         ensure_no_execution_for_full_replan(db, study)
 
+    if not historical_import and start_date is None:
+        raise ValueError("Deney başlangıç tarihi seçilmelidir; Excel veya bugünün tarihiyle otomatik belirlenmez.")
+
     tpl_code = resolve_template_code(sample.template_code) or infer_template_code(sample.requested_analysis) or DEFAULT_TEMPLATE_CODE
     if tpl_code not in TEMPLATES:
         tpl_code = DEFAULT_TEMPLATE_CODE
     tpl = get_template(tpl_code, db=db)
+
+    if not historical_import:
+        require_available_manual_start(db, tpl.code, start_date)
 
     if study is not None and study.status != StudyStatus.DRAFT and not allow_non_draft:
         raise PermissionError(
@@ -912,13 +919,13 @@ def plan_sample(
         )
 
     sd = match_study_director(db, sample.study_director_name)
-    if sd is None:
+    if sd is None and historical_import:
         sd = (
             db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True)  # noqa: E712
             .order_by(User.id).first()
         )
-    if study is None and sd is None:
-        raise ValueError("Sistemde aktif bir Çalışma Yöneticisi (STUDY_DIRECTOR) yok; önce kullanıcı tanımlayın.")
+    if sd is None and (study is None or sample.study_director_name):
+        raise ValueError("Atama yazısındaki Çalışma Yöneticisi aktif bir SD hesabıyla eşleştirilmelidir; otomatik kişi atanmaz.")
 
     contact_txt = "; ".join(
         f"{c.get('name', '')} <{c.get('email', '')}>".replace(" <>", "") for c in (sample.contacts or [])
@@ -963,7 +970,8 @@ def plan_sample(
     db.commit()
 
     g0 = start_date or sample.planned_start or default_start_for_sample(sample)
-    result = schedule_new_study(db, study.id, g0, template_code=tpl.code)
+    result = schedule_new_study(db, study.id, g0, template_code=tpl.code,
+                                apply_restrictions=historical_import)
 
     db.refresh(study)
     if allow_non_draft and orig_study_status != StudyStatus.DRAFT:
@@ -2159,6 +2167,7 @@ def auto_schedule_excel_studies(
                 start_date=g0,
                 preserve_status=True,
                 allow_non_draft=(st == "ONGOING"),
+                historical_import=True,
             )
             results.append({"study_code": s.study_code, "ok": True, **plan})
         except Exception as exc:

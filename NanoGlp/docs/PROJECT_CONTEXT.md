@@ -1,7 +1,7 @@
 # Proje bağlamı ve kabul planı
 
-Son güncelleme: 16.11.2026 (Europe/Istanbul).
-İncelenen uygulama tabanı: `549ca4a08ac20eb0c0af1f26a460090fcd8d3e6b`.
+Son güncelleme: 17.11.2026 (Europe/Istanbul).
+İncelenen uygulama tabanı: PR #18 `3313b6092e1348836acab249a3f473975c166f57`; bu dalın ek değişiklikleri Bölüm 12 altında. GitHub main `46c2dff9211f287c6b1cb19fb80614a9b54afabc`.
 Bu belge ürün kararlarını, açık soruları ve doğrulama planını tutar. Planlanan bir özellik mevcut özellik olarak raporlanmaz. Uygulama ilerledikçe bu kayıt güncellenir; doğrulama kanıtı için tam commit ve test çıktısı belirtilir.
 
 ## 1. Kullanıcının doğruladığı ana akış
@@ -16,7 +16,7 @@ Bu belge ürün kararlarını, açık soruları ve doğrulama planını tutar. P
 
 Kağıt/tarama akışı esastır. Her ölçümü personelin ayrıca çevrimiçi girmesi veya bir LIMS kurulması bu kararın parçası değildir.
 Planlama motoru protokol ofsetlerini ve bitişi hesaplamaya devam eder; elle bitiş tarihi girişi yeni planın ön şartı değildir.
-Anoop'un başlangıç tarihinin tam anlamı (resmi çalışma başlangıcı, aklimatizasyon/Gün 0 veya deney başlangıcı) henüz kesinleşmemiştir. Bu alanlar aynı kabul edilerek geliştirme yapılmaz.
+17.11.2026 kullanıcı kararı: elle girilecek tarih **deney başlangıcıdır**. Resmi Study Initiation, deney/aklimatizasyon başlangıcı ve uygulama günü ayrı alanlardır; eşit varsayılmaz. İç motor Gün 0 etiketi ile belge Gün 0 gösterimi ayrı tutulmalıdır.
 Kısıtlar/çakışmalar başlangıcı otomatik değiştirme gerekçesi değildir; sorun ve alternatif kullanıcıya sunulur.
 
 ## 2. Mevcut uygulama: doğrulanmış durum ve eksikler
@@ -55,7 +55,7 @@ Hayvan siparişi/kabulü, ödeme ve benzeri mevcut alanlar gerekli oldukları ye
 
 | Kimden | Soru | Etkisi |
 | --- | --- | --- |
-| Anoop | Study starting date hangi olayı ifade ediyor: resmi Study Initiation, aklimatizasyon/Gün 0, yoksa deney/uygulama başlangıcı mı? Bu tarihler arasındaki ilişki nedir? | Motorun ofsetleri, Schedule ve Word tarih alanları. |
+| Kullanıcı / 17.11.2026 | Yanıtlandı: girilen tarih deney başlangıcıdır. Resmi çalışma başlangıcı ve uygulama günü ayrı kalır. | Deney başlangıcı zorunlu; protokol ofsetleri ayrıca doğrulanır. |
 | Anoop | İlk pilot hangi tek test türü/versiyonu olacak? Aynı çalışmanın mevcut Schedule, Plan, ham veri ve raporları referans olarak kullanılabilir mi? | İlk uçtan uca testin kapsamı ve doğru sonuçları. |
 | Anoop / raporu hazırlayan kişi | Raw data formundaki hangi alan hangi rapor alanına taşınır; hangi hesaplama/skorlama kuralları kullanılır; okunamayan/eksik kayıt kime gider? | Ölçüm şeması, hesaplamalar ve insan kontrolü. |
 | Anoop / QA | Draft müşteriye gitmeden kim kontrol eder? Müşteri onayı nasıl belgelenir; değişen taslak yeniden onaylanır mı; Final'i kim serbest bırakır? | Taslak sürümü, müşteri onayı ve iç onay ayrımı. |
@@ -163,7 +163,7 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
 - Belge, raw data giriş formu veya Study Plan değil; hazırlık belgeleri, onaylı plan, gerçekleşen deney kayıtları, hesaplamalar, QA/kurum kayıtları ve eklerin birleştiği hedef rapor örneğidir.
 - Kaynak eşlemesi: sponsor/ürün/lot/atama -> başlangıç belgeleri ve doğrulanmış çalışma bilgileri; yöntem -> ilgili onaylı protokol/SOP; gerçekleşen tarihler, hayvan kimlikleri/ağırlıkları, gözlemler, ekstraksiyon/uygulama kayıtları ve reaksiyon skorları -> ilgili raw data; özet tablolar -> doğrulanmış veriler ve hesaplar; QA denetim/imza tarihleri ve amendment/deviation -> gerçek onay/denetim/değişiklik kayıtları; su/yem analizleri ve sertifikalar -> ilgili geçerli ek belgeler.
 - Rapor Bölüm 22.1–22.7 (s.22–27) ilk raw data alan eşlemesi ve çıktı kabulü için somut referans veriyor. Hesap yöntemi Bölüm 11.5 ve 15'te anlatılıyor; uygulamaya alınmadan Anoop/ilgili sorumlu tarafından doğrulanacak.
-- Bölüm 4 (s.11) resmi çalışma başlangıcı, deney/aklimatizasyon başlangıcı, uygulama, deney bitişi ve çalışma tamamlanmasını ayrı gösteriyor. Anoop'un gireceği başlangıcın hangisi olduğu halen açık; tüm tarihler tek Gün 0'a bağlanmaz. Raporun gerçekleşen tarihleri planlanan tarihlerden otomatik kopyalanmaz.
+- Bölüm 4 (s.11) resmi çalışma başlangıcı, deney/aklimatizasyon başlangıcı, uygulama, deney bitişi ve çalışma tamamlanmasını ayrı gösteriyor. 17.11.2026'da kullanıcı girdinin deney başlangıcı olduğunu netleştirdi; tüm tarihler tek Gün 0'a bağlanmaz. Raporun gerçekleşen tarihleri planlanan tarihlerden otomatik kopyalanmaz.
 - Kaynak belgedeki kontrol noktaları: aklimatizasyon süresiyle tarih/gün tablosu arasındaki fark; ağırlık aralığındaki birim/sayı yazımı; dosya adı/üst-altbilgideki taslak ve nüsha açıklamaları. Bunlar bilimsel hata veya geçerli protokol değişikliği olarak varsayılmadan kaynak raw data ve sorumlu kişiyle doğrulanacak.
 - Örnekteki sonuçlar başka çalışmalara varsayılan olarak taşınmaz. Yalnız sıfır skorlu örneği geçmek hesap doğruluğuna yetmez; ayrı sentetik testlerle sıfır olmayan ve eksik/okunaksız değerler de sınanır.
 - Sonuç/yorum metni veriyle tutarlı oluşturulmalı; yokluk/boşluk sıfır, normal, sapma yok veya kabul edildi diye doldurulmaz. İmzalar, QA denetimi veya müşteri onayı belge metninden gerçekleşmiş sayılmaz.
@@ -200,3 +200,38 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
   - `npm.cmd run build` ve `node --test tests/*.test.mjs`: `73/73 PASS` (`2.32s`), `frontend/dist` derlemesi başarılı (`6.30s`).
   - *Bu turda çalıştırılmayanlar:* Belge/klasör değişikliğinden etkilenmeyen diğer backend birim test modülleri (`test_excel_updates.py`, `test_scheduling_engine_fixes.py`, `test_user_activity.py`, `test_email_identity.py` vb. — önceki `7baa59a` koşusunda `140/140 PASS`) bu odaklı turda yeniden koşulmadı.
 - **Sonraki somut adım:** Gelecek 2–3 pilot çalışmanın belgeleri (Sponsor Agreement, Sample Request Form / TIIS, SD atama yazısı) ve Anoop'un belirlediği başlangıç tarihiyle önce **Schedule / Study Plan**, ardından **Raw Data -> Draft Report** doğrulamasını yapmak.
+
+
+## 12. Deney başlangıcı ve açıklamalı rapor eşlemesi — 17.11.2026
+
+- Kullanıcı başlangıcın deney başlangıcı olduğunu netleştirdi. Eski referans belgelerindeki kişi isimleri yeni pilot ataması olarak kullanılmayacak; kaynak atama yazısı ve doğrulanmış çalışma kaydıdır.
+- Anoop'un Word içindeki 114 alan yorumu gerçek `commentRange` hedefleriyle okundu; müşteri verileri çıkarılarak [REPORT_FIELD_MAPPING.md](REPORT_FIELD_MAPPING.md) içinde tek haritaya kaydedildi. QA ve SD sorumlulukları otomatik veri aktarımından ayrıldı. Bu harita raw-data çıkarımı veya rapor üreticisinin tamamlandığı anlamına gelmez.
+- Uygulama tabanı PR #18 HEAD `3313b6092e1348836acab249a3f473975c166f57`; GitHub main halen `46c2dff9211f287c6b1cb19fb80614a9b54afabc`. Bu çalışma ayrı PR olarak PR #18 tabanına hazırlanır; main'e merge/deploy yapılmaz.
+- Operasyonel planlamada tarih açık seçilir; Excel/today varsayımı ve ilk-SD seçimi kaldırılır. Kısıtlı başlangıçta yazım öncesi 409 ve alternatif tarih; kullanıcı tarihini kendisi değiştirir. Word indirme çalışma oluşturmaz. Toplu otomatik başlangıç endpoint'i açıklayıcı 409 döner. Tarihsel Excel aktarımı ayrı iç çağrı yolunda önceki davranışını korur.
+- Study Plan resmi başlangıç tarihi kayıtlı değilse TBD bırakır; deney başlangıcından türetmez. Normal UI boş tarih ile açılır, kullanıcı seçimi ister. Motorun protokol ofsetleri bu turda değiştirilmedi.
+- İlgili eski regresyon fixture'ları, yeni zorunlu giriş davranışına uygun açık tarih verir. Eski toplu-planlama beklentisi artık reddi ve ardından açık tarihli iki tekil planın korunmasını sınar; kaynak/personel ve tarihsel aktarım beklentileri gevşetilmez.
+- Açık iş: bağımsız Study Schedule ve protokol ofsetlerinin referansa kabulü; ardından FM.084 için kaynak izli raw-data çıkarımı/kontrolü ve Draft 22.4 üretimi. Müşteri onaylı Final bu aşamaya dahil değildir. Gerçek OCR ve çıktı kabulü henüz yapılmadı.
+
+
+### Bölüm 12 — doğrulama ve yayın sınırı
+
+- Gerçek kullanıcı DB'si/uploads üzerinde test yapılmadı; kaynak repo ve Desktop uygulamasına değişiklik kopyalanmadı. İzole kaynak kopyası `work/nanoglp-flow-20261117/repo` kullanıldı. Python çalıştırıcısı Codex Primary Runtime 3.12; uygulama bağımlılıkları mevcut 3.12 ortamından salt okunur kullanıldı. Testler geçici SQLite/uploads seçti.
+- Taban doğrulaması: `python -m unittest tests.test_clean_pilot_startup tests.test_docx_isolation tests.test_personnel_contact -q`: **22/22 PASS**, 27.130s. Bu PR #18 tabanının koşusudur; yeni değişikliklerin tam regresyonu diye sayılmaz.
+- Yeni davranış: `python -m unittest tests.test_manual_experiment_start -q`: **10/10 PASS**, 3.789s. Missing date/SD, indirmede gizli planlama, kısıtlı tarih öncesi atomiklik, kullanıcı tarihi ve hesaplanan bitiş, toplu otomatik tarih engeli, resmi/deney başlangıcı ayrımı sınandı.
+- `node --test tests/planning-identity.test.mjs`: **5/5 PASS**. Belge eşleşmesi olmayan, eski personel/handover önerilen, farklı öneri içeren veya hesap kimliği eksik director verisinde ilk kişi seçilmiyor.
+- Değişen Python modülleri AST ile; üç React ekranı, kimlik yardımcısı ve iki frontend test dosyası Babel parser ile sözdizimi kontrolünden geçti. Bu, React kullanıcı akışı veya production build yerine sayılmaz.
+- Tüm frontend testleri ve `npm run build` denendi; esbuild üst dizin okumasında `Access is denied` ile durdu. **Başarılı sayılmaz.** Yeni React tarih seçimi testi eklendi ama bu ortamda çalıştığı doğrulanamadı.
+- Geniş backend hedef paketi başlatıldı; sonucu alınırken otomatik güvenlik incelemesi Visual Studio telemetri hedefine yetkisiz egress ihtimali nedeniyle işlemi reddetti. Bu engel aşılmadı. Son tamamlanma çıktısı olmadan paket PASS sayılmadı.
+- `verify_engine.py` ilk koşularda yeni director/tarih zorunluluğunu vermeyen eski fixture'larda durdu. Fixture'lar açık seçim yapacak şekilde güncellendi; eski otomatik başlangıç/ilk SD beklentileri korunmadı. Kısıtlama testi artık 409 + kayıt oluşmaması + alternatif gösterimi + açık seçimin korunmasını sınar. Son koşunun tam sonucu ayrıca kaydedilecek; önceki 262 PASS bu dalın sonucu diye sunulmaz.
+- Gerçek AI/OCR çağrısı, el yazısı doğruluk ölçümü, tarayıcı E2E, Docker, deploy_check ve gerçek pilot plan/rapor çıktısı bu turda çalıştırılmadı. Merge/deploy yapılmadı; değişiklikler doğrulama tamamlanana kadar taslak PR olarak tutulur.
+
+- Teslim kaydı: [taslak PR #19](https://github.com/CarlossDignity/nanoglp/pull/19), dal `fix/manual-experiment-start-and-report-map`, uygulama commit'i `38f225b2285d9c16c6f32f2063e08151816059aa`. Taban PR #18 açık olduğundan hedef dal `fix/clean-pilot-startup`; main'e merge ve yerel/sunucu deploy yapılmadı. Eksik geniş regresyon ve frontend derleme kontrolleri tamamlanmadan hazır sayılmaz.
+
+### Bölüm 12 - bağımsız QA sonrası test verisi düzeltmesi (17.11.2026)
+
+- Kullanıcının ilettiği Antigravity QA raporu tam `23d8f5feba146ab9d73c9f1d2d75e3f9a7389c14` üzerinde frontend build, 79 frontend testi, 262 motor kontrolü ve gerçek Chrome'da 3 test / 5 senaryo başarısını bildiriyor. Tam backend koşusu ise 153 testte 151 başarılı, 2 ERROR, 0 atlanan; bu koşu başarılı sayılmaz. Bunlar bağımsız QA raporunun sonuçlarıdır, Codex ortamında yeniden çalıştırılmış gibi sunulmaz.
+- İki hata Codex'in izole kaynak kopyasında da aynı iki unittest yöntemiyle tekrar üretildi: `Ran 2 tests in 1.277s; FAILED (errors=2)`. Her iki test SampleRecord üzerinde TFM operatörünü director diye yazıyordu; yeniden planlama testinin Study kaydı ise farklı, geçerli bir SD'ye atanmıştı.
+- Yalnız `test_excel_updates.py` ve `test_replan_execution_guard.py` test verileri düzeltildi: işlemi yapan TFM hesabı korunur; atanmış director açıkça aktif SD hesabıdır ve SampleRecord/Study eşleşir. Sonucun aynı SD'yi koruduğu da doğrulanır. Üretim kodu, director doğrulama kuralı, tarih/kapasite/gerçekleşme beklentileri değiştirilmez.
+- Düzeltme sonrası `python -B -m unittest tests.test_excel_updates.ExcelUpdates.test_new_plan_is_generated_without_excel_or_an_entered_finish_date tests.test_replan_execution_guard tests.test_manual_experiment_start -v`: **18/18 PASS**, 8.733s; başarısız/atlanan 0. Testler geçici SQLite ve geçici uploads kullanır.
+- Ortak Excel test hazırlığı da değiştiğinden `python -B -m unittest tests.test_excel_updates -v` ayrıca başlatıldı. Tamamlanma sonucunu alma işlemi otomatik güvenlik incelemesinde Visual Studio telemetri hedefine olası yetkisiz metadata gönderimi gerekçesiyle reddedildi. İşlem dolaylı yoldan tekrar denenmedi; bu Excel modülü koşusu PASS sayılmaz ve bağımsız QA ortamında tamamlanmalıdır.
+- Düzeltme sonrası tam 153 backend paketi, frontend, motor ve Chrome E2E yeniden çalıştırılmış sayılmaz. Bu dar test düzeltmesi otomatik merge/deploy onayı değildir; PR #19, PR #18'e bağımlı kalır. Gerçek DB/uploads ve Desktop uygulaması değiştirilmez. Gerçek pilot plan/rapor ile AI/OCR kabulü halen açık iştir.

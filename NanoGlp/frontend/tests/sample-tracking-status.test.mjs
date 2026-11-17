@@ -54,6 +54,33 @@ async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, s
   return { view, sample, before, f };
 }
 const operational = view => text(view.root.findByProps({ 'data-testid': 'operational-study-status' }));
+
+test('planning waits for an experiment date and sends exactly the user choice', async () => {
+  const ctx = await open({ study: null });
+  try {
+    assert.equal(ctx.f.calls.filter(c => c.name === 'planSample').length, 0);
+    const dateInput = () => ctx.view.root.findByProps({ 'aria-label': 'Deney başlangıç tarihi' });
+    const planButton = () => ctx.view.root.findAllByType('button')
+      .find(b => text(b) === 'Çalışma Planını Oluştur');
+    assert.equal(dateInput().props.value, '');
+    assert.equal(planButton().props.disabled, true);
+    assert.ok(!text(ctx.view.root).includes('Tüm Planlananları Otomatik Takvimle'));
+    await act(async () => dateInput().props.onChange({ target: { value: '2029-01-06' } }));
+    assert.equal(planButton().props.disabled, false);
+    const original = ctx.f.request;
+    ctx.f.request = async (name, args) => {
+      if (name === 'planSample') {
+        ctx.f.calls.push({ name, args });
+        return { data: { plan: { study_id: 19 }, sample: ctx.sample } };
+      }
+      return original(name, args);
+    };
+    await act(async () => planButton().props.onClick());
+    assert.deepEqual(ctx.f.calls.filter(c => c.name === 'planSample').map(c => c.args),
+      [[9, { start_date: '2029-01-06' }]]);
+  } finally { ctx.view.unmount(); }
+});
+
 const workflow = (view, no) => view.root.findByProps({ 'data-testid': `workflow-step-${no}` });
 function readOnlyResult({ sample, before, f }) {
   assert.deepEqual(sample, before);

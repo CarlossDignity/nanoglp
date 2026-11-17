@@ -60,7 +60,9 @@ class ExcelUpdates(unittest.TestCase):
         self.enterContext(patch("app.utils.facility_time.facility_now", return_value=datetime(2026, 11, 5, 12)))
         reset_schema()
         self.db = SessionLocal()
-        self.user = seed_personnel(self.db)[1]
+        people = {user.username: user for user in seed_personnel(self.db)}
+        self.user = people["emine"]
+        self.sd = people["ezgi"]
 
     def tearDown(self):
         self.db.close()
@@ -143,7 +145,7 @@ class ExcelUpdates(unittest.TestCase):
             study_code="GLP2026-950",
             requested_analysis="Intracutaneous Reactivity",
             test_item_name="New study without an Excel file",
-            study_director_name=self.user.full_name,
+            study_director_name=self.sd.full_name,
             stored_status="PLANNED",
             workflow={},
         )
@@ -153,6 +155,7 @@ class ExcelUpdates(unittest.TestCase):
 
         result = ss.plan_sample(self.db, sample, self.user, start_date=date(2026, 12, 7))
         study = self.db.get(Study, result["study_id"])
+        self.assertEqual(study.study_director_id, self.sd.id)
         steps = self.db.query(StudyStep).filter_by(study_id=study.id).all()
         self.assertTrue(steps)
         self.assertIsNotNone(study.target_end_date)

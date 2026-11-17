@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { directorIdFromDocument } from '../utils/planningIdentity';
 import {
   UploadCloud,
   FileText,
@@ -139,15 +140,7 @@ export default function Upload() {
   const inputRef = useRef(null);
 
   const resolveAutoSdId = (sdRes) => {
-    if (!sdRes) return '';
-    const activeSds = sdRes.active_sds || [];
-    const ezgi = activeSds.find(
-      (sd) => /ezgi/i.test(sd.full_name || '') || /ezgi/i.test(sd.username || '')
-    );
-    if (sdRes.requires_handover || /yi[gğ]it/i.test(sdRes.document_sd_name || '')) {
-      return String(ezgi?.id || sdRes.suggested_sd_id || activeSds[0]?.id || '');
-    }
-    return String(sdRes.suggested_sd_id || ezgi?.id || activeSds[0]?.id || '');
+    return directorIdFromDocument(sdRes);
   };
 
   const dismissCrossChecks = () => {
@@ -202,9 +195,7 @@ export default function Upload() {
         return dos?.default_study_code || dos?.study_codes?.[0] || '';
       });
       const autoSd = resolveAutoSdId(dos?.sd_resolution);
-      if (autoSd) {
-        setSelectedSdId(autoSd);
-      }
+      setSelectedSdId(autoSd);
     } catch (err) {
       setHistoryError(extractError(err, 'Belge ve çalışma dosyası verileri alınamadı.'));
     } finally {
@@ -231,9 +222,7 @@ export default function Upload() {
       setDossier(res.data);
       setSelectedStudyCode((curr) => curr || res.data?.default_study_code || res.data?.study_codes?.[0] || '');
       const autoSd = resolveAutoSdId(res.data?.sd_resolution);
-      if (autoSd && !selectedSdId) {
-        setSelectedSdId(autoSd);
-      }
+      setSelectedSdId(autoSd);
     } catch {
       // ignore
     }
@@ -365,9 +354,9 @@ export default function Upload() {
     const mappedTemplate = mappedEntry?.suggested_template_code;
     const sdRes = dossier?.sd_resolution;
     const autoIdStr = selectedSdId || resolveAutoSdId(sdRes);
-    const resolvedSdId = autoIdStr ? parseInt(autoIdStr, 10) : sdRes?.suggested_sd_id || null;
+    const resolvedSdId = autoIdStr ? parseInt(autoIdStr, 10) : null;
     const rawDocSd = val('study_director') || '';
-    const effectiveSdName = /yi[gğ]it/i.test(String(rawDocSd)) ? 'Ezgi Nur AKIN' : rawDocSd;
+    const effectiveSdName = rawDocSd;
 
     navigate('/planning', {
       state: {
@@ -379,7 +368,7 @@ export default function Upload() {
           template_code: mappedTemplate || dossier?.suggested_template_code || 'ISO_10993_23_IC',
           study_director_id: resolvedSdId,
           former_study_director_name: null,
-          sd_resolution: sdRes ? { ...sdRes, requires_handover: false } : null,
+          sd_resolution: sdRes || null,
           test_type: mappedTest || val('test_type'),
           guideline: mappedGuideline || val('guideline'),
           sponsor_name: val('sponsor_name'),
