@@ -63,6 +63,7 @@ class StudyTemplate:
     reuse_allowed: bool = False
     animal_fate_tr: str = ""
     animal_fate_en: str = ""
+    extraction_chain_start_day: int = 4  # İlk ekstraksiyonun başlangıca göre temel ofseti.
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -117,6 +118,7 @@ ISO_10993_23_IC = StudyTemplate(
     standard="ISO 10993-23",
     title="İntrakütanöz Reaktivite Testi",
     description="Polar ve non-polar ekstraktların intradermal uygulaması; 24/48/72. saat gözlem ve skorlama.",
+    extraction_chain_start_day=2,
     steps=(
         TemplateStep(
             order=1, day=0,
@@ -126,16 +128,16 @@ ISO_10993_23_IC = StudyTemplate(
             roles=(UserRole.TFM,),
         ),
         TemplateStep(
-            order=2, day=4,
+            order=2, day=2,
             name="72 Saatlik Ekstraksiyon Kurulumu",
             step_type="Ekstraksiyon",
             start=time(8, 0), duration_minutes=90,
             roles=(UserRole.TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=120,
-            note="Ekstraksiyon kurulum bitiminde başlar; 72 saat sonra Gün 7 uygulamasından hemen önce tamamlanır (±2 saat tolerans).",
+            note="Ekstraksiyon kurulum bitiminde başlar; 72 saat sonra, deney başlangıcından 5 gün sonraki uygulama öncesinde tamamlanır (±2 saat tolerans).",
         ),
         TemplateStep(
-            order=3, day=7,
+            order=3, day=5,
             name="Tüy Kesimi, İntradermal Uygulama (Polar/Non-Polar) ve 1. Saat Gözlemi",
             step_type="Uygulama",
             start=time(9, 0), duration_minutes=180,
@@ -146,7 +148,7 @@ ISO_10993_23_IC = StudyTemplate(
             reference_event_time=time(10, 0),
         ),
         TemplateStep(
-            order=4, day=8,
+            order=4, day=6,
             name="24. Saat Gözlemi ve Skorlama",
             step_type="Gözlem",
             start=time(10, 0), duration_minutes=60,
@@ -156,7 +158,7 @@ ISO_10993_23_IC = StudyTemplate(
             reference_offset_hours=24,
         ),
         TemplateStep(
-            order=5, day=9,
+            order=5, day=7,
             name="48. Saat Gözlemi ve Skorlama",
             step_type="Gözlem",
             start=time(10, 0), duration_minutes=60,
@@ -166,7 +168,7 @@ ISO_10993_23_IC = StudyTemplate(
             reference_offset_hours=48,
         ),
         TemplateStep(
-            order=6, day=10,
+            order=6, day=8,
             name="72. Saat Gözlemi, Skorlama ve Ötenazi",
             step_type="Gözlem / Terminasyon",
             start=time(10, 0), duration_minutes=120,

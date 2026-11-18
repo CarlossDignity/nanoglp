@@ -12,10 +12,11 @@ import {
   AlertTriangle,
   Clock,
 } from 'lucide-react';
-import { createStudy, downloadStudyPlanDocx, getStudySchedule, extractError } from '../services/api';
+import { createStudy, downloadStudyPlanDocx, downloadOperationPlanExcel, getStudySchedule, extractError } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
-import { fmtMinutes, fmtTime, ROLE_SHORT } from '../utils/format';
+import Fm084Review from '../components/Fm084Review';
+import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 
 const FORBIDDEN_SD_ROLES = new Set(['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE']);
 
@@ -39,6 +40,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [fm084Study, setFm084Study] = useState(null);
   const [scheduleModalStudy, setScheduleModalStudy] = useState(null);
   const [scheduleDetail, setScheduleDetail] = useState(null);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
@@ -226,10 +228,35 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 )}
                 <span>Study Plan Taslağı İndir (.docx)</span>
               </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await downloadOperationPlanExcel({
+                      view: 'study',
+                      target_date: study.acclimatization_start_date || study.target_start_date || todayISO(),
+                      study_code: study.study_code,
+                    });
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg px-3 py-2 transition"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>Study Schedule İndir (.xlsx)</span>
+              </button>
+              {!isReadOnly && study.template_code === 'ISO_10993_23_IC' && (
+                <button type="button" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  onClick={() => setFm084Study(study)}>
+                  FM.084 ağırlık kaydı
+                </button>
+              )}
             </div>
           </div>
         ))}
       </div>
+      {fm084Study && <Fm084Review key={fm084Study.id} study={fm084Study} onClose={() => setFm084Study(null)} />}
 
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">

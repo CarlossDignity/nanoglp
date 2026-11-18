@@ -46,6 +46,7 @@ import {
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { fmtDateTime, fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
+import { directorIdFromDocument } from '../utils/planningIdentity';
 
 const Chip = ({ children, tone = 'slate' }) => (
   <span
@@ -184,9 +185,10 @@ export default function Planning({ onScheduled }) {
   const [studyCode, setStudyCode] = useState(() => prefill?.study_code || '');
   const [startDate, setStartDate] = useState('');
   const [activeSds, setActiveSds] = useState(() => prefill?.sd_resolution?.active_sds || []);
-  const [selectedSdId, setSelectedSdId] = useState(
-    () => String(prefill?.study_director_id || prefill?.sd_resolution?.matched_sd_id || '')
-  );
+  const [selectedSdId, setSelectedSdId] = useState(() => {
+    if (prefill?.sd_resolution) return directorIdFromDocument(prefill.sd_resolution);
+    return String(prefill?.study_director_id || '');
+  });
 
   // FAZ 6.3: Kalıcı Master Operasyon Takvimi state'i
   const [calendarData, setCalendarData] = useState({
@@ -665,8 +667,17 @@ export default function Planning({ onScheduled }) {
     try {
       await downloadOperationPlanExcel({
         view,
-        target_date: view === 'weekly' ? toMondayISO(weekStart) : dailyDate,
-        ...(calendarStudyFilter === 'ALL' ? {} : { study_code: calendarStudyFilter }),
+        target_date:
+          view === 'study'
+            ? result?.acclimatization_start_date || dailyDate
+            : view === 'weekly'
+              ? toMondayISO(weekStart)
+              : dailyDate,
+        ...(view === 'study'
+          ? { study_code: result?.study_code }
+          : calendarStudyFilter === 'ALL'
+            ? {}
+            : { study_code: calendarStudyFilter }),
       });
     } catch (err) {
       setError(await extractBlobError(err, 'Operasyon planı Excel çıktısı indirilemedi.'));
@@ -1068,13 +1079,44 @@ export default function Planning({ onScheduled }) {
                 Değerler yapay zeka önerisidir. Göndermeden önce belgeyle karşılaştırın; gönderim, tüm çalışma dosyası
                 profilini çalışmaya kaydeder ve denetim izine işler.
               </p>
-              {prefill.sd_resolution?.requires_handover && (
+              {(prefill.sd_resolution?.requires_handover ||
+                prefill.sd_resolution?.status === 'MULTIPLE_CANDIDATES' ||
+                (prefill.sd_resolution?.candidates || []).length > 1) && (
                 <div className="mt-2 rounded-md border border-amber-400 bg-amber-50 px-3 py-2.5 text-amber-950 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-start gap-2">
+                  <div className="flex items-start gap-2 flex-1 min-w-[260px]">
                     <UserCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>SD Devir Uyarısı:</strong> {prefill.sd_resolution.message}
-                    </span>
+                    <div className="space-y-1.5">
+                      <span>
+                        <strong>
+                          {prefill.sd_resolution.status === 'MULTIPLE_CANDIDATES' ||
+                          (prefill.sd_resolution.candidates || []).length > 1
+                            ? 'Çalışma Direktörü Aday Seçimi Gerekli:'
+                            : 'SD Devir Uyarısı:'}
+                        </strong>{' '}
+                        {prefill.sd_resolution.message}
+                      </span>
+                      {(prefill.sd_resolution.candidates || []).length > 0 && (
+                        <ul data-testid="sd-candidate-sources" className="space-y-1 text-[11px] text-amber-900">
+                          {prefill.sd_resolution.candidates.map((cand, idx) => (
+                            <li
+                              key={`${cand.source_doc_id || idx}-${cand.document_sd_name}`}
+                              className="flex flex-wrap items-center gap-1.5"
+                            >
+                              <span className="font-semibold">{cand.document_sd_name}</span>
+                              {cand.source_filename && (
+                                <span className="font-mono px-1.5 py-0.5 rounded bg-white/90 border border-amber-300 text-slate-700">
+                                  {cand.source_filename}
+                                  {cand.source_page ? ` · Sayfa ${cand.source_page}` : ''}
+                                </span>
+                              )}
+                              <span className="text-amber-800">
+                                ({cand.matched_sd_name ? `Aktif SD: ${cand.matched_sd_name}` : 'Aktif personel listesinde yok'})
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                   </div>
                   {activeSds.length > 0 && (
                     <select
@@ -1381,6 +1423,21 @@ export default function Planning({ onScheduled }) {
                   <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>Study Plan Taslağı İndir (.docx)</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="download-study-schedule-xlsx"
+                disabled={downloadingExcel || !result?.study_code}
+                onClick={() => handleExportOperationPlan('study')}
+                className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-4 py-2.5 rounded-lg shadow-xs transition disabled:opacity-50"
+              >
+                {downloadingExcel ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" />
+                )}
+                <span>Study Schedule İndir (.xlsx)</span>
               </button>
             </div>
           </div>

@@ -32,8 +32,8 @@ from app.utils.security import verify_password  # noqa: E402
 
 assert "nanoglp_test_" in settings.DATABASE_URL, "Güvenlik: test gerçek veritabanını hedefliyor!"
 
-MONDAY = date(2026, 11, 2)      # Gün 0 Pazartesi → tüm kilitli günler hafta içi
-WEDNESDAY = date(2026, 11, 4)   # Gün 0 Çarşamba → Gün 4 Pazar, Gün 10 Cumartesi
+WEDNESDAY = date(2026, 11, 4)   # Gün 0 Çarşamba → tüm kilitli günler hafta içi
+FRIDAY = date(2026, 11, 6)      # Gün 0 Cuma → Gün 2 Pazar, Gün 8 Cumartesi
 PASSED = []
 
 
@@ -83,28 +83,28 @@ def main(_facility_clock):
         )
         check(people["koray"].role == UserRole.PLANNING_COORDINATOR, "koray rolü PLANNING_COORDINATOR")
 
-        print("\n[1] ISO 10993-23 şablonu — Gün 0 Pazartesi, boş takvim")
+        print("\n[1] ISO 10993-23 şablonu - Gün 0 Çarşamba, boş takvim")
         a = make_draft(db, "T-A")
-        ra = schedule_new_study(db, a.id, MONDAY)
+        ra = schedule_new_study(db, a.id, WEDNESDAY)
         days = [s["study_day"] for s in ra["steps"]]
-        check(days == [0, 4, 7, 8, 9, 10], f"Gün dizilimi {days}")
+        check(days == [0, 2, 5, 6, 7, 8], f"Gün dizilimi {days}")
         check([s["is_biological_fixed_time"] for s in ra["steps"]] == [False, True, True, True, True, True],
-              "Gün 0 esnek, Gün 4/7/8/9/10 biyolojik kilitli")
-        check(all(datetime.fromisoformat(s["planned_start"]).date() == MONDAY + timedelta(days=s["study_day"])
+              "Gün 0 esnek, Gün 2/5/6/7/8 biyolojik kilitli")
+        check(all(datetime.fromisoformat(s["planned_start"]).date() == WEDNESDAY + timedelta(days=s["study_day"])
                   for s in ra["steps"]), "Her adım tarihi = Gün 0 + ofset")
         roles = {s["study_day"]: sorted(p["role"] for p in s["assignees"]) for s in ra["steps"]}
-        check(roles[0] == ["TFM"] and roles[7] == ["STUDY_DIRECTOR", "TECHNICIAN"] and roles[4] == ["TECHNICIAN"],
-              "Roller: Gün 0 TFM, Gün 7 SD+Teknisyen, diğerleri Teknisyen")
+        check(roles[0] == ["TFM"] and roles[5] == ["STUDY_DIRECTOR", "TECHNICIAN"] and roles[2] == ["TECHNICIAN"],
+              "Roller: Gün 0 TFM, Gün 5 SD+Teknisyen, diğerleri Teknisyen")
         techs_a = {p["full_name"] for s in ra["steps"] for p in s["assignees"] if p["role"] == "TECHNICIAN"}
         check(techs_a == {t1.full_name}, "Çalışma boyunca tek teknisyen (skorlama tutarlılığı)")
-        obs = [datetime.fromisoformat(s["planned_start"]) for s in ra["steps"] if s["study_day"] in (8, 9, 10)]
+        obs = [datetime.fromisoformat(s["planned_start"]) for s in ra["steps"] if s["study_day"] in (6, 7, 8)]
         check([o - obs[0] for o in obs] == [timedelta(0), timedelta(hours=24), timedelta(hours=48)],
               "24/48/72. saat gözlemleri aynı referans saate kilitli")
         check(ra["status"] == "SCHEDULED_CLEAN", "Boş takvimde çakışma yok")
 
-        print("\n[2] Taslak ↔ taslak — aynı Gün 0 ile ikinci taslak (FAZ 6.4: Esnek G0 boş saate yerleşir, Kilitli G7 PERSONNEL_OVERLAP)")
+        print("\n[2] Taslak ↔ taslak — aynı Gün 0 ile ikinci taslak (esnek G0 boş saate yerleşir, kilitli G5 PERSONNEL_OVERLAP)")
         b = make_draft(db, "T-B")
-        rb = schedule_new_study(db, b.id, MONDAY)
+        rb = schedule_new_study(db, b.id, WEDNESDAY)
         check("T-A" in rb["compared_draft_studies"], "Diğer DRAFT çalışma kıyas kümesinde")
         techs_b = {p["full_name"] for s in rb["steps"] for p in s["assignees"] if p["role"] == "TECHNICIAN"}
         check(techs_b == {t2.full_name}, "Boştaki 2. teknisyen seçildi (saat kaydırılmadan)")
@@ -114,38 +114,38 @@ def main(_facility_clock):
             and datetime.fromisoformat(g0_b["planned_end"]).time() == time(13, 0),
             "Esnek Gün 0 (TFM) 09:00-11:00 dolu olduğu için otomatik 11:00-13:00 boş dilimine yerleştirildi",
         )
-        check("PERSONNEL_OVERLAP" in types(rb), "Gün 7'de SD iki taslakta (başka aktif SD yok) → PERSONNEL_OVERLAP")
+        check("PERSONNEL_OVERLAP" in types(rb), "Gün 5'te SD iki taslakta (başka aktif SD yok) → PERSONNEL_OVERLAP")
         check(all(c["related_study_id"] == a.id for c in rb["conflicts"]), "Çakışmalar karşı taslağı (T-A) işaret ediyor")
         check(all(c["severity"] == "CRITICAL" for c in rb["conflicts"]), "Tümü CRITICAL")
         a_times = [(s.planned_start, s.planned_end) for s in db.query(StudyStep).filter_by(study_id=a.id)]
         check([(datetime.fromisoformat(s["planned_start"]), datetime.fromisoformat(s["planned_end"]))
                for s in ra["steps"]] == sorted(a_times), "T-A saatleri değişmedi")
 
-        print("\n[3] Hafta sonu — Gün 0 Çarşamba")
+        print("\n[3] Hafta sonu - Gün 0 Cuma")
         c = make_draft(db, "T-C")
-        rc = schedule_new_study(db, c.id, WEDNESDAY)
+        rc = schedule_new_study(db, c.id, FRIDAY)
         weekend = [x for x in rc["conflicts"] if "Mesai Dışında" in x["title"]]
-        check(any("Gün 4" in x["title"] for x in weekend) and any("Gün 10" in x["title"] for x in weekend),
-              "Gün 4 (Pazar) ve Gün 10 (Cumartesi) → BIOLOGICAL_TIME_VIOLATION, saat kaydırılmadı")
-        d4 = next(s for s in rc["steps"] if s["study_day"] == 4)
-        check(datetime.fromisoformat(d4["planned_start"]).weekday() == 6, "Gün 4 Pazar'da kaldı (öteleme yok)")
+        check(any("Gün 2" in x["title"] for x in weekend) and any("Gün 8" in x["title"] for x in weekend),
+              "Gün 2 (Pazar) ve Gün 8 (Cumartesi) → BIOLOGICAL_TIME_VIOLATION, saat kaydırılmadı")
+        extraction = next(s for s in rc["steps"] if s["study_day"] == 2)
+        check(datetime.fromisoformat(extraction["planned_start"]).weekday() == 6, "Gün 2 Pazar'da kaldı (öteleme yok)")
 
-        print("\n[4] 9 saat kuralı — iki teknisyen de Gün 8'de 510 dk dolu")
+        print("\n[4] 9 saat kuralı — iki teknisyen de Gün 6'da 510 dk dolu")
         busy = Study(study_code="T-BUSY", title="x", test_item_name="x", study_director_id=sd.id,
                      status=StudyStatus.APPROVED)
         db.add(busy)
         db.commit()
-        d8 = date(2026, 11, 24)  # Gün 0 = 16.11 (Pzt) → Gün 8 = 24.11
+        busy_day = date(2026, 11, 24)  # Gün 0 = 18.11 (Çar) → Gün 6 = 24.11
         for t in (t1, t2):
             st = StudyStep(study_id=busy.id, step_order=1, study_day=0, step_name="Uzun görev",
-                           planned_start=datetime.combine(d8, time(11, 0)),
-                           planned_end=datetime.combine(d8, time(19, 30)))
+                           planned_start=datetime.combine(busy_day, time(11, 0)),
+                           planned_end=datetime.combine(busy_day, time(19, 30)))
             st.assignees = [t]
             db.add(st)
         db.commit()
         busy_times = [(s.planned_start, s.planned_end) for s in db.query(StudyStep).filter_by(study_id=busy.id)]
         d = make_draft(db, "T-D")
-        rd = schedule_new_study(db, d.id, date(2026, 11, 16))
+        rd = schedule_new_study(db, d.id, date(2026, 11, 18))
         wl = [x for x in rd["conflicts"] if x["title"].startswith("9 Saat")]
         check(len(wl) == 1 and wl[0]["type"] == "PERSONNEL_OVERLAP" and wl[0]["severity"] == "CRITICAL",
               "570 dk (>540) → CRITICAL PERSONNEL_OVERLAP")
@@ -157,7 +157,7 @@ def main(_facility_clock):
 
         print("\n[5] Non-destructive — onaylı çalışma yeniden planlanamaz")
         try:
-            schedule_new_study(db, busy.id, MONDAY)
+            schedule_new_study(db, busy.id, WEDNESDAY)
             check(False, "APPROVED çalışma planlandı!")
         except PermissionError:
             check(True, "APPROVED çalışma → PermissionError")
@@ -552,7 +552,7 @@ def main(_facility_clock):
             # 9c) Hafta Sonu Mantığı (WARNING) & Çözüm 1 (Nöbetçi Personel Onayı) + Çözüm 2 (Ekstraksiyonu Cuma'ya Hizala)
             pl_026 = client.post("/api/v1/planning/schedule-study", headers=h_tfm, json={
                 "study_code": "GLP2026-026",
-                "acclimatization_start_date": "2026-07-30",
+                "acclimatization_start_date": "2026-08-01",
                 "study_director_id": sd.id,
                 "former_study_director_name": "Yiğit BABAOĞLU",
                 "sponsor_name": "ELISA TIBBI GEREÇLER SAN A.Ş.",
@@ -573,7 +573,7 @@ def main(_facility_clock):
             wk_conflicts = [c for c in pl_026["conflicts"] if "Hafta Sonu" in c["title"] or "Mesai Dışında" in c["title"]]
             check(
                 len(wk_conflicts) == 2 and all(c["severity"] == "WARNING" for c in wk_conflicts),
-                "08.08.2026 (Cmt G9) ve 09.08.2026 (Paz G10) gözlemleri WARNING seviyesinde üretildi",
+                "08.08.2026 (Cmt G7) ve 09.08.2026 (Paz G8) gözlemleri WARNING seviyesinde üretildi",
             )
             res_actions = [r["action"] for r in wk_conflicts[0]["resolutions"]]
             check(
@@ -595,7 +595,7 @@ def main(_facility_clock):
             # Yeniden planla ve Çözüm 2'yi test et: Ekstraksiyonu Cuma'ya Hizala (Gözlemler Hafta İçi Olsun)
             pl_026_b = client.post("/api/v1/planning/schedule-study", headers=h_tfm, json={
                 "study_code": "GLP2026-026",
-                "acclimatization_start_date": "2026-07-30",
+                "acclimatization_start_date": "2026-08-01",
             }).json()
             wk_id_2 = pl_026_b["conflicts"][0]["id"]
             res2 = client.post(
@@ -607,11 +607,11 @@ def main(_facility_clock):
                   "Çözüm 2 ('Ekstraksiyonu Cuma'ya Hizala') ile 0 hafta sonu insan görevi oluştu")
             steps_aligned = {s["step_order"]: datetime.fromisoformat(s["planned_start"]) for s in res2.json()["steps"]}
             check(
-                steps_aligned[1].date() == date(2026, 7, 30)
+                steps_aligned[1].date() == date(2026, 8, 1)
                 and steps_aligned[2].weekday() == 4  # Cuma ekstraksiyon
                 and steps_aligned[3].weekday() == 0  # Pazartesi enjeksiyon
                 and [steps_aligned[4].weekday(), steps_aligned[5].weekday(), steps_aligned[6].weekday()] == [1, 2, 3],
-                "G0 sabit (30.07), Ekstraksiyon Cuma (07.08), Enjeksiyon Pazartesi (10.08), Gözlemler Salı-Çarşamba-Perşembe",
+                "G0 sabit (01.08), Ekstraksiyon Cuma (07.08), Enjeksiyon Pazartesi (10.08), Gözlemler Salı-Çarşamba-Perşembe",
             )
 
             # 9d) Polar / Apolar Su Banyosu (EQ-WB-001) Cihaz Kapasite Kilidi & Çözümü
@@ -697,7 +697,7 @@ def main(_facility_clock):
             check(
                 "GLP2026-026" in cal_codes
                 and len(cal_json["all_steps"]) > 0
-                and "2026-07-30" in cal_json["active_dates"]
+                and "2026-08-01" in cal_json["active_dates"]
                 and len(cal_json["active_weeks"]) > 0,
                 "Master Takvim (/calendar) tüm çalışmaları, adımları ve görev olan aktif tarih/haftaları döndürüyor",
             )
@@ -717,7 +717,7 @@ def main(_facility_clock):
             )
 
             # Haftalık İş Yükü Matrisi
-            wk_wl = client.get("/api/v1/planning/workload-weekly", params={"target_date": "2026-07-30"}, headers=h_tfm)
+            wk_wl = client.get("/api/v1/planning/workload-weekly", params={"target_date": "2026-08-01"}, headers=h_tfm)
             check(
                 wk_wl.status_code == 200
                 and len(wk_wl.json()["days"]) == 7

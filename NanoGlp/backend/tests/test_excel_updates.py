@@ -76,6 +76,17 @@ class ExcelUpdates(unittest.TestCase):
             self.db, data or workbook(), self.user, **kw
         )
 
+    def test_sponsor_name_does_not_imply_agreement_for_document_based_sample(self):
+        sample = SampleRecord(sponsor_name="T-LAB Regenerative Medicine", test_item_name="PRP Syringe", workflow={})
+        contract = ss.resolve_sponsor_agreement_info(sample)
+        self.assertIsNone(contract["agreement_date"])
+        self.assertIsNone(contract["commitment_date"])
+
+        sample.workflow = {"_contract": {"agreement_date": "2026-08-11", "commitment_date": "2026-11-21"}}
+        contract = ss.resolve_sponsor_agreement_info(sample)
+        self.assertEqual(contract["agreement_date"], date(2026, 8, 11))
+        self.assertEqual(contract["commitment_date"], date(2026, 11, 21))
+
     def calendar_snapshot(self):
         """Capture generated plans, task identity and assignments without source metadata."""
         result = {}

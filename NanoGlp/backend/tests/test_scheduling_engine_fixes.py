@@ -92,8 +92,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(s1)
         self.db.commit()
 
-        monday = date(2026, 11, 2)
-        res1 = schedule_new_study(self.db, s1.id, monday)
+        wednesday = date(2026, 11, 4)
+        res1 = schedule_new_study(self.db, s1.id, wednesday)
         self.assertFalse(res1["can_approve"], "Eksik teknisyen varken ilk planlamada can_approve False olmalı")
         self.assertTrue(
             any(c["type"] == "QUALIFICATION_MISMATCH" and c["severity"] == "CRITICAL" for c in res1["conflicts"]),
@@ -129,7 +129,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s2)
         self.db.commit()
-        schedule_new_study(self.db, s2.id, date(2026, 11, 9))
+        schedule_new_study(self.db, s2.id, date(2026, 11, 11))
 
         open_after_s2 = (
             self.db.query(Conflict)
@@ -182,7 +182,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # Teknisyen tekrar aktif edilip yeniden planlandığında eksik rol kalmamalı ve onay 200 dönmeli
         self.people["invivo_1"].is_active = True
         self.db.commit()
-        schedule_new_study(self.db, s1.id, date(2026, 11, 2))
+        schedule_new_study(self.db, s1.id, date(2026, 11, 4))
         app_resp_ok = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_tfm)
         self.assertEqual(
             app_resp_ok.status_code,
@@ -212,10 +212,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(s1)
         self.db.commit()
 
-        # s1 için G0 = 2026-11-02 (Pzt) -> G4 Ekstraksiyon = 2026-11-06 (Cum) 08:00 .. 2026-11-09 (Pzt) 08:00 (72s)
+        # s1 için G0 = 2026-11-04 (Çar) -> G2 Ekstraksiyon = 2026-11-06 (Cum) 08:00 .. 2026-11-09 (Pzt) 08:00 (72s)
         s1.status = StudyStatus.DRAFT
         self.db.commit()
-        schedule_new_study(self.db, s1.id, date(2026, 11, 2))
+        schedule_new_study(self.db, s1.id, date(2026, 11, 4))
         s1.status = StudyStatus.IN_PROGRESS
         ex_step_1 = (
             self.db.query(StudyStep)
@@ -233,7 +233,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         wl_day4 = calculate_personnel_workload(self.db, tech_id, date(2026, 11, 6))
         self.assertEqual(wl_day4["total_minutes"], 90, "Personel iş yükü 72 saat değil yalnızca 90 dk olmalı")
 
-        # Aynı 72 saatlik pencereye düşen 2. çalışma (G0 = 2026-11-03 Sal -> G4 = 2026-11-07 Cmt 08:00)
+        # Aynı 72 saatlik pencereye düşen 2. çalışma (G0 = 2026-11-05 Per -> G2 = 2026-11-07 Cmt 08:00)
         s2 = Study(
             study_code="FIX2-WB2",
             title="Water Bath Study 2",
@@ -245,7 +245,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s2)
         self.db.commit()
-        res2 = schedule_new_study(self.db, s2.id, date(2026, 11, 3))
+        res2 = schedule_new_study(self.db, s2.id, date(2026, 11, 5))
         self.assertTrue(
             any(c["type"] == "EQUIPMENT_OVERLAP" for c in res2["conflicts"]),
             "İlk çalışmanın kurulum adımı COMPLETED olsa bile 72s pencere içinde ikinci çalışma EQUIPMENT_OVERLAP üretmeli",
@@ -278,7 +278,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.assertGreaterEqual(eq_conf_recompute, 1, "recompute_all_conflicts sonrasında EQUIPMENT_OVERLAP korunmalı")
 
-        # s2'yi iptal edip 72 saatlik rezervasyonun TAM BİTİŞ SAATİNDE (2026-11-09 08:00 -> G0 = 2026-11-05 Per) başlayan 3. çalışmayı test et
+        # s2'yi iptal edip 72 saatlik rezervasyonun TAM BİTİŞ SAATİNDE (2026-11-09 08:00 -> G0 = 2026-11-07 Cmt) başlayan 3. çalışmayı test et
         s2.status = StudyStatus.CANCELLED
         self.db.commit()
 
@@ -293,8 +293,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s3)
         self.db.commit()
-        # G0 = 2026-11-05 -> G4 = 2026-11-09 08:00 (s1'in 2026-11-06 08:00 + 72s = 2026-11-09 08:00 bitişiyle tam sınırda)
-        res3 = schedule_new_study(self.db, s3.id, date(2026, 11, 5))
+        # G0 = 2026-11-07 -> G2 = 2026-11-09 08:00 (s1'in 2026-11-06 08:00 + 72s = 2026-11-09 08:00 bitişiyle tam sınırda)
+        res3 = schedule_new_study(self.db, s3.id, date(2026, 11, 7))
         self.assertFalse(
             any(c["type"] == "EQUIPMENT_OVERLAP" for c in res3["conflicts"]),
             "72 saatlik rezervasyonun tam bitiş saatinde (08:00) başlayan çalışma bu rezervasyonla çakışmamalı",
@@ -315,7 +315,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_ontime)
         self.db.commit()
-        schedule_new_study(self.db, s_ontime.id, date(2026, 11, 2))
+        schedule_new_study(self.db, s_ontime.id, date(2026, 11, 4))
         self.client.post(f"/api/v1/planning/studies/{s_ontime.id}/approve", headers=self.h_tfm)
 
         ref_step_ontime = (
@@ -356,7 +356,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_missing_ref)
         self.db.commit()
-        schedule_new_study(self.db, s_missing_ref.id, date(2026, 11, 16))
+        schedule_new_study(self.db, s_missing_ref.id, date(2026, 11, 18))
         # Execution validation requires an approved plan, even when reference time is missing.
         s_missing_ref.status = StudyStatus.APPROVED
         self.db.commit()
@@ -399,8 +399,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_delayed)
         self.db.commit()
-        # G0 = 2026-12-07 (Pzt) -> G7 Uygulama = 2026-12-14 (Pzt), G8=15.12, G9=16.12, G10=17.12
-        schedule_new_study(self.db, s_delayed.id, date(2026, 12, 7))
+        # G0 = 2026-12-09 (Çar) -> G5 Uygulama = 2026-12-14 (Pzt), G6=15.12, G7=16.12, G8=17.12
+        schedule_new_study(self.db, s_delayed.id, date(2026, 12, 9))
         self.client.post(f"/api/v1/planning/studies/{s_delayed.id}/approve", headers=self.h_tfm)
 
         steps_before = (
@@ -634,7 +634,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(s_cap)
         self.db.commit()
 
-        monday = date(2026, 11, 2)
+        wednesday = date(2026, 11, 4)
         with patch(
             "app.services.scheduling_engine.evaluate_capacity_conflicts",
             side_effect=RuntimeError("Simüle edilen kapasite servisi hatası"),
@@ -642,7 +642,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             "app.services.scheduling_engine.build_capacity_report",
             side_effect=RuntimeError("Simüle edilen kapasite servisi hatası"),
         ):
-            res_err = schedule_new_study(self.db, s_cap.id, monday)
+            res_err = schedule_new_study(self.db, s_cap.id, wednesday)
             self.assertNotEqual(
                 res_err["status"],
                 "SCHEDULED_CLEAN",
@@ -924,7 +924,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_tol)
         self.db.commit()
-        schedule_new_study(self.db, s_tol.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_tol.id, date(2026, 12, 9))
         s_tol.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -934,33 +934,33 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
+        day5 = next(s for s in steps if s.study_day == 5)
+        day6 = next(s for s in steps if s.study_day == 6)
         day7 = next(s for s in steps if s.study_day == 7)
         day8 = next(s for s in steps if s.study_day == 8)
-        day9 = next(s for s in steps if s.study_day == 9)
-        day10 = next(s for s in steps if s.study_day == 10)
 
         # Senaryo A: Kaynak toleransı ±15 dk, bağımlı gözlem toleransı ±120 dk, referans gecikmesi +30 dk
-        day7.biological_tolerance_minutes = 15
+        day5.biological_tolerance_minutes = 15
+        day6.biological_tolerance_minutes = 120
+        day7.biological_tolerance_minutes = 120
         day8.biological_tolerance_minutes = 120
-        day9.biological_tolerance_minutes = 120
-        day10.biological_tolerance_minutes = 120
         self.db.commit()
-        planned_ref_dt = datetime.combine(day7.planned_start.date(), time(10, 0))
+        planned_ref_dt = datetime.combine(day5.planned_start.date(), time(10, 0))
 
         # Tam sınır içi / sınır değeri kontrolü (+15 dk: kaynak toleransı sınırında)
-        day7.actual_reference_time = planned_ref_dt + timedelta(minutes=15)
+        day5.actual_reference_time = planned_ref_dt + timedelta(minutes=15)
         self.db.commit()
         bio_at_boundary = se.compute_biological_dependency_info(s_tol, steps)
-        d7_info_bound = bio_at_boundary["by_step_id"][day7.id]
-        self.assertFalse(d7_info_bound["exceeds_tolerance"], "+15 dk gecikme ±15 dk kaynak toleransı sınırında (aşım değil)")
+        d5_info_bound = bio_at_boundary["by_step_id"][day5.id]
+        self.assertFalse(d5_info_bound["exceeds_tolerance"], "+15 dk gecikme ±15 dk kaynak toleransı sınırında (aşım değil)")
         self.assertTrue(all(not d["exceeds_tolerance"] for d in bio_at_boundary["revision_proposals"]))
 
         # +30 dk gecikme: kaynak toleransını (±15 dk) aşar, ancak gözlem toleransını (±120 dk) AŞMAZ
-        day7.actual_reference_time = planned_ref_dt + timedelta(minutes=30)
+        day5.actual_reference_time = planned_ref_dt + timedelta(minutes=30)
         self.db.commit()
         bio_30 = se.compute_biological_dependency_info(s_tol, steps)
-        d7_info_30 = bio_30["by_step_id"][day7.id]
-        self.assertTrue(d7_info_30["exceeds_tolerance"], "+30 dk gecikme ±15 dk kaynak toleransını aşmalı")
+        d5_info_30 = bio_30["by_step_id"][day5.id]
+        self.assertTrue(d5_info_30["exceeds_tolerance"], "+30 dk gecikme ±15 dk kaynak toleransını aşmalı")
         for d in bio_30["revision_proposals"]:
             self.assertEqual(d["tolerance_minutes"], 120, "Bağımlı gözlem kendi ±120 dk toleransını raporlamalı")
             self.assertFalse(
@@ -973,12 +973,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
 
         # Senaryo B: Kaynak toleransı ±60 dk, bağımlı gözlem toleransı ±15 dk, referans gecikmesi +30 dk
-        day7.biological_tolerance_minutes = 60
-        day8.biological_tolerance_minutes = 15
+        day5.biological_tolerance_minutes = 60
+        day6.biological_tolerance_minutes = 15
         self.db.commit()
         bio_rev = se.compute_biological_dependency_info(s_tol, steps)
-        self.assertFalse(bio_rev["by_step_id"][day7.id]["exceeds_tolerance"], "+30 dk gecikme ±60 dk kaynak toleransı içinde")
-        dep24 = bio_rev["by_step_id"][day8.id]
+        self.assertFalse(bio_rev["by_step_id"][day5.id]["exceeds_tolerance"], "+30 dk gecikme ±60 dk kaynak toleransı içinde")
+        dep24 = bio_rev["by_step_id"][day6.id]
         self.assertTrue(
             dep24["exceeds_tolerance"],
             "Bağımlı adımın kendi ±15 dk toleransı kaynak adımın ±60 dk toleransından bağımsız değerlendirilmeli (+30 dk > ±15 dk)",
@@ -1000,7 +1000,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_obs)
         self.db.commit()
-        schedule_new_study(self.db, s_obs.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_obs.id, date(2026, 12, 9))
         s_obs.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -1010,13 +1010,13 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day7 = next(s for s in steps if s.study_day == 7)   # 2026-12-14 10:00
-        day8 = next(s for s in steps if s.study_day == 8)   # 2026-12-15 10:00 (+24s, ±120 dk)
-        day9 = next(s for s in steps if s.study_day == 9)   # 2026-12-16 10:00 (+48s, ±120 dk)
+        day5 = next(s for s in steps if s.study_day == 5)   # 2026-12-14 10:00
+        day6 = next(s for s in steps if s.study_day == 6)   # 2026-12-15 10:00 (+24s, ±120 dk)
+        day7 = next(s for s in steps if s.study_day == 7)   # 2026-12-16 10:00 (+48s, ±120 dk)
 
         # (a) Referans zamanında (10:00), ancak 24. saat gözlemi gerçekte 12:30'da (+150 dk > ±120 dk) yapıldı
         resp_ref = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1028,7 +1028,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(resp_ref.status_code, 200)
 
         resp_obs_late = self.client.patch(
-            f"/api/v1/planning/steps/{day8.id}/status",
+            f"/api/v1/planning/steps/{day6.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1040,7 +1040,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(resp_obs_late.status_code, 200)
         open_confs_a = (
             self.db.query(Conflict)
-            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day8.id, Conflict.is_resolved == False)  # noqa: E712
+            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day6.id, Conflict.is_resolved == False)  # noqa: E712
             .all()
         )
         self.assertTrue(
@@ -1055,7 +1055,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # (b) Referans gecikmeli (13:00), gözlem yeni beklenen zamanda (13:05, beklenen 13:00'e göre +5 dk <= ±30 dk) yapıldı:
         #     Gözlem için sahte uygulama/gerçekleşme ihlali üretilmemeli; kaynak sapması korunmalı!
         self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1065,7 +1065,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             },
         )
         resp_obs_ontime_shifted = self.client.patch(
-            f"/api/v1/planning/steps/{day8.id}/status",
+            f"/api/v1/planning/steps/{day6.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1077,7 +1077,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(resp_obs_ontime_shifted.status_code, 200)
         open_confs_day8_b = (
             self.db.query(Conflict)
-            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day8.id, Conflict.is_resolved == False)  # noqa: E712
+            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day6.id, Conflict.is_resolved == False)  # noqa: E712
             .all()
         )
         self.assertFalse(
@@ -1086,7 +1086,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         open_confs_day7_b = (
             self.db.query(Conflict)
-            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day7.id, Conflict.is_resolved == False)  # noqa: E712
+            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day5.id, Conflict.is_resolved == False)  # noqa: E712
             .all()
         )
         self.assertTrue(
@@ -1094,10 +1094,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             "Kaynak adımın kendi referans sapması korunmalı",
         )
 
-        # (c) Bağımlı gözlem adımı (Gün 9, +48s) COMPLETED yapılıp actual_reference_time girilmezse:
+        # (c) Bağımlı gözlem adımı (Gün 7, +48s) COMPLETED yapılıp actual_reference_time girilmezse:
         #     actual_start kopyalanmamalı ve 'Eksik Biyolojik Gözlem Saati' uyarısı üretilmeli
         resp_obs_missing = self.client.patch(
-            f"/api/v1/planning/steps/{day9.id}/status",
+            f"/api/v1/planning/steps/{day7.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1107,14 +1107,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.assertEqual(resp_obs_missing.status_code, 200)
         self.db.expire_all()
-        day9_after = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
+        day7_after = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
         self.assertIsNone(
-            day9_after.actual_reference_time,
+            day7_after.actual_reference_time,
             "Bağımlı gözlem adımında actual_reference_time girilmediğinde actual_start kopyalanmamalı",
         )
         open_confs_day9 = (
             self.db.query(Conflict)
-            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day9.id, Conflict.is_resolved == False)  # noqa: E712
+            .filter(Conflict.study_id == s_obs.id, Conflict.step_id == day7.id, Conflict.is_resolved == False)  # noqa: E712
             .all()
         )
         self.assertTrue(
@@ -1157,8 +1157,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(step_b)
         self.db.commit()
 
-        # Çalışma A sonra oluşturulsun (daha büyük Study.id) -> Gün 8 (2026-12-15) gözlemi planlanan 10:00,
-        # ama Gün 7 uygulaması 13:00'te gerçekleştiği için beklenen gözlem penceresi 13:00-13:45'e kayıyor!
+        # Çalışma A sonra oluşturulsun (daha büyük Study.id) -> Gün 6 (2026-12-15) gözlemi planlanan 10:00,
+        # ama Gün 5 uygulaması 13:00'te gerçekleştiği için beklenen gözlem penceresi 13:00-13:45'e kayıyor!
         s_a = Study(
             study_code="FIX9-STUDY-A",
             title="Study A Shifted to 13:00",
@@ -1170,17 +1170,17 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_a)
         self.db.commit()
-        schedule_new_study(self.db, s_a.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_a.id, date(2026, 12, 9))
         s_a.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
-        day7_a = (
+        day5_a = (
             self.db.query(StudyStep)
-            .filter(StudyStep.study_id == s_a.id, StudyStep.study_day == 7)
+            .filter(StudyStep.study_id == s_a.id, StudyStep.study_day == 5)
             .first()
         )
         self.client.patch(
-            f"/api/v1/planning/steps/{day7_a.id}/status",
+            f"/api/v1/planning/steps/{day5_a.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1250,7 +1250,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         intra_step = StudyStep(
             study_id=s_a.id,
             step_order=99,
-            study_day=8,
+            study_day=6,
             step_name="Aynı Çalışma İçi 13:00 Ek Görev",
             planned_start=datetime(2026, 12, 15, 13, 0),
             planned_end=datetime(2026, 12, 15, 13, 45),
@@ -1292,16 +1292,16 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_dt)
         self.db.commit()
-        schedule_new_study(self.db, s_dt.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_dt.id, date(2026, 12, 9))
         s_dt.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
-        day7 = (
+        day5 = (
             self.db.query(StudyStep)
-            .filter(StudyStep.study_id == s_dt.id, StudyStep.study_day == 7)
+            .filter(StudyStep.study_id == s_dt.id, StudyStep.study_day == 5)
             .first()
         )
-        # day7.planned_start = 2026-12-14 10:00:00 (Tesis yerel saati: Europe/Istanbul UTC+03:00)
+        # day5.planned_start = 2026-12-14 10:00:00 (Tesis yerel saati: Europe/Istanbul UTC+03:00)
 
         # 1) "2026-12-14T07:00:00Z", "2026-12-14T07:00:00+00:00", "2026-12-14T10:00:00+03:00" ve
         #    yerel "2026-12-14T10:00:00" girdilerinin hepsi yerel 10:00:00 anını temsil etmeli (sapma = 0 dk, 500 hatası yok!)
@@ -1312,7 +1312,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             "2026-12-14T10:00:00",
         ):
             r = self.client.patch(
-                f"/api/v1/planning/steps/{day7.id}/status",
+                f"/api/v1/planning/steps/{day5.id}/status",
                 headers=self.h_tfm,
                 json={
                     "status": "COMPLETED",
@@ -1332,7 +1332,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # 2) Bozuk tarih formatı -> 422
         r_bad_fmt = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=self.h_tfm,
             json={"actual_start": "gecersiz-tarih-formati"},
         )
@@ -1340,7 +1340,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # 3) actual_end < actual_start -> 422
         r_end_before_start = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1352,7 +1352,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # 4) actual_reference_time [actual_start, actual_end] aralığı dışında -> 422
         r_ref_outside = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "COMPLETED",
@@ -1369,7 +1369,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # 5) Durum ve zaman alanları arasında tutarsızlık (PENDING iken actual_end gönderilmesi) -> 422
         r_inconsistent_status = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=self.h_tfm,
             json={
                 "status": "PENDING",
@@ -1398,7 +1398,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_ui)
         self.db.commit()
-        schedule_new_study(self.db, s_ui.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_ui.id, date(2026, 12, 9))
         s_ui.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -1408,14 +1408,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.assertEqual(steps_resp.status_code, 200)
         steps_list = steps_resp.json()
-        d7 = next(s for s in steps_list if s["study_day"] == 7)
-        d8 = next(s for s in steps_list if s["study_day"] == 8)
+        d5 = next(s for s in steps_list if s["study_day"] == 5)
+        d6 = next(s for s in steps_list if s["study_day"] == 6)
         d0 = next(s for s in steps_list if s["study_day"] == 0)
 
-        self.assertTrue(d7.get("requires_reference_time"), "Kaynak biyolojik adım requires_reference_time=True dönmeli")
-        self.assertEqual(d7.get("reference_time_role"), "SOURCE")
-        self.assertTrue(d8.get("requires_reference_time"), "Bağımlı gözlem adımı requires_reference_time=True dönmeli")
-        self.assertEqual(d8.get("reference_time_role"), "DEPENDENT_OBSERVATION")
+        self.assertTrue(d5.get("requires_reference_time"), "Kaynak biyolojik adım requires_reference_time=True dönmeli")
+        self.assertEqual(d5.get("reference_time_role"), "SOURCE")
+        self.assertTrue(d6.get("requires_reference_time"), "Bağımlı gözlem adımı requires_reference_time=True dönmeli")
+        self.assertEqual(d6.get("reference_time_role"), "DEPENDENT_OBSERVATION")
         self.assertFalse(d0.get("requires_reference_time"), "Esnek idari adım requires_reference_time=False dönmeli")
 
     # ------------------------------------------------------------------
@@ -1428,7 +1428,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.commit()
 
         sd = self.people["ezgi"]
-        monday = date(2026, 11, 2)
+        wednesday = date(2026, 11, 4)
 
         # (A) 9 kombinasyonun tamamı: {True, False, None} x {True, False, None}
         expected_matrix = [
@@ -1465,11 +1465,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             self.assertEqual(usage["status"], exp_status, f"({pol}, {apo}) status uyumsuz")
 
             # Planlama motorunda cihaz atamasının aynı kaynak tanımını kullandığını doğrula
-            sched_date = monday + timedelta(days=idx * 14)
+            sched_date = wednesday + timedelta(days=idx * 14)
             res_m = schedule_new_study(self.db, st_cand.id, sched_date)
             ext_step_m = (
                 self.db.query(StudyStep)
-                .filter(StudyStep.study_id == st_cand.id, StudyStep.study_day == 4)
+                .filter(StudyStep.study_id == st_cand.id, StudyStep.study_day == 2)
                 .first()
             )
             self.assertEqual(
@@ -1480,7 +1480,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             self.assertEqual(res_m.get("missing_extraction_info"), exp_miss)
             self.assertEqual(res_m.get("extraction_info_status"), exp_status)
 
-        # (B) Aynı tarihte (monday) çakışma, rezervasyon ve alternatif tarih önerisi tutarlılığı
+        # (B) Aynı tarihte (wednesday) çakışma, rezervasyon ve alternatif tarih önerisi tutarlılığı
         s_unknown = Study(
             study_code="FIX12-UNKNOWN",
             title="Unknown Extraction Study",
@@ -1511,23 +1511,23 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add_all([s_unknown, s_apolar, s_polar])
         self.db.commit()
 
-        res_unk = schedule_new_study(self.db, s_unknown.id, monday)
-        res_apo = schedule_new_study(self.db, s_apolar.id, monday)
-        res_pol = schedule_new_study(self.db, s_polar.id, monday)
+        res_unk = schedule_new_study(self.db, s_unknown.id, wednesday)
+        res_apo = schedule_new_study(self.db, s_apolar.id, wednesday)
+        res_pol = schedule_new_study(self.db, s_polar.id, wednesday)
 
         unk_ext_step = (
             self.db.query(StudyStep)
-            .filter(StudyStep.study_id == s_unknown.id, StudyStep.study_day == 4)
+            .filter(StudyStep.study_id == s_unknown.id, StudyStep.study_day == 2)
             .first()
         )
         apo_ext_step = (
             self.db.query(StudyStep)
-            .filter(StudyStep.study_id == s_apolar.id, StudyStep.study_day == 4)
+            .filter(StudyStep.study_id == s_apolar.id, StudyStep.study_day == 2)
             .first()
         )
         pol_ext_step = (
             self.db.query(StudyStep)
-            .filter(StudyStep.study_id == s_polar.id, StudyStep.study_day == 4)
+            .filter(StudyStep.study_id == s_polar.id, StudyStep.study_day == 2)
             .first()
         )
         self.assertIsNone(unk_ext_step.equipment_id, "None/None çalışmaya Su Banyosu atanmamalı")
@@ -1555,7 +1555,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_apolar_partial)
         self.db.commit()
-        res_apo2 = schedule_new_study(self.db, s_apolar_partial.id, monday)
+        res_apo2 = schedule_new_study(self.db, s_apolar_partial.id, wednesday)
         self.assertTrue(res_apo2.get("missing_extraction_info"), "polar=None olduğu için kısmi eksik bilgi korunmalı")
         self.assertEqual(res_apo2.get("extraction_info_status"), "PARTIAL_MISSING")
         apo2_confs = [
@@ -1605,7 +1605,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_mt)
         self.db.commit()
-        schedule_new_study(self.db, s_mt.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_mt.id, date(2026, 12, 9))
         s_mt.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -1615,10 +1615,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day7 = next(s for s in steps if s.study_day == 7)  # Plan: 2026-12-14 09:00 - 12:00, Ref: 10:00
-        day8 = next(s for s in steps if s.study_day == 8)  # Plan: 2026-12-15 10:00 - 10:45, Ref: 10:00
-        day7.assignees = [tech]
-        day8.assignees = [tech]
+        day5 = next(s for s in steps if s.study_day == 5)  # Plan: 2026-12-14 09:00 - 12:00, Ref: 10:00
+        day6 = next(s for s in steps if s.study_day == 6)  # Plan: 2026-12-15 10:00 - 10:45, Ref: 10:00
+        day5.assignees = [tech]
+        day6.assignees = [tech]
         self.db.commit()
 
         h_tech = self.h_tech1
@@ -1627,40 +1627,40 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         #    - 09:00 / 12:00 plan saatleri actual_start / actual_end alanlarına YAZILMAMALI
         #    - Görev kendiliğinden COMPLETED olmamalı (PENDING kalmalı)
         r_save_ref = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech,
             json={"actual_reference_time": "2026-12-14T10:45:00"},
         )
         self.assertEqual(r_save_ref.status_code, 200, r_save_ref.text)
-        d7_after_ref = r_save_ref.json()
-        self.assertEqual(d7_after_ref["status"], "PENDING", "Referans kaydetmek bekleyen görevi otomatik COMPLETED yapmamalı")
-        self.assertEqual(d7_after_ref["actual_reference_time"], "2026-12-14T10:45:00")
-        self.assertIsNone(d7_after_ref["actual_start"], "Planlanan 09:00 veya 10:45 actual_start alanına yazılmamalı")
-        self.assertIsNone(d7_after_ref["actual_end"], "Planlanan 12:00 veya 10:45 actual_end alanına yazılmamalı")
+        d5_after_ref = r_save_ref.json()
+        self.assertEqual(d5_after_ref["status"], "PENDING", "Referans kaydetmek bekleyen görevi otomatik COMPLETED yapmamalı")
+        self.assertEqual(d5_after_ref["actual_reference_time"], "2026-12-14T10:45:00")
+        self.assertIsNone(d5_after_ref["actual_start"], "Planlanan 09:00 veya 10:45 actual_start alanına yazılmamalı")
+        self.assertIsNone(d5_after_ref["actual_end"], "Planlanan 12:00 veya 10:45 actual_end alanına yazılmamalı")
 
         # 2) 'Başlat' henüz gerçekleşmemiş planlanan referansı kaydetmemeli
         r_start = self.client.patch(
-            f"/api/v1/planning/steps/{day8.id}/status",
+            f"/api/v1/planning/steps/{day6.id}/status",
             headers=h_tech,
             json={"status": "IN_PROGRESS"},
         )
         self.assertEqual(r_start.status_code, 200, r_start.text)
-        d8_after_start = r_start.json()
-        self.assertEqual(d8_after_start["status"], "IN_PROGRESS")
-        self.assertIsNotNone(d8_after_start["actual_start"])
-        self.assertIsNone(d8_after_start["actual_end"])
+        d6_after_start = r_start.json()
+        self.assertEqual(d6_after_start["status"], "IN_PROGRESS")
+        self.assertIsNotNone(d6_after_start["actual_start"])
+        self.assertIsNone(d6_after_start["actual_end"])
         self.assertIsNone(
-            d8_after_start["actual_reference_time"],
+            d6_after_start["actual_reference_time"],
             "Başlat aksiyonu henüz girilmemiş/planlanan referans saatini actual_reference_time olarak kaydetmemeli",
         )
 
         # 3) Girilmiş gerçek başlangıç/bitiş bilgileri referansı değiştirmek için sessizce genişletilmemeli (422 dönmeli)
-        day7.status = StepStatus.COMPLETED
-        day7.actual_start = datetime(2026, 12, 14, 9, 0)
-        day7.actual_end = datetime(2026, 12, 14, 12, 0)
+        day5.status = StepStatus.COMPLETED
+        day5.actual_start = datetime(2026, 12, 14, 9, 0)
+        day5.actual_end = datetime(2026, 12, 14, 12, 0)
         self.db.commit()
         r_out_of_bounds = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech,
             json={"actual_reference_time": "2026-12-14T12:30:00"},
         )
@@ -1670,9 +1670,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             "Mevcut actual_start/actual_end aralığı dışındaki referans saati sessizce genişletilmeyip 422 ile reddedilmeli",
         )
         self.db.expire_all()
-        d7_db = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-        self.assertEqual(d7_db.actual_start, datetime(2026, 12, 14, 9, 0))
-        self.assertEqual(d7_db.actual_end, datetime(2026, 12, 14, 12, 0))
+        d5_db = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+        self.assertEqual(d5_db.actual_start, datetime(2026, 12, 14, 9, 0))
+        self.assertEqual(d5_db.actual_end, datetime(2026, 12, 14, 12, 0))
 
         # 4) MyTasks.jsx kaynak kodunda buildCompatibleBounds kaldırılmış ve başlangıç referans girişi boş olmalı
         mytasks_path = os.path.abspath(
@@ -1957,7 +1957,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_e2e)
         self.db.commit()
-        schedule_new_study(self.db, s_e2e.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_e2e.id, date(2026, 12, 9))
         s_e2e.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -1967,12 +1967,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day7 = next(s for s in steps if s.study_day == 7)  # 2026-12-14 09:00-12:00, Plan Ref: 10:00
-        day8 = next(s for s in steps if s.study_day == 8)  # 2026-12-15 10:00-10:45, Plan Ref: 10:00
-        day9 = next(s for s in steps if s.study_day == 9)  # 2026-12-16 10:00-10:45, Plan Ref: 10:00
+        day5 = next(s for s in steps if s.study_day == 5)  # 2026-12-14 09:00-12:00, Plan Ref: 10:00
+        day6 = next(s for s in steps if s.study_day == 6)  # 2026-12-15 10:00-10:45, Plan Ref: 10:00
+        day7 = next(s for s in steps if s.study_day == 7)  # 2026-12-16 10:00-10:45, Plan Ref: 10:00
+        day5.assignees = [tech]
+        day6.assignees = [tech]
         day7.assignees = [tech]
-        day8.assignees = [tech]
-        day9.assignees = [tech]
         self.db.commit()
 
         token = self.client.post(
@@ -2128,7 +2128,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     """
                 )
 
-                # 2026-12-14 tarih butonuna tıkla ve Gün 7 görev kartının yüklenmesini bekle
+                # 2026-12-14 tarih butonuna tıkla ve Gün 5 görev kartının yüklenmesini bekle
                 for _ in range(40):
                     ready = cdp_eval(
                         f"""
@@ -2136,7 +2136,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                           const btns = Array.from(document.querySelectorAll('button'));
                           const dBtn = btns.find(b => b.textContent.trim() === '2026-12-14');
                           if (dBtn) dBtn.click();
-                          const inp = document.querySelector('[data-testid="ref-time-input-{day7.id}"]');
+                          const inp = document.querySelector('[data-testid="ref-time-input-{day5.id}"]');
                           return inp ? true : false;
                         }})()
                         """
@@ -2149,8 +2149,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 initial_state = cdp_eval(
                     f"""
                     (() => {{
-                      const inp = document.querySelector('[data-testid="ref-time-input-{day7.id}"]');
-                      const badge = document.querySelector('[data-testid="task-status-badge-{day7.id}"]');
+                      const inp = document.querySelector('[data-testid="ref-time-input-{day5.id}"]');
+                      const badge = document.querySelector('[data-testid="task-status-badge-{day5.id}"]');
                       return {{
                         inputValue: inp ? inp.value : null,
                         badgeText: badge ? badge.textContent.trim() : null
@@ -2165,12 +2165,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 cdp_eval(
                     f"""
                     (() => {{
-                      const inp = document.querySelector('[data-testid="ref-time-input-{day7.id}"]');
+                      const inp = document.querySelector('[data-testid="ref-time-input-{day5.id}"]');
                       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                       setter.call(inp, '2026-12-14T10:45');
                       inp.dispatchEvent(new Event('input', {{ bubbles: true }}));
                       inp.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                      document.querySelector('[data-testid="save-ref-time-btn-{day7.id}"]').click();
+                      document.querySelector('[data-testid="save-ref-time-btn-{day5.id}"]').click();
                       return true;
                     }})()
                     """
@@ -2180,7 +2180,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     rec_badge = cdp_eval(
                         f"""
                         (() => {{
-                          const el = document.querySelector('[data-testid="recorded-ref-time-{day7.id}"]');
+                          const el = document.querySelector('[data-testid="recorded-ref-time-{day5.id}"]');
                           return el ? el.textContent : null;
                         }})()
                         """
@@ -2192,9 +2192,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 after_ref_ui = cdp_eval(
                     f"""
                     (() => {{
-                      const badge = document.querySelector('[data-testid="task-status-badge-{day7.id}"]');
-                      const dev = document.querySelector('[data-testid="ref-deviation-badge-{day7.id}"]');
-                      const actualWin = document.querySelector('[data-testid="task-actual-window-{day7.id}"]');
+                      const badge = document.querySelector('[data-testid="task-status-badge-{day5.id}"]');
+                      const dev = document.querySelector('[data-testid="ref-deviation-badge-{day5.id}"]');
+                      const actualWin = document.querySelector('[data-testid="task-actual-window-{day5.id}"]');
                       return {{
                         statusBadge: badge ? badge.textContent.trim() : null,
                         devBadge: dev ? dev.textContent.trim() : null,
@@ -2216,19 +2216,19 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
                 # Veritabanında da durum ve gerçekleşen saatleri doğrula
                 self.db.expire_all()
-                d7_persisted = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-                self.assertEqual(d7_persisted.status, StepStatus.PENDING)
-                self.assertEqual(d7_persisted.actual_reference_time, datetime(2026, 12, 14, 10, 45))
-                self.assertIsNone(d7_persisted.actual_start)
-                self.assertIsNone(d7_persisted.actual_end)
+                d5_persisted = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+                self.assertEqual(d5_persisted.status, StepStatus.PENDING)
+                self.assertEqual(d5_persisted.actual_reference_time, datetime(2026, 12, 14, 10, 45))
+                self.assertIsNone(d5_persisted.actual_start)
+                self.assertIsNone(d5_persisted.actual_end)
 
-                # 3) AYNI GÖREVDE (day7) tesis saati 12:00 iken doğrudan 'Başlat' tıklandığında:
+                # 3) AYNI GÖREVDE (day5) tesis saati 12:00 iken doğrudan 'Başlat' tıklandığında:
                 #    Otomatik 12:00 başlangıç saati (12:00 > 10:45) reddedilmeli, kayıt değişmemeli,
                 #    ve kullanıcı çıkmazda kalmayıp geç kayıt alanlarına yönlendirilmeli!
                 with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 14, 12, 0, 0)):
                     cdp_eval(
                         f"""
-                        document.querySelector('[data-testid="start-task-btn-{day7.id}"]').click();
+                        document.querySelector('[data-testid="start-task-btn-{day5.id}"]').click();
                         true;
                         """
                     )
@@ -2236,7 +2236,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                         guidance_txt = cdp_eval(
                             f"""
                             (() => {{
-                              const g = document.querySelector('[data-testid="task-guidance-{day7.id}"]');
+                              const g = document.querySelector('[data-testid="task-guidance-{day5.id}"]');
                               return g ? g.textContent.trim() : null;
                             }})()
                             """
@@ -2250,23 +2250,23 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                         "Bilgi eksikse kullanıcı anlaşılır şekilde gerekli alanlara yönlendirilmeli",
                     )
                     self.db.expire_all()
-                    d7_after_rejected_start = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-                    self.assertEqual(d7_after_rejected_start.status, StepStatus.PENDING)
+                    d5_after_rejected_start = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+                    self.assertEqual(d5_after_rejected_start.status, StepStatus.PENDING)
                     self.assertIsNone(
-                        d7_after_rejected_start.actual_start,
+                        d5_after_rejected_start.actual_start,
                         "Reddedilen Başlat işlemi mevcut kayda 12:00 actual_start yazmamalı",
                     )
 
-                    # 4) AYNI GÖREVDE (day7) gerçek başlangıç 09:30 girilip 'Başlat' ve ardından gerçek bitiş 11:30 girilip 'Tamamla'
+                    # 4) AYNI GÖREVDE (day5) gerçek başlangıç 09:30 girilip 'Başlat' ve ardından gerçek bitiş 11:30 girilip 'Tamamla'
                     cdp_eval(
                         f"""
                         (() => {{
-                          const sInp = document.querySelector('[data-testid="actual-start-input-{day7.id}"]');
+                          const sInp = document.querySelector('[data-testid="actual-start-input-{day5.id}"]');
                           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                           setter.call(sInp, '2026-12-14T09:30');
                           sInp.dispatchEvent(new Event('input', {{ bubbles: true }}));
                           sInp.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                          document.querySelector('[data-testid="start-task-btn-{day7.id}"]').click();
+                          document.querySelector('[data-testid="start-task-btn-{day5.id}"]').click();
                           return true;
                         }})()
                         """
@@ -2275,7 +2275,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                         st7_badge = cdp_eval(
                             f"""
                             (() => {{
-                              const b = document.querySelector('[data-testid="task-status-badge-{day7.id}"]');
+                              const b = document.querySelector('[data-testid="task-status-badge-{day5.id}"]');
                               return b ? b.textContent.trim() : null;
                             }})()
                             """
@@ -2286,18 +2286,18 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
                     self.assertEqual(st7_badge, "Devam Ediyor")
                     self.db.expire_all()
-                    d7_in_prog = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-                    self.assertEqual(d7_in_prog.status, StepStatus.IN_PROGRESS)
-                    self.assertEqual(d7_in_prog.actual_start, datetime(2026, 12, 14, 9, 30))
-                    self.assertEqual(d7_in_prog.actual_reference_time, datetime(2026, 12, 14, 10, 45))
-                    self.assertIsNone(d7_in_prog.actual_end)
+                    d5_in_prog = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+                    self.assertEqual(d5_in_prog.status, StepStatus.IN_PROGRESS)
+                    self.assertEqual(d5_in_prog.actual_start, datetime(2026, 12, 14, 9, 30))
+                    self.assertEqual(d5_in_prog.actual_reference_time, datetime(2026, 12, 14, 10, 45))
+                    self.assertIsNone(d5_in_prog.actual_end)
 
-                    # Şimdi aynı görevde (day7) gerçek bitiş 11:30 girilip 'Tamamla'
+                    # Şimdi aynı görevde (day5) gerçek bitiş 11:30 girilip 'Tamamla'
                     cdp_eval(
                         f"""
                         (() => {{
-                          const toggleBtn = document.querySelector('[data-testid="toggle-actual-times-btn-{day7.id}"]');
-                          if (!document.querySelector('[data-testid="actual-end-input-{day7.id}"]') && toggleBtn) {{
+                          const toggleBtn = document.querySelector('[data-testid="toggle-actual-times-btn-{day5.id}"]');
+                          if (!document.querySelector('[data-testid="actual-end-input-{day5.id}"]') && toggleBtn) {{
                             toggleBtn.click();
                           }}
                           return true;
@@ -2306,7 +2306,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     )
                     for _ in range(20):
                         has_end_inp = cdp_eval(
-                            f"Boolean(document.querySelector('[data-testid=\"actual-end-input-{day7.id}\"]'))"
+                            f"Boolean(document.querySelector('[data-testid=\"actual-end-input-{day5.id}\"]'))"
                         )
                         if has_end_inp:
                             break
@@ -2315,12 +2315,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     cdp_eval(
                         f"""
                         (() => {{
-                          const eInp = document.querySelector('[data-testid="actual-end-input-{day7.id}"]');
+                          const eInp = document.querySelector('[data-testid="actual-end-input-{day5.id}"]');
                           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                           setter.call(eInp, '2026-12-14T11:30');
                           eInp.dispatchEvent(new Event('input', {{ bubbles: true }}));
                           eInp.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                          document.querySelector('[data-testid="complete-task-btn-{day7.id}"]').click();
+                          document.querySelector('[data-testid="complete-task-btn-{day5.id}"]').click();
                           return true;
                         }})()
                         """
@@ -2329,7 +2329,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                         st7_done = cdp_eval(
                             f"""
                             (() => {{
-                              const b = document.querySelector('[data-testid="task-status-badge-{day7.id}"]');
+                              const b = document.querySelector('[data-testid="task-status-badge-{day5.id}"]');
                               return b ? b.textContent.trim() : null;
                             }})()
                             """
@@ -2340,35 +2340,35 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
                     self.assertEqual(st7_done, "Tamamlandı")
                     self.db.expire_all()
-                    d7_completed = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-                    self.assertEqual(d7_completed.status, StepStatus.COMPLETED)
-                    self.assertEqual(d7_completed.actual_start, datetime(2026, 12, 14, 9, 30))
-                    self.assertEqual(d7_completed.actual_reference_time, datetime(2026, 12, 14, 10, 45))
-                    self.assertEqual(d7_completed.actual_end, datetime(2026, 12, 14, 11, 30))
-                    self.assertEqual(d7_completed.planned_start, datetime(2026, 12, 14, 9, 0))
-                    self.assertEqual(d7_completed.planned_end, datetime(2026, 12, 14, 12, 0))
+                    d5_completed = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+                    self.assertEqual(d5_completed.status, StepStatus.COMPLETED)
+                    self.assertEqual(d5_completed.actual_start, datetime(2026, 12, 14, 9, 30))
+                    self.assertEqual(d5_completed.actual_reference_time, datetime(2026, 12, 14, 10, 45))
+                    self.assertEqual(d5_completed.actual_end, datetime(2026, 12, 14, 11, 30))
+                    self.assertEqual(d5_completed.planned_start, datetime(2026, 12, 14, 9, 0))
+                    self.assertEqual(d5_completed.planned_end, datetime(2026, 12, 14, 12, 0))
 
-                # 5) 2026-12-15 (Gün 8) görevine geç ve normal zamanında 'Başlat' butonuna tıkla:
+                # 5) 2026-12-15 (Gün 6) görevine geç ve normal zamanında 'Başlat' butonuna tıkla:
                 #    Planlanan/beklenen referans saati actual_reference_time olarak kaydedilmemeli!
                 for _ in range(30):
-                    d8_ready = cdp_eval(
+                    d6_ready = cdp_eval(
                         f"""
                         (() => {{
                           const btns = Array.from(document.querySelectorAll('button'));
                           const dBtn = btns.find(b => b.textContent.trim() === '2026-12-15');
                           if (dBtn) dBtn.click();
-                          const sBtn = document.querySelector('[data-testid="start-task-btn-{day8.id}"]');
+                          const sBtn = document.querySelector('[data-testid="start-task-btn-{day6.id}"]');
                           return sBtn ? true : false;
                         }})()
                         """
                     )
-                    if d8_ready:
+                    if d6_ready:
                         break
                     _time.sleep(0.2)
 
                 cdp_eval(
                     f"""
-                    document.querySelector('[data-testid="start-task-btn-{day8.id}"]').click();
+                    document.querySelector('[data-testid="start-task-btn-{day6.id}"]').click();
                     true;
                     """
                 )
@@ -2376,7 +2376,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     st8_badge = cdp_eval(
                         f"""
                         (() => {{
-                          const b = document.querySelector('[data-testid="task-status-badge-{day8.id}"]');
+                          const b = document.querySelector('[data-testid="task-status-badge-{day6.id}"]');
                           return b ? b.textContent.trim() : null;
                         }})()
                         """
@@ -2386,42 +2386,42 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     _time.sleep(0.2)
 
                 self.db.expire_all()
-                d8_persisted = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
-                self.assertEqual(d8_persisted.status, StepStatus.IN_PROGRESS)
-                self.assertIsNotNone(d8_persisted.actual_start)
-                self.assertIsNone(d8_persisted.actual_end)
+                d6_persisted = self.db.query(StudyStep).filter(StudyStep.id == day6.id).first()
+                self.assertEqual(d6_persisted.status, StepStatus.IN_PROGRESS)
+                self.assertIsNotNone(d6_persisted.actual_start)
+                self.assertIsNone(d6_persisted.actual_end)
                 self.assertIsNone(
-                    d8_persisted.actual_reference_time,
+                    d6_persisted.actual_reference_time,
                     "Tarayıcıda 'Başlat' tıklandığında planlanan/beklenen referans saati actual_reference_time olarak kaydedilmemeli",
                 )
 
-                # 6) 2026-12-16 (Gün 9) görevinde: Referans kaydet (10:45) -> saat bilinmiyor seçeneğiyle doğrudan Tamamla
+                # 6) 2026-12-16 (Gün 7) görevinde: Referans kaydet (10:45) -> saat bilinmiyor seçeneğiyle doğrudan Tamamla
                 with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 16, 12, 0, 0)):
                     for _ in range(30):
-                        d9_ready = cdp_eval(
+                        d7_ready = cdp_eval(
                             f"""
                             (() => {{
                               const btns = Array.from(document.querySelectorAll('button'));
                               const dBtn = btns.find(b => b.textContent.trim() === '2026-12-16');
                               if (dBtn) dBtn.click();
-                              const inp = document.querySelector('[data-testid="ref-time-input-{day9.id}"]');
+                              const inp = document.querySelector('[data-testid="ref-time-input-{day7.id}"]');
                               return inp ? true : false;
                             }})()
                             """
                         )
-                        if d9_ready:
+                        if d7_ready:
                             break
                         _time.sleep(0.2)
 
                     cdp_eval(
                         f"""
                         (() => {{
-                          const inp = document.querySelector('[data-testid="ref-time-input-{day9.id}"]');
+                          const inp = document.querySelector('[data-testid="ref-time-input-{day7.id}"]');
                           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                           setter.call(inp, '2026-12-16T10:45');
                           inp.dispatchEvent(new Event('input', {{ bubbles: true }}));
                           inp.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                          document.querySelector('[data-testid="save-ref-time-btn-{day9.id}"]').click();
+                          document.querySelector('[data-testid="save-ref-time-btn-{day7.id}"]').click();
                           return true;
                         }})()
                         """
@@ -2430,7 +2430,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                         rec9 = cdp_eval(
                             f"""
                             (() => {{
-                              const el = document.querySelector('[data-testid="recorded-ref-time-{day9.id}"]');
+                              const el = document.querySelector('[data-testid="recorded-ref-time-{day7.id}"]');
                               return el ? el.textContent : null;
                             }})()
                             """
@@ -2442,9 +2442,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     cdp_eval(
                         f"""
                         (() => {{
-                          const chk = document.querySelector('[data-testid="preserve-missing-actuals-{day9.id}"]');
+                          const chk = document.querySelector('[data-testid="preserve-missing-actuals-{day7.id}"]');
                           if (chk && !chk.checked) chk.click();
-                          document.querySelector('[data-testid="complete-task-btn-{day9.id}"]').click();
+                          document.querySelector('[data-testid="complete-task-btn-{day7.id}"]').click();
                           return true;
                         }})()
                         """
@@ -2453,7 +2453,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                         st9_badge = cdp_eval(
                             f"""
                             (() => {{
-                              const b = document.querySelector('[data-testid="task-status-badge-{day9.id}"]');
+                              const b = document.querySelector('[data-testid="task-status-badge-{day7.id}"]');
                               return b ? b.textContent.trim() : null;
                             }})()
                             """
@@ -2464,11 +2464,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
                     self.assertEqual(st9_badge, "Tamamlandı")
                     self.db.expire_all()
-                    d9_persisted = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-                    self.assertEqual(d9_persisted.status, StepStatus.COMPLETED)
-                    self.assertEqual(d9_persisted.actual_reference_time, datetime(2026, 12, 16, 10, 45))
-                    self.assertIsNone(d9_persisted.actual_start, "Bilinmeyen actual_start uydurulmamalı")
-                    self.assertIsNone(d9_persisted.actual_end, "Bilinmeyen actual_end uydurulmamalı")
+                    d7_persisted = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+                    self.assertEqual(d7_persisted.status, StepStatus.COMPLETED)
+                    self.assertEqual(d7_persisted.actual_reference_time, datetime(2026, 12, 16, 10, 45))
+                    self.assertIsNone(d7_persisted.actual_start, "Bilinmeyen actual_start uydurulmamalı")
+                    self.assertIsNone(d7_persisted.actual_end, "Bilinmeyen actual_end uydurulmamalı")
 
                 sock.close()
             finally:
@@ -2498,7 +2498,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_late)
         self.db.commit()
-        schedule_new_study(self.db, s_late.id, date(2026, 12, 7))
+        schedule_new_study(self.db, s_late.id, date(2026, 12, 9))
         s_late.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -2508,12 +2508,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day0 = next(s for s in steps if s.study_day == 0)   # 2026-12-07 09:00-17:00 (normal adım)
-        day7 = next(s for s in steps if s.study_day == 7)   # 2026-12-14 09:00-12:00, Plan Ref: 10:00
-        day8 = next(s for s in steps if s.study_day == 8)   # 2026-12-15 10:00-10:45, Plan Ref: 10:00
-        day9 = next(s for s in steps if s.study_day == 9)   # 2026-12-16 10:00-10:45, Plan Ref: 10:00
-        day10 = next(s for s in steps if s.study_day == 10) # 2026-12-17 10:00-10:45, Plan Ref: 10:00
-        for st in (day0, day7, day8, day9, day10):
+        day0 = next(s for s in steps if s.study_day == 0)   # 2026-12-09 (normal adım)
+        day5 = next(s for s in steps if s.study_day == 5)   # 2026-12-14 09:00-12:00, Plan Ref: 10:00
+        day6 = next(s for s in steps if s.study_day == 6)   # 2026-12-15 10:00-10:45, Plan Ref: 10:00
+        day7 = next(s for s in steps if s.study_day == 7)   # 2026-12-16 10:00-10:45, Plan Ref: 10:00
+        day8 = next(s for s in steps if s.study_day == 8) # 2026-12-17 10:00-10:45, Plan Ref: 10:00
+        for st in (day0, day5, day6, day7, day8):
             st.assignees = [tech]
         self.db.commit()
 
@@ -2523,10 +2523,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         with patch("app.api.v1.planning._facility_now", return_value=frozen_noon):
             # ------------------------------------------------------------------
             # A) Doğrulanacak hata senaryosu 1 & 2 ve kabul testi 1:
-            #    Aynı görevde (day7): Referans kaydet (10:45) -> Başlat -> Tamamla
+            #    Aynı görevde (day5): Referans kaydet (10:45) -> Başlat -> Tamamla
             # ------------------------------------------------------------------
             r_ref = self.client.patch(
-                f"/api/v1/planning/steps/{day7.id}/status",
+                f"/api/v1/planning/steps/{day5.id}/status",
                 headers=h_tech,
                 json={"actual_reference_time": "2026-12-14T10:45:00"},
             )
@@ -2538,7 +2538,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             # Saat 12:00'de eksik bilgiyle 'Şimdi Başlat' ({"status": "IN_PROGRESS"}) denendiğinde:
             # Otomatik 12:00 > 10:45 olduğu için veritabanına yazılmadan önce 422 dönmeli ve kayıt değişmemeli!
             r_bad_start = self.client.patch(
-                f"/api/v1/planning/steps/{day7.id}/status",
+                f"/api/v1/planning/steps/{day5.id}/status",
                 headers=h_tech,
                 json={"status": "IN_PROGRESS"},
             )
@@ -2548,14 +2548,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 "10:45 referansı kayıtlıyken saat 12:00'de otomatik Başlat 12:00 atamayıp 422 ile reddedilmeli",
             )
             self.db.expire_all()
-            d7_check = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-            self.assertEqual(d7_check.status, StepStatus.PENDING, "Reddedilen işlem mevcut durumu değiştirmemeli")
-            self.assertIsNone(d7_check.actual_start, "Reddedilen işlem actual_start=12:00 yazmamalı")
-            self.assertEqual(d7_check.actual_reference_time, datetime(2026, 12, 14, 10, 45))
+            d5_check = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+            self.assertEqual(d5_check.status, StepStatus.PENDING, "Reddedilen işlem mevcut durumu değiştirmemeli")
+            self.assertIsNone(d5_check.actual_start, "Reddedilen işlem actual_start=12:00 yazmamalı")
+            self.assertEqual(d5_check.actual_reference_time, datetime(2026, 12, 14, 10, 45))
 
             # Doğrudan 'Tamamla' ({"status": "COMPLETED"}) da eksik başlangıç uydurmadan 422 ile reddedilmeli ve kayıt değişmemeli!
             r_bad_complete = self.client.patch(
-                f"/api/v1/planning/steps/{day7.id}/status",
+                f"/api/v1/planning/steps/{day5.id}/status",
                 headers=h_tech,
                 json={"status": "COMPLETED"},
             )
@@ -2565,14 +2565,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 "Doğrudan Tamamla yolunda da otomatik saat uydurulmamalı ve tutarsız işlem 422 ile reddedilmeli",
             )
             self.db.expire_all()
-            d7_check2 = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-            self.assertEqual(d7_check2.status, StepStatus.PENDING)
-            self.assertIsNone(d7_check2.actual_start)
-            self.assertIsNone(d7_check2.actual_end)
+            d5_check2 = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+            self.assertEqual(d5_check2.status, StepStatus.PENDING)
+            self.assertIsNone(d5_check2.actual_start)
+            self.assertIsNone(d5_check2.actual_end)
 
-            # Aynı görevde (day7) gerçek başlangıç 09:30 girilerek Başlat -> gerçek bitiş 11:30 girilerek Tamamla
+            # Aynı görevde (day5) gerçek başlangıç 09:30 girilerek Başlat -> gerçek bitiş 11:30 girilerek Tamamla
             r_valid_start = self.client.patch(
-                f"/api/v1/planning/steps/{day7.id}/status",
+                f"/api/v1/planning/steps/{day5.id}/status",
                 headers=h_tech,
                 json={"status": "IN_PROGRESS", "actual_start": "2026-12-14T09:30:00"},
             )
@@ -2583,45 +2583,45 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             self.assertIsNone(r_valid_start.json()["actual_end"])
 
             r_valid_complete = self.client.patch(
-                f"/api/v1/planning/steps/{day7.id}/status",
+                f"/api/v1/planning/steps/{day5.id}/status",
                 headers=h_tech,
                 json={"status": "COMPLETED", "actual_end": "2026-12-14T11:30:00"},
             )
             self.assertEqual(r_valid_complete.status_code, 200, r_valid_complete.text)
-            d7_done = r_valid_complete.json()
-            self.assertEqual(d7_done["status"], "COMPLETED")
-            self.assertEqual(d7_done["actual_start"], "2026-12-14T09:30:00")
-            self.assertEqual(d7_done["actual_reference_time"], "2026-12-14T10:45:00")
-            self.assertEqual(d7_done["actual_end"], "2026-12-14T11:30:00")
-            self.assertEqual(d7_done["planned_start"], "2026-12-14T09:00:00", "Onaylı plan saatleri değişmemeli")
-            self.assertEqual(d7_done["planned_end"], "2026-12-14T12:00:00", "Onaylı plan saatleri değişmemeli")
+            d5_done = r_valid_complete.json()
+            self.assertEqual(d5_done["status"], "COMPLETED")
+            self.assertEqual(d5_done["actual_start"], "2026-12-14T09:30:00")
+            self.assertEqual(d5_done["actual_reference_time"], "2026-12-14T10:45:00")
+            self.assertEqual(d5_done["actual_end"], "2026-12-14T11:30:00")
+            self.assertEqual(d5_done["planned_start"], "2026-12-14T09:00:00", "Onaylı plan saatleri değişmemeli")
+            self.assertEqual(d5_done["planned_end"], "2026-12-14T12:00:00", "Onaylı plan saatleri değişmemeli")
 
             # Gerçekleşen sınırların (09:30 - 11:30) dışındaki referans reddedilmeli ve kayıt değişmemeli
             for invalid_ref in ("2026-12-14T09:15:00", "2026-12-14T11:45:00"):
                 r_out = self.client.patch(
-                    f"/api/v1/planning/steps/{day7.id}/status",
+                    f"/api/v1/planning/steps/{day5.id}/status",
                     headers=h_tech,
                     json={"actual_reference_time": invalid_ref},
                 )
                 self.assertEqual(r_out.status_code, 422)
                 self.db.expire_all()
-                d7_unchanged = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
-                self.assertEqual(d7_unchanged.actual_start, datetime(2026, 12, 14, 9, 30))
-                self.assertEqual(d7_unchanged.actual_reference_time, datetime(2026, 12, 14, 10, 45))
-                self.assertEqual(d7_unchanged.actual_end, datetime(2026, 12, 14, 11, 30))
+                d5_unchanged = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+                self.assertEqual(d5_unchanged.actual_start, datetime(2026, 12, 14, 9, 30))
+                self.assertEqual(d5_unchanged.actual_reference_time, datetime(2026, 12, 14, 10, 45))
+                self.assertEqual(d5_unchanged.actual_end, datetime(2026, 12, 14, 11, 30))
 
         # ------------------------------------------------------------------
-        # B) Saat gerçekten bilinmediğinde: Referans kaydet -> Başlat -> Tamamla (day8)
+        # B) Saat gerçekten bilinmediğinde: Referans kaydet -> Başlat -> Tamamla (day6)
         #    Eksik saatler sessizce doldurulmamalı (actual_start=None, actual_end=None korunmalı)
         # ------------------------------------------------------------------
         with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 15, 12, 0, 0)):
             self.client.patch(
-                f"/api/v1/planning/steps/{day8.id}/status",
+                f"/api/v1/planning/steps/{day6.id}/status",
                 headers=h_tech,
                 json={"actual_reference_time": "2026-12-15T10:45:00"},
             )
             r_s8 = self.client.patch(
-                f"/api/v1/planning/steps/{day8.id}/status",
+                f"/api/v1/planning/steps/{day6.id}/status",
                 headers=h_tech,
                 json={"status": "IN_PROGRESS", "preserve_missing_actuals": True},
             )
@@ -2631,7 +2631,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             self.assertEqual(r_s8.json()["actual_reference_time"], "2026-12-15T10:45:00")
 
             r_c8 = self.client.patch(
-                f"/api/v1/planning/steps/{day8.id}/status",
+                f"/api/v1/planning/steps/{day6.id}/status",
                 headers=h_tech,
                 json={"status": "COMPLETED", "preserve_missing_actuals": True},
             )
@@ -2642,16 +2642,16 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             self.assertEqual(r_c8.json()["actual_reference_time"], "2026-12-15T10:45:00")
 
         # ------------------------------------------------------------------
-        # C) Referans kaydet -> doğrudan Tamamla sırası (day9: bilinen saatlerle, day10: bilinmeyen saatlerle)
+        # C) Referans kaydet -> doğrudan Tamamla sırası (day7: bilinen saatlerle, day8: bilinmeyen saatlerle)
         # ------------------------------------------------------------------
         with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 16, 12, 0, 0)):
             self.client.patch(
-                f"/api/v1/planning/steps/{day9.id}/status",
+                f"/api/v1/planning/steps/{day7.id}/status",
                 headers=h_tech,
                 json={"actual_reference_time": "2026-12-16T10:45:00"},
             )
             r_direct_known = self.client.patch(
-                f"/api/v1/planning/steps/{day9.id}/status",
+                f"/api/v1/planning/steps/{day7.id}/status",
                 headers=h_tech,
                 json={
                     "status": "COMPLETED",
@@ -2667,12 +2667,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 17, 12, 0, 0)):
             self.client.patch(
-                f"/api/v1/planning/steps/{day10.id}/status",
+                f"/api/v1/planning/steps/{day8.id}/status",
                 headers=h_tech,
                 json={"actual_reference_time": "2026-12-17T10:45:00"},
             )
             r_direct_unknown = self.client.patch(
-                f"/api/v1/planning/steps/{day10.id}/status",
+                f"/api/v1/planning/steps/{day8.id}/status",
                 headers=h_tech,
                 json={"status": "COMPLETED", "preserve_missing_actuals": True},
             )
@@ -2685,7 +2685,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # ------------------------------------------------------------------
         # D) Normal, zamanında 'Başlat / Tamamla' akışı çalışmaya devam etmeli (day0)
         # ------------------------------------------------------------------
-        with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 7, 9, 0, 0)):
+        with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 9, 9, 0, 0)):
             r_norm_start = self.client.patch(
                 f"/api/v1/planning/steps/{day0.id}/status",
                 headers=h_tech,
@@ -2693,10 +2693,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
             self.assertEqual(r_norm_start.status_code, 200, r_norm_start.text)
             self.assertEqual(r_norm_start.json()["status"], "IN_PROGRESS")
-            self.assertEqual(r_norm_start.json()["actual_start"], "2026-12-07T09:00:00")
+            self.assertEqual(r_norm_start.json()["actual_start"], "2026-12-09T09:00:00")
             self.assertIsNone(r_norm_start.json()["actual_end"])
 
-        with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 7, 12, 0, 0)):
+        with patch("app.api.v1.planning._facility_now", return_value=datetime(2026, 12, 9, 12, 0, 0)):
             r_norm_end = self.client.patch(
                 f"/api/v1/planning/steps/{day0.id}/status",
                 headers=h_tech,
@@ -2704,8 +2704,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
             self.assertEqual(r_norm_end.status_code, 200, r_norm_end.text)
             self.assertEqual(r_norm_end.json()["status"], "COMPLETED")
-            self.assertEqual(r_norm_end.json()["actual_start"], "2026-12-07T09:00:00")
-            self.assertEqual(r_norm_end.json()["actual_end"], "2026-12-07T12:00:00")
+            self.assertEqual(r_norm_end.json()["actual_start"], "2026-12-09T09:00:00")
+            self.assertEqual(r_norm_end.json()["actual_end"], "2026-12-09T12:00:00")
 
     # ------------------------------------------------------------------
     # 19. SD Onaylı Biyolojik Plan Revizyonu (Kabul Testleri 1–8)
@@ -2736,7 +2736,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         h_tech1 = _login_headers(self.client, "invivo_1")
         h_qa = _login_headers(self.client, "qa_user")
 
-        # Çalışma oluştur (Gün 0 = 2027-01-04 Pazartesi, Gün 7 Dozlama = 2027-01-11, Gün 8/9/10 = 12/13/14 Ocak)
+        # Çalışma oluştur (Gün 0 = 2027-01-06 Çarşamba, Gün 5 Dozlama = 2027-01-11, Gün 6/7/8 = 12/13/14 Ocak)
         st = Study(
             study_code="FIX19-REV-001",
             title="SD Biyolojik Plan Revizyonu Çalışması",
@@ -2750,7 +2750,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(st)
         self.db.commit()
-        schedule_new_study(self.db, st.id, date(2027, 1, 4))
+        schedule_new_study(self.db, st.id, date(2027, 1, 6))
         st.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -2760,16 +2760,16 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day7 = next(s for s in steps if s.study_day == 7)   # order=3, 2027-01-11 09:00-12:00, Plan Ref: 10:00
-        day8 = next(s for s in steps if s.study_day == 8)   # order=4, 2027-01-12 10:00-10:45 (24s)
-        day9 = next(s for s in steps if s.study_day == 9)   # order=5, 2027-01-13 10:00-10:45 (48s)
-        day10 = next(s for s in steps if s.study_day == 10)  # order=6, 2027-01-14 10:00-10:45 (72s)
+        day5 = next(s for s in steps if s.study_day == 5)   # order=3, 2027-01-11 09:00-12:00, Plan Ref: 10:00
+        day6 = next(s for s in steps if s.study_day == 6)   # order=4, 2027-01-12 10:00-10:45 (24s)
+        day7 = next(s for s in steps if s.study_day == 7)   # order=5, 2027-01-13 10:00-10:45 (48s)
+        day8 = next(s for s in steps if s.study_day == 8)  # order=6, 2027-01-14 10:00-10:45 (72s)
 
         # Ek bir CANCELLED bağımlı adım (uygunluk testi için)
         cancelled_dep = StudyStep(
             study_id=st.id,
             step_order=6,
-            study_day=10,
+            study_day=8,
             step_name="İptal Edilmiş 72. Saat Gözlem Kopyası",
             step_type="Gözlem",
             planned_start=datetime(2027, 1, 14, 10, 0),
@@ -2781,9 +2781,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(cancelled_dep)
         self.db.commit()
 
-        # Kaynak adım (day7) gerçek referans saatini +180 dk gecikmeyle (13:00) kaydet ve tamamla
+        # Kaynak adım (day5) gerçek referans saatini +180 dk gecikmeyle (13:00) kaydet ve tamamla
         r_ref = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={
                 "status": "COMPLETED",
@@ -2823,21 +2823,21 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # (2) Adım uygunluğu: COMPLETED, CANCELLED, IN_PROGRESS veya actual_* verisi olan PENDING
         #     adımlar kaydırılmamalı; yalnızca uygun PENDING adımlar güncellenmeli
         # ------------------------------------------------------------------
-        # day8'i COMPLETED yap ve gerçekleşen gözlem ihlali oluştur (beklenen 13:00 yerine 10:00'da gözlemlenmiş olsun)
+        # day6'i COMPLETED yap ve gerçekleşen gözlem ihlali oluştur (beklenen 13:00 yerine 10:00'da gözlemlenmiş olsun)
         self.db.expire_all()
-        d8_orm = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
-        d8_orm.status = StepStatus.COMPLETED
-        d8_orm.actual_start = datetime(2027, 1, 12, 9, 50)
-        d8_orm.actual_reference_time = datetime(2027, 1, 12, 10, 0)  # beklenen 13:00'a göre -180 dk (>120 dk ihlal!)
-        d8_orm.actual_end = datetime(2027, 1, 12, 10, 30)
+        d6_orm = self.db.query(StudyStep).filter(StudyStep.id == day6.id).first()
+        d6_orm.status = StepStatus.COMPLETED
+        d6_orm.actual_start = datetime(2027, 1, 12, 9, 50)
+        d6_orm.actual_reference_time = datetime(2027, 1, 12, 10, 0)  # beklenen 13:00'a göre -180 dk (>120 dk ihlal!)
+        d6_orm.actual_end = datetime(2027, 1, 12, 10, 30)
         self.db.commit()
         revalidate_study_conflicts(self.db, st)
         self.db.commit()
 
-        # day9'u önce IN_PROGRESS olarak test et -> uygun olmamalı
-        d9_orm = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d9_orm.status = StepStatus.IN_PROGRESS
-        d9_orm.actual_start = datetime(2027, 1, 13, 10, 0)
+        # day7'u önce IN_PROGRESS olarak test et -> uygun olmamalı
+        d7_orm = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+        d7_orm.status = StepStatus.IN_PROGRESS
+        d7_orm.actual_start = datetime(2027, 1, 13, 10, 0)
         self.db.commit()
 
         r_prev_elig1 = self.client.get(
@@ -2846,20 +2846,20 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         ).json()
         aff_orders_1 = [x["step_order"] for x in r_prev_elig1["affected_steps"]]
         inelig_by_order_1 = {x["step_order"]: x for x in r_prev_elig1["ineligible_steps"]}
-        self.assertEqual(aff_orders_1, [day10.step_order], "Yalnızca PENDING ve actual verisi olmayan day10 uygun olmalı")
-        self.assertIn(day8.step_order, inelig_by_order_1)
-        self.assertIn("COMPLETED", inelig_by_order_1[day8.step_order]["ineligible_reason"])
-        self.assertIn(day9.step_order, inelig_by_order_1)
-        self.assertIn("IN_PROGRESS", inelig_by_order_1[day9.step_order]["ineligible_reason"])
+        self.assertEqual(aff_orders_1, [day8.step_order], "Yalnızca PENDING ve actual verisi olmayan day8 uygun olmalı")
+        self.assertIn(day6.step_order, inelig_by_order_1)
+        self.assertIn("COMPLETED", inelig_by_order_1[day6.step_order]["ineligible_reason"])
+        self.assertIn(day7.step_order, inelig_by_order_1)
+        self.assertIn("IN_PROGRESS", inelig_by_order_1[day7.step_order]["ineligible_reason"])
         self.assertTrue(
             any(x["status"] == "CANCELLED" for x in r_prev_elig1["ineligible_steps"]),
             "CANCELLED adımlar da uygun olmayan adımlar arasında nedeni ile gösterilmeli",
         )
 
-        # Şimdi day9'u status=PENDING ama actual_start dolu olarak test et -> yine uygun olmamalı!
-        d9_orm = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d9_orm.status = StepStatus.PENDING
-        d9_orm.actual_start = datetime(2027, 1, 13, 10, 5)
+        # Şimdi day7'u status=PENDING ama actual_start dolu olarak test et -> yine uygun olmamalı!
+        d7_orm = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+        d7_orm.status = StepStatus.PENDING
+        d7_orm.actual_start = datetime(2027, 1, 13, 10, 5)
         self.db.commit()
 
         r_prev_elig2 = self.client.get(
@@ -2868,15 +2868,15 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         ).json()
         aff_orders_2 = [x["step_order"] for x in r_prev_elig2["affected_steps"]]
         inelig_by_order_2 = {x["step_order"]: x for x in r_prev_elig2["ineligible_steps"]}
-        self.assertEqual(aff_orders_2, [day10.step_order])
-        self.assertIn(day9.step_order, inelig_by_order_2)
-        self.assertIn("actual_start", inelig_by_order_2[day9.step_order]["ineligible_reason"])
+        self.assertEqual(aff_orders_2, [day8.step_order])
+        self.assertIn(day7.step_order, inelig_by_order_2)
+        self.assertIn("actual_start", inelig_by_order_2[day7.step_order]["ineligible_reason"])
 
-        # Şimdi day9'un actual_start'ını temizle ki day9 ve day10 uygun PENDING olsun, day8 COMPLETED kalsın
-        d9_orm = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d9_orm.actual_start = None
-        d9_orm.actual_end = None
-        d9_orm.actual_reference_time = None
+        # Şimdi day7'un actual_start'ını temizle ki day7 ve day8 uygun PENDING olsun, day6 COMPLETED kalsın
+        d7_orm = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+        d7_orm.actual_start = None
+        d7_orm.actual_end = None
+        d7_orm.actual_reference_time = None
         self.db.commit()
 
         # ------------------------------------------------------------------
@@ -2925,7 +2925,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # Kaynak referans saatini 13:00 -> 13:30 olarak değiştir
         self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={"actual_reference_time": "2027-01-11T13:30:00"},
         )
@@ -2940,7 +2940,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # Kaynak referansı tekrar 13:00 yap
         self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={"actual_reference_time": "2027-01-11T13:00:00"},
         )
@@ -2955,8 +2955,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             test_item_name="Blocker Item",
             study_director_id=sd_ezgi.id,
             status=StudyStatus.APPROVED,
-            acclimatization_start_date=date(2027, 1, 4),
-            target_start_date=date(2027, 1, 4),
+            acclimatization_start_date=date(2027, 1, 6),
+            target_start_date=date(2027, 1, 6),
             target_end_date=date(2027, 1, 15),
         )
         self.db.add(other_st)
@@ -2964,7 +2964,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         blocker_step = StudyStep(
             study_id=other_st.id,
             step_order=1,
-            study_day=9,
+            study_day=7,
             step_name="Çakışan Görev",
             step_type="Gözlem",
             planned_start=datetime(2027, 1, 13, 13, 0),
@@ -2973,7 +2973,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             biological_tolerance_minutes=60,
             status=StepStatus.PENDING,
         )
-        blocker_step.assignees = list(day9.assignees)
+        blocker_step.assignees = list(day7.assignees)
         self.db.add(blocker_step)
         self.db.commit()
 
@@ -2993,7 +2993,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(r_blocked_overlap.status_code, 409, r_blocked_overlap.text)
         self.db.expire_all()
         self.assertEqual(
-            self.db.query(StudyStep).filter(StudyStep.id == day9.id).first().planned_start,
+            self.db.query(StudyStep).filter(StudyStep.id == day7.id).first().planned_start,
             datetime(2027, 1, 13, 10, 0),
             "Engellenen revizyon adım saatini değiştirmemeli",
         )
@@ -3023,9 +3023,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # 6C) Eksik zorunlu rol ataması (QUALIFICATION_MISMATCH) engeli
         self.db.expire_all()
-        d10_orm = self.db.query(StudyStep).filter(StudyStep.id == day10.id).first()
-        saved_d10_assignees = list(d10_orm.assignees)
-        d10_orm.assignees = []
+        d8_orm = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
+        saved_d10_assignees = list(d8_orm.assignees)
+        d8_orm.assignees = []
         self.db.commit()
 
         prev_missing_role = self.client.get(
@@ -3041,8 +3041,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.assertEqual(r_blocked_role.status_code, 409, r_blocked_role.text)
 
-        d10_orm = self.db.query(StudyStep).filter(StudyStep.id == day10.id).first()
-        d10_orm.assignees = saved_d10_assignees
+        d8_orm = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
+        d8_orm.assignees = saved_d10_assignees
         self.db.commit()
 
         # 6D) Kapasite doğrulama hatası (build_capacity_report exception) engeli
@@ -3121,8 +3121,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(eq_other_step)
         orig_wb_max_conc = wb_eq.max_concurrent_studies
         wb_eq.max_concurrent_studies = 1
-        d9_orm_eq = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d9_orm_eq.equipment_id = wb_eq.id
+        d7_orm_eq = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+        d7_orm_eq.equipment_id = wb_eq.id
         self.db.commit()
 
         prev_eq_exceed = self.client.get(
@@ -3141,8 +3141,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.expire_all()
         wb_eq = self.db.query(Equipment).filter(Equipment.code == "EQ-WB-001").first()
         wb_eq.max_concurrent_studies = orig_wb_max_conc
-        d9_orm_eq = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d9_orm_eq.equipment_id = None
+        d7_orm_eq = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+        d7_orm_eq.equipment_id = None
         self.db.delete(self.db.query(StudyStep).filter(StudyStep.id == eq_other_step.id).first())
         self.db.delete(self.db.query(Study).filter(Study.id == eq_other_st.id).first())
         self.db.commit()
@@ -3171,8 +3171,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         self.db.expire_all()
         st_after_fail = self.db.query(Study).filter(Study.id == st.id).first()
-        d9_after_fail = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d10_after_fail = self.db.query(StudyStep).filter(StudyStep.id == day10.id).first()
+        d7_after_fail = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
+        d8_after_fail = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
         open_src_conf = (
             self.db.query(Conflict)
             .filter(
@@ -3182,8 +3182,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
             .first()
         )
-        self.assertEqual(d9_after_fail.planned_start, datetime(2027, 1, 13, 10, 0), "Rollback sonrası day9 saati değişmemeli")
-        self.assertEqual(d10_after_fail.planned_start, datetime(2027, 1, 14, 10, 0), "Rollback sonrası day10 saati değişmemeli")
+        self.assertEqual(d7_after_fail.planned_start, datetime(2027, 1, 13, 10, 0), "Rollback sonrası day7 saati değişmemeli")
+        self.assertEqual(d8_after_fail.planned_start, datetime(2027, 1, 14, 10, 0), "Rollback sonrası day8 saati değişmemeli")
         self.assertFalse(
             bool((st_after_fail.dossier_metadata or {}).get("biological_revisions")),
             "Rollback sonrası dossier_metadata içinde biological_revisions kalmamalı",
@@ -3193,14 +3193,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # ------------------------------------------------------------------
         # (3) Gün/gece yarısı geçişi ve (7) Başarılı onay, sapma/karar koruma ve yeniden hesaplama
         #     Kaynak referansı 22:00 yapalım (10:00 -> 22:00 = +720 dk):
-        #     48. saat gözlem: 2027-01-13 22:00 - 22:45 (G9)
+        #     48. saat gözlem: 2027-01-13 22:00 - 22:45 (G7)
         #     72. saat gözlem: 2027-01-14 22:00 + 150 dk süre verirsek 2027-01-15 00:30'a taşar veya
         #     kaynak referansı 2027-01-12 01:00 (+15 saat = +900 dk) yaparsak:
-        #       - 48s gözlem: 2027-01-13 10:00 (G9) -> 2027-01-14 01:00 (G10) [Gün değişimi G9 -> G10!]
-        #       - 72s gözlem: 2027-01-14 10:00 (G10) -> 2027-01-15 01:00 (G11) [Gün değişimi G10 -> G11, target_end_date 14 Ocak -> 15 Ocak!]
+        #       - 48s gözlem: 2027-01-13 10:00 (G7) -> 2027-01-14 01:00 (G8) [Gün değişimi G7 -> G8!]
+        #       - 72s gözlem: 2027-01-14 10:00 (G8) -> 2027-01-15 01:00 (G9) [Gün değişimi G8 -> G9, target_end_date 14 Ocak -> 15 Ocak!]
         # ------------------------------------------------------------------
         self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={
                 "status": "COMPLETED",
@@ -3209,7 +3209,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 "actual_end": "2027-01-12T01:30:00",
             },
         )
-        # Gece 01:00 mesai dışı uyarısı (WARNING) engellemez, önizlemede G9->G10 ve G10->G11 gün değişimini doğrula
+        # Gece 01:00 mesai dışı uyarısı (WARNING) engellemez, önizlemede G7->G8 ve G8->G9 gün değişimini doğrula
         prev_midnight = self.client.get(
             f"/api/v1/planning/studies/{st.id}/revision-preview",
             headers=h_ezgi,
@@ -3221,12 +3221,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(prev_midnight["proposed_target_end_date"], "2027-01-15")
 
         aff_by_order = {x["step_order"]: x for x in prev_midnight["affected_steps"]}
-        self.assertEqual(aff_by_order[day9.step_order]["current_study_day"], 9)
-        self.assertEqual(aff_by_order[day9.step_order]["proposed_study_day"], 10)
-        self.assertTrue(aff_by_order[day9.step_order]["day_changed"])
-        self.assertEqual(aff_by_order[day10.step_order]["current_study_day"], 10)
-        self.assertEqual(aff_by_order[day10.step_order]["proposed_study_day"], 11)
-        self.assertTrue(aff_by_order[day10.step_order]["day_changed"])
+        self.assertEqual(aff_by_order[day7.step_order]["current_study_day"], 7)
+        self.assertEqual(aff_by_order[day7.step_order]["proposed_study_day"], 8)
+        self.assertTrue(aff_by_order[day7.step_order]["day_changed"])
+        self.assertEqual(aff_by_order[day8.step_order]["current_study_day"], 8)
+        self.assertEqual(aff_by_order[day8.step_order]["proposed_study_day"], 9)
+        self.assertTrue(aff_by_order[day8.step_order]["day_changed"])
 
         # SD gerekçesiyle revizyonu onayla
         sd_reason = "Dozlama gece 01:00'de tamamlandığı için 48 ve 72. saat gözlemleri yeni güne revize edildi."
@@ -3276,27 +3276,27 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         self.db.expire_all()
         st_db = self.db.query(Study).filter(Study.id == st.id).first()
+        d5_db = self.db.query(StudyStep).filter(StudyStep.id == day5.id).first()
+        d6_db = self.db.query(StudyStep).filter(StudyStep.id == day6.id).first()
         d7_db = self.db.query(StudyStep).filter(StudyStep.id == day7.id).first()
         d8_db = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
-        d9_db = self.db.query(StudyStep).filter(StudyStep.id == day9.id).first()
-        d10_db = self.db.query(StudyStep).filter(StudyStep.id == day10.id).first()
 
         # Kaynak adımın orijinal planı ve gerçek referansı korunmalı
-        self.assertEqual(d7_db.planned_start, datetime(2027, 1, 11, 9, 0))
-        self.assertEqual(d7_db.planned_end, datetime(2027, 1, 11, 12, 0))
-        self.assertEqual(d7_db.actual_reference_time, datetime(2027, 1, 12, 1, 0))
+        self.assertEqual(d5_db.planned_start, datetime(2027, 1, 11, 9, 0))
+        self.assertEqual(d5_db.planned_end, datetime(2027, 1, 11, 12, 0))
+        self.assertEqual(d5_db.actual_reference_time, datetime(2027, 1, 12, 1, 0))
 
-        # Uygun olmayan COMPLETED adım (day8) kaydırılmamalı
-        self.assertEqual(d8_db.planned_start, datetime(2027, 1, 12, 10, 0))
-        self.assertEqual(d8_db.study_day, 8)
+        # Uygun olmayan COMPLETED adım (day6) kaydırılmamalı
+        self.assertEqual(d6_db.planned_start, datetime(2027, 1, 12, 10, 0))
+        self.assertEqual(d6_db.study_day, 6)
 
-        # Uygun PENDING adımlar (day9, day10) yeni saatlere ve yeni study_day değerlerine güncellenmeli
-        self.assertEqual(d9_db.planned_start, datetime(2027, 1, 14, 1, 0))
-        self.assertEqual(d9_db.planned_end, datetime(2027, 1, 14, 2, 0))
-        self.assertEqual(d9_db.study_day, 10)
-        self.assertEqual(d10_db.planned_start, datetime(2027, 1, 15, 1, 0))
-        self.assertEqual(d10_db.planned_end, datetime(2027, 1, 15, 3, 0))
-        self.assertEqual(d10_db.study_day, 11)
+        # Uygun PENDING adımlar (day7, day8) yeni saatlere ve yeni study_day değerlerine güncellenmeli
+        self.assertEqual(d7_db.planned_start, datetime(2027, 1, 14, 1, 0))
+        self.assertEqual(d7_db.planned_end, datetime(2027, 1, 14, 2, 0))
+        self.assertEqual(d7_db.study_day, 8)
+        self.assertEqual(d8_db.planned_start, datetime(2027, 1, 15, 1, 0))
+        self.assertEqual(d8_db.planned_end, datetime(2027, 1, 15, 3, 0))
+        self.assertEqual(d8_db.study_day, 9)
         self.assertEqual(st_db.target_end_date, date(2027, 1, 15))
 
         # Tek bir biological_revisions kaydı ve AuditLog kaydı oluşmalı
@@ -3315,8 +3315,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(audit_row.old_values["target_end_date"], "2027-01-14")
         self.assertEqual(audit_row.new_values["target_end_date"], "2027-01-15")
 
-        # (7) Çakışma durumu: ileriye dönük Bağımlı Biyolojik Adım Sapması (day9, day10) kalkmalı,
-        #     kaynak sapması ve SD kararı korunmalı, daha önce gerçekleşmiş day8 gözlem ihlali ise AÇIK kalmalı!
+        # (7) Çakışma durumu: ileriye dönük Bağımlı Biyolojik Adım Sapması (day7, day8) kalkmalı,
+        #     kaynak sapması ve SD kararı korunmalı, daha önce gerçekleşmiş day6 gözlem ihlali ise AÇIK kalmalı!
         open_confs = (
             self.db.query(Conflict)
             .filter(Conflict.study_id == st.id, Conflict.is_resolved == False)  # noqa: E712
@@ -3359,7 +3359,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         # Kaynak referans saati tekrar değişirse (01:00 -> 04:00 = +180 dk > ±120 dk tolerans), yeni sapma yeniden değerlendirilmeli!
         r_new_ref = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={
                 "actual_reference_time": "2027-01-12T04:00:00",
@@ -3426,7 +3426,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_rev)
         self.db.commit()
-        schedule_new_study(self.db, s_rev.id, date(2027, 2, 1))
+        schedule_new_study(self.db, s_rev.id, date(2027, 2, 3))
         s_rev.status = StudyStatus.IN_PROGRESS
         self.db.commit()
 
@@ -3436,12 +3436,12 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day7 = next(s for s in steps if s.study_day == 7)  # 2027-02-08 09:00-12:00, Plan Ref: 10:00
-        day8 = next(s for s in steps if s.study_day == 8)  # 2027-02-09 10:00-10:45
+        day5 = next(s for s in steps if s.study_day == 5)  # 2027-02-08 09:00-12:00, Plan Ref: 10:00
+        day6 = next(s for s in steps if s.study_day == 6)  # 2027-02-09 10:00-10:45
 
-        # Kaynak adım (day7) gerçek referansını 13:00 (+180 dk) olarak kaydet
+        # Kaynak adım (day5) gerçek referansını 13:00 (+180 dk) olarak kaydet
         r_ref = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech,
             json={
                 "status": "COMPLETED",
@@ -3641,8 +3641,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     f"""
                     (() => {{
                       const devBadge = document.querySelector('[data-testid="bio-source-deviation-badge"]')?.textContent || '';
-                      const propRow = document.querySelector('[data-testid="bio-preview-proposed-{day8.step_order}"]')?.textContent || '';
-                      const stepRowBefore = document.querySelector('[data-testid="schedule-step-planned-{day8.step_order}"]')?.textContent || '';
+                      const propRow = document.querySelector('[data-testid="bio-preview-proposed-{day6.step_order}"]')?.textContent || '';
+                      const stepRowBefore = document.querySelector('[data-testid="schedule-step-planned-{day6.step_order}"]')?.textContent || '';
                       return {{ devBadge, propRow, stepRowBefore }};
                     }})()
                     """
@@ -3711,8 +3711,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                       return {{
                         devBadge: document.querySelector('[data-testid="bio-source-deviation-badge"]')?.textContent || '',
                         approvedReason: document.querySelector('[data-testid="bio-approved-reason"]')?.textContent || '',
-                        step8Planned: document.querySelector('[data-testid="schedule-step-planned-{day8.step_order}"]')?.textContent || '',
-                        step7Planned: document.querySelector('[data-testid="schedule-step-planned-{day7.step_order}"]')?.textContent || '',
+                        step8Planned: document.querySelector('[data-testid="schedule-step-planned-{day6.step_order}"]')?.textContent || '',
+                        step7Planned: document.querySelector('[data-testid="schedule-step-planned-{day5.step_order}"]')?.textContent || '',
                       }};
                     }})()
                     """
@@ -3776,7 +3776,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         sr = SampleRecord(
             study_code="FIX21-REV-AUDIT",
             test_item_name="Audit Hydrogel",
-            planned_start=date(2027, 2, 4),
+            planned_start=date(2027, 2, 6),
             planned_end=date(2027, 2, 14),
             stored_status="ONGOING",
         )
@@ -3789,7 +3789,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             json={
                 "study_code": "FIX21-REV-AUDIT",
                 "template_code": "ISO_10993_23_IC",
-                "acclimatization_start_date": "2027-02-04",
+                "acclimatization_start_date": "2027-02-06",
             },
         )
         self.assertEqual(r_sched.status_code, 200, r_sched.text)
@@ -3803,16 +3803,16 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             .order_by(StudyStep.step_order.asc())
             .all()
         )
-        day7 = next(s for s in steps if s.study_day == 7)   # G7: Uygulama (09:00-12:00, ref 10:00)
-        day8 = next(s for s in steps if s.study_day == 8)   # G8: 24. Saat Gözlem (10:00-11:00)
-        day9 = next(s for s in steps if s.study_day == 9)   # G9: 48. Saat Gözlem (10:00-11:00)
-        day10 = next(s for s in steps if s.study_day == 10) # G10: 72. Saat Gözlem (10:00-12:00)
+        day5 = next(s for s in steps if s.study_day == 5)   # G5: Uygulama (09:00-12:00, ref 10:00)
+        day6 = next(s for s in steps if s.study_day == 6)   # G6: 24. Saat Gözlem (10:00-11:00)
+        day7 = next(s for s in steps if s.study_day == 7)   # G7: 48. Saat Gözlem (10:00-11:00)
+        day8 = next(s for s in steps if s.study_day == 8) # G8: 72. Saat Gözlem (10:00-12:00)
 
-        # Kaynak adımı (G7 = 2027-02-11) gece 01:00 (+900 dk -> 2027-02-12 01:00) referansıyla tamamla:
-        # -> G9 (2027-02-13) -> G10 (2027-02-14 01:00), G10 (2027-02-14) -> G11 (2027-02-15 01:00)
+        # Kaynak adımı (G5 = 2027-02-11) gece 01:00 (+900 dk -> 2027-02-12 01:00) referansıyla tamamla:
+        # -> G7 (2027-02-13) -> G8 (2027-02-14 01:00), G8 (2027-02-14) -> G9 (2027-02-15 01:00)
         # -> target_end_date 2027-02-14 -> 2027-02-15 önerisi oluşsun
         r_complete_d7 = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={
                 "status": "COMPLETED",
@@ -3828,17 +3828,17 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # - Varsayılan kalibrasyon kaydını (ISO_10993_23_IC step_order=5),
         #   varsayılan oda kaydını (RABBIT_ROOM) sil ve cihaz varsayılan tamamlama
         #   dallarını (EQ-WB-001 kapasite alanları None + EQ-INC-001 eksik) tetikle.
-        # - Ayrıca day8 adımını tüm actual_* alanları boş (None) olacak şekilde DELAYED yap.
+        # - Ayrıca day6 adımını tüm actual_* alanları boş (None) olacak şekilde DELAYED yap.
         # - GET revision-preview sonrasında YENİ BİR Session ile kalibrasyon dahil
         #   hiçbir verinin kalıcılaşmadığını ve DELAYED adımın uygunsuz sayıldığını doğrula.
         # ==================================================================
         ensure_default_calibrations(self.db, commit=True)
         self.db.expire_all()
-        day8_db = self.db.query(StudyStep).filter(StudyStep.id == day8.id).first()
-        day8_db.status = StepStatus.DELAYED
-        day8_db.actual_start = None
-        day8_db.actual_end = None
-        day8_db.actual_reference_time = None
+        day6_db = self.db.query(StudyStep).filter(StudyStep.id == day6.id).first()
+        day6_db.status = StepStatus.DELAYED
+        day6_db.actual_start = None
+        day6_db.actual_end = None
+        day6_db.actual_reference_time = None
 
         # Varsayılan SystemCalibration satırlarından birini sil
         self.db.query(SystemCalibration).filter(
@@ -3920,13 +3920,13 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(prev_json["current_target_end_date"], "2027-02-14")
         self.assertEqual(prev_json["proposed_target_end_date"], "2027-02-15")
 
-        # BULGU 3 kontrolü (Önizleme): DELAYED + tüm actual_* boş olan day8 uygunsuz olmalı!
+        # BULGU 3 kontrolü (Önizleme): DELAYED + tüm actual_* boş olan day6 uygunsuz olmalı!
         aff_orders = [x["step_order"] for x in prev_json["affected_steps"]]
         inelig_by_order = {x["step_order"]: x for x in prev_json["ineligible_steps"]}
-        self.assertNotIn(day8.step_order, aff_orders, "DELAYED adım affected_steps içinde yer almamalı")
-        self.assertIn(day8.step_order, inelig_by_order, "DELAYED adım ineligible_steps içinde yer almalı")
-        self.assertFalse(inelig_by_order[day8.step_order]["eligible"])
-        self.assertIn("DELAYED", inelig_by_order[day8.step_order]["ineligible_reason"])
+        self.assertNotIn(day6.step_order, aff_orders, "DELAYED adım affected_steps içinde yer almamalı")
+        self.assertIn(day6.step_order, inelig_by_order, "DELAYED adım ineligible_steps içinde yer almalı")
+        self.assertFalse(inelig_by_order[day6.step_order]["eligible"])
+        self.assertIn("DELAYED", inelig_by_order[day6.step_order]["ineligible_reason"])
 
         # BULGU 1 kontrolü: YENİ BİR Session ile önizlemenin kalibrasyon dahil hiçbir kalıcı veri yazmadığını doğrula!
         snap_after_s = SessionLocal()
@@ -4084,14 +4084,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     user=sd_ezgi,
                     preview_token=None,
                 )
-            d9_check = s_tok_check.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            self.assertEqual(d9_check.planned_start, datetime(2027, 2, 13, 10, 0))
+            d7_check = s_tok_check.query(StudyStep).filter(StudyStep.id == day7.id).first()
+            self.assertEqual(d7_check.planned_start, datetime(2027, 2, 13, 10, 0))
         finally:
             s_tok_check.close()
 
         # 2b) Kaynak referans saati (01:00 -> 02:00) değiştiğinde eski token (token_0100) 409 ile reddedilmeli!
         r_shift_0200 = self.client.patch(
-            f"/api/v1/planning/steps/{day7.id}/status",
+            f"/api/v1/planning/steps/{day5.id}/status",
             headers=h_tech1,
             json={
                 "actual_reference_time": "2027-02-12T02:00:00",
@@ -4114,9 +4114,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # Eski token reddedildiğinde hiçbir adımın değişmediğini ayrı Session ile doğrula
         s_verify_stale = SessionLocal()
         try:
-            d9_stale = s_verify_stale.query(StudyStep).filter(StudyStep.id == day9.id).first()
+            d7_stale = s_verify_stale.query(StudyStep).filter(StudyStep.id == day7.id).first()
             st_stale = s_verify_stale.query(Study).filter(Study.id == st.id).first()
-            self.assertEqual(d9_stale.planned_start, datetime(2027, 2, 13, 10, 0))
+            self.assertEqual(d7_stale.planned_start, datetime(2027, 2, 13, 10, 0))
             self.assertEqual(st_stale.target_end_date, date(2027, 2, 14))
             self.assertEqual(len((st_stale.dossier_metadata or {}).get("biological_revisions") or []), 0)
         finally:
@@ -4168,15 +4168,15 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 steps_tx,
                 [
                     {
-                        "step_id": day9.id,
+                        "step_id": day7.id,
                         "expected_start": "2027-02-14T02:00:00",
                         "expected_end": "2027-02-14T03:00:00",
-                        "proposed_study_day": 10,
+                        "proposed_study_day": 8,
                     }
                 ],
                 [
                     {
-                        "source_step_id": day7.id,
+                        "source_step_id": day5.id,
                         "actual_reference_time": "2027-02-12T02:00:00",
                     }
                 ],
@@ -4199,9 +4199,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             res = orig_eval(*args, **kwargs)
             s_concurrent = SessionLocal()
             try:
-                d7_c = s_concurrent.query(StudyStep).filter(StudyStep.id == day7.id).first()
-                d7_c.actual_reference_time = datetime(2027, 2, 12, 3, 0)
-                d7_c.actual_end = datetime(2027, 2, 12, 3, 30)
+                d5_c = s_concurrent.query(StudyStep).filter(StudyStep.id == day5.id).first()
+                d5_c.actual_reference_time = datetime(2027, 2, 12, 3, 0)
+                d5_c.actual_end = datetime(2027, 2, 12, 3, 30)
                 s_concurrent.commit()
             finally:
                 s_concurrent.close()
@@ -4222,10 +4222,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         s_ver_4a = SessionLocal()
         try:
             st_4a = s_ver_4a.query(Study).filter(Study.id == st.id).first()
-            d9_4a = s_ver_4a.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            d10_4a = s_ver_4a.query(StudyStep).filter(StudyStep.id == day10.id).first()
-            self.assertEqual(d9_4a.planned_start, datetime(2027, 2, 13, 10, 0), "Eski öneri uygulanmamalı")
-            self.assertEqual(d10_4a.planned_start, datetime(2027, 2, 14, 10, 0), "Eski öneri uygulanmamalı")
+            d7_4a = s_ver_4a.query(StudyStep).filter(StudyStep.id == day7.id).first()
+            d8_4a = s_ver_4a.query(StudyStep).filter(StudyStep.id == day8.id).first()
+            self.assertEqual(d7_4a.planned_start, datetime(2027, 2, 13, 10, 0), "Eski öneri uygulanmamalı")
+            self.assertEqual(d8_4a.planned_start, datetime(2027, 2, 14, 10, 0), "Eski öneri uygulanmamalı")
             self.assertEqual(st_4a.target_end_date, date(2027, 2, 14))
             self.assertEqual(len((st_4a.dossier_metadata or {}).get("biological_revisions") or []), 0)
             self.assertEqual(
@@ -4247,11 +4247,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         token_0300 = prev_0300["preview_token"]
         _LATEST_PREVIEW_SNAPSHOTS.clear()
 
-        # Rakip çalışma oluştur ve day9'un atanmış teknisyenini bul
+        # Rakip çalışma oluştur ve day7'un atanmış teknisyenini bul
         s_setup_other = SessionLocal()
         try:
-            d9_for_tech = s_setup_other.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            target_tech_id = d9_for_tech.assignees[0].id if d9_for_tech.assignees else tech1.id
+            d7_for_tech = s_setup_other.query(StudyStep).filter(StudyStep.id == day7.id).first()
+            target_tech_id = d7_for_tech.assignees[0].id if d7_for_tech.assignees else tech1.id
             other_study = Study(
                 study_code="FIX21-RIVAL-STUDY",
                 title="Rival Concurrent Study",
@@ -4283,7 +4283,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     study_id=other_study_id,
                     step_name="Eşzamanlı Eklenen Rakip Gözlem",
                     step_order=99,
-                    study_day=10,
+                    study_day=8,
                     planned_start=datetime(2027, 2, 14, 3, 0),
                     planned_end=datetime(2027, 2, 14, 4, 0),
                     status=StepStatus.PENDING,
@@ -4314,14 +4314,14 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         try:
             st_4b = s_ver_4b.query(Study).filter(Study.id == st.id).first()
             sr_4b = s_ver_4b.query(SampleRecord).filter(SampleRecord.study_code == st.study_code).first()
-            d9_4b = s_ver_4b.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            d10_4b = s_ver_4b.query(StudyStep).filter(StudyStep.id == day10.id).first()
-            self.assertEqual(d9_4b.planned_start, datetime(2027, 2, 13, 10, 0), "Personel engeli varken adım kaydırılmamalı")
-            self.assertEqual(d9_4b.planned_end, datetime(2027, 2, 13, 11, 0))
-            self.assertEqual(d9_4b.study_day, 9)
-            self.assertEqual(d10_4b.planned_start, datetime(2027, 2, 14, 10, 0), "Personel engeli varken adım kaydırılmamalı")
-            self.assertEqual(d10_4b.planned_end, datetime(2027, 2, 14, 12, 0))
-            self.assertEqual(d10_4b.study_day, 10)
+            d7_4b = s_ver_4b.query(StudyStep).filter(StudyStep.id == day7.id).first()
+            d8_4b = s_ver_4b.query(StudyStep).filter(StudyStep.id == day8.id).first()
+            self.assertEqual(d7_4b.planned_start, datetime(2027, 2, 13, 10, 0), "Personel engeli varken adım kaydırılmamalı")
+            self.assertEqual(d7_4b.planned_end, datetime(2027, 2, 13, 11, 0))
+            self.assertEqual(d7_4b.study_day, 7)
+            self.assertEqual(d8_4b.planned_start, datetime(2027, 2, 14, 10, 0), "Personel engeli varken adım kaydırılmamalı")
+            self.assertEqual(d8_4b.planned_end, datetime(2027, 2, 14, 12, 0))
+            self.assertEqual(d8_4b.study_day, 8)
             self.assertEqual(st_4b.target_end_date, date(2027, 2, 14), "target_end_date değişmemeli")
             self.assertEqual(sr_4b.planned_end, date(2027, 2, 14), "SampleRecord.planned_end değişmemeli")
             self.assertEqual(len((st_4b.dossier_metadata or {}).get("biological_revisions") or []), 0)
@@ -4364,8 +4364,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             eq_inc = s_eq_setup.query(Equipment).filter(Equipment.code == "EQ-INC-001").first()
             orig_inc_max_conc = eq_inc.max_concurrent_studies
             eq_inc.max_concurrent_studies = 1
-            d9_eq = s_eq_setup.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            d9_eq.equipment_id = eq_inc.id
+            d7_eq = s_eq_setup.query(StudyStep).filter(StudyStep.id == day7.id).first()
+            d7_eq.equipment_id = eq_inc.id
             s_eq_setup.commit()
             eq_inc_id = eq_inc.id
         finally:
@@ -4389,7 +4389,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                     study_id=other_study_id,
                     step_name="Eşzamanlı Eklenen Cihaz İşgali",
                     step_order=100,
-                    study_day=10,
+                    study_day=8,
                     planned_start=datetime(2027, 2, 14, 3, 0),
                     planned_end=datetime(2027, 2, 14, 4, 0),
                     status=StepStatus.PENDING,
@@ -4416,8 +4416,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         s_ver_4c = SessionLocal()
         try:
             st_4c = s_ver_4c.query(Study).filter(Study.id == st.id).first()
-            d9_4c = s_ver_4c.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            self.assertEqual(d9_4c.planned_start, datetime(2027, 2, 13, 10, 0), "Cihaz engeli varken adım kaydırılmamalı")
+            d7_4c = s_ver_4c.query(StudyStep).filter(StudyStep.id == day7.id).first()
+            self.assertEqual(d7_4c.planned_start, datetime(2027, 2, 13, 10, 0), "Cihaz engeli varken adım kaydırılmamalı")
             self.assertEqual(st_4c.target_end_date, date(2027, 2, 14))
             self.assertEqual(len((st_4c.dossier_metadata or {}).get("biological_revisions") or []), 0)
             self.assertEqual(
@@ -4457,10 +4457,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertEqual(prev_g0_a["preview_token"], prev_g0_b["preview_token"], "Aynı veri aynı preview_token üretmeli")
         token_before_g0_change = prev_g0_a["preview_token"]
         aff_before_g0 = {x["step_order"]: x for x in prev_g0_a["affected_steps"]}
-        self.assertEqual(aff_before_g0[day9.step_order]["proposed_study_day"], 10)
-        self.assertEqual(aff_before_g0[day10.step_order]["proposed_study_day"], 11)
+        self.assertEqual(aff_before_g0[day7.step_order]["proposed_study_day"], 8)
+        self.assertEqual(aff_before_g0[day8.step_order]["proposed_study_day"], 9)
 
-        # Yalnızca Gün 0'ı (acclimatization_start_date: 2027-02-04 -> 2027-02-03) değiştir
+        # Yalnızca Gün 0'ı (acclimatization_start_date: 2027-02-06 -> 2027-02-05) değiştir
         s_change_g0 = SessionLocal()
         try:
             st_g0 = s_change_g0.query(Study).filter(Study.id == st.id).first()
@@ -4472,11 +4472,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
                 .all(),
             )
             self.assertEqual(snap_check["template_code"], "ISO_10993_23_IC")
-            self.assertEqual(snap_check["acclimatization_start_date"], "2027-02-04")
+            self.assertEqual(snap_check["acclimatization_start_date"], "2027-02-06")
             self.assertEqual(snap_check["proposed_target_end_date"], "2027-02-15")
             self.assertEqual(len(snap_check["proposals"]), 2)
 
-            st_g0.acclimatization_start_date = date(2027, 2, 3)
+            st_g0.acclimatization_start_date = date(2027, 2, 5)
             s_change_g0.commit()
         finally:
             s_change_g0.close()
@@ -4487,8 +4487,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             headers=h_ezgi,
         ).json()
         aff_after_g0 = {x["step_order"]: x for x in prev_after_g0["affected_steps"]}
-        self.assertEqual(aff_after_g0[day9.step_order]["proposed_study_day"], 11)
-        self.assertEqual(aff_after_g0[day10.step_order]["proposed_study_day"], 12)
+        self.assertEqual(aff_after_g0[day7.step_order]["proposed_study_day"], 9)
+        self.assertEqual(aff_after_g0[day8.step_order]["proposed_study_day"], 10)
         self.assertNotEqual(
             prev_after_g0["preview_token"],
             token_before_g0_change,
@@ -4509,11 +4509,11 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         s_ver_g0 = SessionLocal()
         try:
-            d9_g0 = s_ver_g0.query(StudyStep).filter(StudyStep.id == day9.id).first()
+            d7_g0 = s_ver_g0.query(StudyStep).filter(StudyStep.id == day7.id).first()
             st_g0_ver = s_ver_g0.query(Study).filter(Study.id == st.id).first()
             sr_g0_ver = s_ver_g0.query(SampleRecord).filter(SampleRecord.study_code == st.study_code).first()
-            self.assertEqual(d9_g0.planned_start, datetime(2027, 2, 13, 10, 0), "Eski token reddedildiğinde adım saati değişmemeli")
-            self.assertEqual(d9_g0.study_day, 9, "Eski token reddedildiğinde study_day değişmemeli")
+            self.assertEqual(d7_g0.planned_start, datetime(2027, 2, 13, 10, 0), "Eski token reddedildiğinde adım saati değişmemeli")
+            self.assertEqual(d7_g0.study_day, 7, "Eski token reddedildiğinde study_day değişmemeli")
             self.assertEqual(st_g0_ver.target_end_date, date(2027, 2, 14))
             self.assertEqual(sr_g0_ver.planned_end, date(2027, 2, 14))
             self.assertEqual(len((st_g0_ver.dossier_metadata or {}).get("biological_revisions") or []), 0)
@@ -4530,9 +4530,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         # SON DOĞRULAMA (Güncel Önizlemeyle Normal Onay + BULGU 3 Onay):
         # - _LATEST_PREVIEW_SNAPSHOTS boşken ve ayrı Session üzerinde güncel
         #   prev_after_g0["preview_token"] ile onay başarılı olmalı!
-        # - Onay sonrasında DELAYED + tüm actual_* boş olan day8 kesinlikle
-        #   değişmemeli; yalnızca PENDING olan day9 ve day10 yeni saatlere ve
-        #   yeni Gün 0'a göre hesaplanan study_day (11 ve 12) değerlerine güncellenmeli!
+        # - Onay sonrasında DELAYED + tüm actual_* boş olan day6 kesinlikle
+        #   değişmemeli; yalnızca PENDING olan day7 ve day8 yeni saatlere ve
+        #   yeni Gün 0'a göre hesaplanan study_day (9 ve 10) değerlerine güncellenmeli!
         # ==================================================================
         _LATEST_PREVIEW_SNAPSHOTS.clear()
         s_approve_separate = SessionLocal()
@@ -4551,28 +4551,28 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         s_final = SessionLocal()
         try:
+            d6_final = s_final.query(StudyStep).filter(StudyStep.id == day6.id).first()
+            d7_final = s_final.query(StudyStep).filter(StudyStep.id == day7.id).first()
             d8_final = s_final.query(StudyStep).filter(StudyStep.id == day8.id).first()
-            d9_final = s_final.query(StudyStep).filter(StudyStep.id == day9.id).first()
-            d10_final = s_final.query(StudyStep).filter(StudyStep.id == day10.id).first()
             st_final = s_final.query(Study).filter(Study.id == st.id).first()
             sr_final = s_final.query(SampleRecord).filter(SampleRecord.study_code == st.study_code).first()
 
-            # DELAYED + tüm actual_* boş olan day8 korunmuş olmalı
-            self.assertEqual(d8_final.status, StepStatus.DELAYED)
-            self.assertIsNone(d8_final.actual_start)
-            self.assertIsNone(d8_final.actual_end)
-            self.assertIsNone(d8_final.actual_reference_time)
-            self.assertEqual(d8_final.planned_start, datetime(2027, 2, 12, 10, 0), "DELAYED adımın plan saati değişmemeli")
-            self.assertEqual(d8_final.planned_end, datetime(2027, 2, 12, 11, 0), "DELAYED adımın plan bitişi değişmemeli")
-            self.assertEqual(d8_final.study_day, 8, "DELAYED adımın çalışma günü değişmemeli")
+            # DELAYED + tüm actual_* boş olan day6 korunmuş olmalı
+            self.assertEqual(d6_final.status, StepStatus.DELAYED)
+            self.assertIsNone(d6_final.actual_start)
+            self.assertIsNone(d6_final.actual_end)
+            self.assertIsNone(d6_final.actual_reference_time)
+            self.assertEqual(d6_final.planned_start, datetime(2027, 2, 12, 10, 0), "DELAYED adımın plan saati değişmemeli")
+            self.assertEqual(d6_final.planned_end, datetime(2027, 2, 12, 11, 0), "DELAYED adımın plan bitişi değişmemeli")
+            self.assertEqual(d6_final.study_day, 6, "DELAYED adımın çalışma günü değişmemeli")
 
-            # PENDING olan day9 ve day10 ise 03:00 referansı ve güncel Gün 0 (2027-02-03) ile güncellenmiş olmalı
-            self.assertEqual(d9_final.planned_start, datetime(2027, 2, 14, 3, 0))
-            self.assertEqual(d9_final.planned_end, datetime(2027, 2, 14, 4, 0))
-            self.assertEqual(d9_final.study_day, 11)
-            self.assertEqual(d10_final.planned_start, datetime(2027, 2, 15, 3, 0))
-            self.assertEqual(d10_final.planned_end, datetime(2027, 2, 15, 5, 0))
-            self.assertEqual(d10_final.study_day, 12)
+            # PENDING olan day7 ve day8 ise 03:00 referansı ve güncel Gün 0 (2027-02-05) ile güncellenmiş olmalı
+            self.assertEqual(d7_final.planned_start, datetime(2027, 2, 14, 3, 0))
+            self.assertEqual(d7_final.planned_end, datetime(2027, 2, 14, 4, 0))
+            self.assertEqual(d7_final.study_day, 9)
+            self.assertEqual(d8_final.planned_start, datetime(2027, 2, 15, 3, 0))
+            self.assertEqual(d8_final.planned_end, datetime(2027, 2, 15, 5, 0))
+            self.assertEqual(d8_final.study_day, 10)
             self.assertEqual(st_final.target_end_date, date(2027, 2, 15))
             self.assertEqual(sr_final.planned_end, date(2027, 2, 15))
             self.assertEqual(len((st_final.dossier_metadata or {}).get("biological_revisions") or []), 1)
@@ -4680,7 +4680,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.commit()
 
         def _create_wb_study(code: str, ex_start_dt: datetime, setup_minutes: int = 90, tech_user=tech1):
-            g0_dt = ex_start_dt.date() - timedelta(days=4)
+            g0_dt = ex_start_dt.date() - timedelta(days=2)
             st_obj = Study(
                 study_code=code,
                 title=f"Peak WB Test {code}",
@@ -4699,7 +4699,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             step_obj = StudyStep(
                 study_id=st_obj.id,
                 step_order=2,
-                study_day=4,
+                study_day=2,
                 step_name="72 Saatlik Ekstraksiyon Kurulumu",
                 step_type="Ekstraksiyon",
                 planned_start=ex_start_dt,

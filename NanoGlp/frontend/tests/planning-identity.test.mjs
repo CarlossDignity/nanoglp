@@ -20,3 +20,23 @@ test('a match without an account id remains unresolved', () => {
 test('a matched id without confirmed match status remains unresolved', () => {
   assert.equal(directorIdFromDocument({status: 'UNKNOWN', matched_sd_id: 7}), '');
 });
+test('multiple director candidates from two assignment letters stay unselected', () => {
+  assert.equal(directorIdFromDocument({
+    status: 'MULTIPLE_CANDIDATES',
+    requires_handover: true,
+    requires_selection: true,
+    matched_sd_id: null,
+    candidates: [
+      {document_sd_name: 'Ezgi Nur AKIN', source_filename: 'Atama_1.pdf', matched_sd_id: 2},
+      {document_sd_name: 'Burcu DİGER KULAK', source_filename: 'Atama_2.pdf', matched_sd_id: 4},
+    ],
+  }), '');
+  assert.equal(directorIdFromDocument({
+    status: 'MATCHED',
+    matched_sd_id: 2,
+    candidates: [
+      {document_sd_name: 'Ezgi Nur AKIN', source_filename: 'Atama_1.pdf', matched_sd_id: 2},
+      {document_sd_name: 'Yiğit BABAOĞLU', source_filename: 'Atama_2.pdf', matched_sd_id: null},
+    ],
+  }), '');
+});

@@ -23,8 +23,9 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720  # 12 saat (1 vardiya)
     ALLOWED_ORIGINS: str = "*"
 
-    # OpenAI & LLM Configuration (değerler backend/.env dosyasından okunur)
+    # OpenAI & LLM Configuration (değerler backend/.env dosyasından veya ortam değişkenlerinden okunur)
     OPENAI_API_KEY: Optional[str] = None
+    OPENAI_BASE_URL: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o"
     OPENAI_TIMEOUT_SECONDS: float = 60.0
 

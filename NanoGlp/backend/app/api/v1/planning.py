@@ -409,6 +409,16 @@ def api_schedule_new_study(
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
+    if payload.study_director_id is not None and study.study_director_id is not None:
+        assigned_sd = db.query(User).filter(User.id == study.study_director_id).first()
+        if assigned_sd:
+            from app.models.sample import SampleRecord
+
+            sample_rec = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
+            if sample_rec and sample_rec.study_director_name != assigned_sd.full_name:
+                sample_rec.study_director_name = assigned_sd.full_name
+                db.commit()
+
     if payload.former_study_director_name:
         assigned_sd = db.query(User).filter(User.id == study.study_director_id).first()
         db.add(
@@ -601,10 +611,10 @@ def api_get_weekly_workload(
     }
 
 
-@router.get("/export-excel", summary="Günlük / Haftalık Operasyon Planı Excel (Salt-Okunur)")
+@router.get("/export-excel", summary="Günlük / Haftalık / Çalışma Bazlı Operasyon Planı Excel (Salt-Okunur)")
 def api_export_operation_plan(
     target_date: date = Query(..., description="Tesis yerel günü; haftalık görünümde haftanın herhangi bir günü"),
-    view: Literal["daily", "weekly"] = Query(...),
+    view: Literal["daily", "weekly", "study"] = Query(...),
     study_code: Optional[str] = Query(None, max_length=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
@@ -919,6 +929,7 @@ def _build_calibration_response(db: Session) -> dict:
     )
 
     tpl_titles = {k: f"{v.standard} — {v.title}" for k, v in TEMPLATES.items()}
+    tpl_days = {(code, step.order): step.day for code, template in TEMPLATES.items() for step in template.steps}
 
     return {
         "steps": [
@@ -927,7 +938,7 @@ def _build_calibration_response(db: Session) -> dict:
                 "template_code": r.template_code,
                 "template_label": tpl_titles.get(r.template_code, r.template_code),
                 "step_order": r.step_order,
-                "study_day": r.study_day,
+                "study_day": tpl_days.get((r.template_code, r.step_order), r.study_day),
                 "step_name": r.step_name,
                 "step_type": r.category,
                 "category": r.category,

@@ -1,15 +1,22 @@
 """Read-only export of calendar tasks, clipped to facility-local calendar days."""
 
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
+from app.services.study_schedule import (
+    INTRACUTANEOUS_APPLICATION_ORDER,
+    INTRACUTANEOUS_CODE,
+    acclimatization_observation_days,
+)
 
 STUDY_LABELS = {
     "DRAFT": "TASLAK",
@@ -45,12 +52,39 @@ HEADERS = [
 def export_operation_plan(
     db: Session, target_date: date, view: str, study_code: str | None = None
 ):
-    start = (
-        target_date - timedelta(days=target_date.weekday())
-        if view == "weekly"
-        else target_date
-    )
-    end = start + timedelta(days=7 if view == "weekly" else 1)
+    if view == "study":
+        st_obj = (
+            db.query(Study)
+            .filter(Study.study_code == study_code, Study.status != StudyStatus.CANCELLED)
+            .first()
+            if study_code
+            else None
+        )
+        st_steps = (
+            db.query(StudyStep)
+            .filter(StudyStep.study_id == st_obj.id, StudyStep.status != StepStatus.CANCELLED)
+            .all()
+            if st_obj
+            else []
+        )
+        start = (
+            (st_obj.acclimatization_start_date or st_obj.target_start_date)
+            if st_obj and (st_obj.acclimatization_start_date or st_obj.target_start_date)
+            else (min(s.planned_start.date() for s in st_steps) if st_steps else target_date)
+        )
+        end_inclusive = (
+            st_obj.target_end_date
+            if st_obj and st_obj.target_end_date
+            else (max(s.planned_end.date() for s in st_steps) if st_steps else start)
+        )
+        end = max(start + timedelta(days=1), end_inclusive + timedelta(days=1))
+    else:
+        start = (
+            target_date - timedelta(days=target_date.weekday())
+            if view == "weekly"
+            else target_date
+        )
+        end = start + timedelta(days=7 if view == "weekly" else 1)
     period_start, period_end = datetime.combine(start, time.min), datetime.combine(
         end, time.min
     )
@@ -73,16 +107,49 @@ def export_operation_plan(
         query = query.filter(Study.study_code == study_code)
     steps = query.all()
 
+    timed_study_ids = {step.study_id for step in steps}
+    applications = (
+        db.query(StudyStep)
+        .join(StudyStep.study)
+        .options(selectinload(StudyStep.study))
+        .filter(
+            Study.template_code == INTRACUTANEOUS_CODE,
+            Study.status != StudyStatus.CANCELLED,
+            StudyStep.status != StepStatus.CANCELLED,
+            StudyStep.step_order == INTRACUTANEOUS_APPLICATION_ORDER,
+            or_(
+                Study.id.in_(timed_study_ids),
+                and_(Study.acclimatization_start_date < end, StudyStep.planned_start >= period_start),
+            ),
+        )
+        .order_by(StudyStep.planned_start, StudyStep.id)
+    )
+    if study_code is not None:
+        applications = applications.filter(Study.study_code == study_code)
+    day_zero = {}
+    daily_checks = defaultdict(list)
+    for application in applications.all():
+        study = application.study
+        if study.id in day_zero:
+            continue
+        application_date = application.planned_start.date()
+        day_zero[study.id] = application_date
+        if study.acclimatization_start_date:
+            observation_start = max(start, study.acclimatization_start_date)
+            for day in acclimatization_observation_days(observation_start, min(end, application_date)):
+                daily_checks[day].append((study, (day - application_date).days))
+
     wb = Workbook()
     ws = wb.active
     ws.title = "Operasyon Planı"
+    title_prefix = "Çalışma Takvimi (Study Schedule)" if view == "study" else f"{'Haftalık' if view == 'weekly' else 'Günlük'} Operasyon Planı"
     meta = [
-        f"{'Haftalık' if view == 'weekly' else 'Günlük'} Operasyon Planı",
+        title_prefix,
         f"Dönem: {start.isoformat()} – {(end - timedelta(days=1)).isoformat()} (dahil)",
         f"Çalışma filtresi: {study_code if study_code is not None else 'Tüm çalışmalar'}",
-        "Saatler: Europe/Istanbul (UTC+03:00). Yalnız planlanan saatler; gerçekleşmeler dahil değildir.",
+        "Saatler: Europe/Istanbul (UTC+03:00). Yalnız planlanan saatler gösterilir, gerçekleşmeler dahil değildir. İntrakütanöz Gün 0, uygulama tarihidir.",
         "Gece/hafta sınırını aşan görevler günlere bölünür; süre [başlangıç, bitiş) aralığına aittir.",
-        "Süre personel görevinin planlanan süresidir; cihaz rezervasyonu eklenmez. İptal kayıtları dahil değildir.",
+        "Süre planlanan göreve aittir, cihaz rezervasyonu eklenmez. İptal kayıtları dahil değildir. Günlük aklimatizasyon gözleminin saati ve personeli ayrıca belirlenir.",
     ]
     for row, value in enumerate(meta, 1):
         ws.cell(row, 1, value)
@@ -101,12 +168,14 @@ def export_operation_plan(
             if clipped_start >= clipped_end:
                 continue
             study_status, step_status = step.study.status.value, step.status.value
+            application_date = day_zero.get(step.study_id)
+            display_day = (day - application_date).days if application_date else step.study_day
             ws.append(
                 [
                     day,
                     step.study.study_code,
                     step.step_name,
-                    step.study_day,
+                    display_day,
                     step.planned_start,
                     step.planned_end,
                     clipped_start,
@@ -117,6 +186,14 @@ def export_operation_plan(
                     f"{STEP_LABELS.get(step_status, 'Bilinmeyen')} ({step_status})",
                 ]
             )
+        for study, display_day in daily_checks[day]:
+            study_status = study.status.value
+            ws.append([
+                day, study.study_code, "Günlük aklimatizasyon gözlemi", display_day,
+                None, None, None, None, None, "Belirlenecek",
+                f"{STUDY_LABELS.get(study_status, 'Bilinmeyen')} ({study_status})",
+                "Plan kontrolü",
+            ])
         day += timedelta(days=1)
     last_task_row = ws.max_row
     if last_task_row == 8:

@@ -87,16 +87,17 @@ function MergedFieldCard({ item, extraText }) {
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-200/70">
-        <span
-          className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-blue-700 truncate max-w-full"
-          title={`Kaynak Belge: ${item.source_filename} (${item.doc_category_label})`}
-        >
-          <FileText className="w-2.5 h-2.5 shrink-0" />
-          {item.source_filename}
-        </span>
-        {item.all_sources?.length > 1 && (
-          <span className="text-[10px] text-slate-400">+{item.all_sources.length - 1} belge</span>
-        )}
+        {(item.all_sources?.length > 1 ? item.all_sources : [item]).map((src, idx) => (
+          <span
+            key={`${src.source_doc_id || idx}-${src.source_filename}-${src.value}`}
+            className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-blue-700 truncate max-w-full"
+            title={`Kaynak Belge: ${src.source_filename}${src.source_page ? ` (Sayfa ${src.source_page})` : ''} (${src.doc_category_label}) — ${src.value}`}
+          >
+            <FileText className="w-2.5 h-2.5 shrink-0" />
+            {src.source_filename}
+            {src.source_page ? ` · Sayfa ${src.source_page}` : ''}
+          </span>
+        ))}
       </div>
     </div>
   );

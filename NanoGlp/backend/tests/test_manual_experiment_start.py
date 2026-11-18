@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 _TMP = tempfile.TemporaryDirectory(prefix="nanoglp_manual_start_")
 os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(_TMP.name) / "manual_start.db")
@@ -96,9 +96,15 @@ class ManualExperimentStartTests(unittest.TestCase):
         study = self.db.query(Study).filter_by(study_code=self.sample.study_code).one()
         self.assertEqual(study.acclimatization_start_date, START)
         self.assertEqual(study.study_director_id, self.people["ezgi"].id)
-        self.assertGreater(study.target_end_date, START)
-        steps = self.db.query(StudyStep).filter_by(study_id=study.id).all()
-        self.assertTrue(steps)
+        self.assertEqual(study.target_end_date, START + timedelta(days=8))
+        steps = (self.db.query(StudyStep).filter_by(study_id=study.id)
+                 .order_by(StudyStep.step_order).all())
+        self.assertEqual([s.planned_start.date() for s in steps], [
+            START + timedelta(days=day) for day in (0, 2, 5, 6, 7, 8)
+        ])
+        self.assertEqual(steps[3].planned_start - steps[2].planned_start, timedelta(hours=25))
+        self.assertEqual([s.planned_start - steps[3].planned_start for s in steps[4:]],
+                         [timedelta(hours=24), timedelta(hours=48)])
         self.assertTrue(all(s.actual_start is None and s.actual_end is None
                             and s.actual_reference_time is None for s in steps))
 
@@ -151,4 +157,66 @@ class ManualExperimentStartTests(unittest.TestCase):
                   for table in word.tables for row in table.rows if len(row.cells) >= 3}
         self.assertEqual(values["Experiment Start Date"], "06.01.2029")
         self.assertEqual(values["Study Initiation Date"], "TBD")
+
+    def test_two_assignment_letters_preserve_both_director_candidates_and_require_selection(self):
+        from app.models.document import Document
+        from app.models.user import User, UserRole
+        from app.services.document_parser import aggregate_dossier
+
+        burcu = User(
+            username="burcu", full_name="Burcu DİGER KULAK",
+            role=UserRole.STUDY_DIRECTOR, is_active=True, hashed_password="x",
+        )
+        self.db.add(burcu)
+        self.db.commit()
+        self.people["burcu"] = burcu
+
+        active_sds = [u for u in self.people.values() if u.role == UserRole.STUDY_DIRECTOR and u.is_active]
+        doc1 = Document(
+            original_filename="Atama_Ezgi.pdf", stored_filename="s1.pdf", content_type="application/pdf",
+            size_bytes=100, sha256="1" * 64, dossier_key="DOSSIER-DUAL", dossier_label="Dual SD",
+            doc_category="SD_ASSIGNMENT", primary_study_code="MANUAL-PILOT", study_codes=["MANUAL-PILOT"],
+            status="PARSED", extracted_data={
+                "doc_category": "SD_ASSIGNMENT", "primary_study_code": "MANUAL-PILOT",
+                "study_codes": ["MANUAL-PILOT"], "study_director": "Ezgi Nur AKIN",
+            },
+        )
+        doc2 = Document(
+            original_filename="Atama_Burcu.pdf", stored_filename="s2.pdf", content_type="application/pdf",
+            size_bytes=100, sha256="2" * 64, dossier_key="DOSSIER-DUAL", dossier_label="Dual SD",
+            doc_category="SD_ASSIGNMENT", primary_study_code="MANUAL-PILOT", study_codes=["MANUAL-PILOT"],
+            status="PARSED", extracted_data={
+                "doc_category": "SD_ASSIGNMENT", "primary_study_code": "MANUAL-PILOT",
+                "study_codes": ["MANUAL-PILOT"], "study_director": "Burcu DİGER KULAK",
+            },
+        )
+        self.db.add_all([doc1, doc2])
+        self.db.commit()
+
+        summary = aggregate_dossier([doc1, doc2], active_sds=active_sds, dossier_key="DOSSIER-DUAL")
+        sd_res = summary["sd_resolution"]
+        self.assertEqual(sd_res["status"], "MULTIPLE_CANDIDATES")
+        self.assertTrue(sd_res["requires_handover"])
+        self.assertTrue(sd_res["requires_selection"])
+        self.assertIsNone(sd_res["matched_sd_id"])
+        self.assertIsNone(sd_res["suggested_sd_id"])
+        self.assertEqual(
+            [(c["document_sd_name"], c["source_filename"]) for c in sd_res["candidates"]],
+            [("Ezgi Nur AKIN", "Atama_Ezgi.pdf"), ("Burcu DİGER KULAK", "Atama_Burcu.pdf")],
+        )
+        self.assertEqual(summary["fields"]["study_director"]["value"], "Ezgi Nur AKIN / Burcu DİGER KULAK")
+
+        chosen_sd = self.people["burcu"]
+        resp = self.client.post("/api/v1/planning/schedule-study", json={
+            "study_code": self.sample.study_code,
+            "template_code": "ISO_10993_23_IC",
+            "acclimatization_start_date": START.isoformat(),
+            "study_director_id": chosen_sd.id,
+        })
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.db.expire_all()
+        study = self.db.query(Study).filter_by(study_code=self.sample.study_code).one()
+        sample = self.db.query(SampleRecord).filter_by(id=self.sample.id).one()
+        self.assertEqual(study.study_director_id, chosen_sd.id)
+        self.assertEqual(sample.study_director_name, chosen_sd.full_name)
 

@@ -84,6 +84,7 @@ class StudyUpdate(BaseModel):
 
 class StudyOut(StudyBase):
     id: int
+    template_code: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     study_director: Optional[UserOut] = None

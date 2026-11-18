@@ -105,6 +105,19 @@ class DocxIsolation(unittest.TestCase):
     def output(self):
         return export.generate_study_plan_docx(self.db, self.a)
 
+    def test_uses_extraction_ratio_from_own_tiis_and_never_invents_a_default(self):
+        self.document("DOCX-B", doc_category="TIIS_FORM", extracted_data={"extraction_ratio": "9 cm²/mL"})
+        missing = xml_text(self.output())
+        self.assertNotIn("9 cm²/mL", missing)
+        self.assertNotIn("3.0 g/10 mL", missing)
+
+        self.document("DOCX-A", doc_category="TIIS_FORM", extracted_data={"extraction_ratio": "6 cm²/mL"})
+        self.assertIn("6 cm²/mL", xml_text(self.output()))
+
+        self.a.extraction_ratio = "4 cm²/mL"
+        self.db.commit()
+        self.assertIn("4 cm²/mL", xml_text(self.output()))
+
     def test_unrelated_docs_and_demo_values_never_fill_missing_fields(self):
         self.document()
         text = xml_text(self.output())

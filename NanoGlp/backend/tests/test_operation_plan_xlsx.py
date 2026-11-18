@@ -117,6 +117,23 @@ class OperationPlanXlsx(unittest.TestCase):
         rows = list(ws.iter_rows(min_row=9, values_only=True))
         return ws, rows, r
 
+    def test_intracutaneous_export_uses_application_day_and_includes_untimed_observation(self):
+        application = self.step(
+            start="2026-11-10T09:00:00", end="2026-11-10T12:00:00",
+            code="XLS-IC", name="Uygulama", step_order=3,
+        )
+        application.study.acclimatization_start_date = datetime(2026, 11, 5).date()
+        self.db.commit()
+        _, rows, _ = self.download(target="2026-11-06", code="XLS-IC")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][2:4], ("Günlük aklimatizasyon gözlemi", -4))
+        self.assertEqual(rows[0][4:9], (None, None, None, None, None))
+        self.assertEqual(rows[0][9], "Belirlenecek")
+
+        _, rows, _ = self.download(target="2026-11-10", code="XLS-IC")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][2:4], ("Uygulama", 0))
+
     def test_daily_filter_status_people_and_plan_times(self):
         draft = self.step(name="Atanmamış görev")
         approved = self.step(

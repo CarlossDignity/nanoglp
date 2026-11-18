@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     capacity,
     documents,
     equipment,
+    fm084,
     health,
     personnel,
     restrictions,
@@ -21,6 +22,7 @@ api_router.include_router(users.router)
 api_router.include_router(health.router)
 api_router.include_router(personnel.router)
 api_router.include_router(studies.router)
+api_router.include_router(fm084.router)
 api_router.include_router(equipment.router)
 api_router.include_router(documents.router)
 api_router.include_router(restrictions.router)

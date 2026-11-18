@@ -52,7 +52,17 @@ export function buildPipelineSteps(dossier) {
 
   // 3) SD denetimi
   let sdStep;
-  if (sd?.status === 'HANDOVER_REQUIRED') {
+  if (sd?.status === 'MULTIPLE_CANDIDATES') {
+    sdStep = {
+      tone: 'amber',
+      badge: 'SD Seçimi Gerekli',
+      detail:
+        (sd.candidates || [])
+          .map((c) => (c.source_filename ? `${c.document_sd_name} (${c.source_filename})` : c.document_sd_name))
+          .join(' · ') || sd.message,
+      Badge: AlertTriangle,
+    };
+  } else if (sd?.status === 'HANDOVER_REQUIRED') {
     sdStep = {
       tone: 'amber',
       badge: 'Otomatik Devir Önerisi',

@@ -386,7 +386,7 @@ def _build_messages(extracted: ExtractedContent, filename: str) -> List[Dict[str
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_content}]
 
 
-def _call_openai(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _call_openai(messages: List[Dict[str, Any]], *, response_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """OpenAI Chat Completions (GPT-4o Vision + Structured Outputs)."""
     if not settings.OPENAI_API_KEY:
         raise DocumentParsingError(
@@ -395,13 +395,18 @@ def _call_openai(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         )
     import openai
 
-    client = openai.OpenAI(api_key=settings.OPENAI_API_KEY, timeout=settings.OPENAI_TIMEOUT_SECONDS, max_retries=2)
+    client = openai.OpenAI(
+        api_key=settings.OPENAI_API_KEY,
+        base_url=getattr(settings, "OPENAI_BASE_URL", None) or None,
+        timeout=settings.OPENAI_TIMEOUT_SECONDS,
+        max_retries=2,
+    )
     try:
         completion = client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=messages,
             temperature=0,
-            response_format={"type": "json_schema", "json_schema": RESPONSE_SCHEMA},
+            response_format={"type": "json_schema", "json_schema": response_schema or RESPONSE_SCHEMA},
         )
     except openai.AuthenticationError:
         raise DocumentParsingError("OpenAI API anahtarı geçersiz veya yetkisiz (401). backend/.env dosyasını kontrol edin.", 502)
@@ -606,6 +611,7 @@ def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
         "doc_category_label": DOC_CATEGORY_LABELS.get(doc_category, "Diğer Belge"),
         "doc_summary": doc_summary,
         **fields,
+        "field_pages": raw.get("field_pages") if isinstance(raw.get("field_pages"), dict) else {},
         # Geriye dönük uyumluluk alanları:
         "study_code": primary_code,
         "requested_start_date": acclim_date,
@@ -613,6 +619,34 @@ def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
         "populated_fields": populated_fields,
         "populated_field_names": [pf["label"] for pf in populated_fields],
     }
+
+
+def _detect_field_pages(extracted: ExtractedContent, normalized: Dict[str, Any]) -> Dict[str, int]:
+    explicit = dict(normalized.get("field_pages") or {})
+    page_blocks: Dict[int, str] = {}
+    if extracted.text:
+        for m in re.finditer(r"---\s*Sayfa\s+(\d+)\s*---\s*\n(.*?)(?=(?:\n---\s*Sayfa\s+\d+\s*---)|\Z)", extracted.text, flags=re.S):
+            page_blocks[int(m.group(1))] = _norm(m.group(2))
+    default_page = 1 if (extracted.page_count or 1) >= 1 else 1
+    out: Dict[str, int] = {}
+    for pf in normalized.get("populated_fields") or []:
+        key = pf["key"]
+        if isinstance(explicit.get(key), int) and explicit[key] >= 1:
+            out[key] = explicit[key]
+            pf["source_page"] = explicit[key]
+            continue
+        val_str = str(pf.get("value") or "")
+        val_norm = _norm(val_str)
+        found_page = None
+        if val_norm and len(val_norm) >= 3 and page_blocks:
+            for pno, ptext in page_blocks.items():
+                if val_norm in ptext:
+                    found_page = pno
+                    break
+        page_num = found_page or default_page
+        out[key] = page_num
+        pf["source_page"] = page_num
+    return out
 
 
 def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
@@ -624,6 +658,7 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     raw = _llm_call(_build_messages(extracted, filename))
 
     normalized = _normalize_llm_output(raw)
+    field_pages = _detect_field_pages(extracted, normalized)
     warnings: List[str] = list(extracted.warnings)
     warnings.extend(w for w in (raw.get("warnings") or []) if isinstance(w, str) and w.strip())
 
@@ -642,6 +677,7 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
 
     return {
         **normalized,
+        "field_pages": field_pages,
         "warnings": warnings,
         "suggested_template_code": suggest_template(
             normalized.get("test_type"),
@@ -718,15 +754,58 @@ def _tr_fold(s: str) -> str:
     return re.sub(r"[^a-z0-9\s]", " ", folded)
 
 
-def resolve_study_director(doc_sd_name: Optional[str], active_sds: Optional[List[Any]] = None) -> Dict[str, Any]:
+def _match_sd_account(doc_sd_name: Optional[str], active_list: List[Any]) -> Optional[Any]:
+    clean_doc_sd = _clean_str(doc_sd_name)
+    if not clean_doc_sd:
+        return None
+    doc_tokens = [t for t in _tr_fold(clean_doc_sd).split() if len(t) >= 2]
+    for u in active_list:
+        u_fold = _tr_fold(u.full_name)
+        u_tokens = [t for t in u_fold.split() if len(t) >= 2]
+        uname_fold = _tr_fold(u.username)
+        if _tr_fold(clean_doc_sd).strip() == u_fold.strip() or _tr_fold(clean_doc_sd).strip() == uname_fold.strip():
+            return u
+        if doc_tokens and u_tokens and (
+            all(t in u_tokens for t in doc_tokens) or all(t in doc_tokens for t in u_tokens)
+        ):
+            return u
+    return None
+
+
+def _split_director_values(raw_val: Any) -> List[str]:
+    if raw_val is None or raw_val == "" or raw_val == []:
+        return []
+    if isinstance(raw_val, list):
+        out: List[str] = []
+        for item in raw_val:
+            if isinstance(item, dict):
+                v = _clean_str(item.get("value") or item.get("study_director") or item.get("name"))
+                if v:
+                    out.append(v)
+            else:
+                out.extend(_split_director_values(item))
+        return out
+    clean = _clean_str(raw_val)
+    if not clean:
+        return []
+    parts = [p for p in (_clean_str(x) for x in re.split(r"[|;\n]+", clean)) if p]
+    return parts
+
+
+def resolve_study_director(
+    doc_sd_name: Optional[str],
+    active_sds: Optional[List[Any]] = None,
+    *,
+    sources: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """
     FAZ 6.2 — Çalışma Direktörü (SD) Eşleştirme ve Devir Mantığı:
-    Belgeden okunan `study_director` adını veritabanındaki AKTİF (`is_active == True`) `STUDY_DIRECTOR`
+    Belgeden okunan `study_director` adaylarını veritabanındaki AKTİF (`is_active == True`) `STUDY_DIRECTOR`
     kullanıcılarıyla karşılaştırır.
-    - Eşleşirse doğrudan o kişiyi atar (`requires_handover = False`).
-    - Eşleşmezse (örn. işten ayrılmış eski çalışan 'Yiğit BABAOĞLU' ise), ezbere sessiz atama yapmaz;
-      kullanıcıya devir seçim kutusu göstermek üzere `requires_handover = True` ve varsayılan aktif SD'yi
-      (`Ezgi Nur AKIN`) döner.
+    - Tek bir aday varsa ve aktif SD ile eşleşirse doğrudan o kişiyi atar (`requires_handover = False`).
+    - Birden fazla farklı direktör adayı varsa erken tekil seçim yapmaz (`status = 'MULTIPLE_CANDIDATES'`,
+      `matched_sd_id = None`); tüm adayları belge kaynaklarıyla döndürür ve Planlama ekranında açık seçim ister.
+    - Eşleşmezse (`HANDOVER_REQUIRED`), otomatik kişi seçmeden devir seçim kutusu açtırır.
     """
     active_list = list(active_sds or [])
     active_serialized = [
@@ -734,58 +813,114 @@ def resolve_study_director(doc_sd_name: Optional[str], active_sds: Optional[List
         for u in active_list
     ]
     default_sd = active_list[0] if active_list else None
-    clean_doc_sd = _clean_str(doc_sd_name)
 
-    if not clean_doc_sd:
+    raw_sources: List[Dict[str, Any]] = []
+    if sources:
+        for src in sources:
+            if isinstance(src, dict):
+                for part in _split_director_values(src.get("value") or src.get("document_sd_name")):
+                    raw_sources.append({**src, "value": part})
+            else:
+                for part in _split_director_values(src):
+                    raw_sources.append({"value": part})
+    elif doc_sd_name:
+        for part in _split_director_values(doc_sd_name):
+            raw_sources.append({"value": part})
+
+    candidate_entries: List[Dict[str, Any]] = []
+    distinct_keys: List[str] = []
+    for src in raw_sources:
+        clean_name = _clean_str(src.get("value"))
+        if not clean_name:
+            continue
+        matched_u = _match_sd_account(clean_name, active_list)
+        cand_key = (
+            f"id:{matched_u.id}"
+            if matched_u is not None
+            else f"name:{' '.join(_tr_fold(clean_name).split())}"
+        )
+        if cand_key not in distinct_keys:
+            distinct_keys.append(cand_key)
+        candidate_entries.append(
+            {
+                "document_sd_name": clean_name,
+                "source_doc_id": src.get("source_doc_id"),
+                "source_filename": src.get("source_filename"),
+                "source_page": src.get("source_page") or 1,
+                "doc_category": src.get("doc_category"),
+                "doc_category_label": src.get("doc_category_label"),
+                "matched_sd_id": matched_u.id if matched_u is not None else None,
+                "matched_sd_name": matched_u.full_name if matched_u is not None else None,
+                "status": "MATCHED" if matched_u is not None else "HANDOVER_REQUIRED",
+            }
+        )
+
+    if not candidate_entries:
         return {
             "status": "DEFAULT_ASSIGNED",
             "requires_handover": False,
+            "requires_selection": True,
             "document_sd_name": None,
             "matched_sd_id": None,
             "matched_sd_name": None,
             "suggested_sd_id": default_sd.id if default_sd else None,
             "suggested_sd_name": default_sd.full_name if default_sd else None,
             "active_sds": active_serialized,
+            "candidates": [],
             "message": f"Varsayılan aktif Çalışma Direktörü: {default_sd.full_name if default_sd else 'Tanımsız'}",
         }
 
-    doc_tokens = [t for t in _tr_fold(clean_doc_sd).split() if len(t) >= 2]
-    matched_sd = None
-    for u in active_list:
-        u_fold = _tr_fold(u.full_name)
-        u_tokens = [t for t in u_fold.split() if len(t) >= 2]
-        uname_fold = _tr_fold(u.username)
-        if _tr_fold(clean_doc_sd).strip() == u_fold.strip() or _tr_fold(clean_doc_sd).strip() == uname_fold.strip():
-            matched_sd = u
-            break
-        if doc_tokens and u_tokens and (
-            all(t in u_tokens for t in doc_tokens) or all(t in doc_tokens for t in u_tokens)
-        ):
-            matched_sd = u
-            break
+    if len(distinct_keys) > 1:
+        cand_labels = [
+            f"{c['document_sd_name']} ({c['source_filename']})" if c.get("source_filename") else c["document_sd_name"]
+            for c in candidate_entries
+        ]
+        joined_names = " / ".join(dict.fromkeys(c["document_sd_name"] for c in candidate_entries))
+        return {
+            "status": "MULTIPLE_CANDIDATES",
+            "requires_handover": True,
+            "requires_selection": True,
+            "document_sd_name": joined_names,
+            "matched_sd_id": None,
+            "matched_sd_name": None,
+            "suggested_sd_id": None,
+            "suggested_sd_name": None,
+            "active_sds": active_serialized,
+            "candidates": candidate_entries,
+            "message": (
+                f"Belgelerde birden fazla Çalışma Direktörü adayı tespit edildi: {', '.join(cand_labels)}. "
+                f"Çalışmayı yürütecek aktif SD'yi seçin:"
+            ),
+        }
 
-    if matched_sd is not None:
+    first = candidate_entries[0]
+    clean_doc_sd = first["document_sd_name"]
+    if first["matched_sd_id"] is not None:
         return {
             "status": "MATCHED",
             "requires_handover": False,
+            "requires_selection": False,
             "document_sd_name": clean_doc_sd,
-            "matched_sd_id": matched_sd.id,
-            "matched_sd_name": matched_sd.full_name,
-            "suggested_sd_id": matched_sd.id,
-            "suggested_sd_name": matched_sd.full_name,
+            "matched_sd_id": first["matched_sd_id"],
+            "matched_sd_name": first["matched_sd_name"],
+            "suggested_sd_id": first["matched_sd_id"],
+            "suggested_sd_name": first["matched_sd_name"],
             "active_sds": active_serialized,
-            "message": f"Belgedeki Çalışma Direktörü '{clean_doc_sd}', aktif SD '{matched_sd.full_name}' ile eşleşti.",
+            "candidates": candidate_entries,
+            "message": f"Belgedeki Çalışma Direktörü '{clean_doc_sd}', aktif SD '{first['matched_sd_name']}' ile eşleşti.",
         }
 
     return {
         "status": "HANDOVER_REQUIRED",
         "requires_handover": True,
+        "requires_selection": True,
         "document_sd_name": clean_doc_sd,
         "matched_sd_id": None,
         "matched_sd_name": None,
         "suggested_sd_id": default_sd.id if default_sd else None,
         "suggested_sd_name": default_sd.full_name if default_sd else None,
         "active_sds": active_serialized,
+        "candidates": candidate_entries,
         "message": (
             f"Belgede SD olarak '{clean_doc_sd}' görünüyor (Aktif personel listesinde yok). "
             f"Çalışmayı devralacak aktif SD'yi seçin:"
@@ -867,15 +1002,32 @@ def aggregate_dossier(
         candidates: List[Dict[str, Any]] = []
         for doc in valid_docs:
             ed = doc.extracted_data or {}
+            cat = ed.get("doc_category") or getattr(doc, "doc_category", None) or "OTHER"
+            fpages = ed.get("field_pages") if isinstance(ed.get("field_pages"), dict) else {}
+            doc_page = fpages.get(field_key) or ed.get("source_page") or 1
+            if field_key == "study_director":
+                raw_sd = ed.get("study_director_candidates") or ed.get("study_directors") or ed.get("study_director")
+                for part in _split_director_values(raw_sd):
+                    candidates.append(
+                        {
+                            "value": part,
+                            "source_doc_id": doc.id,
+                            "source_filename": doc.original_filename,
+                            "source_page": doc_page,
+                            "doc_category": cat,
+                            "doc_category_label": DOC_CATEGORY_LABELS.get(cat, cat),
+                        }
+                    )
+                continue
             val = ed.get(field_key)
             if val is None or val == "" or val == []:
                 continue
-            cat = ed.get("doc_category") or getattr(doc, "doc_category", None) or "OTHER"
             candidates.append(
                 {
                     "value": val,
                     "source_doc_id": doc.id,
                     "source_filename": doc.original_filename,
+                    "source_page": doc_page,
                     "doc_category": cat,
                     "doc_category_label": DOC_CATEGORY_LABELS.get(cat, cat),
                 }
@@ -901,6 +1053,7 @@ def aggregate_dossier(
             "value": winner["value"],
             "source_doc_id": winner["source_doc_id"],
             "source_filename": winner["source_filename"],
+            "source_page": winner.get("source_page") or 1,
             "doc_category": winner["doc_category"],
             "doc_category_label": winner["doc_category_label"],
             "all_sources": candidates_sorted,
@@ -979,8 +1132,13 @@ def aggregate_dossier(
 
     test_type_val = (merged_fields.get("test_type") or {}).get("value")
     guideline_val = (merged_fields.get("guideline") or {}).get("value")
-    doc_sd_val = (merged_fields.get("study_director") or {}).get("value")
-    sd_resolution = resolve_study_director(doc_sd_val, active_sds)
+    sd_field = merged_fields.get("study_director") or {}
+    doc_sd_val = sd_field.get("value")
+    sd_resolution = resolve_study_director(
+        doc_sd_val, active_sds, sources=sd_field.get("all_sources"),
+    )
+    if sd_resolution.get("status") == "MULTIPLE_CANDIDATES" and merged_fields.get("study_director"):
+        merged_fields["study_director"]["value"] = sd_resolution["document_sd_name"]
 
     return {
         "dossier_key": resolved_dossier_key,

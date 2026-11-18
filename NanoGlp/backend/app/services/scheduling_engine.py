@@ -476,14 +476,12 @@ def _assign_roles(
     return assignment, unfilled
 
 
-def compute_friday_alignment_offset(acclimatization_start_date: date, min_offset_days: int = 0) -> int:
-    """
-    G0 sabit kalarak (minimum 4 gün aklimatizasyon korunarak) G4 ekstraksiyon adımını
-    ilk uygun Cuma gününe hizalayan ek aklimatizasyon gün sayısını hesaplar.
-    Cuma ekstraksiyon -> Cmt/Paz su banyosunda -> Pazartesi enjeksiyon -> Salı/Çarşamba/Perşembe gözlem (0 hafta sonu insan görevi).
-    """
+def compute_friday_alignment_offset(
+    acclimatization_start_date: date, min_offset_days: int = 0, *, extraction_day: int = 4,
+) -> int:
+    """Başlangıç sabitken şablonun ekstraksiyon adımını ilk uygun Cuma'ya hizalar."""
     start_offset = max(0, int(min_offset_days))
-    base_ex_date = acclimatization_start_date + timedelta(days=4 + start_offset)
+    base_ex_date = acclimatization_start_date + timedelta(days=extraction_day + start_offset)
     return start_offset + ((4 - base_ex_date.weekday()) % 7)
 
 
@@ -578,10 +576,12 @@ def _find_next_available_water_bath_offset(
     """
     Çalkalamalı Su Banyosu 1 (EQ-WB-001) cihazının bu çalışmanın Polar/Apolar ekstraksiyonu için
     72 saat boyunca yarı-açık `[start, end)` aralığında tepe eşzamanlı kullanım (`peak_concurrent_usage`)
-    kapasitesini aşmadan müsait olduğu ilk günü (ve G4'e göre gün ofsetini) bulur.
+    kapasitesini aşmadan müsait olduğu ilk günü ve şablona göre ek gün ofsetini bulur.
     """
     max_polar = water_bath.polar_capacity or 3
     max_apolar = water_bath.non_polar_capacity or 1
+    template = get_template(study.template_code or DEFAULT_TEMPLATE_CODE, db=db)
+    extraction_day = template.extraction_chain_start_day
     study_ext = get_study_extraction_usage(study)
     ex_steps = [
         ex
@@ -605,7 +605,7 @@ def _find_next_available_water_bath_offset(
             polar_intervals.append((other_start, other_end, ex.study or ex, key_id))
 
     for candidate_offset in range(max(0, current_offset) + 1, max(0, current_offset) + 60):
-        cand_ex_date = acclimatization_start_date + timedelta(days=4 + candidate_offset)
+        cand_ex_date = acclimatization_start_date + timedelta(days=extraction_day + candidate_offset)
         wb_start = datetime.combine(cand_ex_date, time(8, 0))
         wb_end = wb_start + timedelta(hours=72)
 
@@ -618,7 +618,7 @@ def _find_next_available_water_bath_offset(
             return candidate_offset, cand_ex_date
 
     fallback_offset = max(0, current_offset) + 3
-    return fallback_offset, acclimatization_start_date + timedelta(days=4 + fallback_offset)
+    return fallback_offset, acclimatization_start_date + timedelta(days=extraction_day + fallback_offset)
 
 
 def build_conflict_resolutions(
@@ -657,8 +657,12 @@ def build_conflict_resolutions(
         )
         if study:
             base_day0 = study.acclimatization_start_date or study.target_start_date or date.today()
-            fri_offset = compute_friday_alignment_offset(base_day0, study.extraction_start_offset_days or 0)
-            fri_date = base_day0 + timedelta(days=4 + fri_offset)
+            template = get_template(study.template_code or DEFAULT_TEMPLATE_CODE, db=db)
+            extraction_day = template.extraction_chain_start_day
+            fri_offset = compute_friday_alignment_offset(
+                base_day0, study.extraction_start_offset_days or 0, extraction_day=extraction_day,
+            )
+            fri_date = base_day0 + timedelta(days=extraction_day + fri_offset)
             resolutions.append(
                 {
                     "action": "ALIGN_EXTRACTION_TO_FRIDAY",
@@ -2064,7 +2068,9 @@ def schedule_new_study(
 
     if align_extraction_to_friday:
         min_off = extraction_start_offset_days if extraction_start_offset_days is not None else (study.extraction_start_offset_days or 0)
-        offset_days = compute_friday_alignment_offset(acclimatization_start_date, min_off)
+        offset_days = compute_friday_alignment_offset(
+            acclimatization_start_date, min_off, extraction_day=template.extraction_chain_start_day,
+        )
     elif extraction_start_offset_days is not None:
         offset_days = max(0, int(extraction_start_offset_days))
     else:
@@ -2094,11 +2100,11 @@ def schedule_new_study(
         )
     existing_assignees = {ex.id: {u.id for u in ex.assignees} for ex in existing_steps}
 
-    # 3) Şablon → baz zaman pencereleri (G4 ve sonrası biyolojik zincir olarak birlikte hareket eder)
+    # 3) Ekstraksiyon ve onu izleyen adımlar birlikte ötelenir.
     day0 = datetime.combine(acclimatization_start_date, time.min)
     planned: List[Tuple[TemplateStep, datetime, datetime, int]] = []
     for ts in template.steps:
-        effective_day = ts.day + (offset_days if ts.day >= 4 else 0)
+        effective_day = ts.day + (offset_days if ts.day >= template.extraction_chain_start_day else 0)
         start = day0 + timedelta(days=effective_day, hours=ts.start.hour, minutes=ts.start.minute)
         planned.append((ts, start, start + timedelta(minutes=ts.duration_minutes), effective_day))
 
@@ -3706,7 +3712,9 @@ def apply_conflict_resolution(
         db.commit()
 
     elif action == "ALIGN_EXTRACTION_TO_FRIDAY":
-        offset = compute_friday_alignment_offset(base_day0, study.extraction_start_offset_days or 0)
+        offset = compute_friday_alignment_offset(
+            base_day0, study.extraction_start_offset_days or 0, extraction_day=template.extraction_chain_start_day,
+        )
         res = schedule_new_study(
             db=db,
             study_id=study.id,

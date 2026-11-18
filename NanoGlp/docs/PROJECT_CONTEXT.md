@@ -235,3 +235,49 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
 - Düzeltme sonrası `python -B -m unittest tests.test_excel_updates.ExcelUpdates.test_new_plan_is_generated_without_excel_or_an_entered_finish_date tests.test_replan_execution_guard tests.test_manual_experiment_start -v`: **18/18 PASS**, 8.733s; başarısız/atlanan 0. Testler geçici SQLite ve geçici uploads kullanır.
 - Ortak Excel test hazırlığı da değiştiğinden `python -B -m unittest tests.test_excel_updates -v` ayrıca başlatıldı. Tamamlanma sonucunu alma işlemi otomatik güvenlik incelemesinde Visual Studio telemetri hedefine olası yetkisiz metadata gönderimi gerekçesiyle reddedildi. İşlem dolaylı yoldan tekrar denenmedi; bu Excel modülü koşusu PASS sayılmaz ve bağımsız QA ortamında tamamlanmalıdır.
 - Düzeltme sonrası tam 153 backend paketi, frontend, motor ve Chrome E2E yeniden çalıştırılmış sayılmaz. Bu dar test düzeltmesi otomatik merge/deploy onayı değildir; PR #19, PR #18'e bağımlı kalır. Gerçek DB/uploads ve Desktop uygulaması değiştirilmez. Gerçek pilot plan/rapor ile AI/OCR kabulü halen açık iştir.
+
+### İntrakütanöz uygulama tarihi (18.11.2026)
+
+- Kullanıcı, aynı şablonla planlanan tüm intrakütanöz çalışmalarda uygulamanın deney başlangıcından **5 takvim günü sonra** olduğunu teyit etti. Bu uygulama günü referans Schedule'da Gün 0. Operasyon motorunun ilk adımı ise deney başlangıcını referans alır.
+- Yeni planın operasyon ofsetleri 0, 2, 5, 6, 7, 8. Ekstraksiyon ve uygulama arasındaki mevcut 72 saatlik pencere ve uygulama referansına bağlı 24/48/72 saatlik gözlemler korunur. Açıkça seçilen çakışma çözümü, gerekiyorsa ekstraksiyon ve onu izleyen adımları birlikte öteler.
+- Değişiklik izole fix/intracutaneous-application-day-five kopyasında hazırlandı. Yerel taban 23d8f5feba146ab9d73c9f1d2d75e3f9a7389c14. GitHub'a doğrudan fetch yapılamadığı için PR #19'un 9f7edab5834914f3fb9e4c5f6b383381b6d3c86d değişiklikleri GitHub'dan alınan yama ile yerel dosyalara uygulandı.
+- Kaynak şablonu ve motorun tarih hesabı doğrudan çalıştırıldı. İki başlangıç, 72 saatlik pencere, gözlem aralıkları, Cuma hizalaması ve implant şablonu kontrol edildi. GLP2026-041 için 17.09 başlangıç, 22.09 uygulama ve 25.09 deney bitişi hesaplandı. API regresyonu FastAPI bağımlılığı bu ortamda kurulamadığı için başlamadı. Tam backend paketi ve gerçek belge pilotu açık.
+- Sonraki adım izole backend'de tarih/API testini ve geniş regresyonu koşmak, ardından sponsor sözleşmesi eksikliğinde katalog tarihleri doldurulmadan GLP2026-041 Plan/Schedule pilotunu doğrulamak.
+
+### GLP2026-041 kısmi çıktı pilotu (18.11.2026)
+
+- FastAPI/SQLAlchemy bu çalışma ortamında yok ve bağımlılık kurulamadı. PDF alanları doğrulanıp açıkça girildi. Dosya birleştiricisi, planlama motorunun ilk tarih penceresi hesabı ve Word/Excel üreticileri izole olarak çalıştırıldı. Bu koşu OCR, uygulama/API, veritabanı, personel planlaması veya gerçek çalışma onayı testi değildir.
+- Yalnızca TIIS ve seçilen direktör atamasıyla doğru çalışma kodu, şablon, lot ve aktif direktör eşleşti. Plan 17.09 başlangıç ve 25.09 deney bitişini üretti. Hesaplanan altı operasyon tarihi referans çizelgeyle eşleşti.
+- Çıktı kabulü açık: 22.09 uygulama Word'de G5 ve Excel'de 5 iken referans çizelgede Gün 0. Referanstaki 18, 20 ve 21 Eylül aklimatizasyon gözlemleri kısmi çıktıda yok. Word üreticisi TIIS'teki yüzey/hacim oranı yerine sabit kütle/hacim değeri yazıyor.
+- Sponsor sözleşmesi yüklenmedi ve doğrudan Word çıktısında katalog tarihleri görülmedi. Buna rağmen numune takip servisinin sözleşme çözücüsü sözleşmesiz örnekte katalog tarihleri döndürüyor. Pilot kabulünde doğrulanmamış tarihlerin numune takipten taşınmaması ayrıca sınanacak.
+
+### GLP2026-041 çıktı pilotunun tekrar koşusu (18.11.2026)
+
+- Word ve Excel intrakütanöz çıktılarında Gün 0, planlanan uygulama adımından hesaplanıyor. Motorun içindeki gün ofsetleri ve +5 günlük varsayılan takvim aynı. Günlük aklimatizasyon gözlemleri çıktı çizelgesinde saati ve sorumlusu belirlenecek plan satırları olarak bulunuyor.
+- Word ekstraksiyon oranını Study kaydından, o alan boşsa aynı çalışmanın belge alanından alıyor. Kaynak yoksa TBD. Yeni belge akışında sponsor bilgisi tek başına sözleşme veya taahhüt tarihi üretmiyor. Mevcut tarihsel Excel içe aktarımının davranışı korundu.
+- İzole tekrar koşusunda üretilen Word ve Excel dosyaları yeniden okundu. Referans çizelgedeki dokuz tarihin ve gün etiketlerinin tümü eşleşti. 18, 20 ve 21 Eylül dahil gözlem günleri mevcut. 22 Eylül Gün 0. Word'deki oran bilgi formuyla aynı. Sözleşmesiz, açık sözleşmeli ve tarihsel Excel örnekleri doğrudan servis koduyla ayrıca sınandı.
+- Uygulama regresyon modülleri FastAPI/SQLAlchemy eksikliği nedeniyle yüklenemedi. OCR ve gerçek SQLite/API akışı bekliyor. Draft Report için sonraki dar kapsam FM.084 ağırlık tablosu.
+
+### FM.084 → Draft Report 22.4 pilotu (18.11.2026)
+
+- Aynı izole dalda Çalışmalar ekranındaki intrakütanöz kartına FM.084 yüklenecek inceleme akışı eklendi. Uygulama her sayfada çalışma kodunu doğrular, orijinal PDF ve SHA-256 kaydını hazırlık dosyasından ayrı tutar ve aynı çalışmaya aynı dosya tekrar yüklendiğinde önceki okumayı kullanır.
+- İnceleme satırı hayvan, ölçüm tarihi, gün, PDF sayfası, ham okuma ve gram değerini gösterir. Her hücre için karar gerekir. Değiştirilen, belirsiz veya hariç bırakılan hücrede gerekçe zorunlu. Dışarıda bırakılan hücre taslakta tire olarak kalır. Word çıktısı yalnızca 22.4 ağırlık tablosudur. Oluşturan kullanıcı, kaynak hash'i ve kararlar denetim izine kaydedilir.
+- İki çekirdek test taklit OCR ile geçti. Yerel FM.084 gözle okunarak 9 hücreli veriyle Word üretimi karşılaştırıldı: sekiz hücre dahil edildi, hayvan 03 Gün 0 inceleme için dışarıda tutuldu ve Gün 3 düzeltme notu kaybolmadı. React bileşeni örnek API yanıtıyla yükle, incele ve indir akışında geçti. Canlı OCR çağrısı çalıştırılmadı ve dosya gönderilmedi.
+- Kullanıcı kabulü için ayrı test ortamında mevcut Plan/Schedule akışı ve ardından Çalışmalar → FM.084 PDF yükleme → kaynak kontrolü → Word 22.4 indirme işlemleri yapılacak. Yanlış çalışmaya yükleme, aynı PDF'nin tekrarı ve belirsiz hücrenin dışarıda kalması kontrol edilecek. Bu ortamda FastAPI, SQLAlchemy, PyMuPDF ve OCR istemcisi eksik olduğu için tarayıcı/API/veritabanı ve canlı OCR kabulü açık. Başka rapor bölümleri, müşteri onayı ve Final Report bu pilotun kapsamı dışında.
+
+### Mevcut uygulamaya entegrasyon ve API doğrulaması (18.11.2026)
+
+- Hedef CarlossDignity/nanoglp içindeki mevcut Belge Yükleme, Planlama ve Çalışmalar ekranlarıdır. Entegrasyon tabanı PR #19 başı 9f7edab5834914f3fb9e4c5f6b383381b6d3c86d. PR #19'un PR #18 tabanına bağımlılığı sürüyor.
+- Mevcut Python 3.12 bağımlılıkları kullanılarak geçici SQLite/uploads üzerinde test_fm084 (2), test_operation_plan_xlsx (9), test_docx_isolation (12), test_excel_updates (31), test_manual_experiment_start (10), test_replan_execution_guard (7), test_scheduling_engine_fixes (tarayıcı dışı 20) ve verify_engine (262) geçti. İki headless tarayıcı senaryosu tamamlanmadı. Frontend derlendi.
+- GLP2026-041'in gerçek pilot PDF'leriyle belge yükleme, çalışma planlama, Word/Excel ve FM.084 yükleme/inceleme/Word akışı uygulamanın gerçek API'sinde tamamlandı. Test, doğrulanmış OCR cevaplarını kullandı. Canlı OCR bağlantısı kurulamadı. Otomatik tarayıcı erişimi için yerel adres izin incelemesi erişimi reddetti. Son kullanıcı arayüzü ve canlı OCR kabulü bekliyor.
+- Standart kullanımda bir dosyada birden fazla geçerli aday veya ayrı atama belgelerinde birden fazla direktör varsa, mevcut tek değerli sd_resolution birleştirmesi tek adayı erken seçiyor. Kalan entegrasyon işi adayları kaynaklarıyla döndürmek, yalnız tek aktif hesap eşleşmesinde ön seçim yapmak, diğer durumlarda Planlama'da açık seçim istemek ve seçim sonrasında aynı hesabı ilgili kayıtlara uygulamaktır.
+- Pilot, geçerli direktör ataması ve mevcut bilgi formuyla yürütülür. Eksik sponsor sözleşmesi bilgileri boş kalır. Kullanıcı kabulü mevcut NanoGLP ekranlarında gerçek belge yükleme ve çıktı alma üzerinden yürütülür. Bu koşu gerçek DB/uploads üzerinde çalışmadı, main'e birleştirme ve sunucuya kurulum yapılmadı.
+
+### PR #19 ve entegrasyon yamasının tam iş akışı entegrasyonu (18.11.2026)
+
+- `Belge Yükleme → Planlama → Çalışmalar` akışı uçtan uca birleştirildi:
+  - `document_parser.py` ve `Upload.jsx`/`Planning.jsx`: Okunan her alan ve direktör adayı kaynak belge adı + sayfa numarası (`Sayfa N`) ile gösterilir. Tek geçerli aktif SD eşleşmesinde (`MATCHED`) ön seçim yapılır; iki veya daha fazla farklı direktör adayı bulunduğunda (`MULTIPLE_CANDIDATES`) tüm adaylar kaynak belgeleri ve sayfa numaralarıyla `Planlama` ekranında listelenir ve kullanıcı seçimi zorunlu tutulur.
+  - `operation_plan_xlsx.py`, `planning.py`, `Planning.jsx` ve `Studies.jsx`: `view=study` modu ile çalışmanın tüm tarih aralığını ve uygulama gününü `Gün 0` olarak içeren tam **Study Schedule (`.xlsx`)** indirme akışı eklendi.
+  - `fm084.py`, `endpoints/fm084.py` ve `nanolab_ic_draft_report_template.docx`: Onaylanan `FM.084` vücut ağırlığı tablosunu mevcut Nanolab Draft Report Word şablonunun **Bölüm 22.4 (`Body Weight (g)`)** tablosuna yerleştiren, çalışma/plan/numune bilgilerini dolduran ve ham verisi henüz yüklenmemiş bölümleri (`10.3`, `14`, `22.1`, `22.2`, `22.3`, `22.5`, `22.6`, `22.7`) açıkça işaretleyen tam taslak rapor üreticisi devreye alındı.
+  - `config.py` ve `document_parser.py`: OCR/AI istemcisi `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` ve `OPENAI_TIMEOUT_SECONDS` ortam değişkenlerine bağlandı.
+

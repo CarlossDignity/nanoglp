@@ -124,6 +124,18 @@ export const applyConflictResolution = (conflictId, data) =>
 export const exportStudyPlanDocx = (studyId) =>
   api.get(`/studies/${studyId}/export-study-plan`, { responseType: 'blob' });
 
+export const uploadFm084 = (studyId, file) => {
+  const body = new FormData();
+  body.append('file', file);
+  return api.post(`/studies/${studyId}/fm084`, body, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 180000,
+  });
+};
+
+export const exportFm084Draft = (studyId, documentId, rows) =>
+  api.post(`/studies/${studyId}/fm084/${documentId}/draft`, { rows }, { responseType: 'blob' });
+
 export const downloadStudyPlanDocx = async (studyId, studyCode = '') => {
   const res = await exportStudyPlanDocx(studyId);
   const blob = new Blob([res.data], {

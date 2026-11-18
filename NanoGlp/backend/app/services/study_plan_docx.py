@@ -28,6 +28,11 @@ from app.models.study_step import StepStatus, StudyStep
 from app.models.user import UserRole
 from app.services.document_parser import FIELD_CATEGORY_PRIORITY
 from app.models.sample import SampleRecord
+from app.services.study_schedule import (
+    INTRACUTANEOUS_APPLICATION_ORDER,
+    INTRACUTANEOUS_CODE,
+    acclimatization_observation_days,
+)
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "nanolab_ic_study_plan_template.docx"
 
@@ -153,7 +158,10 @@ def _extract_contact_parts(contact_raw: str) -> tuple[str, str]:
     return phone, email
 
 
-def _insert_operational_schedule_table(doc: DocxDocument, anchor_table, steps: List[StudyStep], g0_date: Optional[date]) -> None:
+def _insert_operational_schedule_table(
+    doc: DocxDocument, anchor_table, steps: List[StudyStep],
+    start_date: Optional[date], template_code: Optional[str],
+) -> None:
     """
     Bölüm 4 (STUDY SCHEDULE - TENTATIVE) tablosunun hemen altına çalışmanın planlanan
     adımlarının Gün Kodu, Operasyonel Adım, Tarih, Saat ve Sorumlu Personelini gösteren
@@ -191,16 +199,32 @@ def _insert_operational_schedule_table(doc: DocxDocument, anchor_table, steps: L
         r.font.name = "Arial"
         r.font.size = Pt(8.5)
 
+    application_date = None
+    if template_code == INTRACUTANEOUS_CODE:
+        application = next((st for st in steps if st.step_order == INTRACUTANEOUS_APPLICATION_ORDER), None)
+        if application:
+            application_date = application.planned_start.date()
+    day_zero = application_date or start_date
+    rows = []
     for st in steps:
+        day = st.planned_start.date()
+        rows.append((
+            day, (day - day_zero).days if day_zero else st.study_day, st.step_name,
+            f"{st.planned_start:%H:%M} - {st.planned_end:%H:%M}",
+            ", ".join(u.full_name for u in st.assignees) or "TBD",
+        ))
+    if start_date and application_date:
+        for day in acclimatization_observation_days(start_date, application_date):
+            rows.append((day, (day - application_date).days, "Daily acclimatization observation", "TBD", "TBD"))
+
+    for day, day_offset, name, time_window, assignees in sorted(rows, key=lambda row: row[0]):
         row_cells = sched_table.add_row().cells
-        assignees_str = ", ".join(u.full_name for u in st.assignees) if st.assignees else "TBD"
-        day_offset = (st.planned_start.date() - g0_date).days if g0_date else st.study_day
         vals = (
             f"G{day_offset}",
-            st.step_name,
-            st.planned_start.strftime("%d.%m.%Y"),
-            f"{st.planned_start.strftime('%H:%M')} - {st.planned_end.strftime('%H:%M')}",
-            assignees_str,
+            name,
+            day.strftime("%d.%m.%Y"),
+            time_window,
+            assignees,
         )
         for idx, val in enumerate(vals):
             p = row_cells[idx].paragraphs[0]
@@ -293,7 +317,9 @@ def _doc_blocks(doc: DocxDocument):
     return blocks
 
 
-def _adapt_for_template(db: Session, doc: DocxDocument, study: Study, test_item_name: str) -> None:
+def _adapt_for_template(
+    db: Session, doc: DocxDocument, study: Study, test_item_name: str, extraction_ratio: str,
+) -> None:
     """
     FAZ 8.1 + 8.2 — ISO 10993-23 dışındaki şablonlar (ISO 10993-6 İmplantasyon, -5 Sitotoksisite, -10 Sensitizasyon,
     -11 Akut Sistemik) için kapak/onay başlığı, standart adı ve ilgili tüm bölümlerin (Objective, Materials & Methods,
@@ -323,7 +349,7 @@ def _adapt_for_template(db: Session, doc: DocxDocument, study: Study, test_item_
         "STANDARD": tpl.standard,
         "POLAR": polar,
         "NONPOLAR": non_polar,
-        "RATIO": study.extraction_ratio or "3.0 g/10 mL (0.2 g/mL)",
+        "RATIO": extraction_ratio,
         "TEMP": "37 ± 1",
         "HOURS": "72 ± 2",
         "N_ANIMALS": tpl.cage_count or "N/A",
@@ -530,7 +556,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
 
     polar_label = "polar (0.9% NaCl)"
     non_polar_label = "non-polar (Cottonseed oil)"
-    extraction_ratio_label = "3.0 g/10 mL (0.2 g/mL)"
+    extraction_ratio_label = value("extraction_ratio", "extraction_ratio")
     extraction_temp_label = "37 ± 1"
     extraction_hours_label = "72 ± 2"
 
@@ -699,7 +725,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                 slots.fill_cell(row.cells[2], sched_map[label])
 
         # Bölüm 4 tablosunun hemen altına Operasyonel Takvim Tablosunu ekle
-        _insert_operational_schedule_table(doc, t_sched, steps, g0_date)
+        _insert_operational_schedule_table(doc, t_sched, steps, g0_date, study.template_code)
 
     # Table[2]: Section 5.1 — Test item details
     for t in doc.tables:
@@ -762,7 +788,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
 
     # FAZ 8.1: ISO 10993-23 dışı şablonlar için başlık / standart / Annex A uyarlaması
     try:
-        _adapt_for_template(db, doc, study, test_item_name)
+        _adapt_for_template(db, doc, study, test_item_name, extraction_ratio_label)
     except Exception:
         pass
 

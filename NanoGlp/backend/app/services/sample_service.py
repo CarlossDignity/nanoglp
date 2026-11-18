@@ -358,7 +358,7 @@ def classify_animal_consumable_status(raw_status: Optional[str]) -> Dict[str, An
 
 
 def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
-    """FAZ 9.3: Sponsor sözleşmesi tarihi ve müşteri taahhüt (planlanan gönderim) tarihini çözümler."""
+    """Use study-level contract data, with legacy lookup only for Excel imports."""
     wf = dict(sample.workflow or {})
     stored_contract = wf.get("_contract") or {}
     ag_date = sample.study_agreement_date or parse_date_any(stored_contract.get("agreement_date"))
@@ -368,17 +368,18 @@ def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
     email = stored_contract.get("email")
 
     fk = None
-    for cand in (sample.billing_company, sample.sponsor_name):
-        c_fk = _wf_firm_cat(cand)
-        if c_fk in SPONSOR_AGREEMENT_CATALOG:
-            fk = c_fk
-            break
-    if fk is None:
-        item_k = norm_key(sample.test_item_name)
-        if "merken" in item_k:
-            fk = "elisa"
-        elif "forenscope" in item_k:
-            fk = "forenscope"
+    if wf.get("_excel_source"):
+        for cand in (sample.billing_company, sample.sponsor_name):
+            c_fk = _wf_firm_cat(cand)
+            if c_fk in SPONSOR_AGREEMENT_CATALOG:
+                fk = c_fk
+                break
+        if fk is None:
+            item_k = norm_key(sample.test_item_name)
+            if "merken" in item_k:
+                fk = "elisa"
+            elif "forenscope" in item_k:
+                fk = "forenscope"
 
     if fk and fk in SPONSOR_AGREEMENT_CATALOG:
         cat = SPONSOR_AGREEMENT_CATALOG[fk]
@@ -2201,7 +2202,7 @@ def sync_faz_9_3_sample_fields(db: Session) -> Dict[str, Any]:
             s.draft_report_date = None
 
         sp_info = resolve_sponsor_agreement_info(s)
-        if sp_info:
+        if any(sp_info.values()):
             if not s.study_agreement_date and sp_info.get("agreement_date"):
                 s.study_agreement_date = sp_info["agreement_date"]
             if not s.contacts and (sp_info.get("person") or sp_info.get("email")):
