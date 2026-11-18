@@ -560,9 +560,23 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     lot_batch = value("test_item_batch", "lot_batch_no", "lot_no")
     mfg_date = _fmt_iso_date(value("manufacture_date", "manufacture_date", "manufacture_date"))
     exp_date = _fmt_iso_date(value("expiry_date", "expiry_date", "expiry_date"))
-    storage_cond = value("test_item_storage_condition", "storage_conditions", "storage_condition")
-    physical_state = value("physical_state", "physical_state")
-    sterility = value("sterility", "sterility")
+    from app.services import fm084 as _fm084_svc
+    from app.services import raw_forms as _raw_forms_svc
+    storage_cond = _fm084_svc._translate_storage_en(value("test_item_storage_condition", "storage_conditions", "storage_condition"))
+    physical_state = _fm084_svc._translate_appearance_en(value("physical_state", "physical_state"))
+    sterility = _fm084_svc._translate_sterility_en(value("sterility", "sterility"))
+    sponsor_address = _val(dossier_fields.get("sponsor_address"))
+
+    raw_map = {}
+    try:
+        if study.id:
+            raw_map = _raw_forms_svc.get_study_raw_forms_map(db, study.id)
+    except Exception:
+        raw_map = {}
+    origin_doc = raw_map.get("ANIMAL_ORIGIN")
+    origin_sum = (origin_doc.extracted_data or {}).get("summary") if origin_doc and isinstance(origin_doc.extracted_data, dict) else None
+    fm083_doc = raw_map.get("FM083")
+    fm083_sum = (fm083_doc.extracted_data or {}).get("summary") if fm083_doc and isinstance(fm083_doc.extracted_data, dict) else None
 
     polar_label = "polar (0.9% NaCl)"
     non_polar_label = "non-polar (Cottonseed oil)"
@@ -570,9 +584,12 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     extraction_temp_label = "37 ± 1"
     extraction_hours_label = "72 ± 2"
 
-    animal_count_val = study.animal_count or dossier_fields.get("animal_count")
+    animal_count_val = study.animal_count or dossier_fields.get("animal_count") or (fm083_sum.get("animal_count") if fm083_sum else None)
     animal_count_str = f"{animal_count_val} animals" if animal_count_val else "TBD"
-    animal_source_str = _val(dossier_fields.get("animal_source"))
+    raw_origin_src = (origin_sum.get("source") or origin_sum.get("animal_source")) if origin_sum else None
+    if isinstance(raw_origin_src, str):
+        raw_origin_src = " ".join(raw_origin_src.split())
+    animal_source_str = _val(dossier_fields.get("animal_source"), raw_origin_src)
     diet_str = _val(dossier_fields.get("diet"))
 
     steps: List[StudyStep] = (
@@ -599,8 +616,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     study_personnel_names = _val(", ".join(u.full_name for u in personnel))
     personnel_phone = _val(", ".join(u.phone for u in personnel if u.phone))
     personnel_email = _val(", ".join(u.email for u in personnel if u.email))
-    managers = [u for u in personnel if u.role in (UserRole.TFM, UserRole.EXECUTIVE)]
-    management_name = _val(managers[0].full_name if len(managers) == 1 else None)
+    management_name = _val(dossier_fields.get("tfm_name"))
 
     doc = DocxDocument(str(TEMPLATE_PATH))
 
@@ -689,7 +705,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     # İsim ve Sponsor satırlarını bağlamına (önceki başlığa) göre doldur
     last_heading = ""
     last_signature_label = ""
-    for p in doc.paragraphs:
+    for p_idx, p in enumerate(doc.paragraphs):
         txt = p.text.strip()
         if not txt:
             continue
@@ -705,6 +721,10 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
         if slots.pattern.search(txt):
             if last_heading == "SPONSOR" and txt.startswith(slots.prefix):
                 slots.fill(p, [sponsor_name])
+                if sponsor_address != "TBD" and p_idx + 1 < len(doc.paragraphs):
+                    next_p = doc.paragraphs[p_idx + 1]
+                    if not next_p.text.strip():
+                        _set_paragraph_text(next_p, sponsor_address)
             elif last_heading == "SPONSOR REPRESENTATIVE (MONITORING SCIENTIST)" and txt.startswith("Name:"):
                 slots.fill(p, [_val(dossier_fields.get("sponsor_representative"))])
             elif last_heading == "STUDY PLAN AGREEMENT (APPROVALS)":

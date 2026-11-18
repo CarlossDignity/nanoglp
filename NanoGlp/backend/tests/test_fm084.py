@@ -150,11 +150,20 @@ class Fm084DraftTests(unittest.TestCase):
         self.assertEqual(sched["Study Completion Date"], "TBD")
         t22_4 = doc.tables[17]
         rows_22_4 = [[c.text.strip() for c in r.cells] for r in t22_4.rows]
-        self.assertEqual(rows_22_4[1], ["01", "Female", "3576 g", "3680 g", "—"])
-        self.assertEqual(rows_22_4[2], ["02", "Female", "—", "—", "—"])
-        self.assertEqual(rows_22_4[3], ["03", "Female", "—", "—", "4021 g"])
+        self.assertEqual(rows_22_4[1], ["01", "TBD", "3576 g", "3680 g", "—"])
+        self.assertEqual(rows_22_4[2], ["02", "TBD", "—", "—", "—"])
+        self.assertEqual(rows_22_4[3], ["03", "TBD", "—", "—", "4021 g"])
+        self.assertEqual(doc.tables[10].rows[3].cells[2].text.strip(), "TBD")
         self.assertEqual(doc.tables[14].rows[3].cells[2].text.strip(), "TBD")
         self.assertEqual(doc.tables[15].rows[3].cells[2].text.strip(), "TBD")
+        self.assertEqual(doc.tables[16].rows[3].cells[1].text.strip(), "TBD")
+        self.assertEqual(doc.tables[16].rows[4].cells[1].text.strip(), "TBD")
+        self.assertEqual(doc.tables[19].rows[2].cells[3].text.strip(), "TBD")
+        self.assertEqual(doc.tables[31].rows[2].cells[1].text.strip(), "TBD")
+        for tidx in (14, 15, 16):
+            t_text = "\n".join(c.text.strip() for r in doc.tables[tidx].rows for c in r.cells)
+            self.assertNotIn("0/3", t_text)
+            self.assertNotIn("Normal", t_text)
         full_text = "\n".join(p.text for p in doc.paragraphs)
         self.assertNotIn("KAYNAK EKSİK", full_text)
         self.assertNotIn("S0440724", full_text)

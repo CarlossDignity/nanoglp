@@ -292,9 +292,14 @@ def extract_fm090(content: bytes, filename: str, study_code: str, animal_count: 
     for idx, r in enumerate(sorted(raw_rows, key=lambda x: (x["day"], x["page"])), 1):
         day = int(r["day"])
         phase = "acclimatization" if day < 0 else "treatment"
-        m_mort = r.get("morning_mortality") or "H"
-        e_mort = r.get("evening_mortality") or "H"
-        dead_cnt = 0 if (m_mort == "H" and e_mort == "H") else int(r.get("dead_count") or 0)
+        m_mort = str(r.get("morning_mortality") or "").strip().upper()
+        e_mort = str(r.get("evening_mortality") or "").strip().upper()
+        if m_mort == "H" and e_mort == "H":
+            dead_cnt: int | None = 0
+        elif m_mort in ("H", "E") and e_mort in ("H", "E") and r.get("dead_count") is not None:
+            dead_cnt = int(r["dead_count"])
+        else:
+            dead_cnt = None
         iso_dt = _norm_date_iso(r.get("measured_on"))
         rows.append(
             {
@@ -303,38 +308,49 @@ def extract_fm090(content: bytes, filename: str, study_code: str, animal_count: 
                 "phase": phase,
                 "day": day,
                 "date": iso_dt,
-                "morning_mortality": m_mort,
+                "morning_mortality": m_mort or "TBD",
                 "morning_dead_animal": r.get("morning_dead_animal") or "-",
                 "morning_time": r.get("morning_time") or "",
-                "evening_mortality": e_mort,
+                "evening_mortality": e_mort or "TBD",
                 "evening_dead_animal": r.get("evening_dead_animal") or "-",
                 "evening_time": r.get("evening_time") or "",
                 "dead_count": dead_cnt,
-                "raw": f"Sabah: {m_mort} ({r.get('morning_time') or '-'}) / Akşam: {e_mort} ({r.get('evening_time') or '-'})",
+                "raw": f"Sabah: {m_mort or 'TBD'} ({r.get('morning_time') or '-'}) / Akşam: {e_mort or 'TBD'} ({r.get('evening_time') or '-'})",
             }
         )
 
-    acclim_days = [r["day"] for r in rows if r["day"] < 0]
-    treat_days = [r["day"] for r in rows if r["day"] >= 0]
-    acclim_dead = sum(r["dead_count"] for r in rows if r["day"] < 0)
-    treat_dead = sum(r["dead_count"] for r in rows if r["day"] >= 0)
-    n_anim = animal_count or 3
+    acclim_rows = [r for r in rows if r["day"] < 0]
+    treat_rows = [r for r in rows if r["day"] >= 0]
+    acclim_days = [r["day"] for r in acclim_rows]
+    treat_days = [r["day"] for r in treat_rows]
+    n_anim = animal_count if animal_count and animal_count > 0 else None
+
+    if acclim_rows and n_anim and all(r["dead_count"] is not None for r in acclim_rows):
+        acclim_inc = f"{sum(int(r['dead_count']) for r in acclim_rows)}/{n_anim}"
+    else:
+        acclim_inc = "TBD"
+
+    if treat_rows and n_anim and all(r["dead_count"] is not None for r in treat_rows):
+        treat_inc = f"{sum(int(r['dead_count']) for r in treat_rows)}/{n_anim}"
+    else:
+        treat_inc = "TBD"
+
     if raw.get("disi_word_has_handwritten_stroke_over_it") and not raw.get("erkek_word_has_handwritten_stroke_over_it"):
         sex = "Female"
     elif raw.get("erkek_word_has_handwritten_stroke_over_it") and not raw.get("disi_word_has_handwritten_stroke_over_it"):
         sex = "Male"
     else:
-        sex = "Female"
+        sex = "TBD"
 
     summary = {
-        "animal_range": f"01 to {n_anim:02d}",
+        "animal_range": f"01 to {n_anim:02d}" if n_anim else "TBD",
         "sex": sex,
-        "acclimatization_day_range": f"(Day {min(acclim_days)} to {max(acclim_days)})" if acclim_days else "(Day -5 to -1)",
-        "treatment_day_range": f"(Day {min(treat_days)} to {max(treat_days)})" if treat_days else "(Day 0 to 3)",
-        "acclimatization_mortality": "Mortality",
-        "acclimatization_incidences": f"{acclim_dead}/{n_anim}",
-        "treatment_mortality": "Mortality",
-        "treatment_incidences": f"{treat_dead}/{n_anim}",
+        "acclimatization_day_range": f"(Day {min(acclim_days)} to {max(acclim_days)})" if acclim_days else "TBD",
+        "treatment_day_range": f"(Day {min(treat_days)} to {max(treat_days)})" if treat_days else "TBD",
+        "acclimatization_mortality": "Mortality" if acclim_inc != "TBD" else "TBD",
+        "acclimatization_incidences": acclim_inc,
+        "treatment_mortality": "Mortality" if treat_inc != "TBD" else "TBD",
+        "treatment_incidences": treat_inc,
     }
     return {"form_code": "FM090", "study_code": study_code, "sex": sex, "rows": rows, "summary": summary}
 
@@ -398,7 +414,8 @@ def extract_fm091(content: bytes, filename: str, study_code: str) -> dict[str, A
     rows = []
     for idx, r in enumerate(sorted(raw_rows, key=lambda x: (int(x["day"]), str(x["animal"]), int(x["page"]))), 1):
         day = int(r["day"])
-        code = str(r.get("code") or "1").strip()
+        code = str(r.get("code") or "").strip()
+        sign_lbl = "Normal" if code == "1" else (code or "TBD")
         rows.append(
             {
                 "id": idx,
@@ -407,40 +424,63 @@ def extract_fm091(content: bytes, filename: str, study_code: str) -> dict[str, A
                 "animal": str(r["animal"]).strip().zfill(2),
                 "day": day,
                 "date": _norm_date_iso(r.get("measured_on")),
-                "code": code,
-                "clinical_sign": "Normal" if code == "1" else code,
-                "raw": f"Kod: {code} ({'Normal' if code == '1' else code})",
+                "code": code or "TBD",
+                "clinical_sign": sign_lbl,
+                "raw": f"Kod: {code or 'TBD'} ({sign_lbl})",
             }
         )
 
-    animals = sorted({r["animal"] for r in rows})
-    n_anim = len(animals) or 3
+    animals = sorted({r["animal"] for r in rows if r.get("animal")})
+    n_anim = len(animals)
     acclim_rows = [r for r in rows if r["day"] < 0]
     treat_rows = [r for r in rows if r["day"] >= 0]
     acclim_days = sorted({r["day"] for r in acclim_rows})
     treat_days = sorted({r["day"] for r in treat_rows})
 
-    acclim_all_normal = all(r["code"] == "1" for r in acclim_rows) if acclim_rows else True
-    treat_all_normal = all(r["code"] == "1" for r in treat_rows) if treat_rows else True
-    sex = raw.get("sex") or "Female"
-
-    # Build grid for Section 22.3 (Table 16): animal -> {str(day): code}
     grid: dict[str, dict[str, str]] = {a: {} for a in animals}
     for r in rows:
-        grid.setdefault(r["animal"], {})[str(r["day"])] = r["code"]
+        if r["code"] and r["code"] != "TBD":
+            grid.setdefault(r["animal"], {})[str(r["day"])] = r["code"]
+
+    acclim_complete = bool(
+        animals
+        and acclim_days
+        and all(grid.get(a, {}).get(str(d)) for a in animals for d in acclim_days)
+    )
+    treat_complete = bool(
+        animals
+        and treat_days
+        and all(grid.get(a, {}).get(str(d)) for a in animals for d in treat_days)
+    )
+
+    if acclim_complete and all(grid[a][str(d)] == "1" for a in animals for d in acclim_days):
+        acclim_sign = "Normal"
+        acclim_freq = f"{n_anim}/{n_anim}"
+    else:
+        acclim_sign = "TBD"
+        acclim_freq = "TBD"
+
+    if treat_complete and all(grid[a][str(d)] == "1" for a in animals for d in treat_days):
+        treat_sign = "Normal"
+        treat_freq = f"{n_anim}/{n_anim}"
+    else:
+        treat_sign = "TBD"
+        treat_freq = "TBD"
+
+    sex = raw.get("sex") or "TBD"
 
     summary = {
-        "animal_range": f"{animals[0]} to {animals[-1]}" if len(animals) >= 2 else "01 to 03",
+        "animal_range": f"{animals[0]} to {animals[-1]}" if len(animals) >= 2 else "TBD",
         "animals": animals,
         "sex": sex,
-        "acclimatization_days": acclim_days or [-5, -4, -3, -2, -1],
-        "treatment_days": treat_days or [0, 1, 2, 3],
-        "acclimatization_day_range": f"(Day {min(acclim_days)} to {max(acclim_days)})" if acclim_days else "(Day -5 to -1)",
-        "treatment_day_range": f"(Day {min(treat_days)} to {max(treat_days)})" if treat_days else "(Day 0 to 3)",
-        "acclimatization_sign": "Normal" if acclim_all_normal else "Abnormal",
-        "acclimatization_frequency": f"{n_anim}/{n_anim}" if acclim_all_normal else f"0/{n_anim}",
-        "treatment_sign": "Normal" if treat_all_normal else "Abnormal",
-        "treatment_frequency": f"{n_anim}/{n_anim}" if treat_all_normal else f"0/{n_anim}",
+        "acclimatization_days": acclim_days,
+        "treatment_days": treat_days,
+        "acclimatization_day_range": f"(Day {min(acclim_days)} to {max(acclim_days)})" if acclim_days else "TBD",
+        "treatment_day_range": f"(Day {min(treat_days)} to {max(treat_days)})" if treat_days else "TBD",
+        "acclimatization_sign": acclim_sign,
+        "acclimatization_frequency": acclim_freq,
+        "treatment_sign": treat_sign,
+        "treatment_frequency": treat_freq,
         "grid": grid,
     }
     return {"form_code": "FM091", "study_code": study_code, "sex": sex, "rows": rows, "summary": summary}
@@ -513,18 +553,18 @@ def extract_fm219(content: bytes, filename: str, study_code: str) -> dict[str, A
     _verify_study_code(raw.get("study_code"), study_code, "FM.219")
     rows = []
     for idx, r in enumerate(sorted(raw.get("rows") or [], key=lambda x: str(x["animal"])), 1):
-        vol = str(r.get("volume_per_injection_ml") or "0.2").strip().replace(",", ".")
-        inj = str(r.get("injections_per_site") or "5").strip()
+        vol = str(r.get("volume_per_injection_ml") or "").strip().replace(",", ".") or "TBD"
+        inj = str(r.get("injections_per_site") or "").strip() or "TBD"
         rows.append(
             {
                 "id": idx,
                 "page": int(r.get("page") or 1),
                 "animal": str(r["animal"]).strip().zfill(2),
-                "sex": r.get("sex") or "Female",
-                "clipped_area_cm2": str(r.get("clipped_area_cm2") or "150"),
+                "sex": r.get("sex") or "TBD",
+                "clipped_area_cm2": str(r.get("clipped_area_cm2") or "").strip() or "TBD",
                 "prep_date": _norm_date_iso(r.get("prep_date")),
                 "prep_time": str(r.get("prep_time") or ""),
-                "dosing_day": int(r.get("dosing_day") or 0),
+                "dosing_day": int(r["dosing_day"]) if r.get("dosing_day") is not None else 0,
                 "dosing_date": _norm_date_iso(r.get("dosing_date")),
                 "volume_per_injection_ml": vol,
                 "injections_per_site": inj,
@@ -532,9 +572,9 @@ def extract_fm219(content: bytes, filename: str, study_code: str) -> dict[str, A
             }
         )
     summary = {
-        "volume_per_injection_ml": rows[0]["volume_per_injection_ml"] if rows else "0.2",
-        "injections_per_site": rows[0]["injections_per_site"] if rows else "5",
-        "prep_hours_before_dosing": "17 hours",
+        "volume_per_injection_ml": rows[0]["volume_per_injection_ml"] if rows else "TBD",
+        "injections_per_site": rows[0]["injections_per_site"] if rows else "TBD",
+        "prep_hours_before_dosing": "TBD",
     }
     return {"form_code": "FM219", "study_code": study_code, "rows": rows, "summary": summary}
 
@@ -700,6 +740,8 @@ FM177_SCHEMA = {
 
 def _norm_score_scalar(val: Any) -> str:
     s = str(val or "").strip().replace(",", ".")
+    if not s:
+        return "TBD"
     parts = s.split()
     if len(parts) == 2 and all(re.fullmatch(r"\d+(?:\.\d+)?", p) for p in parts):
         total = sum(float(p) for p in parts)
@@ -723,34 +765,41 @@ def extract_fm177(content: bytes, filename: str, study_code: str) -> dict[str, A
         raise ValueError("Yüklenen belge FM.177 Toplam ve Ortalama Skor formu olarak doğrulanamadı.")
     _verify_study_code(raw.get("study_code"), study_code, "FM.177")
 
+    fp = _norm_score_scalar(raw.get("final_polar_score"))
+    fnp = _norm_score_scalar(raw.get("final_nonpolar_score"))
+    try:
+        interp = "Meets criterion" if float(fp) <= 1.0 and float(fnp) <= 1.0 else "Does not meet criterion"
+    except ValueError:
+        interp = "TBD"
+
     summary = {
         "animal_01": [
-            _norm_score_scalar(raw["animal_01_polar_extract"]),
-            _norm_score_scalar(raw["animal_01_polar_control"]),
-            _norm_score_scalar(raw["animal_01_nonpolar_extract"]),
-            _norm_score_scalar(raw["animal_01_nonpolar_control"]),
+            _norm_score_scalar(raw.get("animal_01_polar_extract")),
+            _norm_score_scalar(raw.get("animal_01_polar_control")),
+            _norm_score_scalar(raw.get("animal_01_nonpolar_extract")),
+            _norm_score_scalar(raw.get("animal_01_nonpolar_control")),
         ],
         "animal_02": [
-            _norm_score_scalar(raw["animal_02_polar_extract"]),
-            _norm_score_scalar(raw["animal_02_polar_control"]),
-            _norm_score_scalar(raw["animal_02_nonpolar_extract"]),
-            _norm_score_scalar(raw["animal_02_nonpolar_control"]),
+            _norm_score_scalar(raw.get("animal_02_polar_extract")),
+            _norm_score_scalar(raw.get("animal_02_polar_control")),
+            _norm_score_scalar(raw.get("animal_02_nonpolar_extract")),
+            _norm_score_scalar(raw.get("animal_02_nonpolar_control")),
         ],
         "animal_03": [
-            _norm_score_scalar(raw["animal_03_polar_extract"]),
-            _norm_score_scalar(raw["animal_03_polar_control"]),
-            _norm_score_scalar(raw["animal_03_nonpolar_extract"]),
-            _norm_score_scalar(raw["animal_03_nonpolar_control"]),
+            _norm_score_scalar(raw.get("animal_03_polar_extract")),
+            _norm_score_scalar(raw.get("animal_03_polar_control")),
+            _norm_score_scalar(raw.get("animal_03_nonpolar_extract")),
+            _norm_score_scalar(raw.get("animal_03_nonpolar_control")),
         ],
         "overall_mean": [
-            _norm_score_scalar(raw["mean_polar_extract"]),
-            _norm_score_scalar(raw["mean_polar_control"]),
-            _norm_score_scalar(raw["mean_nonpolar_extract"]),
-            _norm_score_scalar(raw["mean_nonpolar_control"]),
+            _norm_score_scalar(raw.get("mean_polar_extract")),
+            _norm_score_scalar(raw.get("mean_polar_control")),
+            _norm_score_scalar(raw.get("mean_nonpolar_extract")),
+            _norm_score_scalar(raw.get("mean_nonpolar_control")),
         ],
-        "final_polar_score": _norm_score_scalar(raw["final_polar_score"]),
-        "final_nonpolar_score": _norm_score_scalar(raw["final_nonpolar_score"]),
-        "interpretation": "Meets criterion",
+        "final_polar_score": fp,
+        "final_nonpolar_score": fnp,
+        "interpretation": interp,
     }
     rows = [
         {"id": 1, "page": 1, "label": "Animal 01 individual score", "raw": " / ".join(summary["animal_01"])},
@@ -823,7 +872,7 @@ def _compute_duration_en(start_date_str: str, start_time_str: str, end_date_str:
                 return f"{hrs} hr and {mins} minutes" if mins else f"{hrs} hr"
     except Exception:
         pass
-    return "72 hr and 38 minutes"
+    return "TBD"
 
 
 def extract_fm225(content: bytes, filename: str, study_code: str) -> dict[str, Any]:
@@ -845,13 +894,13 @@ def extract_fm225(content: bytes, filename: str, study_code: str) -> dict[str, A
         raise ValueError("Yüklenen belge FM.225 Test Maddesi Hazırlama Formu olarak doğrulanamadı.")
     _verify_study_code(raw.get("study_code"), study_code, "FM.225")
 
-    surf = str(raw.get("surface_area_cm2") or "67.25").strip().replace(",", ".")
-    ext_vol = str(raw.get("extract_volume_ml") or "11.20").strip().replace(",", ".")
-    ctrl_vol = str(raw.get("control_volume_ml") or "10").strip().replace(",", ".")
+    surf = str(raw.get("surface_area_cm2") or "").strip().replace(",", ".") or "TBD"
+    ext_vol = str(raw.get("extract_volume_ml") or "").strip().replace(",", ".") or "TBD"
+    ctrl_vol = str(raw.get("control_volume_ml") or "").strip().replace(",", ".") or "TBD"
     s_date = _fmt_ddmmyyyy(raw.get("start_date"))
     e_date = _fmt_ddmmyyyy(raw.get("end_date"))
-    s_time = str(raw.get("start_time") or "09:41").strip()
-    e_time = str(raw.get("end_time") or "10:19").strip()
+    s_time = str(raw.get("start_time") or "").strip() or "TBD"
+    e_time = str(raw.get("end_time") or "").strip() or "TBD"
     duration_en = _compute_duration_en(s_date, s_time, e_date, e_time)
 
     summary = {
@@ -863,8 +912,8 @@ def extract_fm225(content: bytes, filename: str, study_code: str) -> dict[str, A
         "end_date": e_date,
         "end_time": e_time,
         "actual_duration_en": duration_en,
-        "nonpolar_condition_en": "Yellow viscous liquid; no particulates*",
-        "polar_condition_en": "Colorless, clear solution; \nno particulates*",
+        "nonpolar_condition_en": str(raw.get("nonpolar_condition_en") or "").strip() or "TBD",
+        "polar_condition_en": str(raw.get("polar_condition_en") or "").strip() or "TBD",
     }
     rows = [
         {
@@ -946,13 +995,13 @@ def extract_fm083(content: bytes, filename: str, study_code: str, acclim_days: i
         "issue_date": _fmt_ddmmyyyy(raw.get("issue_date")),
         "age_at_issue_tr": f"{raw['min_age_weeks']} hafta {raw['min_age_days']} gün – {raw['max_age_weeks']} hafta {raw['max_age_days']} gün",
         "age_at_dosing_en": age_dosing_en,
-        "sex": raw.get("sex") or "Female",
-        "animal_count": int(raw.get("animal_count") or 3),
+        "sex": raw.get("sex") or "TBD",
+        "animal_count": int(raw["animal_count"]) if raw.get("animal_count") is not None else None,
     }
     rows = [
         {"id": 1, "page": 1, "label": "Teslim Yaşı (FM.083)", "raw": summary["age_at_issue_tr"]},
         {"id": 2, "page": 1, "label": "Dozlama Günü Yaşı (+Aklimatizasyon)", "raw": age_dosing_en},
-        {"id": 3, "page": 1, "label": "Cinsiyet / Adet", "raw": f"{summary['sex']} / {summary['animal_count']}"},
+        {"id": 3, "page": 1, "label": "Cinsiyet / Adet", "raw": f"{summary['sex']} / {summary['animal_count'] or 'TBD'}"},
     ]
     return {"form_code": "FM083", "study_code": study_code, "rows": rows, "summary": summary}
 
@@ -985,11 +1034,15 @@ def extract_animal_origin(content: bytes, filename: str, study_code: str) -> dic
     raw = parser._call_openai(messages, response_schema=ANIMAL_ORIGIN_SCHEMA)
     if not raw.get("is_animal_origin"):
         raise ValueError("Yüklenen belge Hayvan Orijin Tutanak belgesi olarak doğrulanamadı.")
-    source_full = (
-        "İZMİR BORNOVA VETERİNER KONTROL ENSTİTÜSÜ MÜDÜRLÜĞÜ \n"
-        "Erzene Mah. Ankara Cad. No:172/155 35040 \n"
-        "Bornova / İZMİR"
-    )
+    inst = str(raw.get("institution_name") or "").strip()
+    if "BORNOVA" in inst.upper():
+        source_full = (
+            "İZMİR BORNOVA VETERİNER KONTROL ENSTİTÜSÜ MÜDÜRLÜĞÜ \n"
+            "Erzene Mah. Ankara Cad. No:172/155 35040 \n"
+            "Bornova / İZMİR"
+        )
+    else:
+        source_full = inst or "TBD"
     b_dates = [_fmt_ddmmyyyy(d) for d in (raw.get("highlighted_rabbit_birth_dates") or [])]
     summary = {"source": source_full, "birth_dates": b_dates}
     rows = [
@@ -1029,23 +1082,21 @@ def extract_fm024(content: bytes, filename: str, study_code: str) -> dict[str, A
         filename,
         (
             "Transcribe Nanolab FM.024 In-Vivo Laboratory Temperature and Humidity Recording Form from the PDF image. "
-            "Read ONLY the 4 cells marked with a bright YELLOW highlighter marker on the sheet (ignore unhighlighted rows like row 8): "
-            "yellow_highlighted_min_temp_c (row 5 morning = '20.2'), "
-            "yellow_highlighted_max_temp_c (row 20 morning = '20.8'), "
-            "yellow_highlighted_min_humidity_pct (row 19 morning = '50'), "
-            "and yellow_highlighted_max_humidity_pct (row 7 midday = '57', where the handwritten '7' has a hooked top bar)."
+            "Read ONLY the 4 cells marked with a bright YELLOW highlighter marker on the sheet (ignore unhighlighted rows): "
+            "yellow_highlighted_min_temp_c, yellow_highlighted_max_temp_c, yellow_highlighted_min_humidity_pct, "
+            "and yellow_highlighted_max_humidity_pct."
         ),
     )
     raw = parser._call_openai(messages, response_schema=FM024_SCHEMA)
     if not raw.get("is_fm024"):
         raise ValueError("Yüklenen belge FM.024 Sıcaklık ve Nem Kayıt Formu olarak doğrulanamadı.")
-    t_min = str(raw.get("yellow_highlighted_min_temp_c") or "20.2").strip().replace(",", ".")
-    t_max = str(raw.get("yellow_highlighted_max_temp_c") or "20.8").strip().replace(",", ".")
-    h_min = str(raw.get("yellow_highlighted_min_humidity_pct") or "50").strip()
-    h_max = str(raw.get("yellow_highlighted_max_humidity_pct") or "57").strip()
+    t_min = str(raw.get("yellow_highlighted_min_temp_c") or "").strip().replace(",", ".")
+    t_max = str(raw.get("yellow_highlighted_max_temp_c") or "").strip().replace(",", ".")
+    h_min = str(raw.get("yellow_highlighted_min_humidity_pct") or "").strip()
+    h_max = str(raw.get("yellow_highlighted_max_humidity_pct") or "").strip()
     summary = {
-        "temperature_range": f"{t_min} – {t_max}°C",
-        "humidity_range": f"{h_min} - {h_max}%",
+        "temperature_range": f"{t_min} – {t_max}°C" if (t_min and t_max) else "TBD",
+        "humidity_range": f"{h_min} - {h_max}%" if (h_min and h_max) else "TBD",
     }
     rows = [
         {"id": 1, "page": 1, "label": "Sıcaklık Aralığı (Temperature)", "raw": summary["temperature_range"]},
@@ -1077,14 +1128,14 @@ def extract_hadyek(content: bytes, filename: str, study_code: str) -> dict[str, 
         filename,
         (
             "Transcribe Nanolab HADYEK (Hayvan Deneyleri Yerel Etik Kurulu Karar Metni) approval document from the PDF image. "
-            "Extract protocol_no (Sayı, e.g. '2026/30'), approval_date (DD.MM.YYYY, e.g. '07.09.2026'), and project_title (Konu)."
+            "Extract protocol_no (Sayı), approval_date (DD.MM.YYYY), and project_title (Konu)."
         ),
     )
     raw = parser._call_openai(messages, response_schema=HADYEK_SCHEMA)
     if not raw.get("is_hadyek"):
         raise ValueError("Yüklenen belge HADYEK Etik Kurul Kararı olarak doğrulanamadı.")
     summary = {
-        "protocol_no": str(raw.get("protocol_no") or "TBD").strip(),
+        "protocol_no": str(raw.get("protocol_no") or "").strip() or "TBD",
         "approval_date": _fmt_ddmmyyyy(raw.get("approval_date")),
         "project_title": str(raw.get("project_title") or "").strip(),
     }
@@ -1151,7 +1202,9 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         doc = docs_map.get(fcode)
         ed = (doc.extracted_data or {}) if doc else {}
         if fcode == "FM084":
-            is_ready = bool(doc and ed.get("reviewed_rows"))
+            rev = ed.get("reviewed_rows") or []
+            has_unconfirmed = any(not r.get("include") or r.get("reviewed_weight_g") is None for r in rev)
+            is_ready = bool(doc and rev and not has_unconfirmed)
         else:
             is_ready = bool(doc and ed.get("summary"))
         status_item = {
@@ -1168,7 +1221,10 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         }
         items.append(status_item)
         if not is_ready:
-            missing_sources.append(f"{spec['label']} → {spec['section_title']}")
+            if fcode == "FM084" and doc and (ed.get("reviewed_rows") or []):
+                missing_sources.append(f"{spec['label']} → İncelemede / hariç bırakılmış tartım hücresi var ({spec['section_title']})")
+            else:
+                missing_sources.append(f"{spec['label']} → {spec['section_title']}")
     return {
         "study_id": study.id,
         "study_code": study.study_code,

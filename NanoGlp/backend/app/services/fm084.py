@@ -305,6 +305,8 @@ def _replace_text_in_paragraph(paragraph, old_text: str, new_text: str, count: i
 
 
 def _set_para_text(p, new_text: str) -> None:
+    for hl in list(p._p.xpath("./w:hyperlink")):
+        p._p.remove(hl)
     if p.runs:
         p.runs[0].text = new_text
         for r in p.runs[1:]:
@@ -542,16 +544,48 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     assigned = {u.id: u for st in steps for u in st.assignees}
     personnel = [u for u in assigned.values() if u.id != study.study_director_id]
     study_personnel_names = _val(", ".join(u.full_name for u in personnel))
-    managers = [u for u in personnel if u.role in (UserRole.TFM, UserRole.EXECUTIVE)]
-    management_name = _val(managers[0].full_name if len(managers) == 1 else None)
+    management_name = _val(
+        (study.dossier_metadata or {}).get("management_name")
+        if getattr(study, "dossier_metadata", None)
+        else None,
+        dossier_fields.get("management_name"),
+    )
 
     # Body weights (FM.084)
-    confirmed_rows = [r for r in rows if r.get("reviewed_weight_g") is not None]
-    animals = sorted({r["animal"] for r in rows}) if rows else ["01", "02", "03"]
-    day0_weights = [int(Decimal(r["reviewed_weight_g"])) for r in confirmed_rows if r["day"] == 0]
-    all_confirmed_w = [int(Decimal(r["reviewed_weight_g"])) for r in confirmed_rows]
-    w_pool = day0_weights or all_confirmed_w
-    weight_range_str = f"Main Study : {min(w_pool)} g – {max(w_pool)} g" if w_pool else "TBD"
+    confirmed_rows = [r for r in rows if r.get("include") is not False and r.get("reviewed_weight_g") is not None]
+    expected_animal_count = int(
+        (fm083_sum.get("animal_count") if fm083_sum else None)
+        or getattr(study, "animal_count", None)
+        or dossier_fields.get("animal_count")
+        or 3
+    )
+    animals = sorted({str(r["animal"]).zfill(2) for r in rows}) if rows else [f"{i:02d}" for i in range(1, expected_animal_count + 1)]
+    day0_by_animal = {
+        str(r["animal"]).zfill(2): int(Decimal(r["reviewed_weight_g"]))
+        for r in confirmed_rows
+        if int(r["day"]) == 0
+    }
+    day3_by_animal = {
+        str(r["animal"]).zfill(2): int(Decimal(r["reviewed_weight_g"]))
+        for r in confirmed_rows
+        if int(r["day"]) > 0
+    }
+    acclim_by_animal = {
+        str(r["animal"]).zfill(2): int(Decimal(r["reviewed_weight_g"]))
+        for r in confirmed_rows
+        if int(r["day"]) < 0
+    }
+    all_day0_confirmed = bool(animals and len(day0_by_animal) == max(len(animals), expected_animal_count))
+    all_weights_confirmed = bool(
+        all_day0_confirmed
+        and len(day3_by_animal) == max(len(animals), expected_animal_count)
+        and len(acclim_by_animal) == max(len(animals), expected_animal_count)
+    )
+    weight_range_str = (
+        f"Main Study : {min(day0_by_animal.values())} g – {max(day0_by_animal.values())} g"
+        if all_day0_confirmed
+        else "TBD"
+    )
 
     animal_sex = _val(
         fm083_sum.get("sex") if fm083_sum else None,
@@ -567,11 +601,11 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         study.animal_birth_date,
         dossier_fields.get("animal_birth_date"),
     )
-    animal_count_str = str(
-        (fm083_sum.get("animal_count") if fm083_sum else None)
-        or getattr(study, "animal_count", None)
-        or dossier_fields.get("animal_count")
-        or (len(animals) if confirmed_rows else 3)
+    animal_count_str = _val(
+        fm083_sum.get("animal_count") if fm083_sum else None,
+        getattr(study, "animal_count", None),
+        dossier_fields.get("animal_count"),
+        len(animals) if confirmed_rows else None,
     )
 
     doc = Document(str(DRAFT_REPORT_TEMPLATE_PATH))
@@ -667,8 +701,8 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     if len(doc.tables) > 11:
         t11 = doc.tables[11]
-        temp_val = fm024_sum["temperature_range"] if fm024_sum else "TBD"
-        hum_val = fm024_sum["humidity_range"] if fm024_sum else "TBD"
+        temp_val = _val(fm024_sum.get("temperature_range") if fm024_sum else None)
+        hum_val = _val(fm024_sum.get("humidity_range") if fm024_sum else None)
         for row in t11.rows:
             lbl = row.cells[0].text.strip()
             if lbl == "Temperature":
@@ -680,13 +714,13 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     if len(doc.tables) > 12:
         t_ext = doc.tables[12]
         if fm225_sum:
-            s_area = fm225_sum["surface_area_cm2"]
-            v_ext = fm225_sum["extract_volume_ml"]
-            v_ctrl = fm225_sum["control_volume_ml"]
-            d_start = fm225_sum["start_date"]
-            d_end = fm225_sum["end_date"]
-            c_np = fm225_sum["nonpolar_condition_en"]
-            c_p = fm225_sum["polar_condition_en"]
+            s_area = _val(fm225_sum.get("surface_area_cm2"))
+            v_ext = _val(fm225_sum.get("extract_volume_ml"))
+            v_ctrl = _val(fm225_sum.get("control_volume_ml"))
+            d_start = _val(fm225_sum.get("start_date"))
+            d_end = _val(fm225_sum.get("end_date"))
+            c_np = _val(fm225_sum.get("nonpolar_condition_en"))
+            c_p = _val(fm225_sum.get("polar_condition_en"))
             ext_rows = [
                 ("NA", v_ctrl, d_start, d_end, c_np),
                 (s_area, v_ext, d_start, d_end, c_np),
@@ -710,34 +744,40 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     if len(doc.tables) > 14:
         t14 = doc.tables[14]
         if fm090_sum:
-            _set_cell_val(t14.rows[0].cells[2], fm090_sum.get("animal_range", "01 to 03"))
-            _set_cell_val(t14.rows[1].cells[2], fm090_sum.get("sex", "Female"))
-            _set_cell_val(t14.rows[3].cells[0], f"Acclimatization Period\n{fm090_sum.get('acclimatization_day_range', '(Day -5 to -1)')}")
-            _set_cell_val(t14.rows[3].cells[1], fm090_sum.get("acclimatization_mortality", "Mortality"))
-            _set_cell_val(t14.rows[3].cells[2], fm090_sum.get("acclimatization_incidences", "0/3"))
-            _set_cell_val(t14.rows[4].cells[0], f"Treatment Phase \n{fm090_sum.get('treatment_day_range', '(Day 0 to 3)')}")
-            _set_cell_val(t14.rows[4].cells[1], fm090_sum.get("treatment_mortality", "Mortality"))
-            _set_cell_val(t14.rows[4].cells[2], fm090_sum.get("treatment_incidences", "0/3"))
+            ac_rng = _val(fm090_sum.get("acclimatization_day_range"))
+            tr_rng = _val(fm090_sum.get("treatment_day_range"))
+            _set_cell_val(t14.rows[0].cells[2], _val(fm090_sum.get("animal_range")))
+            _set_cell_val(t14.rows[1].cells[2], _val(fm090_sum.get("sex")))
+            _set_cell_val(t14.rows[3].cells[0], f"Acclimatization Period\n{ac_rng}" if ac_rng != "TBD" else "Acclimatization Period\nTBD")
+            _set_cell_val(t14.rows[3].cells[1], _val(fm090_sum.get("acclimatization_mortality")))
+            _set_cell_val(t14.rows[3].cells[2], _val(fm090_sum.get("acclimatization_incidences")))
+            _set_cell_val(t14.rows[4].cells[0], f"Treatment Phase \n{tr_rng}" if tr_rng != "TBD" else "Treatment Phase \nTBD")
+            _set_cell_val(t14.rows[4].cells[1], _val(fm090_sum.get("treatment_mortality")))
+            _set_cell_val(t14.rows[4].cells[2], _val(fm090_sum.get("treatment_incidences")))
         else:
-            _set_cell_val(t14.rows[0].cells[2], "01 to 03" if animal_count_str == "3" else "TBD")
+            _set_cell_val(t14.rows[0].cells[2], "TBD")
             _set_cell_val(t14.rows[1].cells[2], animal_sex)
+            _set_cell_val(t14.rows[3].cells[1], "TBD")
             _set_cell_val(t14.rows[3].cells[2], "TBD")
+            _set_cell_val(t14.rows[4].cells[1], "TBD")
             _set_cell_val(t14.rows[4].cells[2], "TBD")
 
     # 4) Section 22.2 (Table 15) & Section 22.3 (Table 16) — FM.091 Clinical Signs
     if len(doc.tables) > 15:
         t15 = doc.tables[15]
         if fm091_sum:
-            _set_cell_val(t15.rows[0].cells[2], fm091_sum.get("animal_range", "01 to 03"))
-            _set_cell_val(t15.rows[1].cells[2], fm091_sum.get("sex", "Female"))
-            _set_cell_val(t15.rows[3].cells[0], f"Acclimatization Period \n{fm091_sum.get('acclimatization_day_range', '(Day -5 to -1)')}")
-            _set_cell_val(t15.rows[3].cells[1], fm091_sum.get("acclimatization_sign", "Normal"))
-            _set_cell_val(t15.rows[3].cells[2], fm091_sum.get("acclimatization_frequency", "3/3"))
-            _set_cell_val(t15.rows[4].cells[0], f"Treatment Phase {fm091_sum.get('treatment_day_range', '(Day 0 to 3)')}")
-            _set_cell_val(t15.rows[4].cells[1], fm091_sum.get("treatment_sign", "Normal"))
-            _set_cell_val(t15.rows[4].cells[2], fm091_sum.get("treatment_frequency", "3/3"))
+            ac_rng = _val(fm091_sum.get("acclimatization_day_range"))
+            tr_rng = _val(fm091_sum.get("treatment_day_range"))
+            _set_cell_val(t15.rows[0].cells[2], _val(fm091_sum.get("animal_range")))
+            _set_cell_val(t15.rows[1].cells[2], _val(fm091_sum.get("sex")))
+            _set_cell_val(t15.rows[3].cells[0], f"Acclimatization Period \n{ac_rng}" if ac_rng != "TBD" else "Acclimatization Period \nTBD")
+            _set_cell_val(t15.rows[3].cells[1], _val(fm091_sum.get("acclimatization_sign")))
+            _set_cell_val(t15.rows[3].cells[2], _val(fm091_sum.get("acclimatization_frequency")))
+            _set_cell_val(t15.rows[4].cells[0], f"Treatment Phase {tr_rng}" if tr_rng != "TBD" else "Treatment Phase TBD")
+            _set_cell_val(t15.rows[4].cells[1], _val(fm091_sum.get("treatment_sign")))
+            _set_cell_val(t15.rows[4].cells[2], _val(fm091_sum.get("treatment_frequency")))
         else:
-            _set_cell_val(t15.rows[0].cells[2], "01 to 03" if animal_count_str == "3" else "TBD")
+            _set_cell_val(t15.rows[0].cells[2], "TBD")
             _set_cell_val(t15.rows[1].cells[2], animal_sex)
             _set_cell_val(t15.rows[3].cells[1], "TBD")
             _set_cell_val(t15.rows[3].cells[2], "TBD")
@@ -747,21 +787,25 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     if len(doc.tables) > 16:
         t16 = doc.tables[16]
         if fm091_sum:
-            ac_days = fm091_sum.get("acclimatization_days") or [-5, -4, -3, -2, -1]
-            tr_days = fm091_sum.get("treatment_days") or [0, 1, 2, 3]
+            ac_days = fm091_sum.get("acclimatization_days") or []
+            tr_days = fm091_sum.get("treatment_days") or []
             grid = fm091_sum.get("grid") or {}
-            for idx, d_num in enumerate(ac_days[:5], 1):
-                _set_cell_val(t16.rows[2].cells[idx], str(d_num))
-            for idx, d_num in enumerate(tr_days[:4], 7):
-                _set_cell_val(t16.rows[2].cells[idx], str(d_num))
+            for idx in range(1, 6):
+                d_val = str(ac_days[idx - 1]) if idx - 1 < len(ac_days) else "TBD"
+                _set_cell_val(t16.rows[2].cells[idx], d_val)
+            for idx in range(7, 11):
+                d_val = str(tr_days[idx - 7]) if idx - 7 < len(tr_days) else "TBD"
+                _set_cell_val(t16.rows[2].cells[idx], d_val)
             for r_idx, anim in enumerate(["01", "02", "03"], 3):
                 if r_idx < len(t16.rows):
                     _set_cell_val(t16.rows[r_idx].cells[0], anim)
                     _set_cell_val(t16.rows[r_idx].cells[6], anim)
-                    for idx, d_num in enumerate(ac_days[:5], 1):
-                        _set_cell_val(t16.rows[r_idx].cells[idx], grid.get(anim, {}).get(str(d_num), "TBD"))
-                    for idx, d_num in enumerate(tr_days[:4], 7):
-                        _set_cell_val(t16.rows[r_idx].cells[idx], grid.get(anim, {}).get(str(d_num), "TBD"))
+                    for idx in range(1, 6):
+                        d_key = str(ac_days[idx - 1]) if idx - 1 < len(ac_days) else None
+                        _set_cell_val(t16.rows[r_idx].cells[idx], _val(grid.get(anim, {}).get(d_key) if d_key else None))
+                    for idx in range(7, 11):
+                        d_key = str(tr_days[idx - 7]) if idx - 7 < len(tr_days) else None
+                        _set_cell_val(t16.rows[r_idx].cells[idx], _val(grid.get(anim, {}).get(d_key) if d_key else None))
         else:
             for r_idx in range(3, len(t16.rows)):
                 for c_idx in list(range(1, 6)) + list(range(7, 11)):
@@ -773,16 +817,13 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         t17 = doc.tables[17]
         if rows:
             by_anim_day: dict[tuple[str, str], str] = {}
-            acclim_header_info = None
             for r in rows:
                 anim = str(r["animal"]).zfill(2)
                 d_val = int(r["day"])
-                w_val = r.get("reviewed_weight_g")
+                w_val = r.get("reviewed_weight_g") if r.get("include") is not False else None
                 cell_txt = f"{w_val} g" if w_val else "—"
                 if d_val < 0:
                     by_anim_day[(anim, "acclim")] = cell_txt
-                    if acclim_header_info is None:
-                        acclim_header_info = (d_val, r.get("date"))
                 elif d_val == 0:
                     by_anim_day[(anim, "day0")] = cell_txt
                 else:
@@ -790,7 +831,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             for r_idx, anim in enumerate(["01", "02", "03"], 1):
                 if r_idx < len(t17.rows):
                     _set_cell_val(t17.rows[r_idx].cells[0], anim)
-                    _set_cell_val(t17.rows[r_idx].cells[1], animal_sex if animal_sex != "TBD" else "Female")
+                    _set_cell_val(t17.rows[r_idx].cells[1], animal_sex)
                     _set_cell_val(t17.rows[r_idx].cells[2], by_anim_day.get((anim, "acclim"), "—"))
                     _set_cell_val(t17.rows[r_idx].cells[3], by_anim_day.get((anim, "day0"), "—"))
                     _set_cell_val(t17.rows[r_idx].cells[4], by_anim_day.get((anim, "day3"), "—"))
@@ -804,8 +845,8 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     # 6) Section 22.5 — Table 18 (FM.219 Administration Details)
     if len(doc.tables) > 18:
         t18 = doc.tables[18]
-        vol_val = fm219_sum["volume_per_injection_ml"] if fm219_sum else "TBD"
-        inj_val = fm219_sum["injections_per_site"] if fm219_sum else "TBD"
+        vol_val = _val(fm219_sum.get("volume_per_injection_ml") if fm219_sum else None)
+        inj_val = _val(fm219_sum.get("injections_per_site") if fm219_sum else None)
         for r_idx in range(1, len(t18.rows) - 1):
             _set_cell_val(t18.rows[r_idx].cells[3], vol_val)
             _set_cell_val(t18.rows[r_idx].cells[4], inj_val)
@@ -831,13 +872,18 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 rec = fm180_lookup.get((anim, t_lbl))
                 if rec:
                     vals = (
-                        (rec["polar_control_e"], rec["polar_control_o"], rec["polar_extract_e"], rec["polar_extract_o"])
+                        (
+                            _val(rec.get("polar_control_e")),
+                            _val(rec.get("polar_control_o")),
+                            _val(rec.get("polar_extract_e")),
+                            _val(rec.get("polar_extract_o")),
+                        )
                         if sys_kind == "polar"
                         else (
-                            rec["nonpolar_control_e"],
-                            rec["nonpolar_control_o"],
-                            rec["nonpolar_extract_e"],
-                            rec["nonpolar_extract_o"],
+                            _val(rec.get("nonpolar_control_e")),
+                            _val(rec.get("nonpolar_control_o")),
+                            _val(rec.get("nonpolar_extract_e")),
+                            _val(rec.get("nonpolar_extract_o")),
                         )
                     )
                     for c_offset, v in enumerate(vals, 3):
@@ -851,16 +897,20 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         t31 = doc.tables[31]
         if fm177_sum:
             for r_idx, key in ((1, "animal_01"), (2, "animal_02"), (3, "animal_03"), (4, "overall_mean")):
-                vals = fm177_sum.get(key) or ["0", "0", "0", "0"]
+                raw_vals = fm177_sum.get(key)
+                vals = [_val(x) for x in raw_vals] if isinstance(raw_vals, list) and len(raw_vals) == 4 else ["TBD"] * 4
                 for c_idx, v in enumerate(vals, 1):
                     _set_cell_val(t31.rows[r_idx].cells[c_idx], v)
-            m_vals = fm177_sum.get("overall_mean") or ["0", "0", "0", "0"]
-            fp = fm177_sum.get("final_polar_score", "0")
-            fnp = fm177_sum.get("final_nonpolar_score", "0")
-            interp = fm177_sum.get("interpretation", "Meets criterion")
-            _set_cell_val(t31.rows[5].cells[1], f"Final Polar Score = \n{m_vals[0]} − {m_vals[1]} = {fp}")
+            raw_m = fm177_sum.get("overall_mean")
+            m_vals = [_val(x) for x in raw_m] if isinstance(raw_m, list) and len(raw_m) == 4 else ["TBD"] * 4
+            fp = _val(fm177_sum.get("final_polar_score"))
+            fnp = _val(fm177_sum.get("final_nonpolar_score"))
+            interp = _val(fm177_sum.get("interpretation"))
+            polar_formula = f"Final Polar Score = \n{m_vals[0]} − {m_vals[1]} = {fp}" if "TBD" not in (m_vals[0], m_vals[1], fp) else "TBD"
+            nonpolar_formula = f"Final Non-polar Score = \n{m_vals[2]} − {m_vals[3]} = {fnp}" if "TBD" not in (m_vals[2], m_vals[3], fnp) else "TBD"
+            _set_cell_val(t31.rows[5].cells[1], polar_formula)
             _set_cell_val(t31.rows[5].cells[2], "—")
-            _set_cell_val(t31.rows[5].cells[3], f"Final Non-polar Score = \n{m_vals[2]} − {m_vals[3]} = {fnp}")
+            _set_cell_val(t31.rows[5].cells[3], nonpolar_formula)
             _set_cell_val(t31.rows[5].cells[4], "—")
             _set_cell_val(t31.rows[7].cells[1], interp)
             _set_cell_val(t31.rows[7].cells[2], "—")
@@ -880,11 +930,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _set_cell_val(t31.rows[7].cells[4], "—")
 
     # 9) Paragraphs — update ONLY variable spans in-place, preserving original text, headings, and layout!
-    hadyek_no = hadyek_sum["protocol_no"] if hadyek_sum else "TBD"
-    hadyek_dt = hadyek_sum["approval_date"] if hadyek_sum else "TBD"
-    fm225_dur = fm225_sum["actual_duration_en"] if fm225_sum else "TBD"
-    fm225_vol = f"{fm225_sum['extract_volume_ml']} mL" if fm225_sum else "TBD"
-    fm219_hrs = fm219_sum["prep_hours_before_dosing"] if fm219_sum else "TBD"
+    hadyek_no = _val(hadyek_sum.get("protocol_no") if hadyek_sum else None)
+    hadyek_dt = _val(hadyek_sum.get("approval_date") if hadyek_sum else None)
+    fm225_dur = _val(fm225_sum.get("actual_duration_en") if fm225_sum else None)
+    fm225_vol_raw = _val(fm225_sum.get("extract_volume_ml") if fm225_sum else None)
+    fm225_vol = f"{fm225_vol_raw} mL" if fm225_vol_raw != "TBD" else "TBD"
+    fm219_hrs = _val(
+        dossier_fields.get("prep_hours_before_dosing"),
+        fm219_sum.get("prep_hours_before_dosing") if fm219_sum else None,
+    )
     pos_ctrl_no = _val(dossier_fields.get("positive_control_study_code"))
 
     # Summary body weight transition string (e.g., Animal 01: 3680 → 3791 g; ...)
@@ -898,7 +952,23 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             parts.append(f"Animal {anim}: {w0} → {w3} g")
         bw_example_span = "; ".join(parts)
 
-    has_skin_scores = bool(fm180_rows and fm177_sum)
+    fm090_zero_mortality = bool(
+        fm090_sum
+        and str(fm090_sum.get("acclimatization_incidences") or "").startswith("0/")
+        and str(fm090_sum.get("treatment_incidences") or "").startswith("0/")
+    )
+    fm091_all_normal = bool(
+        fm091_sum
+        and fm091_sum.get("acclimatization_sign") == "Normal"
+        and fm091_sum.get("treatment_sign") == "Normal"
+    )
+    has_skin_scores = bool(
+        fm180_rows
+        and len(fm180_rows) >= 12
+        and fm177_sum
+        and _val(fm177_sum.get("final_polar_score")) != "TBD"
+        and _val(fm177_sum.get("final_nonpolar_score")) != "TBD"
+    )
 
     for i, p in enumerate(doc.paragraphs):
         txt = p.text.strip()
@@ -936,25 +1006,27 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif "Approximately 17 hours before the administration" in txt:
             _replace_text_in_paragraph(p, "17 hours", fm219_hrs)
         elif "All rabbits showed a" in txt and "Animal 01:" in txt:
-            if confirmed_rows:
+            if all_weights_confirmed:
                 _replace_text_in_paragraph(
                     p,
                     "Animal 01: 3680 → 3791 g; Animal 02: 3824 → 3926 g; Animal 03: 3976 → 4021 g",
                     bw_example_span,
                 )
+            elif confirmed_rows:
+                _set_para_text(p, f"TBD ({bw_example_span}).")
             else:
                 _set_para_text(p, "TBD")
         elif txt == "All animals showed slight increase in body weight (Refer Table-22.4).":
-            if not confirmed_rows:
+            if not all_weights_confirmed:
                 _set_para_text(p, "TBD (Refer Table-22.4).")
         elif txt == "No mortality and no abnormal clinical signs were observed; animals remained normal during acclimatization and treatment/observation days.":
-            if not (fm090_sum and fm091_sum):
+            if not (fm090_zero_mortality and fm091_all_normal):
                 _set_para_text(p, "TBD")
         elif txt == "There was no mortality observed among any of the animals used in this experiment. (Refer Table-22.1).":
-            if not fm090_sum:
+            if not fm090_zero_mortality:
                 _set_para_text(p, "TBD (Refer Table-22.1).")
         elif txt == "All animals were observed once daily for cage side observations of toxicity during experimental period. There was no adverse cage side observation witnessed among any of the animals used in this experiment. (Refer Table-22.2 & Table-22.3).":
-            if not fm091_sum:
+            if not fm091_all_normal:
                 _set_para_text(p, "TBD (Refer Table-22.2 & Table-22.3).")
         elif txt.startswith("A final intracutaneous reaction score of 0"):
             if not has_skin_scores:
@@ -989,6 +1061,9 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif txt.startswith("Final Polar Score = Mean Polar Extract Score"):
             if not has_skin_scores:
                 _replace_text_in_paragraph(p, "= 0.", "= TBD.", count=-1)
+        elif txt.startswith("A change in the Study Director occurred during the conduct of this study"):
+            amendment_txt = _val(dossier_fields.get("study_plan_amendment"))
+            _set_para_text(p, amendment_txt if amendment_txt != "TBD" else "No amendments were made to the Study Plan.")
         elif txt == "Name: Pınar ERKEKOĞLU":
             _set_para_text(p, f"Name: {sponsor_rep}")
         elif txt == "E-mail: pinartox@gmail.com":
