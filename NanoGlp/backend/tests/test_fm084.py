@@ -1,8 +1,13 @@
 """FM.084 tests use synthetic measurements, with no external OCR call."""
 
 import io
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
+
+_TMP_FM084 = tempfile.TemporaryDirectory(prefix="nanoglp_fm084_test_")
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_FM084.name}/test.db"
 
 from docx import Document
 
@@ -144,12 +149,14 @@ class Fm084DraftTests(unittest.TestCase):
         self.assertEqual(sched["Experiment Completion Date"], "25.09.2026")
         self.assertEqual(sched["Study Completion Date"], "TBD")
         t22_4 = doc.tables[17]
-        rows_22_4 = [[c.text for c in r.cells] for r in t22_4.rows]
-        self.assertEqual(rows_22_4[1], ["01", "3576", "3680", "—"])
-        self.assertEqual(rows_22_4[2], ["03", "—", "—", "4021"])
+        rows_22_4 = [[c.text.strip() for c in r.cells] for r in t22_4.rows]
+        self.assertEqual(rows_22_4[1], ["01", "Female", "3576 g", "3680 g", "—"])
+        self.assertEqual(rows_22_4[2], ["02", "Female", "—", "—", "—"])
+        self.assertEqual(rows_22_4[3], ["03", "Female", "—", "—", "4021 g"])
+        self.assertEqual(doc.tables[14].rows[3].cells[2].text.strip(), "TBD")
+        self.assertEqual(doc.tables[15].rows[3].cells[2].text.strip(), "TBD")
         full_text = "\n".join(p.text for p in doc.paragraphs)
-        self.assertIn("KAYNAK EKSİK", full_text)
-        self.assertIn("Excluded for source review", full_text)
+        self.assertNotIn("KAYNAK EKSİK", full_text)
         self.assertNotIn("S0440724", full_text)
 
     def test_editing_day_and_date_requires_note_and_updates_word_header_while_keeping_raw_ocr(self):

@@ -126,6 +126,20 @@ export const exportStudyPlanDocx = (studyId) =>
 
 export const getFm084 = (studyId) => api.get(`/studies/${studyId}/fm084`);
 
+export const getStudyRawForms = (studyId) => api.get(`/studies/${studyId}/fm084/forms`);
+
+export const uploadStudyRawForm = (studyId, formCode, file) => {
+  const body = new FormData();
+  body.append('file', file);
+  return api.post(`/studies/${studyId}/fm084/forms/${formCode}`, body, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 180000,
+  });
+};
+
+export const exportStudyDraftReport = (studyId) =>
+  api.get(`/studies/${studyId}/fm084/draft`, { responseType: 'blob' });
+
 export const getFm084Pdf = (studyId, documentId) =>
   api.get(`/studies/${studyId}/fm084/${documentId}/pdf`, { responseType: 'blob' });
 

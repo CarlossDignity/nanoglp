@@ -549,10 +549,20 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     raw_item_name = study.test_item_name if study.test_item_name and "BELİRTİLMEDİ" not in study.test_item_name else None
     test_item_name = _val(raw_item_name, _val(sample.test_item_name if sample else None, dossier_fields.get("test_item_name")))
     intended_use = _val(dossier_fields.get("intended_use"))
+    def _fmt_iso_date(val: str) -> str:
+        if val != "TBD":
+            try:
+                return date.fromisoformat(val).strftime("%d.%m.%Y")
+            except ValueError:
+                pass
+        return val
+
     lot_batch = value("test_item_batch", "lot_batch_no", "lot_no")
-    mfg_date = value("manufacture_date", "manufacture_date", "manufacture_date")
-    exp_date = value("expiry_date", "expiry_date", "expiry_date")
+    mfg_date = _fmt_iso_date(value("manufacture_date", "manufacture_date", "manufacture_date"))
+    exp_date = _fmt_iso_date(value("expiry_date", "expiry_date", "expiry_date"))
     storage_cond = value("test_item_storage_condition", "storage_conditions", "storage_condition")
+    physical_state = value("physical_state", "physical_state")
+    sterility = value("sterility", "sterility")
 
     polar_label = "polar (0.9% NaCl)"
     non_polar_label = "non-polar (Cottonseed oil)"
@@ -734,6 +744,8 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             item_map = {
                 "Name of the test item": test_item_name,
                 "Intended Use": intended_use,
+                "Appearance": physical_state,
+                "Sterility": sterility,
                 "LOT Number": lot_batch,
                 "Storage condition": storage_cond,
                 "Date of Manufacture": mfg_date,
