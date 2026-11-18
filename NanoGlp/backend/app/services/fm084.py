@@ -610,11 +610,24 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     doc = Document(str(DRAFT_REPORT_TEMPLATE_PATH))
 
-    # 0) Footers — study code
+    # 0) Footers — study code & strip template editor notes (<w:ins>) while preserving PAGE/NUMPAGES fields
     for section in doc.sections:
         for attr in ("footer", "first_page_footer", "even_page_footer"):
             part = getattr(section, attr)
+            for ins_el in list(part._element.xpath(".//w:ins")):
+                parent = ins_el.getparent()
+                if parent is not None:
+                    parent.remove(ins_el)
             for p in part.paragraphs:
+                for note_str in (
+                    "  (Çalışma planından alınmalı)",
+                    "(Çalışma planından alınmalı)",
+                    "   (Müşteri için 2 of 2 olmalı)(Bizim için 1 of 2 olmalı)",
+                    "(Müşteri için 2 of 2 olmalı)",
+                    "(Bizim için 1 of 2 olmalı)",
+                ):
+                    _replace_text_in_paragraph(p, note_str, "", count=-1)
+                _replace_text_in_paragraph(p, "GLP2026-041  ", study_code, count=-1)
                 _replace_text_in_paragraph(p, "GLP2026-041", study_code, count=-1)
                 _replace_text_in_paragraph(p, "SR_PBS_231411", study_code, count=-1)
 
@@ -1063,7 +1076,17 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 _replace_text_in_paragraph(p, "= 0.", "= TBD.", count=-1)
         elif txt.startswith("A change in the Study Director occurred during the conduct of this study"):
             amendment_txt = _val(dossier_fields.get("study_plan_amendment"))
-            _set_para_text(p, amendment_txt if amendment_txt != "TBD" else "No amendments were made to the Study Plan.")
+            dmeta = getattr(study, "dossier_metadata", None) or {}
+            no_amendment_confirmed = bool(
+                dossier_fields.get("no_study_plan_amendments_confirmed")
+                or dmeta.get("no_study_plan_amendments_confirmed")
+            )
+            if amendment_txt != "TBD":
+                _set_para_text(p, amendment_txt)
+            elif no_amendment_confirmed:
+                _set_para_text(p, "No amendments were made to the Study Plan.")
+            else:
+                _set_para_text(p, "TBD")
         elif txt == "Name: Pınar ERKEKOĞLU":
             _set_para_text(p, f"Name: {sponsor_rep}")
         elif txt == "E-mail: pinartox@gmail.com":

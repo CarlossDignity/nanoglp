@@ -241,10 +241,9 @@ class DocxIsolation(unittest.TestCase):
                     p.text
                     for p in doc.paragraphs
                     if "Preparation of the test item extract" in p.text
+                    or "Preparation of test item to Intracutaneous Reactivity Test" in p.text
                 )
                 self.assertIn("EXXON XXL Product", preparation)
-                self.assertIn("polar (0.9% NaCl)", preparation)
-                self.assertIn("non-polar (Cottonseed oil)", preparation)
                 self.assertNotIn("ETBDON", preparation)
 
     def test_real_assignee_names_matching_template_examples_are_preserved(self):
@@ -266,12 +265,14 @@ class DocxIsolation(unittest.TestCase):
         self.db.add(step)
         self.db.commit()
         doc = Document(io.BytesIO(self.output()))
+        self.assertEqual(len(doc.tables), 8)
         personnel = next(
             t for t in doc.tables if t.cell(0, 0).text.strip() == "Personnel"
         )
         roles = {r.cells[0].text.strip(): r.cells[1].text for r in personnel.rows}
         self.assertIn("Name: Selin BOLCAN", roles["Study Director"])
-        self.assertIn("Name: Dr. Shivadasan ANOOP", roles["Study Personnel"])
+        personnel_cell = roles.get("Study personnels") or roles.get("Study Personnel") or ""
+        self.assertIn("Name: Dr. Shivadasan ANOOP", personnel_cell)
         paragraphs = [p.text.strip() for p in doc.paragraphs]
         for role, expected in (
             ("Study Director", "Selin BOLCAN"),
@@ -284,13 +285,6 @@ class DocxIsolation(unittest.TestCase):
                 if p.startswith(role + " (Signature")
             )
             self.assertEqual(paragraphs[i + 1], "Name: " + expected)
-        schedule = next(
-            t
-            for t in doc.tables
-            if any("Existing" in c.text for r in t.rows for c in r.cells)
-        )
-        self.assertIn("Selin BOLCAN", schedule.cell(1, 4).text)
-        self.assertIn("Dr. Shivadasan ANOOP", schedule.cell(1, 4).text)
 
     def test_template_roles_and_missing_slots_are_distinct_from_literal_data(self):
         template = Document(str(export.TEMPLATE_PATH))
@@ -396,9 +390,10 @@ class DocxIsolation(unittest.TestCase):
         self.db.commit()
         self.assertEqual(before, snapshot())
         text = xml_text(blob)
-        self.assertIn("09:37", text)
-        self.assertIn("10:12", text)
         self.assertIn("04.01.2027", text)
+        self.assertIn("14.01.2027", text)
+        self.assertNotIn("Operational Study Schedule", text)
+        self.assertEqual(len(Document(io.BytesIO(blob)).tables), 8)
 
     def test_non_ic_export_is_read_only_and_keeps_template_protocol(self):
         self.a.template_code = "ISO_10993_6_IMP"

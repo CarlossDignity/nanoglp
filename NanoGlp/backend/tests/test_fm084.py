@@ -167,6 +167,15 @@ class Fm084DraftTests(unittest.TestCase):
         full_text = "\n".join(p.text for p in doc.paragraphs)
         self.assertNotIn("KAYNAK EKSİK", full_text)
         self.assertNotIn("S0440724", full_text)
+        self.assertEqual(len(doc.tables), 34)
+        self.assertEqual(doc.paragraphs[312].text.strip(), "TBD")
+        footer_text = "\n".join(
+            "".join(part._element.itertext())
+            for s in doc.sections
+            for part in (s.footer, s.first_page_footer, s.even_page_footer)
+        )
+        for note in ("Çalışma planından alınmalı", "Müşteri için 2 of 2 olmalı", "Bizim için 1 of 2 olmalı"):
+            self.assertNotIn(note, footer_text)
 
     def test_editing_day_and_date_requires_note_and_updates_word_header_while_keeping_raw_ocr(self):
         source = fm084.normalize_extraction(

@@ -580,15 +580,13 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
 
     polar_label = "polar (0.9% NaCl)"
     non_polar_label = "non-polar (Cottonseed oil)"
-    extraction_ratio_label = value("extraction_ratio", "extraction_ratio")
+    extraction_ratio_label = value("extraction_ratio", "extraction_ratio").replace("cm2/", "cm²/")
     extraction_temp_label = "37 ± 1"
     extraction_hours_label = "72 ± 2"
 
     animal_count_val = study.animal_count or dossier_fields.get("animal_count") or (fm083_sum.get("animal_count") if fm083_sum else None)
     animal_count_str = f"{animal_count_val} animals" if animal_count_val else "TBD"
     raw_origin_src = (origin_sum.get("source") or origin_sum.get("animal_source")) if origin_sum else None
-    if isinstance(raw_origin_src, str):
-        raw_origin_src = " ".join(raw_origin_src.split())
     animal_source_str = _val(dossier_fields.get("animal_source"), raw_origin_src)
     diet_str = _val(dossier_fields.get("diet"))
 
@@ -624,8 +622,10 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     # any real data is inserted. Identical names elsewhere are literal content.
     approval_role = ""
     in_approvals = False
-    examples = {"Quality Assurance": "Name: Selin BOLCAN",
-                "Management": "Name: Dr. Shivadasan ANOOP"}
+    examples = {
+        "Quality Assurance": ("Name: Selin BOLCAN",),
+        "Management": ("Name: Dr. Shivadasan ANOOP", "Name: Shivadasan ANOOP"),
+    }
     for paragraph in doc.paragraphs:
         text = paragraph.text.strip()
         if text == "STUDY PLAN AGREEMENT (APPROVALS)":
@@ -634,7 +634,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             in_approvals = False
         if in_approvals and "(Signature and Date)" in text:
             approval_role = text.split(" (Signature and Date)", 1)[0]
-        elif in_approvals and text == examples.get(approval_role):
+        elif in_approvals and text in examples.get(approval_role, ()):
             _replace_text_in_paragraph(paragraph, text, "Name: XXXXX")
     slots = _TemplateSlots(doc)
 
@@ -659,9 +659,12 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             slots.fill(p, [test_item_name])
             continue
 
-        # Bölüm 1 (STUDY OBJECTIVE): intracutaneous injection of XXXXX and XXXXX extracts of the test item, XXXXXXXXXXXXXX
+        # Bölüm 1 (STUDY OBJECTIVE): intracutaneous injection of ... extracts of the test item
         if "intracutaneous injection of" in txt and "extracts of the test item" in txt:
-            slots.fill(p, [polar_label, non_polar_label, test_item_name])
+            if len(slots.pattern.findall(txt)) == 1:
+                slots.fill(p, [test_item_name])
+            else:
+                slots.fill(p, [polar_label, non_polar_label, test_item_name])
             continue
 
         # Bölüm 5.2 (Selection of Vehicle): the XXXX solvent as cottonseed oil and XXXXX solvent as normal saline
@@ -670,6 +673,9 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             continue
 
         # Bölüm 9.1 (Preparation of Test Item Extract)
+        if "Preparation of test item to Intracutaneous Reactivity Test of" in txt:
+            slots.fill(p, [test_item_name, extraction_ratio_label, test_item_name])
+            continue
         if "Preparation of the test item extract" in txt and "shaking water bath" in txt:
             slots.fill(
                 p,
@@ -705,6 +711,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     # İsim ve Sponsor satırlarını bağlamına (önceki başlığa) göre doldur
     last_heading = ""
     last_signature_label = ""
+    sponsor_lines_filled = 0
     for p_idx, p in enumerate(doc.paragraphs):
         txt = p.text.strip()
         if not txt:
@@ -712,20 +719,30 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
         if txt in (
             "SPONSOR",
             "SPONSOR REPRESENTATIVE (MONITORING SCIENTIST)",
+            "SPONSOR REPRESANTATIVE (MONITORING SCIENTIST)",
             "STUDY PLAN AGREEMENT (APPROVALS)",
         ):
             last_heading = txt
+            if txt == "SPONSOR":
+                sponsor_lines_filled = 0
+        elif p.style and p.style.name in ("Heading 1", "Heading 2", "titre1") or txt == "Test Facility":
+            if last_heading == "SPONSOR":
+                last_heading = ""
         if "(Signature and Date)" in txt:
             last_signature_label = txt
 
         if slots.pattern.search(txt):
             if last_heading == "SPONSOR" and txt.startswith(slots.prefix):
-                slots.fill(p, [sponsor_name])
-                if sponsor_address != "TBD" and p_idx + 1 < len(doc.paragraphs):
-                    next_p = doc.paragraphs[p_idx + 1]
-                    if not next_p.text.strip():
-                        _set_paragraph_text(next_p, sponsor_address)
-            elif last_heading == "SPONSOR REPRESENTATIVE (MONITORING SCIENTIST)" and txt.startswith("Name:"):
+                if sponsor_lines_filled == 0:
+                    slots.fill(p, [sponsor_name])
+                    sponsor_lines_filled = 1
+                else:
+                    slots.fill(p, [sponsor_address if sponsor_address != "TBD" else ""])
+                    sponsor_lines_filled += 1
+            elif last_heading in (
+                "SPONSOR REPRESENTATIVE (MONITORING SCIENTIST)",
+                "SPONSOR REPRESANTATIVE (MONITORING SCIENTIST)",
+            ) and txt.startswith("Name:"):
                 slots.fill(p, [_val(dossier_fields.get("sponsor_representative"))])
             elif last_heading == "STUDY PLAN AGREEMENT (APPROVALS)":
                 if "Study Director" in last_signature_label and txt.startswith("Name:"):
@@ -753,9 +770,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             label = row.cells[0].text.strip()
             if label in sched_map:
                 slots.fill_cell(row.cells[2], sched_map[label])
-
-        # Bölüm 4 tablosunun hemen altına Operasyonel Takvim Tablosunu ekle
-        _insert_operational_schedule_table(doc, t_sched, steps, g0_date, study.template_code)
 
     # Table[2]: Section 5.1 — Test item details
     for t in doc.tables:
@@ -808,7 +822,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                             slots.fill(p, [sd_phone])
                         elif ptxt.startswith("Email:"):
                             slots.fill(p, [sd_email])
-                elif role_lbl == "Study Personnel":
+                elif role_lbl in ("Study Personnel", "Study personnels"):
                     for p in row.cells[1].paragraphs:
                         ptxt = p.text.strip()
                         if ptxt.startswith("Name:"):
