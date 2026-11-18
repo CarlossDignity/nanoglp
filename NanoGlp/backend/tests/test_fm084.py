@@ -151,3 +151,50 @@ class Fm084DraftTests(unittest.TestCase):
         self.assertIn("KAYNAK EKSİK", full_text)
         self.assertIn("Excluded for source review", full_text)
         self.assertNotIn("S0440724", full_text)
+
+    def test_editing_day_and_date_requires_note_and_updates_word_header_while_keeping_raw_ocr(self):
+        source = fm084.normalize_extraction(
+            {
+                "is_fm084": True,
+                "study_code": "GLP2026-041",
+                "rows": [
+                    scanned("3.746", study_code="GLP2026-041", day=-7, measured_on="2026-09-13", page=2, unit="kg"),
+                    scanned("3.650", study_code="GLP2026-041", day=0, measured_on="2026-09-22", page=1, unit="kg"),
+                    scanned("3.791", study_code="GLP2026-041", day=3, measured_on="2026-09-25", page=1, unit="kg"),
+                ],
+            },
+            "GLP2026-041",
+            2,
+        )
+        # Missing note when day/date edited must be rejected
+        with self.assertRaisesRegex(ValueError, "kaynak kontrol notu"):
+            fm084.review_rows(
+                source,
+                [
+                    {"id": 1, "include": True, "day": "−5", "date": "17.09.2026", "weight_g": "3746", "note": ""},
+                    {"id": 2, "include": True, "day": 0, "date": "2026-09-22", "weight_g": "3650", "note": ""},
+                    {"id": 3, "include": True, "day": 3, "date": "2026-09-25", "weight_g": "3791", "note": ""},
+                ],
+            )
+        reviewed = fm084.review_rows(
+            source,
+            [
+                {
+                    "id": 1,
+                    "include": True,
+                    "day": "−5",
+                    "date": "17.09.2026",
+                    "weight_g": "3746",
+                    "note": "PDF sayfa 2 sütun başlığı Gün -5 / 17.09.2026 olarak düzeltildi.",
+                },
+                {"id": 2, "include": True, "day": 0, "date": "2026-09-22", "weight_g": "3650", "note": ""},
+                {"id": 3, "include": True, "day": 3, "date": "2026-09-25", "weight_g": "3791", "note": ""},
+            ],
+        )
+        self.assertEqual(reviewed[0]["ocr_day"], -7)
+        self.assertEqual(reviewed[0]["ocr_date"], "2026-09-13")
+        self.assertEqual(reviewed[0]["day"], -5)
+        self.assertEqual(reviewed[0]["date"], "2026-09-17")
+        report = Document(io.BytesIO(fm084.build_weight_section("GLP2026-041", "FM.084.pdf", reviewed)))
+        headers = [c.text for c in report.tables[0].rows[0].cells]
+        self.assertEqual(headers, ["Animal", "Day -5\n2026-09-17", "Day 0\n2026-09-22", "Day 3\n2026-09-25"])

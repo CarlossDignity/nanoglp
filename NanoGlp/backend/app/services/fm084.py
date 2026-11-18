@@ -125,6 +125,41 @@ def extract_fm084(content: bytes, filename: str, study_code: str) -> list[dict[s
     return normalize_extraction(raw, study_code, extracted.page_count)
 
 
+def _parse_review_day(raw_day: Any, default_day: int) -> int:
+    if raw_day is None:
+        return default_day
+    if isinstance(raw_day, bool):
+        raise ValueError("Tartım günü doğrulanamadı.")
+    if isinstance(raw_day, int):
+        day = raw_day
+    else:
+        s = str(raw_day).strip().replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", "-")
+        if not s or not re.fullmatch(r"[+-]?[0-9]{1,4}", s):
+            raise ValueError("Tartım günü doğrulanamadı.")
+        day = int(s)
+    if not -365 <= day <= 365:
+        raise ValueError("Tartım günü -365 ile 365 arasında olmalıdır.")
+    return day
+
+
+def _parse_review_date(raw_date: Any, default_date: str) -> str:
+    if raw_date is None:
+        return default_date
+    s = str(raw_date).strip()
+    if not s:
+        raise ValueError("Tartım tarihi doğrulanamadı.")
+    try:
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        m = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", s)
+        if m:
+            try:
+                return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+            except ValueError:
+                pass
+    raise ValueError("Tartım tarihi doğrulanamadı.")
+
+
 def review_rows(source: list[dict], decisions: list[dict]) -> list[dict]:
     by_id = {d["id"]: d for d in decisions}
     if len(by_id) != len(decisions) or set(by_id) != {r["id"] for r in source}:
@@ -133,21 +168,56 @@ def review_rows(source: list[dict], decisions: list[dict]) -> list[dict]:
     accepted_keys = set()
     for row in source:
         decision = by_id[row["id"]]
-        note = decision["note"].strip()
+        note = str(decision.get("note") or "").strip()
+        orig_day = row.get("ocr_day", row["day"])
+        orig_date = row.get("ocr_date", row["date"])
+        orig_weight_g = row.get("ocr_weight_g", row["weight_g"])
+
+        if decision["include"]:
+            rev_day = _parse_review_day(decision.get("day"), orig_day)
+            rev_date = _parse_review_date(decision.get("date"), orig_date)
+        else:
+            raw_d = decision.get("day")
+            raw_dt = decision.get("date")
+            rev_day = _parse_review_day(raw_d, orig_day) if raw_d not in (None, "") else orig_day
+            rev_date = _parse_review_date(raw_dt, orig_date) if raw_dt not in (None, "") else orig_date
+
+        taken = date.fromisoformat(rev_date)
+        if not 1 <= taken.toordinal() - rev_day <= date.max.toordinal():
+            raise ValueError("Tartım tarihi ve gün numarası doğrulanamadı.")
+
         value = None
         if decision["include"]:
-            value = grams(decision["weight_g"])
+            value = grams(decision.get("weight_g"))
             if value is None:
                 raise ValueError("Dahil edilen tartım için gram cinsinden pozitif bir değer girin.")
-            if (row["state"] != "readable" or value != row["weight_g"]) and not note:
+            is_modified = (
+                row["state"] != "readable"
+                or value != orig_weight_g
+                or rev_day != orig_day
+                or rev_date != orig_date
+            )
+            if is_modified and not note:
                 raise ValueError("Düzeltilen veya belirsiz tartım için kaynak kontrol notu yazın.")
-            key = (row["animal"], row["day"])
+            key = (row["animal"], rev_day)
             if key in accepted_keys:
                 raise ValueError("Aynı hayvan ve gün için yalnızca bir tartımı dahil edin.")
             accepted_keys.add(key)
         elif not note:
             raise ValueError("Hariç bırakılan hücre için neden yazın.")
-        reviewed.append({**row, "reviewed_weight_g": value, "review_note": note})
+        reviewed.append({
+            **row,
+            "ocr_day": orig_day,
+            "ocr_date": orig_date,
+            "ocr_weight_g": orig_weight_g,
+            "day": rev_day,
+            "date": rev_date,
+            "reviewed_day": rev_day,
+            "reviewed_date": rev_date,
+            "reviewed_weight_g": value,
+            "include": bool(decision["include"]),
+            "review_note": note,
+        })
     if not accepted_keys:
         raise ValueError("Taslak için en az bir doğrulanmış tartım gerekir.")
     anchors = {

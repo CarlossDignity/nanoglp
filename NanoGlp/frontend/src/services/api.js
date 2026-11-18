@@ -124,6 +124,11 @@ export const applyConflictResolution = (conflictId, data) =>
 export const exportStudyPlanDocx = (studyId) =>
   api.get(`/studies/${studyId}/export-study-plan`, { responseType: 'blob' });
 
+export const getFm084 = (studyId) => api.get(`/studies/${studyId}/fm084`);
+
+export const getFm084Pdf = (studyId, documentId) =>
+  api.get(`/studies/${studyId}/fm084/${documentId}/pdf`, { responseType: 'blob' });
+
 export const uploadFm084 = (studyId, file) => {
   const body = new FormData();
   body.append('file', file);
@@ -133,8 +138,11 @@ export const uploadFm084 = (studyId, file) => {
   });
 };
 
-export const exportFm084Draft = (studyId, documentId, rows) =>
-  api.post(`/studies/${studyId}/fm084/${documentId}/draft`, { rows }, { responseType: 'blob' });
+export const saveFm084Review = (studyId, documentId, rows) =>
+  api.put(`/studies/${studyId}/fm084/${documentId}/review`, { rows });
+
+export const exportFm084Draft = (studyId, documentId, rows = null) =>
+  api.post(`/studies/${studyId}/fm084/${documentId}/draft`, rows ? { rows } : undefined, { responseType: 'blob' });
 
 export const downloadStudyPlanDocx = async (studyId, studyCode = '') => {
   const res = await exportStudyPlanDocx(studyId);
