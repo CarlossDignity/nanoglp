@@ -441,6 +441,35 @@ def api_schedule_new_study(
         )
         db.commit()
 
+    src_ids = set(payload.source_document_ids or [])
+    if payload.source_document_id is not None:
+        src_ids.add(payload.source_document_id)
+    if study.study_code:
+        matched_code_docs = (
+            db.query(Document)
+            .filter(Document.primary_study_code == study.study_code)
+            .all()
+        )
+        for md in matched_code_docs:
+            src_ids.add(md.id)
+    if src_ids and study.study_code:
+        src_docs = db.query(Document).filter(Document.id.in_(src_ids)).all()
+        dossier_keys = {
+            d.dossier_key
+            for d in src_docs
+            if d.dossier_key and not str(d.dossier_key).startswith("RAW-")
+        }
+        if dossier_keys:
+            sibling_docs = db.query(Document).filter(Document.dossier_key.in_(dossier_keys)).all()
+            src_docs = list({d.id: d for d in (src_docs + sibling_docs)}.values())
+        for d in src_docs:
+            if not d.dossier_key or d.dossier_key == "DOSSIER-DEFAULT":
+                d.dossier_key = study.study_code
+                d.dossier_label = study.study_code
+            if not d.primary_study_code:
+                d.primary_study_code = study.study_code
+        db.commit()
+
     if payload.source_document_id is not None:
         source = db.query(Document).filter(Document.id == payload.source_document_id).first()
         extracted = (source.extracted_data or {}) if source else {}

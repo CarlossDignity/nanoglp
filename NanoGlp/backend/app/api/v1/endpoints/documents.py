@@ -188,7 +188,12 @@ def list_dossier_packages(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    docs = db.query(Document).order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
+    docs = (
+        db.query(Document)
+        .filter((Document.dossier_key == None) | (~Document.dossier_key.like("RAW-%")))  # noqa: E711
+        .order_by(Document.uploaded_at.desc(), Document.id.desc())
+        .all()
+    )
     buckets: Dict[str, List[Document]] = {}
     labels: Dict[str, str] = {}
     for d in docs:
@@ -236,6 +241,8 @@ def get_dossier_summary(
     q = db.query(Document)
     if dossier_key:
         q = q.filter(Document.dossier_key == dossier_key)
+    else:
+        q = q.filter((Document.dossier_key == None) | (~Document.dossier_key.like("RAW-%")))  # noqa: E711
     docs = q.order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
     active_sds = _get_active_sds(db)
     summary = aggregate_dossier(docs, active_sds=active_sds, dossier_key=dossier_key)
@@ -376,6 +383,8 @@ def list_documents(
     q = db.query(Document)
     if dossier_key:
         q = q.filter(Document.dossier_key == dossier_key)
+    else:
+        q = q.filter((Document.dossier_key == None) | (~Document.dossier_key.like("RAW-%")))  # noqa: E711
     docs = q.order_by(Document.uploaded_at.desc(), Document.id.desc()).limit(min(limit, 200)).all()
     return [_to_out(d) for d in docs]
 
