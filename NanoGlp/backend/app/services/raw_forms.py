@@ -2438,6 +2438,49 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
             target_field="study_plan_amendment",
         )
 
+    deviation_txt = get_active_sd_field_value(study, "study_deviations")
+    no_deviation_ok = bool(
+        dmeta.get("no_study_deviations_confirmed")
+        or dossier_fields.get("no_study_deviations_confirmed")
+        or get_active_sd_field_value(study, "no_study_deviations_confirmed") in {"true", "True", "1", "CONFIRMED"}
+    )
+    if deviation_txt == "TBD" and not no_deviation_ok:
+        _add_tbd(
+            "Bölüm 18 (DEVIATIONS)",
+            "Çalışma Planından Sapmalar (Deviations — No deviations were observed)",
+            "Sapma kaydı veya çalışma süresince sapma görülmediğine dair yetkili SD teyidi",
+            target_field="study_deviations",
+        )
+
+    if get_active_sd_field_value(study, "sd_mortality_clinical_interpretation", fingerprints["mortality_clinical"]) == "TBD":
+        _add_tbd(
+            "Özet (Summary — P[191])",
+            "Mortalite ve Klinik Gözlem Bilimsel Yorumu (SD Toxicological Interpretation)",
+            "FM.090 ve FM.091 verilerine dayalı SD bilimsel yorumunun yetkili SD tarafından kaydedilip onaylanması",
+            target_field="sd_mortality_clinical_interpretation",
+        )
+    if get_active_sd_field_value(study, "sd_body_weight_interpretation", fingerprints["body_weight"]) == "TBD":
+        _add_tbd(
+            "Özet (Summary — P[193])",
+            "Vücut Ağırlığı Değişimi Fizyolojik Yorumu (SD Toxicological Interpretation)",
+            "FM.084 doğrulanmış tartım verilerine dayalı SD fizyolojik yorumunun yetkili SD tarafından kaydedilip onaylanması",
+            target_field="sd_body_weight_interpretation",
+        )
+    if get_active_sd_field_value(study, "sd_dermal_toxicological_interpretation", fingerprints["dermal_scores"]) == "TBD":
+        _add_tbd(
+            "Özet (Summary — P[196])",
+            "Dermal Reaksiyon Toksikolojik Yorumu (SD Toxicological Interpretation)",
+            "FM.180 ve FM.177 doğrulanmış skorlarına dayalı SD toksikolojik yorumunun yetkili SD tarafından kaydedilip onaylanması",
+            target_field="sd_dermal_toxicological_interpretation",
+        )
+    if get_active_sd_field_value(study, "sd_conclusion_verification", fingerprints["dermal_scores"]) == "TBD":
+        _add_tbd(
+            "Özet (P[199, 203]) & Bölüm 14 (P[290, 294])",
+            "SD Bilimsel Sonuç Yargısı ve Nihai İrritan/Non-irritan Sınıflandırması (Conclusion & Final Classification)",
+            "Doğrulanmış Polar ve Non-polar skorlarına göre SD nihai sonuç ve sınıflandırma onayının yetkili SD tarafından kaydedilmesi",
+            target_field="sd_conclusion_verification",
+        )
+
     mon_name = _clean_val(
         get_active_sd_field_value(study, "monitoring_scientist_name") if get_active_sd_field_value(study, "monitoring_scientist_name") != "TBD" else None,
         plan_sum.get("monitoring_scientist_name"),
@@ -2502,7 +2545,10 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         suggested_conclusion = (
             f"Under the described experimental conditions, the polar extract of the test item produced an intracutaneous irritation response "
             f"(Final Polar Score: {fp_val}, Does not meet criterion ≤1.0), whereas the non-polar extract did not produce an intracutaneous "
-            f"irritation response (Final Non-polar Score: {fnp_val}, Meets criterion ≤1.0) in New Zealand White rabbits."
+            f"irritation response (Final Non-polar Score: {fnp_val}, Meets criterion ≤1.0) in New Zealand White rabbits. "
+            "Accordingly, under the conditions of this study, the polar extraction system did not meet the ISO 10993-23 acceptance "
+            "criterion (Does not meet criterion), whereas the non-polar extraction system met the criterion (Meets criterion) and was "
+            "considered non-irritant."
         )
     elif p_interp == "Meets criterion" and np_interp == "Does not meet criterion":
         suggested_dermal = (
@@ -2512,7 +2558,10 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         suggested_conclusion = (
             f"Under the described experimental conditions, the polar extract of the test item did not produce an intracutaneous irritation response "
             f"(Final Polar Score: {fp_val}, Meets criterion ≤1.0), whereas the non-polar extract produced an intracutaneous irritation response "
-            f"(Final Non-polar Score: {fnp_val}, Does not meet criterion ≤1.0) in New Zealand White rabbits."
+            f"(Final Non-polar Score: {fnp_val}, Does not meet criterion ≤1.0) in New Zealand White rabbits. "
+            "Accordingly, under the conditions of this study, the polar extraction system met the ISO 10993-23 acceptance criterion "
+            "(Meets criterion) and was considered non-irritant, whereas the non-polar extraction system did not meet the criterion "
+            "(Does not meet criterion)."
         )
     elif p_interp == "Does not meet criterion" and np_interp == "Does not meet criterion":
         suggested_dermal = (
@@ -2521,7 +2570,9 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         )
         suggested_conclusion = (
             f"Under the described experimental conditions, both the polar extract (Final Polar Score: {fp_val}) and the non-polar extract "
-            f"(Final Non-polar Score: {fnp_val}) exceeded the ISO 10993-23 acceptance criterion (≤1.0) and did not meet the criterion."
+            f"(Final Non-polar Score: {fnp_val}) of the test item produced an intracutaneous irritation response in New Zealand White rabbits. "
+            "Accordingly, under the conditions of this study, neither the polar nor the non-polar extraction system met the ISO 10993-23 "
+            "acceptance criterion (Does not meet criterion)."
         )
     else:
         suggested_dermal = ""

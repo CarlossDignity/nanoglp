@@ -72,6 +72,8 @@ _ALLOWED_SD_FIELD_KEYS = {
     "prep_hours_before_dosing",
     "study_plan_amendment",
     "no_study_plan_amendments_confirmed",
+    "study_deviations",
+    "no_study_deviations_confirmed",
     "monitoring_scientist_name",
     "monitoring_scientist_email",
     "monitoring_scientist_phone",

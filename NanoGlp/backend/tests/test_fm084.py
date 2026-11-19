@@ -501,22 +501,64 @@ class Fm084DraftTests(unittest.TestCase):
         t19 = doc_p2_np0.tables[19]
         self.assertEqual(t19.rows[2].cells[5].text.strip(), "2/0/0/0/0")
 
-        # Summary, 13.4, 14, 15, and 22.7 text consistency
-        for p_idx in (196, 199, 200, 202, 285, 286, 290, 293, 300, 301, 388):
+        # Unapproved state: SD scientific commentary and final classification MUST be TBD in Summary (196, 199, 203) and Section 14 (290, 294)
+        for sd_p_idx in (196, 199, 203, 290, 294):
+            self.assertEqual(doc_p2_np0.paragraphs[sd_p_idx].text.strip(), "TBD")
+
+        # Numerical scores and criterion comparisons ARE populated from verified data
+        for p_idx in (196, 199, 200, 202, 203, 285, 286, 290, 293, 294, 300, 301, 388):
             txt = doc_p2_np0.paragraphs[p_idx].text
             self.assertNotIn("meets the non-irritant criterion (≤ 1.0) for both polar and non-polar", txt)
             self.assertNotIn("for both the polar and non-polar extraction systems tested", txt)
-        self.assertIn("Final Polar Score: 2 (Does not meet criterion)", doc_p2_np0.paragraphs[196].text)
-        self.assertIn("Final Non-polar Score: 0 (Meets criterion)", doc_p2_np0.paragraphs[196].text)
+        self.assertIn("Final Polar Score of 2", doc_p2_np0.paragraphs[200].text)
+        self.assertIn("Final Non-polar Score of 0", doc_p2_np0.paragraphs[201].text)
         self.assertIn("did not meet the acceptance criterion", doc_p2_np0.paragraphs[202].text)
         self.assertIn("met the acceptance criterion (Meets criterion)", doc_p2_np0.paragraphs[202].text)
         self.assertIn("Final Polar Score was 2 (2 − 0 = 2)", doc_p2_np0.paragraphs[286].text)
         self.assertIn("Final Non-polar Score was 0 (0 − 0 = 0)", doc_p2_np0.paragraphs[287].text)
+        self.assertIn("Final Polar Score of 2", doc_p2_np0.paragraphs[291].text)
+        self.assertIn("Final Non-polar Score of 0", doc_p2_np0.paragraphs[292].text)
         self.assertIn("did not meet the acceptance criterion", doc_p2_np0.paragraphs[293].text)
         self.assertIn("= 2 − 0 = 2", doc_p2_np0.paragraphs[300].text)
         self.assertIn("= 0 − 0 = 0", doc_p2_np0.paragraphs[301].text)
         self.assertIn("did not meet the acceptance criterion (≤1.0) specified in ISO 10993-23", doc_p2_np0.paragraphs[302].text)
         self.assertIn("Final Polar Score (2) was >1.0 and therefore did not meet the acceptance criterion", doc_p2_np0.paragraphs[388].text)
+
+        # Approved state: SD saves and approves commentary & conclusion for Polar 2 / Non-polar 0 fingerprint
+        fp_p2_np0 = raw_forms.compute_study_data_fingerprints({"FM177": fm177_doc_p2_np0, "FM180": fm180_doc_p2_np0})["dermal_scores"]
+        study.dossier_metadata = {
+            "sd_workspace": {
+                "fields": {
+                    "sd_dermal_toxicological_interpretation": {
+                        "value": "A Final Polar Score of 2 (>1.0) indicates an acute local inflammatory response for the polar test item extract, whereas a Final Non-polar Score of 0 (≤1.0) indicates no acute local irritation response for the non-polar test item extract.",
+                        "basis": "FM.180/FM.177 SD review",
+                        "approved_fingerprint": fp_p2_np0,
+                        "status": "APPROVED",
+                    },
+                    "sd_conclusion_verification": {
+                        "value": "Under the described experimental conditions, the polar extract of the test item produced an intracutaneous irritation response (Final Polar Score: 2, Does not meet criterion ≤1.0), whereas the non-polar extract did not produce an intracutaneous irritation response (Final Non-polar Score: 0, Meets criterion ≤1.0) in New Zealand White rabbits. Accordingly, under the conditions of this study, the polar extraction system did not meet the ISO 10993-23 acceptance criterion (Does not meet criterion), whereas the non-polar extraction system met the criterion (Meets criterion) and was considered non-irritant.",
+                        "basis": "FM.180/FM.177 SD conclusion review",
+                        "approved_fingerprint": fp_p2_np0,
+                        "status": "APPROVED",
+                    },
+                }
+            }
+        }
+        doc_approved = Document(
+            io.BytesIO(
+                fm084.build_draft_report(
+                    _make_session_with_docs([fm177_doc_p2_np0, fm180_doc_p2_np0]),
+                    study,
+                    "",
+                    [],
+                )
+            )
+        )
+        self.assertIn("A Final Polar Score of 2 (>1.0) indicates an acute local inflammatory response", doc_approved.paragraphs[196].text)
+        self.assertIn("polar extract of the test item produced an intracutaneous irritation response", doc_approved.paragraphs[199].text)
+        self.assertIn("Accordingly, under the conditions of this study, the polar extraction system did not meet", doc_approved.paragraphs[203].text)
+        self.assertIn("polar extract of the test item produced an intracutaneous irritation response", doc_approved.paragraphs[290].text)
+        self.assertIn("Accordingly, under the conditions of this study, the polar extraction system did not meet", doc_approved.paragraphs[294].text)
 
         # Case 2: Reversed scores (Polar = 0 -> Meets criterion, Non-polar = 2 -> Does not meet criterion)
         calc_rev = raw_forms.compute_skin_scores_summary(
@@ -751,11 +793,17 @@ class Fm084DraftTests(unittest.TestCase):
         self.assertIn("<w:drawing", t13_xml)
         self.assertIn("Figure-1: Arrangement of Injection Sites", doc.tables[13].rows[1].cells[0].text)
 
-        # 2. Appendices not confirmed -> no "attached" in Table 11 R[8], and no drawing in P[413..420]
-        t11_r8_text = doc.tables[11].rows[8].cells[1].text
+        # 2. Appendices not confirmed -> no water/feed analysis result or "attached" in Table 11 R[8], and no drawing in P[413..420]
+        t11_r8_text = doc.tables[11].rows[8].cells[1].text.strip()
+        self.assertEqual(t11_r8_text, "Note: TBD")
+        self.assertNotIn("routinely analyzed", t11_r8_text)
         self.assertNotIn("attached", t11_r8_text)
         for p_idx in range(413, 421):
             self.assertNotIn("<w:drawing", doc.paragraphs[p_idx]._p.xml)
+
+        # 2b. Section 18 Deviations is TBD until confirmed
+        self.assertEqual(doc.paragraphs[314].text.strip(), "TBD")
+        self.assertNotIn("No deviations were observed", doc.paragraphs[314].text)
 
         # 3. FM.225 4-row appearance distinct and free of "viscous"
         t12 = doc.tables[12]

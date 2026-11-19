@@ -945,19 +945,27 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             elif lbl == "Relative Humidity":
                 _set_cell_val(row.cells[2], hum_val)
             elif lbl.startswith("Note: The water and feed were routinely analyzed"):
-                base_note = (
-                    "Note: The water and feed were routinely analyzed and did not contain any contaminants that could "
-                    "reasonably be expected to affect the purpose or integrity of the study. "
-                )
                 if water_app and feed_app:
-                    tail_note = "The water and feed analysis reports are attached as an Appendix-2 and Appendix-3."
+                    note_txt = (
+                        "Note: The water and feed were routinely analyzed and did not contain any contaminants that could "
+                        "reasonably be expected to affect the purpose or integrity of the study. "
+                        "The water and feed analysis reports are attached as an Appendix-2 and Appendix-3."
+                    )
                 elif water_app:
-                    tail_note = "The water analysis report is attached as Appendix-2. Appendix-3 (feed analysis report): TBD."
+                    note_txt = (
+                        "Note: The water was routinely analyzed and did not contain any contaminants that could "
+                        "reasonably be expected to affect the purpose or integrity of the study. "
+                        "The water analysis report is attached as Appendix-2. Feed analysis report (Appendix-3): TBD."
+                    )
                 elif feed_app:
-                    tail_note = "The feed analysis report is attached as Appendix-3. Appendix-2 (water analysis report): TBD."
+                    note_txt = (
+                        "Note: The feed was routinely analyzed and did not contain any contaminants that could "
+                        "reasonably be expected to affect the purpose or integrity of the study. "
+                        "The feed analysis report is attached as Appendix-3. Water analysis report (Appendix-2): TBD."
+                    )
                 else:
-                    tail_note = "Appendix-2 (water analysis report) and Appendix-3 (feed analysis report): TBD."
-                _set_cell_val(row.cells[0], base_note + tail_note)
+                    note_txt = "Note: TBD"
+                _set_cell_val(row.cells[0], note_txt)
 
     # 2) Section 10.3 — Table 12 (FM.225 — each of the 4 rows uses its own appearance)
     if len(doc.tables) > 12:
@@ -1294,65 +1302,40 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         return "TBD"
 
     def _lead_conclusion_sentence() -> str:
-        if sd_concl_verif != "TBD":
-            return sd_concl_verif
-        if polar_complete and nonpolar_complete:
-            p_ok = polar_interp == "Meets criterion"
-            np_ok = nonpolar_interp == "Meets criterion"
-            if p_ok and np_ok and fp == "0" and fnp == "0":
-                return (
-                    "Under the described experimental conditions, neither the polar nor the non-polar extract of the test item "
-                    "produced an intracutaneous irritation response in New Zealand White rabbits."
-                )
-            if not p_ok and np_ok:
-                return (
-                    f"Under the described experimental conditions, the polar extract of the test item produced an intracutaneous "
-                    f"irritation response (Final Polar Score: {fp}), whereas the non-polar extract did not produce an intracutaneous "
-                    f"irritation response (Final Non-polar Score: {fnp}) in New Zealand White rabbits."
-                )
-            if p_ok and not np_ok:
-                return (
-                    f"Under the described experimental conditions, the polar extract of the test item did not produce an intracutaneous "
-                    f"irritation response (Final Polar Score: {fp}), whereas the non-polar extract produced an intracutaneous "
-                    f"irritation response (Final Non-polar Score: {fnp}) in New Zealand White rabbits."
-                )
-            if not p_ok and not np_ok:
-                return (
-                    f"Under the described experimental conditions, both the polar extract (Final Polar Score: {fp}) and the non-polar "
-                    f"extract (Final Non-polar Score: {fnp}) of the test item produced an intracutaneous irritation response in New Zealand White rabbits."
-                )
-            return (
-                f"Under the described experimental conditions, the Final Polar Score was {fp} and the Final Non-polar Score was {fnp} "
-                "in New Zealand White rabbits."
-            )
-        return "TBD"
+        if sd_concl_verif == "TBD" or not (polar_complete and nonpolar_complete):
+            return "TBD"
+        if "Accordingly," in sd_concl_verif:
+            return sd_concl_verif.split("Accordingly,", 1)[0].strip()
+        return sd_concl_verif
 
     def _final_irritant_classification_sentence() -> str:
-        if polar_complete and nonpolar_complete:
-            p_ok = polar_interp == "Meets criterion"
-            np_ok = nonpolar_interp == "Meets criterion"
-            if p_ok and np_ok:
-                return (
-                    "Accordingly, the test item was considered non-irritant under the conditions of this study for both the polar "
-                    "and non-polar extraction systems tested."
-                )
-            if not p_ok and np_ok:
-                return (
-                    "Accordingly, under the conditions of this study, the polar extraction system did not meet the ISO 10993-23 "
-                    "acceptance criterion (Does not meet criterion), whereas the non-polar extraction system met the criterion "
-                    "(Meets criterion) and was considered non-irritant."
-                )
-            if p_ok and not np_ok:
-                return (
-                    "Accordingly, under the conditions of this study, the polar extraction system met the ISO 10993-23 acceptance "
-                    "criterion (Meets criterion) and was considered non-irritant, whereas the non-polar extraction system did not "
-                    "meet the criterion (Does not meet criterion)."
-                )
+        if sd_concl_verif == "TBD" or not (polar_complete and nonpolar_complete):
+            return "TBD"
+        if "Accordingly," in sd_concl_verif:
+            return f"Accordingly, {sd_concl_verif.split('Accordingly,', 1)[1].strip()}"
+        p_ok = polar_interp == "Meets criterion"
+        np_ok = nonpolar_interp == "Meets criterion"
+        if p_ok and np_ok:
             return (
-                "Accordingly, under the conditions of this study, neither the polar nor the non-polar extraction system met the "
-                "ISO 10993-23 acceptance criterion (Does not meet criterion)."
+                "Accordingly, the test item was considered non-irritant under the conditions of this study for both the polar "
+                "and non-polar extraction systems tested."
             )
-        return "TBD"
+        if not p_ok and np_ok:
+            return (
+                "Accordingly, under the conditions of this study, the polar extraction system did not meet the ISO 10993-23 "
+                "acceptance criterion (Does not meet criterion), whereas the non-polar extraction system met the criterion "
+                "(Meets criterion) and was considered non-irritant."
+            )
+        if p_ok and not np_ok:
+            return (
+                "Accordingly, under the conditions of this study, the polar extraction system met the ISO 10993-23 acceptance "
+                "criterion (Meets criterion) and was considered non-irritant, whereas the non-polar extraction system did not "
+                "meet the criterion (Does not meet criterion)."
+            )
+        return (
+            "Accordingly, under the conditions of this study, neither the polar nor the non-polar extraction system met the "
+            "ISO 10993-23 acceptance criterion (Does not meet criterion)."
+        )
 
     for i, p in enumerate(doc.paragraphs):
         txt = p.text.strip()
@@ -1453,17 +1436,8 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             if not fm091_all_normal:
                 _set_para_text(p, "TBD (Refer Table-22.2 & Table-22.3).")
         elif txt.startswith("A final intracutaneous reaction score of 0"):
-            if sd_dermal_interp != "TBD":
+            if sd_dermal_interp != "TBD" and polar_complete and nonpolar_complete:
                 _set_para_text(p, sd_dermal_interp)
-            elif polar_complete and nonpolar_complete:
-                if polar_interp == "Meets criterion" and nonpolar_interp == "Meets criterion" and fp == "0" and fnp == "0":
-                    pass
-                else:
-                    _set_para_text(
-                        p,
-                        f"Final Polar Score: {fp} ({polar_interp}); Final Non-polar Score: {fnp} ({nonpolar_interp}). "
-                        "Toxicological interpretation: TBD",
-                    )
             else:
                 _set_para_text(p, "TBD")
         elif txt == "No erythema or oedema was observed at any evaluated injection site in any animal for the polar test item extract, Normal Saline solvent control, non-polar test item extract or Cottonseed Oil solvent control.":
@@ -1548,6 +1522,19 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 _set_para_text(p, amendment_txt)
             elif no_amendment_confirmed:
                 _set_para_text(p, "No amendments were made to the Study Plan.")
+            else:
+                _set_para_text(p, "TBD")
+        elif txt == "No deviations were observed during the Study period.":
+            deviation_txt = _val(sd_val("study_deviations"), dossier_fields.get("study_deviations"))
+            no_deviation_confirmed = bool(
+                dossier_fields.get("no_study_deviations_confirmed")
+                or dmeta.get("no_study_deviations_confirmed")
+                or sd_val("no_study_deviations_confirmed") in {"true", "True", "1", "CONFIRMED"}
+            )
+            if deviation_txt != "TBD":
+                _set_para_text(p, deviation_txt)
+            elif no_deviation_confirmed:
+                _set_para_text(p, "No deviations were observed during the Study period.")
             else:
                 _set_para_text(p, "TBD")
         elif txt == "Name: Pınar ERKEKOĞLU":

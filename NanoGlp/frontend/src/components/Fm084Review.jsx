@@ -35,6 +35,8 @@ const SD_FIELD_KEYS = [
   'positive_control_mean_score',
   'study_plan_amendment',
   'no_study_plan_amendments_confirmed',
+  'study_deviations',
+  'no_study_deviations_confirmed',
   'monitoring_scientist_name',
   'monitoring_scientist_email',
   'monitoring_scientist_phone',
@@ -312,11 +314,12 @@ export default function Fm084Review({ study, onClose }) {
     setNotice('');
     try {
       const { data } = await saveStudySdWorkspace(study.id, entries);
-      if (data?.report_sources) {
-        applyReportSources(data.report_sources);
+      const nextSources = data?.report_sources || (data?.sd_workspace ? data : null);
+      if (nextSources) {
+        applyReportSources(nextSources);
       }
       setSdDirty(false);
-      setNotice(`Çalışma Direktörü (SD) kayıtları doğrulandı ve kaydedildi (${ (data?.saved_fields || []).join(', ') }).`);
+      setNotice(`Çalışma Direktörü (SD) kayıtları doğrulandı ve kaydedildi (${entries.map(e => e.field_key).join(', ')}).`);
     } catch (err) {
       setError(extractError(err, 'SD alanları kaydedilemedi.'));
     } finally {
@@ -982,6 +985,43 @@ export default function Fm084Review({ study, onClose }) {
                   </div>
                 </div>
                 {renderSdAuditMeta('study_plan_amendment')}
+
+                <div data-sd-field="study_deviations" className="mt-3 border-t border-slate-200 pt-2">
+                  <div className="font-semibold text-slate-900">6b. Bölüm 18 — Çalışma Planından Sapmalar (Deviations)</div>
+                  <p className="text-xs text-slate-600">
+                    Sapma kaydı veya yetkili SD teyidi yoksa Word’de TBD kalır (&ldquo;No deviations were observed&rdquo; yalnızca teyit edildiğinde yazılır).
+                  </p>
+                  <div className="mt-1.5">
+                    <button
+                      type="button"
+                      data-testid="confirm-no-deviations-btn"
+                      onClick={() => applySdPreset({
+                        no_study_deviations_confirmed: { value: 'true', basis: 'Çalışma Direktörü (SD) çalışma süresince sapma görülmediği teyidi' },
+                        study_deviations: { value: 'No deviations were observed during the Study period.', basis: 'Çalışma Direktörü (SD) çalışma süresince sapma görülmediği teyidi' },
+                      })}
+                      className="rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                    >
+                      Sapma Görülmediğini Teyit Et (No deviations were observed)
+                    </button>
+                  </div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <input
+                      data-testid="sd-input-study_deviations"
+                      className={inputClass}
+                      value={sdDraft.study_deviations?.value || ''}
+                      onChange={e => changeSdField('study_deviations', 'value', e.target.value)}
+                      placeholder="No deviations were observed during the Study period."
+                    />
+                    <input
+                      data-testid="sd-basis-study_deviations"
+                      className={inputClass}
+                      value={sdDraft.study_deviations?.basis || ''}
+                      onChange={e => changeSdField('study_deviations', 'basis', e.target.value)}
+                      placeholder="Dayanak: Çalışma Direktörü (SD) sapma kontrol teyidi"
+                    />
+                  </div>
+                  {renderSdAuditMeta('study_deviations')}
+                </div>
               </div>
             </div>
 
