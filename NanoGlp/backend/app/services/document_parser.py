@@ -678,6 +678,16 @@ def extract_tiis_text_fields(content_or_text: bytes | str) -> Dict[str, str]:
         return {}
 
     out: Dict[str, str] = {}
+    m_spon = re.search(
+        r"\(Sponsor Name\)\s*\n\s*(.+?)(?=\n\s*(?:İlgili Kişi|\(Contact person\)|Sponsor Adresi))",
+        text,
+        flags=re.S | re.I,
+    )
+    if m_spon:
+        sname = " ".join(line.strip() for line in m_spon.group(1).splitlines() if line.strip())
+        if sname:
+            out["sponsor_name"] = sname
+
     m_addr = re.search(
         r"\(Sponsor address\)\s*\n\s*(.+?)(?=\n\s*(?:E-mail|E-posta|Telefon|İletişim kurulacak kişi|\(Contact person\)|Test Maddesi İade))",
         text,
@@ -687,6 +697,26 @@ def extract_tiis_text_fields(content_or_text: bytes | str) -> Dict[str, str]:
         addr = " ".join(line.strip() for line in m_addr.group(1).splitlines() if line.strip())
         if addr:
             out["sponsor_address"] = addr
+
+    m_inv_co = re.search(
+        r"\(Company Name\)\s*\n\s*(.+?)(?=\n\s*(?:İlgili Kişi|\(Contact person\)|Firma Adresi))",
+        text,
+        flags=re.S | re.I,
+    )
+    if m_inv_co:
+        inv_co = " ".join(line.strip() for line in m_inv_co.group(1).splitlines() if line.strip())
+        if inv_co:
+            out["invoice_company_name"] = inv_co
+
+    m_inv_addr = re.search(
+        r"\(Company address\)\s*\n\s*(.+?)(?=\n\s*(?:Vergi Dairesi|\(Tax No\)|TEST MADDESİ))",
+        text,
+        flags=re.S | re.I,
+    )
+    if m_inv_addr:
+        inv_addr = " ".join(line.strip() for line in m_inv_addr.group(1).splitlines() if line.strip())
+        if inv_addr:
+            out["invoice_company_address"] = inv_addr
 
     m_use = re.search(
         r"\(Intended use of medical device\)\s*\n\s*(.+?)(?=\n\s*(?:Vücutla Teması|\(Contact with human body\)|Cihaz ve/veya|\(Classification))",
@@ -698,25 +728,35 @@ def extract_tiis_text_fields(content_or_text: bytes | str) -> Dict[str, str]:
         if use_val:
             out["intended_use"] = use_val
 
+    m_stor = re.search(r"[☒✓]\s*(\d+\s*[-–]\s*\d+\s*°C)", text)
+    if m_stor:
+        out["storage_conditions"] = re.sub(r"\s*[-–]\s*", " – ", m_stor.group(1).strip())
+
     return out
 
 
 def supplement_tiis_fields_from_stored_doc(doc: Any) -> Dict[str, str]:
     """
-    Mevcut yüklenmiş TIIS_FORM belgesinin `extracted_data` sözlüğünde `sponsor_address`
-    veya `intended_use` eksikse, diskteki kayıtlı PDF'ten tekrar yükleme gerektirmeden okur.
+    Mevcut yüklenmiş TIIS_FORM belgesinin `extracted_data` sözlüğünde `sponsor_address`,
+    `intended_use` veya fatura/saklama alanları eksikse, diskteki kayıtlı PDF'ten tekrar
+    yükleme gerektirmeden okur.
     """
     ed = (getattr(doc, "extracted_data", None) or {}) if doc else {}
     cat = getattr(doc, "doc_category", None) or ed.get("doc_category")
     if cat != "TIIS_FORM":
         return {}
     out: Dict[str, str] = {}
-    if _clean_str(ed.get("sponsor_address")):
-        out["sponsor_address"] = _clean_str(ed.get("sponsor_address"))  # type: ignore[assignment]
-    if _clean_str(ed.get("intended_use")):
-        out["intended_use"] = _clean_str(ed.get("intended_use"))  # type: ignore[assignment]
-    if "sponsor_address" in out and "intended_use" in out:
-        return out
+    target_keys = (
+        "sponsor_name",
+        "sponsor_address",
+        "intended_use",
+        "invoice_company_name",
+        "invoice_company_address",
+        "storage_conditions",
+    )
+    for k in target_keys:
+        if _clean_str(ed.get(k)):
+            out[k] = _clean_str(ed.get(k))  # type: ignore[assignment]
 
     stored_name = getattr(doc, "stored_filename", None)
     if stored_name:
@@ -724,7 +764,7 @@ def supplement_tiis_fields_from_stored_doc(doc: Any) -> Dict[str, str]:
         if pdf_path.is_file():
             try:
                 parsed_tiis = extract_tiis_text_fields(pdf_path.read_bytes())
-                for k in ("sponsor_address", "intended_use"):
+                for k in target_keys:
                     if k not in out and parsed_tiis.get(k):
                         out[k] = parsed_tiis[k]
             except Exception:

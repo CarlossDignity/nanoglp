@@ -573,11 +573,12 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     fm180_doc = raw_map.get("FM180")
     fm180_rows = (fm180_doc.extracted_data or {}).get("rows") if fm180_doc else None
     fm177_sum = _raw_summary("FM177")
-    fm225_sum = _raw_summary("FM225")
+    fm225_sum = raw_forms.normalize_fm225_summary(_raw_summary("FM225"))
     fm083_sum = _raw_summary("FM083")
     origin_sum = _raw_summary("ANIMAL_ORIGIN")
     fm024_sum = _raw_summary("FM024")
     hadyek_sum = _raw_summary("HADYEK")
+    plan_sum = _raw_summary("STUDY_PLAN") or {}
 
     if not rows:
         fm084_doc = raw_map.get("FM084")
@@ -585,42 +586,80 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             rows = fm084_doc.extracted_data.get("reviewed_rows")
     rows = rows or []
 
+    fingerprints = raw_forms.compute_study_data_fingerprints(raw_map, rows)
+
+    def sd_val(key: str, fp: str | None = None) -> str:
+        return raw_forms.get_active_sd_field_value(study, key, fp)
+
     study_code = _val(code)
-    test_item_name = value("test_item_name", "test_item_name", "test_item_name")
+    test_item_name = _val(sd_val("test_item_name"), value("test_item_name", "test_item_name", "test_item_name"))
     study_title = f"Intracutaneous Reactivity Test of {test_item_name} Extract in New Zealand White Rabbits"
-    sponsor_name = value("sponsor_name", "sponsor_name", "sponsor_name")
-    sponsor_address = _val(dmeta.get("sponsor_address"), dossier_fields.get("sponsor_address"))
 
-    # Study Director strictly from user profile
+    tiis_spon_name = value("sponsor_name", "sponsor_name", "sponsor_name")
+    tiis_spon_addr = _val(dossier_fields.get("sponsor_address"))
+    plan_spon_name = _val(plan_sum.get("plan_sponsor_name"))
+    plan_spon_addr = _val(plan_sum.get("plan_sponsor_address"))
+    has_sponsor_conflict = bool(
+        plan_spon_name != "TBD"
+        and tiis_spon_name != "TBD"
+        and (plan_spon_name != tiis_spon_name or plan_spon_addr != tiis_spon_addr)
+    )
+    sponsor_name = _val(
+        sd_val("sponsor_name"),
+        plan_spon_name if (plan_spon_name != "TBD" and not has_sponsor_conflict) else None,
+        tiis_spon_name if not has_sponsor_conflict else None,
+        tiis_spon_name,
+    )
+    sponsor_address = _val(
+        sd_val("sponsor_address"),
+        plan_spon_addr if (plan_spon_addr != "TBD" and not has_sponsor_conflict) else None,
+        tiis_spon_addr if not has_sponsor_conflict else None,
+    )
+
+    # Study Director strictly from user profile or SD verified contact
     sd_name = _val(study.study_director.full_name if study.study_director else None)
-    sd_phone = _val(study.study_director.phone if study.study_director else None)
-    sd_email = _val(study.study_director.email if study.study_director else None)
+    sd_phone = _val(sd_val("sd_phone"), study.study_director.phone if study.study_director else None)
+    sd_email = _val(sd_val("sd_email"), study.study_director.email if study.study_director else None)
 
-    # Monitoring Scientist strictly from its own role record
-    mon_sci_name = _val(dmeta.get("monitoring_scientist_name"), dossier_fields.get("monitoring_scientist_name"))
-    mon_sci_email = _val(dmeta.get("monitoring_scientist_email"), dossier_fields.get("monitoring_scientist_email"))
-    mon_sci_phone = _val(dmeta.get("monitoring_scientist_phone"), dossier_fields.get("monitoring_scientist_phone"))
+    # Monitoring Scientist from SD verified record, linked Final Study Plan Section 23, or own role record
+    mon_sci_name = _val(
+        sd_val("monitoring_scientist_name"),
+        plan_sum.get("monitoring_scientist_name"),
+        dossier_fields.get("monitoring_scientist_name"),
+    )
+    mon_sci_email = _val(
+        sd_val("monitoring_scientist_email"),
+        plan_sum.get("monitoring_scientist_email"),
+        dossier_fields.get("monitoring_scientist_email"),
+    )
+    mon_sci_phone = _val(
+        sd_val("monitoring_scientist_phone"),
+        plan_sum.get("monitoring_scientist_phone"),
+        dossier_fields.get("monitoring_scientist_phone"),
+    )
 
-    # Verified Study Initiation / Completion, QA, and Signature dates
+    # Study Initiation Date strictly from valid Plan SD signature record or SD selection;
+    # Study Completion Date strictly from Final Report SD signature record (never from planning or experiment dates)
+    plan_sig_init = _val(plan_sum.get("plan_sd_signature_date"))
+    plan_tent_init = _val(plan_sum.get("plan_tentative_initiation_date"))
+    has_init_conflict = bool(plan_sig_init != "TBD" and plan_tent_init != "TBD" and plan_sig_init != plan_tent_init)
     study_init_date_str = _fmt_date_ddmmyyyy(
         _val(
-            dmeta.get("study_initiation_date"),
+            sd_val("study_initiation_date"),
+            plan_sig_init if (plan_sig_init != "TBD" and not has_init_conflict) else None,
             dossier_fields.get("study_initiation_date"),
-            study.protocol_approved_at.date().isoformat() if getattr(study, "protocol_approved_at", None) else None,
         )
     )
     study_comp_date_str = _fmt_date_ddmmyyyy(
         _val(
-            dmeta.get("study_completion_date"),
+            sd_val("study_completion_date"),
             dossier_fields.get("study_completion_date"),
-            study.actual_end_date.isoformat() if getattr(study, "actual_end_date", None) else None,
         )
     )
     sd_sign_date_str = _fmt_date_ddmmyyyy(
         _val(
-            dmeta.get("sd_signature_date"),
+            sd_val("sd_signature_date"),
             dossier_fields.get("sd_signature_date"),
-            study_comp_date_str if study_comp_date_str != "TBD" else None,
         )
     )
     qa_name = _val(
@@ -645,11 +684,30 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     lot_batch = value("test_item_batch", "lot_batch_no", "lot_no")
     mfg_date = _fmt_date_ddmmyyyy(value("manufacture_date", "manufacture_date", "manufacture_date"))
     exp_date = _fmt_date_ddmmyyyy(value("expiry_date", "expiry_date", "expiry_date"))
-    storage_cond = _translate_storage_en(value("test_item_storage_condition", "storage_conditions", "storage_condition"))
+    # Product storage condition kept separate from actual measured storage temp and animal room temp
+    storage_cond = _translate_storage_en(
+        _val(
+            sd_val("test_item_storage_condition"),
+            plan_sum.get("plan_storage_condition"),
+            value("test_item_storage_condition", "storage_conditions", "storage_condition"),
+        )
+    )
     physical_state = _translate_appearance_en(value("physical_state", "physical_state"))
     sterility = _translate_sterility_en(value("sterility", "sterility"))
     extraction_ratio = value("extraction_ratio", "extraction_ratio").replace("cm²/ml", "cm2/mL").replace("cm²/mL", "cm2/mL")
-    intended_use = _val(dmeta.get("intended_use"), dossier_fields.get("intended_use"))
+
+    # Section 6.1 Intended Use: English expression from Final Study Plan or SD-approved English
+    raw_intended_use = _val(dmeta.get("intended_use"), dossier_fields.get("intended_use"))
+    is_raw_english = bool(
+        raw_intended_use != "TBD"
+        and not any(ch in raw_intended_use for ch in "ğĞüÜşŞıİöÖçÇ")
+        and not any(w in raw_intended_use.upper() for w in ("İŞLEM", "ŞIRINGA", "CİHAZ", "KULLANIM"))
+    )
+    intended_use = _val(
+        sd_val("intended_use_en"),
+        plan_sum.get("intended_use_en"),
+        raw_intended_use if is_raw_english else None,
+    )
 
     steps = (
         db.query(StudyStep)
@@ -676,8 +734,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     acclim_days_count = (app_date - exp_start).days if (app_date and exp_start and app_date > exp_start) else 5
 
     assigned = {u.id: u for st in steps for u in st.assignees}
-    personnel = [u for u in assigned.values() if u.id != study.study_director_id]
-    study_personnel_names = _val(", ".join(u.full_name for u in personnel))
+    verified_personnel = [
+        u.full_name
+        for u in assigned.values()
+        if u.id != study.study_director_id and raw_forms.is_verified_personnel_name(u.full_name)
+    ]
+    study_personnel_names = _val(
+        sd_val("study_personnel_names"),
+        ", ".join(verified_personnel) if verified_personnel else None,
+    )
 
     # Body weights (FM.084)
     confirmed_rows = [r for r in rows if r.get("include") is not False and r.get("reviewed_weight_g") is not None]
@@ -850,18 +915,51 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 for p in row.cells[2].paragraphs:
                     _replace_text_in_paragraph(p, "7 days", f"{acclim_days_count} days")
 
+    water_app = (
+        sd_val("water_analysis_applicable") in {"true", "True", "1", "EVET", "CONFIRMED"}
+        or bool(dmeta.get("water_analysis_applicable"))
+    )
+    feed_app = (
+        sd_val("feed_analysis_applicable") in {"true", "True", "1", "EVET", "CONFIRMED"}
+        or bool(dmeta.get("feed_analysis_applicable"))
+    )
+
     if len(doc.tables) > 11:
         t11 = doc.tables[11]
-        temp_val = _val(fm024_sum.get("temperature_range") if fm024_sum else None)
-        hum_val = _val(fm024_sum.get("humidity_range") if fm024_sum else None)
+        temp_val = "TBD"
+        hum_val = "TBD"
+        if fm024_sum:
+            daily_rows_024 = fm024_sum.get("daily_rows")
+            if isinstance(daily_rows_024, list) and daily_rows_024:
+                s_day = exp_start.day if exp_start else None
+                e_day = exp_end.day if exp_end else None
+                temp_val, hum_val = raw_forms.compute_fm024_min_max_from_rows(daily_rows_024, s_day, e_day)
+            if temp_val == "TBD":
+                temp_val = _val(fm024_sum.get("temperature_range"))
+            if hum_val == "TBD":
+                hum_val = _val(fm024_sum.get("humidity_range"))
         for row in t11.rows:
             lbl = row.cells[0].text.strip()
             if lbl == "Temperature":
                 _set_cell_val(row.cells[2], temp_val)
             elif lbl == "Relative Humidity":
                 _set_cell_val(row.cells[2], hum_val)
+            elif lbl.startswith("Note: The water and feed were routinely analyzed"):
+                base_note = (
+                    "Note: The water and feed were routinely analyzed and did not contain any contaminants that could "
+                    "reasonably be expected to affect the purpose or integrity of the study. "
+                )
+                if water_app and feed_app:
+                    tail_note = "The water and feed analysis reports are attached as an Appendix-2 and Appendix-3."
+                elif water_app:
+                    tail_note = "The water analysis report is attached as Appendix-2. Appendix-3 (feed analysis report): TBD."
+                elif feed_app:
+                    tail_note = "The feed analysis report is attached as Appendix-3. Appendix-2 (water analysis report): TBD."
+                else:
+                    tail_note = "Appendix-2 (water analysis report) and Appendix-3 (feed analysis report): TBD."
+                _set_cell_val(row.cells[0], base_note + tail_note)
 
-    # 2) Section 10.3 — Table 12 (FM.225)
+    # 2) Section 10.3 — Table 12 (FM.225 — each of the 4 rows uses its own appearance)
     if len(doc.tables) > 12:
         t_ext = doc.tables[12]
         if fm225_sum:
@@ -870,13 +968,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             v_ctrl = _val(fm225_sum.get("control_volume_ml"))
             d_start = _val(fm225_sum.get("start_date"))
             d_end = _val(fm225_sum.get("end_date"))
-            c_np = _val(fm225_sum.get("nonpolar_condition_en"))
-            c_p = _val(fm225_sum.get("polar_condition_en"))
+            c_npc = _val(fm225_sum.get("nonpolar_control_condition_en"), fm225_sum.get("nonpolar_condition_en"))
+            c_npe = _val(fm225_sum.get("nonpolar_extract_condition_en"), fm225_sum.get("nonpolar_condition_en"))
+            c_pc = _val(fm225_sum.get("polar_control_condition_en"), fm225_sum.get("polar_condition_en"))
+            c_pe = _val(fm225_sum.get("polar_extract_condition_en"), fm225_sum.get("polar_condition_en"))
             ext_rows = [
-                ("NA", v_ctrl, d_start, d_end, c_np),
-                (s_area, v_ext, d_start, d_end, c_np),
-                ("NA", v_ctrl, d_start, d_end, c_p),
-                (s_area, v_ext, d_start, d_end, c_p),
+                ("NA", v_ctrl, d_start, d_end, c_npc),
+                (s_area, v_ext, d_start, d_end, c_npe),
+                ("NA", v_ctrl, d_start, d_end, c_pc),
+                (s_area, v_ext, d_start, d_end, c_pe),
             ]
         else:
             ext_rows = [
@@ -1009,7 +1109,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _set_cell_val(t18.rows[r_idx].cells[3], vol_val)
             _set_cell_val(t18.rows[r_idx].cells[4], inj_val)
 
-    # 7) Section 22.6 — Tables 19, 21, 23, 25, 27, 29 (FM.180 Individual Skin Reactions)
+    # 7) Section 22.6 — Tables 19, 21, 23, 25, 27, 29 (FM.180 Individual Skin Reactions — preserves per-site differences)
     skin_table_specs = [
         (19, "01", "polar"),
         (21, "01", "nonpolar"),
@@ -1031,17 +1131,17 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 if rec:
                     vals = (
                         (
-                            _val(rec.get("polar_control_e")),
-                            _val(rec.get("polar_control_o")),
-                            _val(rec.get("polar_extract_e")),
-                            _val(rec.get("polar_extract_o")),
+                            raw_forms._norm_site_score_cell(rec.get("polar_control_e")),
+                            raw_forms._norm_site_score_cell(rec.get("polar_control_o")),
+                            raw_forms._norm_site_score_cell(rec.get("polar_extract_e")),
+                            raw_forms._norm_site_score_cell(rec.get("polar_extract_o")),
                         )
                         if sys_kind == "polar"
                         else (
-                            _val(rec.get("nonpolar_control_e")),
-                            _val(rec.get("nonpolar_control_o")),
-                            _val(rec.get("nonpolar_extract_e")),
-                            _val(rec.get("nonpolar_extract_o")),
+                            raw_forms._norm_site_score_cell(rec.get("nonpolar_control_e")),
+                            raw_forms._norm_site_score_cell(rec.get("nonpolar_control_o")),
+                            raw_forms._norm_site_score_cell(rec.get("nonpolar_extract_e")),
+                            raw_forms._norm_site_score_cell(rec.get("nonpolar_extract_o")),
                         )
                     )
                     for c_offset, v in enumerate(vals, 3):
@@ -1050,42 +1150,33 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                     for c_idx in range(3, len(tbl.rows[r_idx].cells)):
                         _set_cell_val(tbl.rows[r_idx].cells[c_idx], "TBD")
 
-    # 8) Section 22.7 — Table 31 (FM.177 Total and Mean Score of Skin Reactions)
+    # 8) Section 22.7 — Table 31 (FM.180 + FM.177 Independent Polar & Non-polar Evaluation)
+    skin_calc = raw_forms.compute_skin_scores_summary(fm180_rows, fm177_sum)
+    m_vals = skin_calc["overall_mean"]
+    m_pe, m_pc, m_npe, m_npc = m_vals[0], m_vals[1], m_vals[2], m_vals[3]
+    fp = skin_calc["final_polar_score"]
+    fnp = skin_calc["final_nonpolar_score"]
+    polar_complete = skin_calc["polar_complete"]
+    nonpolar_complete = skin_calc["nonpolar_complete"]
+    polar_interp = skin_calc["polar_interpretation"]
+    nonpolar_interp = skin_calc["nonpolar_interpretation"]
+
     if len(doc.tables) > 31:
         t31 = doc.tables[31]
-        if fm177_sum:
-            for r_idx, key in ((1, "animal_01"), (2, "animal_02"), (3, "animal_03"), (4, "overall_mean")):
-                raw_vals = fm177_sum.get(key)
-                vals = [_val(x) for x in raw_vals] if isinstance(raw_vals, list) and len(raw_vals) == 4 else ["TBD"] * 4
-                for c_idx, v in enumerate(vals, 1):
-                    _set_cell_val(t31.rows[r_idx].cells[c_idx], v)
-            raw_m = fm177_sum.get("overall_mean")
-            m_vals = [_val(x) for x in raw_m] if isinstance(raw_m, list) and len(raw_m) == 4 else ["TBD"] * 4
-            fp = _val(fm177_sum.get("final_polar_score"))
-            fnp = _val(fm177_sum.get("final_nonpolar_score"))
-            interp = _val(fm177_sum.get("interpretation"))
-            polar_formula = f"Final Polar Score = \n{m_vals[0]} − {m_vals[1]} = {fp}" if "TBD" not in (m_vals[0], m_vals[1], fp) else "TBD"
-            nonpolar_formula = f"Final Non-polar Score = \n{m_vals[2]} − {m_vals[3]} = {fnp}" if "TBD" not in (m_vals[2], m_vals[3], fnp) else "TBD"
-            _set_cell_val(t31.rows[5].cells[1], polar_formula)
-            _set_cell_val(t31.rows[5].cells[2], "—")
-            _set_cell_val(t31.rows[5].cells[3], nonpolar_formula)
-            _set_cell_val(t31.rows[5].cells[4], "—")
-            _set_cell_val(t31.rows[7].cells[1], interp)
-            _set_cell_val(t31.rows[7].cells[2], "—")
-            _set_cell_val(t31.rows[7].cells[3], interp)
-            _set_cell_val(t31.rows[7].cells[4], "—")
-        else:
-            for r_idx in (1, 2, 3, 4):
-                for c_idx in range(1, 5):
-                    _set_cell_val(t31.rows[r_idx].cells[c_idx], "TBD")
-            _set_cell_val(t31.rows[5].cells[1], "TBD")
-            _set_cell_val(t31.rows[5].cells[2], "—")
-            _set_cell_val(t31.rows[5].cells[3], "TBD")
-            _set_cell_val(t31.rows[5].cells[4], "—")
-            _set_cell_val(t31.rows[7].cells[1], "TBD")
-            _set_cell_val(t31.rows[7].cells[2], "—")
-            _set_cell_val(t31.rows[7].cells[3], "TBD")
-            _set_cell_val(t31.rows[7].cells[4], "—")
+        for r_idx, key in ((1, "animal_01"), (2, "animal_02"), (3, "animal_03"), (4, "overall_mean")):
+            vals = skin_calc.get(key) or ["TBD"] * 4
+            for c_idx, v in enumerate(vals, 1):
+                _set_cell_val(t31.rows[r_idx].cells[c_idx], v)
+        polar_formula = f"Final Polar Score = \n{m_pe} − {m_pc} = {fp}" if polar_complete else "TBD"
+        nonpolar_formula = f"Final Non-polar Score = \n{m_npe} − {m_npc} = {fnp}" if nonpolar_complete else "TBD"
+        _set_cell_val(t31.rows[5].cells[1], polar_formula)
+        _set_cell_val(t31.rows[5].cells[2], "—")
+        _set_cell_val(t31.rows[5].cells[3], nonpolar_formula)
+        _set_cell_val(t31.rows[5].cells[4], "—")
+        _set_cell_val(t31.rows[7].cells[1], polar_interp)
+        _set_cell_val(t31.rows[7].cells[2], "—")
+        _set_cell_val(t31.rows[7].cells[3], nonpolar_interp)
+        _set_cell_val(t31.rows[7].cells[4], "—")
 
     # 9) Paragraphs — update ONLY variable spans in-place, preserving original text, headings, and layout!
     hadyek_no = _val(hadyek_sum.get("protocol_no") if hadyek_sum else None)
@@ -1093,27 +1184,45 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     fm225_dur = _val(fm225_sum.get("actual_duration_en") if fm225_sum else None)
     fm225_vol_raw = _val(fm225_sum.get("extract_volume_ml") if fm225_sum else None)
     fm225_vol = f"{fm225_vol_raw} mL" if fm225_vol_raw != "TBD" else "TBD"
+    fm225_usage_win = _val(sd_val("extract_usage_window"), dossier_fields.get("extract_usage_window"))
     fm219_hrs = _val(
-        dmeta.get("prep_hours_before_dosing"),
+        sd_val("prep_hours_before_dosing"),
         dossier_fields.get("prep_hours_before_dosing"),
         fm219_sum.get("prep_hours_before_dosing") if fm219_sum else None,
     )
-    pos_ctrl_stmt = _val(dmeta.get("positive_control_statement"), dossier_fields.get("positive_control_statement"))
-    pos_ctrl_no = _val(dmeta.get("positive_control_study_code"), dossier_fields.get("positive_control_study_code"))
-    pos_ctrl_dt = _val(dmeta.get("positive_control_completion_date"), dossier_fields.get("positive_control_completion_date"))
-    pos_ctrl_score = _val(dmeta.get("positive_control_mean_score"), dossier_fields.get("positive_control_mean_score"))
-    pos_ctrl_neg = _val(dmeta.get("positive_control_negative_score"), dossier_fields.get("positive_control_negative_score"), "0")
+    pos_ctrl_stmt = _val(sd_val("positive_control_statement"), dossier_fields.get("positive_control_statement"))
+    pos_ctrl_no = _val(
+        sd_val("positive_control_study_code"),
+        plan_sum.get("positive_control_study_code"),
+        dossier_fields.get("positive_control_study_code"),
+    )
+    pos_ctrl_dt = _val(sd_val("positive_control_completion_date"), dossier_fields.get("positive_control_completion_date"))
+    pos_ctrl_score = _val(sd_val("positive_control_mean_score"), dossier_fields.get("positive_control_mean_score"))
+    pos_ctrl_neg = _val(sd_val("positive_control_negative_score"), dossier_fields.get("positive_control_negative_score"), "0")
 
-    # Summary body weight transition string (e.g., Animal 01: 3680 → 3791 g; ...)
+    # Summary body weight transition string & objective direction (no "slight" adjective from template)
     bw_example_span = "TBD"
+    bw_direction_phrase = "changes in body weight"
     if confirmed_rows:
         w_map = {(str(r["animal"]).zfill(2), int(r["day"])): r["reviewed_weight_g"] for r in confirmed_rows}
         parts = []
+        diffs = []
         for anim in ["01", "02", "03"]:
             w0 = w_map.get((anim, 0), "—")
             w3 = w_map.get((anim, 3), "—")
             parts.append(f"Animal {anim}: {w0} → {w3} g")
+            if w0 != "—" and w3 != "—":
+                diffs.append(int(Decimal(w3)) - int(Decimal(w0)))
         bw_example_span = "; ".join(parts)
+        if len(diffs) == 3 and all(d > 0 for d in diffs):
+            bw_direction_phrase = "an increase in body weight"
+        elif len(diffs) == 3 and all(d < 0 for d in diffs):
+            bw_direction_phrase = "a decrease in body weight"
+
+    sd_bw_interp = sd_val("sd_body_weight_interpretation", fingerprints["body_weight"])
+    sd_mort_interp = sd_val("sd_mortality_clinical_interpretation", fingerprints["mortality_clinical"])
+    sd_dermal_interp = sd_val("sd_dermal_toxicological_interpretation", fingerprints["dermal_scores"])
+    sd_concl_verif = sd_val("sd_conclusion_verification", fingerprints["dermal_scores"])
 
     fm090_zero_mortality = bool(
         fm090_sum
@@ -1125,13 +1234,125 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         and fm091_sum.get("acclimatization_sign") == "Normal"
         and fm091_sum.get("treatment_sign") == "Normal"
     )
-    has_skin_scores = bool(
-        fm180_rows
-        and len(fm180_rows) >= 12
-        and fm177_sum
-        and _val(fm177_sum.get("final_polar_score")) != "TBD"
-        and _val(fm177_sum.get("final_nonpolar_score")) != "TBD"
-    )
+
+    # Dynamic, solvent-independent text builders for Summary, 13.4, 14, 15, and 22.7
+    def _polar_mean_sentence(sec13: bool = False) -> str:
+        if not polar_complete:
+            return "TBD"
+        if sec13:
+            return (
+                f"For the polar extraction system, the mean reaction score was {m_pe} for the polar test item extract "
+                f"and {m_pc} for the corresponding Normal Saline solvent control. Accordingly, the Final Polar Score was "
+                f"{fp} ({m_pe} − {m_pc} = {fp})."
+            )
+        return (
+            f"For the polar extraction system, the mean reaction scores for the test item extract and the corresponding "
+            f"Normal Saline control were {m_pe} and {m_pc}, respectively, resulting in a Final Polar Score of {fp}."
+        )
+
+    def _nonpolar_mean_sentence(sec13: bool = False) -> str:
+        if not nonpolar_complete:
+            return "TBD"
+        if sec13:
+            return (
+                f"For the non-polar extraction system, the mean reaction score was {m_npe} for the non-polar test item extract "
+                f"and {m_npc} for the corresponding Cottonseed Oil solvent control. Accordingly, the Final Non-polar Score was "
+                f"{fnp} ({m_npe} − {m_npc} = {fnp})."
+            )
+        return (
+            f"For the non-polar extraction system, the mean reaction scores for the test item extract and the corresponding "
+            f"Cottonseed Oil control were {m_npe} and {m_npc}, respectively, resulting in a Final Non-polar Score of {fnp}."
+        )
+
+    def _criterion_comparison_sentence(short_iso: bool = False) -> str:
+        iso_tail = "specified in ISO 10993-23." if short_iso else "specified for the intracutaneous reactivity test in ISO 10993-23."
+        if polar_complete and nonpolar_complete:
+            p_ok = polar_interp == "Meets criterion"
+            np_ok = nonpolar_interp == "Meets criterion"
+            if p_ok and np_ok:
+                return f"Both final scores were ≤1.0 and therefore met the acceptance criterion {iso_tail}"
+            if not p_ok and np_ok:
+                return (
+                    f"The Final Polar Score ({fp}) was >1.0 and therefore did not meet the acceptance criterion (≤1.0) "
+                    f"{iso_tail[:-1]} (Does not meet criterion), whereas the Final Non-polar Score ({fnp}) was ≤1.0 and met "
+                    f"the acceptance criterion (Meets criterion)."
+                )
+            if p_ok and not np_ok:
+                return (
+                    f"The Final Polar Score ({fp}) was ≤1.0 and therefore met the acceptance criterion (≤1.0) "
+                    f"{iso_tail[:-1]} (Meets criterion), whereas the Final Non-polar Score ({fnp}) was >1.0 and did not meet "
+                    f"the acceptance criterion (Does not meet criterion)."
+                )
+            return (
+                f"Both the Final Polar Score ({fp}) and the Final Non-polar Score ({fnp}) were >1.0 and therefore did not meet "
+                f"the acceptance criterion (≤1.0) {iso_tail}"
+            )
+        if polar_complete and not nonpolar_complete:
+            return f"Polar system Final Polar Score ({fp}): {polar_interp} (≤1.0). Non-polar system: TBD."
+        if nonpolar_complete and not polar_complete:
+            return f"Polar system: TBD. Non-polar system Final Non-polar Score ({fnp}): {nonpolar_interp} (≤1.0)."
+        return "TBD"
+
+    def _lead_conclusion_sentence() -> str:
+        if sd_concl_verif != "TBD":
+            return sd_concl_verif
+        if polar_complete and nonpolar_complete:
+            p_ok = polar_interp == "Meets criterion"
+            np_ok = nonpolar_interp == "Meets criterion"
+            if p_ok and np_ok and fp == "0" and fnp == "0":
+                return (
+                    "Under the described experimental conditions, neither the polar nor the non-polar extract of the test item "
+                    "produced an intracutaneous irritation response in New Zealand White rabbits."
+                )
+            if not p_ok and np_ok:
+                return (
+                    f"Under the described experimental conditions, the polar extract of the test item produced an intracutaneous "
+                    f"irritation response (Final Polar Score: {fp}), whereas the non-polar extract did not produce an intracutaneous "
+                    f"irritation response (Final Non-polar Score: {fnp}) in New Zealand White rabbits."
+                )
+            if p_ok and not np_ok:
+                return (
+                    f"Under the described experimental conditions, the polar extract of the test item did not produce an intracutaneous "
+                    f"irritation response (Final Polar Score: {fp}), whereas the non-polar extract produced an intracutaneous "
+                    f"irritation response (Final Non-polar Score: {fnp}) in New Zealand White rabbits."
+                )
+            if not p_ok and not np_ok:
+                return (
+                    f"Under the described experimental conditions, both the polar extract (Final Polar Score: {fp}) and the non-polar "
+                    f"extract (Final Non-polar Score: {fnp}) of the test item produced an intracutaneous irritation response in New Zealand White rabbits."
+                )
+            return (
+                f"Under the described experimental conditions, the Final Polar Score was {fp} and the Final Non-polar Score was {fnp} "
+                "in New Zealand White rabbits."
+            )
+        return "TBD"
+
+    def _final_irritant_classification_sentence() -> str:
+        if polar_complete and nonpolar_complete:
+            p_ok = polar_interp == "Meets criterion"
+            np_ok = nonpolar_interp == "Meets criterion"
+            if p_ok and np_ok:
+                return (
+                    "Accordingly, the test item was considered non-irritant under the conditions of this study for both the polar "
+                    "and non-polar extraction systems tested."
+                )
+            if not p_ok and np_ok:
+                return (
+                    "Accordingly, under the conditions of this study, the polar extraction system did not meet the ISO 10993-23 "
+                    "acceptance criterion (Does not meet criterion), whereas the non-polar extraction system met the criterion "
+                    "(Meets criterion) and was considered non-irritant."
+                )
+            if p_ok and not np_ok:
+                return (
+                    "Accordingly, under the conditions of this study, the polar extraction system met the ISO 10993-23 acceptance "
+                    "criterion (Meets criterion) and was considered non-irritant, whereas the non-polar extraction system did not "
+                    "meet the criterion (Does not meet criterion)."
+                )
+            return (
+                "Accordingly, under the conditions of this study, neither the polar nor the non-polar extraction system met the "
+                "ISO 10993-23 acceptance criterion (Does not meet criterion)."
+            )
+        return "TBD"
 
     for i, p in enumerate(doc.paragraphs):
         txt = p.text.strip()
@@ -1167,6 +1388,13 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                     f"indicated a clear positive result (Mean reaction score of {pos_ctrl_score}) and the negative control used in the study "
                     f"gave a mean irritation score of {pos_ctrl_neg}. Therefore, the assay was considered valid.",
                 )
+            elif pos_ctrl_no != "TBD":
+                _set_para_text(
+                    p,
+                    "Positive control trials for intracutaneous reactivity test are carried out periodically at Nanolab "
+                    "using sodium lauryl sulphate (10%) as the positive control, to comply with the requirements of ISO 10993-23. "
+                    f"The most recent positive control study (Study No. {pos_ctrl_no}) completed on TBD within the test facility: TBD.",
+                )
             else:
                 _set_para_text(p, "TBD")
         elif "HADYEK Protocol No." in txt:
@@ -1179,6 +1407,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif "approximately 11.20 mL of extract was obtained" in txt:
             if fm225_sum:
                 _replace_text_in_paragraph(p, "11.20 mL", fm225_vol)
+                _replace_text_in_paragraph(p, "24 minutes", fm225_usage_win)
             else:
                 _set_para_text(p, "TBD")
         elif "Approximately 17 hours before the administration" in txt:
@@ -1189,24 +1418,28 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             )
         elif "All rabbits showed a" in txt and "Animal 01:" in txt:
             if all_weights_confirmed:
-                _replace_text_in_paragraph(
+                tox_line = f"Toxicological interpretation: {sd_bw_interp}" if sd_bw_interp != "TBD" else "Toxicological interpretation: TBD"
+                _set_para_text(
                     p,
-                    "Animal 01: 3680 → 3791 g; Animal 02: 3824 → 3926 g; Animal 03: 3976 → 4021 g",
-                    bw_example_span,
+                    f"All rabbits showed {bw_direction_phrase} from Day 0 to Day 3 ({bw_example_span}).\n{tox_line}",
                 )
             elif confirmed_rows:
                 _set_para_text(p, f"TBD ({bw_example_span}).")
             else:
                 _set_para_text(p, "TBD")
         elif txt == "All animals showed slight increase in body weight (Refer Table-22.4).":
-            if not all_weights_confirmed:
+            if all_weights_confirmed:
+                _set_para_text(p, f"All animals showed {bw_direction_phrase} from Day 0 to Day 3 (Refer Table-22.4).")
+            else:
                 _set_para_text(p, "TBD (Refer Table-22.4).")
         elif txt == "No mortality and no abnormal clinical signs were observed; animals remained normal during acclimatization and treatment/observation days.":
             if not (fm090_zero_mortality and fm091_all_normal):
                 _set_para_text(p, "TBD")
         elif txt.startswith("Toxicological interpretation: This supports the absence of overt acute systemic intolerance"):
-            if not (fm090_zero_mortality and fm091_all_normal):
-                _set_para_text(p, "TBD")
+            if fm090_zero_mortality and fm091_all_normal and sd_mort_interp != "TBD":
+                _set_para_text(p, f"Toxicological interpretation: {sd_mort_interp}")
+            else:
+                _set_para_text(p, "Toxicological interpretation: TBD")
         elif txt == "There was no mortality observed during the course of experiment. All animals were humanely euthanised by using over dosage of anesthetics at the end of the experiment.":
             if not fm090_zero_mortality:
                 _set_para_text(p, "TBD")
@@ -1220,43 +1453,96 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             if not fm091_all_normal:
                 _set_para_text(p, "TBD (Refer Table-22.2 & Table-22.3).")
         elif txt.startswith("A final intracutaneous reaction score of 0"):
-            if not has_skin_scores:
+            if sd_dermal_interp != "TBD":
+                _set_para_text(p, sd_dermal_interp)
+            elif polar_complete and nonpolar_complete:
+                if polar_interp == "Meets criterion" and nonpolar_interp == "Meets criterion" and fp == "0" and fnp == "0":
+                    pass
+                else:
+                    _set_para_text(
+                        p,
+                        f"Final Polar Score: {fp} ({polar_interp}); Final Non-polar Score: {fnp} ({nonpolar_interp}). "
+                        "Toxicological interpretation: TBD",
+                    )
+            else:
                 _set_para_text(p, "TBD")
         elif txt == "No erythema or oedema was observed at any evaluated injection site in any animal for the polar test item extract, Normal Saline solvent control, non-polar test item extract or Cottonseed Oil solvent control.":
-            if not has_skin_scores:
+            if polar_complete and nonpolar_complete:
+                if m_pe == "0" and m_pc == "0" and m_npe == "0" and m_npc == "0":
+                    pass
+                elif float(m_pe) > 0 and float(m_npe) == 0 and float(m_npc) == 0:
+                    _set_para_text(
+                        p,
+                        f"Erythema and/or oedema reactions were observed for the polar extraction system (mean polar extract score: {m_pe}; "
+                        f"Normal Saline control score: {m_pc}), whereas no erythema or oedema was observed for the non-polar test item "
+                        "extract or Cottonseed Oil solvent control.",
+                    )
+                elif float(m_npe) > 0 and float(m_pe) == 0 and float(m_pc) == 0:
+                    _set_para_text(
+                        p,
+                        "No erythema or oedema was observed for the polar test item extract or Normal Saline solvent control, whereas "
+                        f"erythema and/or oedema reactions were observed for the non-polar extraction system (mean non-polar extract score: "
+                        f"{m_npe}; Cottonseed Oil control score: {m_npc}).",
+                    )
+                else:
+                    _set_para_text(
+                        p,
+                        f"Skin reaction observations were recorded as follows: polar test item extract mean {m_pe} (control {m_pc}); "
+                        f"non-polar test item extract mean {m_npe} (control {m_npc}).",
+                    )
+            else:
                 _set_para_text(p, "TBD")
-        elif txt.startswith("For the polar extraction system, the mean reaction score"):
-            if not has_skin_scores:
-                _set_para_text(p, "TBD")
-        elif txt.startswith("For the non-polar extraction system, the mean reaction score"):
-            if not has_skin_scores:
-                _set_para_text(p, "TBD")
+        elif txt.startswith("For the polar extraction system, the mean reaction score was"):
+            _set_para_text(p, _polar_mean_sentence(sec13=True))
+        elif txt.startswith("For the non-polar extraction system, the mean reaction score was"):
+            _set_para_text(p, _nonpolar_mean_sentence(sec13=True))
+        elif txt.startswith("For the polar extraction system, the mean reaction scores"):
+            _set_para_text(p, _polar_mean_sentence(sec13=False))
+        elif txt.startswith("For the non-polar extraction system, the mean reaction scores"):
+            _set_para_text(p, _nonpolar_mean_sentence(sec13=False))
         elif txt == "Under the described experimental conditions, neither the polar nor the non-polar extract of the test item produced an intracutaneous irritation response in New Zealand White rabbits.":
-            if not has_skin_scores:
-                _set_para_text(p, "TBD")
+            _set_para_text(p, _lead_conclusion_sentence())
         elif txt == "Both final scores were ≤1.0 and therefore met the acceptance criterion specified for the intracutaneous reactivity test in ISO 10993-23.":
-            if not has_skin_scores:
-                _set_para_text(p, "TBD")
+            _set_para_text(p, _criterion_comparison_sentence(short_iso=False))
         elif txt == "Accordingly, the test item was considered non-irritant under the conditions of this study for both the polar and non-polar extraction systems tested.":
-            if not has_skin_scores:
-                _set_para_text(p, "TBD")
+            _set_para_text(p, _final_irritant_classification_sentence())
         elif txt == "Final Polar Score = Mean Polar Test Item Extract Score − Mean Normal Saline Control Score = 0 − 0 = 0.":
-            if not has_skin_scores:
+            if polar_complete:
+                _set_para_text(
+                    p,
+                    f"Final Polar Score = Mean Polar Test Item Extract Score − Mean Normal Saline Control Score = {m_pe} − {m_pc} = {fp}.",
+                )
+            else:
                 _replace_text_in_paragraph(p, "0 − 0 = 0", "TBD")
         elif txt == "Final Non-polar Score = Mean Non-polar Test Item Extract Score − Mean Cottonseed Oil Control Score = 0 − 0 = 0.":
-            if not has_skin_scores:
+            if nonpolar_complete:
+                _set_para_text(
+                    p,
+                    f"Final Non-polar Score = Mean Non-polar Test Item Extract Score − Mean Cottonseed Oil Control Score = {m_npe} − {m_npc} = {fnp}.",
+                )
+            else:
                 _replace_text_in_paragraph(p, "0 − 0 = 0", "TBD")
         elif txt == "Both final scores were ≤1.0 and therefore met the acceptance criterion specified in ISO 10993-23.":
-            if not has_skin_scores:
-                _set_para_text(p, "TBD")
+            _set_para_text(p, _criterion_comparison_sentence(short_iso=True))
         elif txt.startswith("Final Polar Score = Mean Polar Extract Score"):
-            if not has_skin_scores:
-                _replace_text_in_paragraph(p, "= 0.", "= TBD.", count=-1)
+            line1 = (
+                f"Final Polar Score = Mean Polar Extract Score − Mean Normal Saline Control Score = {fp}."
+                if polar_complete
+                else "Final Polar Score = Mean Polar Extract Score − Mean Normal Saline Control Score = TBD."
+            )
+            line2 = (
+                f"Final Non-polar Score = Mean Non-polar Extract Score − Mean Cottonseed Oil Control Score = {fnp}."
+                if nonpolar_complete
+                else "Final Non-polar Score = Mean Non-polar Extract Score − Mean Cottonseed Oil Control Score = TBD."
+            )
+            line3 = _criterion_comparison_sentence(short_iso=True)
+            _set_para_text(p, f"{line1}\n{line2}\n{line3}")
         elif txt.startswith("A change in the Study Director occurred during the conduct of this study"):
-            amendment_txt = _val(dmeta.get("study_plan_amendment"), dossier_fields.get("study_plan_amendment"))
+            amendment_txt = _val(sd_val("study_plan_amendment"), dossier_fields.get("study_plan_amendment"))
             no_amendment_confirmed = bool(
                 dossier_fields.get("no_study_plan_amendments_confirmed")
                 or dmeta.get("no_study_plan_amendments_confirmed")
+                or sd_val("no_study_plan_amendments_confirmed") in {"true", "True", "1", "CONFIRMED"}
             )
             if amendment_txt != "TBD":
                 _set_para_text(p, amendment_txt)
@@ -1270,6 +1556,39 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _set_para_text(p, f"E-mail: {mon_sci_email}")
         elif txt == "Telephone: +90 532 515 14 00":
             _set_para_text(p, f"Telephone: {mon_sci_phone}")
+
+    # 10) Appendices 2 & 3 — keep drawings ONLY when applicability to this study is verified
+    def _strip_drawings_from_paragraph(p) -> list[str]:
+        removed_rids: list[str] = []
+        for blip in list(p._p.iter(qn("a:blip"))):
+            rid = blip.get(qn("r:embed"))
+            if rid:
+                removed_rids.append(rid)
+        for drw in list(p._p.iter(qn("w:drawing"))):
+            parent = drw.getparent()
+            if parent is not None:
+                parent.remove(drw)
+        return removed_rids
+
+    rids_to_drop: set[str] = set()
+    if not water_app and len(doc.paragraphs) > 413:
+        rids_to_drop.update(_strip_drawings_from_paragraph(doc.paragraphs[413]))
+        _set_para_text(doc.paragraphs[413], "TBD")
+    if not feed_app and len(doc.paragraphs) > 420:
+        for p_idx in (414, 415, 416, 418, 420):
+            rids_to_drop.update(_strip_drawings_from_paragraph(doc.paragraphs[p_idx]))
+        _set_para_text(doc.paragraphs[418], "TBD")
+        _set_para_text(doc.paragraphs[420], "TBD")
+
+    if rids_to_drop:
+        used_rids = {
+            b.get(qn("r:embed"))
+            for b in doc.element.body.iter(qn("a:blip"))
+            if b.get(qn("r:embed"))
+        }
+        for rid in rids_to_drop - used_rids:
+            if rid in doc.part.rels:
+                del doc.part.rels[rid]
 
     _clean_docx_revisions_and_comments(doc)
     stream = io.BytesIO()

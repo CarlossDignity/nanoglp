@@ -155,6 +155,9 @@ export const uploadFm084 = (studyId, file) => {
 export const saveFm084Review = (studyId, documentId, rows) =>
   api.put(`/studies/${studyId}/fm084/${documentId}/review`, { rows });
 
+export const saveStudySdWorkspace = (studyId, entries) =>
+  api.put(`/studies/${studyId}/fm084/sd-workspace`, { entries });
+
 export const exportFm084Draft = (studyId, documentId, rows = null) =>
   api.post(`/studies/${studyId}/fm084/${documentId}/draft`, rows ? { rows } : undefined, { responseType: 'blob' });
 
@@ -171,7 +174,7 @@ export const downloadStudyPlanDocx = async (studyId, studyCode = '') => {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.URL.revokeObjectURL(url);
+  setTimeout(() => window.URL.revokeObjectURL(url), 5000);
 };
 
 // FAZ 6, 6.1 & 6.2: Belge Yükleme, GPT-4o Vision OCR, Dosya Birleştirme & Çalışma Paketi İzolasyonu

@@ -373,3 +373,405 @@ class Fm084DraftTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, combined)
 
+    def test_polar_2_apolar_0_and_reverse_and_missing_solvent_consistency(self):
+        from datetime import date, datetime
+        from types import SimpleNamespace
+        from app.models.document import Document as DbDocument
+        from app.services import raw_forms
+
+        def _make_session_with_docs(docs_list):
+            class _FakeQ:
+                def __init__(self, items):
+                    self._items = items
+                def filter(self, *_a, **_k):
+                    return self
+                def order_by(self, *_a, **_k):
+                    return self
+                def all(self):
+                    return self._items
+                def first(self):
+                    return self._items[0] if self._items else None
+
+            class _FakeS:
+                def query(self, model):
+                    if model is DbDocument:
+                        return _FakeQ(docs_list)
+                    return _FakeQ([])
+            return _FakeS()
+
+        study = SimpleNamespace(
+            id=701,
+            study_code="GLP2026-701",
+            title="Intracutaneous Reactivity Test of Sample X",
+            test_item_name="Sample X",
+            sponsor_name="Acme Medikal A.Ş.",
+            sponsor_contact="info@acme.test",
+            test_item_batch="LOT-701",
+            manufacture_date="01.01.2026",
+            expiry_date="01.01.2029",
+            test_item_storage_condition="15 – 30°C",
+            physical_state="Solid",
+            sterility="Sterile",
+            extraction_ratio="0.2 g/mL",
+            animal_birth_date=None,
+            animal_count=3,
+            acclimatization_start_date=date(2026, 9, 17),
+            target_start_date=date(2026, 9, 17),
+            target_end_date=date(2026, 9, 25),
+            protocol_approved_at=None,
+            actual_end_date=None,
+            study_director_id=10,
+            study_director=SimpleNamespace(id=10, full_name="Ezgi Nur AKIN", email="ezgi@nanolab.test", phone="+90 500 000 00 00"),
+            qa_officer=None,
+            dossier_metadata={},
+        )
+
+        # Case 1: Polar = 2 (Does not meet criterion), Non-polar = 0 (Meets criterion), plus site-specific "2/0/0/0/0"
+        fm180_rows_p2_np0 = []
+        for idx, animal in enumerate(["01", "02", "03"]):
+            for h_idx, h_lbl in enumerate(["24 hours", "48 hours", "72 hours"]):
+                fm180_rows_p2_np0.append(
+                    {
+                        "id": idx * 3 + h_idx + 1,
+                        "page": idx + 1,
+                        "animal": animal,
+                        "time_label": h_lbl,
+                        "polar_extract_e": "2/2/2/2/2" if h_idx > 0 or animal != "01" else "2/0/0/0/0",
+                        "polar_extract_o": "0/0/0/0/0",
+                        "polar_control_e": "0/0/0/0/0",
+                        "polar_control_o": "0/0/0/0/0",
+                        "nonpolar_extract_e": "0/0/0/0/0",
+                        "nonpolar_extract_o": "0/0/0/0/0",
+                        "nonpolar_control_e": "0/0/0/0/0",
+                        "nonpolar_control_o": "0/0/0/0/0",
+                    }
+                )
+        fm177_doc_p2_np0 = SimpleNamespace(
+            id=801,
+            dossier_key="RAW-FM177:701",
+            doc_category="RAW_FM177",
+            original_filename="FM.177.pdf",
+            status="VERIFIED",
+            uploaded_at=datetime(2026, 9, 26, 10, 0),
+            primary_study_code="GLP2026-701",
+            study_codes=["GLP2026-701"],
+            extracted_data={
+                "summary": {
+                    "animal_01": ["2", "0", "0", "0"],
+                    "animal_02": ["2", "0", "0", "0"],
+                    "animal_03": ["2", "0", "0", "0"],
+                    "overall_mean": ["2", "0", "0", "0"],
+                    "final_polar_score": "2",
+                    "final_nonpolar_score": "0",
+                    "polar_interpretation": "Does not meet criterion",
+                    "nonpolar_interpretation": "Meets criterion",
+                },
+                "rows": [],
+            },
+        )
+        fm180_doc_p2_np0 = SimpleNamespace(
+            id=802,
+            dossier_key="RAW-FM180:701",
+            doc_category="RAW_FM180",
+            original_filename="FM.180.pdf",
+            status="VERIFIED",
+            uploaded_at=datetime(2026, 9, 26, 10, 0),
+            primary_study_code="GLP2026-701",
+            study_codes=["GLP2026-701"],
+            extracted_data={"summary": {"overall_mean": ["2", "0", "0", "0"]}, "rows": fm180_rows_p2_np0},
+        )
+
+        doc_p2_np0 = Document(
+            io.BytesIO(
+                fm084.build_draft_report(
+                    _make_session_with_docs([fm177_doc_p2_np0, fm180_doc_p2_np0]),
+                    study,
+                    "",
+                    [],
+                )
+            )
+        )
+        t31 = doc_p2_np0.tables[31]
+        self.assertIn("= 2", t31.rows[5].cells[1].text.strip())
+        self.assertEqual(t31.rows[7].cells[1].text.strip(), "Does not meet criterion")
+        self.assertIn("= 0", t31.rows[5].cells[3].text.strip())
+        self.assertEqual(t31.rows[7].cells[3].text.strip(), "Meets criterion")
+
+        # Site-specific score preservation in Table 19 (Animal 01, 24 hours polar extract erythema = 2/0/0/0/0)
+        t19 = doc_p2_np0.tables[19]
+        self.assertEqual(t19.rows[2].cells[5].text.strip(), "2/0/0/0/0")
+
+        # Summary, 13.4, 14, 15, and 22.7 text consistency
+        for p_idx in (196, 199, 200, 202, 285, 286, 290, 293, 300, 301, 388):
+            txt = doc_p2_np0.paragraphs[p_idx].text
+            self.assertNotIn("meets the non-irritant criterion (≤ 1.0) for both polar and non-polar", txt)
+            self.assertNotIn("for both the polar and non-polar extraction systems tested", txt)
+        self.assertIn("Final Polar Score: 2 (Does not meet criterion)", doc_p2_np0.paragraphs[196].text)
+        self.assertIn("Final Non-polar Score: 0 (Meets criterion)", doc_p2_np0.paragraphs[196].text)
+        self.assertIn("did not meet the acceptance criterion", doc_p2_np0.paragraphs[202].text)
+        self.assertIn("met the acceptance criterion (Meets criterion)", doc_p2_np0.paragraphs[202].text)
+        self.assertIn("Final Polar Score was 2 (2 − 0 = 2)", doc_p2_np0.paragraphs[286].text)
+        self.assertIn("Final Non-polar Score was 0 (0 − 0 = 0)", doc_p2_np0.paragraphs[287].text)
+        self.assertIn("did not meet the acceptance criterion", doc_p2_np0.paragraphs[293].text)
+        self.assertIn("= 2 − 0 = 2", doc_p2_np0.paragraphs[300].text)
+        self.assertIn("= 0 − 0 = 0", doc_p2_np0.paragraphs[301].text)
+        self.assertIn("did not meet the acceptance criterion (≤1.0) specified in ISO 10993-23", doc_p2_np0.paragraphs[302].text)
+        self.assertIn("Final Polar Score (2) was >1.0 and therefore did not meet the acceptance criterion", doc_p2_np0.paragraphs[388].text)
+
+        # Case 2: Reversed scores (Polar = 0 -> Meets criterion, Non-polar = 2 -> Does not meet criterion)
+        calc_rev = raw_forms.compute_skin_scores_summary(
+            [],
+            {
+                "animal_01": ["0", "0", "2", "0"],
+                "animal_02": ["0", "0", "2", "0"],
+                "animal_03": ["0", "0", "2", "0"],
+                "overall_mean": ["0", "0", "2", "0"],
+                "final_polar_score": "0",
+                "final_nonpolar_score": "2",
+            },
+        )
+        self.assertEqual(calc_rev["final_polar_score"], "0")
+        self.assertEqual(calc_rev["polar_interpretation"], "Meets criterion")
+        self.assertEqual(calc_rev["final_nonpolar_score"], "2")
+        self.assertEqual(calc_rev["nonpolar_interpretation"], "Does not meet criterion")
+
+        # Case 3: Missing observation is NOT counted as zero ("2/0/-/0/0") and single missing solvent stays TBD
+        self.assertIsNone(raw_forms._site_cell_sum("2/0/-/0/0"))
+        calc_missing = raw_forms.compute_skin_scores_summary(
+            [],
+            {
+                "animal_01": ["0", "0", "TBD", "TBD"],
+                "animal_02": ["0", "0", "TBD", "TBD"],
+                "animal_03": ["0", "0", "TBD", "TBD"],
+                "overall_mean": ["0", "0", "TBD", "TBD"],
+                "final_polar_score": "0",
+                "final_nonpolar_score": "TBD",
+            },
+        )
+        self.assertEqual(calc_missing["final_polar_score"], "0")
+        self.assertEqual(calc_missing["polar_interpretation"], "Meets criterion")
+        self.assertEqual(calc_missing["final_nonpolar_score"], "TBD")
+        self.assertEqual(calc_missing["nonpolar_interpretation"], "TBD")
+
+    def test_sd_workspace_role_auth_and_score_change_invalidates_approval(self):
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        from app.api.v1.endpoints.fm084 import INTRACUTANEOUS_CODE, SdFieldEntryInput, SdWorkspaceInput, save_study_sd_workspace
+        from app.models.study import Study
+        from app.models.user import UserRole
+        from app.services import raw_forms
+
+        study = SimpleNamespace(
+            id=702,
+            study_code="GLP2026-702",
+            template_code=INTRACUTANEOUS_CODE,
+            study_director_id=10,
+            dossier_metadata={},
+        )
+
+        class _FakeQ:
+            def filter(self, *_a, **_k):
+                return self
+            def order_by(self, *_a, **_k):
+                return self
+            def first(self):
+                return study
+            def all(self):
+                return []
+
+        class _FakeDB:
+            def get(self, model, _pk):
+                return study if model is Study else None
+            def query(self, model):
+                if model is Study:
+                    return _FakeQ()
+                return SimpleNamespace(filter=lambda *_a, **_k: SimpleNamespace(order_by=lambda *_a, **_k: SimpleNamespace(all=lambda: [], first=lambda: None)))
+
+        qa_user = SimpleNamespace(id=20, username="selin", role=UserRole.QA, full_name="Selin BOLCAN")
+        tech_user = SimpleNamespace(id=30, username="tech", role=UserRole.TECHNICIAN, full_name="Teknisyen")
+        other_sd = SimpleNamespace(id=11, username="other_sd", role=UserRole.STUDY_DIRECTOR, full_name="Başka SD")
+
+        payload = SdWorkspaceInput(entries=[SdFieldEntryInput(field_key="intended_use_en", value="PRP procedure", basis="Plan 5.1")])
+        # Unauthorized users rejected with 403
+        for u in (qa_user, tech_user, other_sd):
+            with self.assertRaises(HTTPException) as ctx:
+                save_study_sd_workspace(study_id=702, payload=payload, db=_FakeDB(), user=u)
+            self.assertEqual(ctx.exception.status_code, 403)
+
+        # Fingerprint invalidation when dermal scores change
+        doc_fm177 = SimpleNamespace(
+            extracted_data={
+                "summary": {
+                    "animal_01": ["0", "0", "0", "0"],
+                    "animal_02": ["0", "0", "0", "0"],
+                    "animal_03": ["0", "0", "0", "0"],
+                    "overall_mean": ["0", "0", "0", "0"],
+                    "final_polar_score": "0",
+                    "final_nonpolar_score": "0",
+                }
+            }
+        )
+        fp_initial = raw_forms.compute_study_data_fingerprints({"FM177": doc_fm177})["dermal_scores"]
+        study.dossier_metadata = {
+            "sd_workspace": {
+                "fields": {
+                    "sd_dermal_toxicological_interpretation": {
+                        "value": "Approved commentary for 0/0 scores.",
+                        "basis": "FM.177 0/0 scores",
+                        "study_code": "GLP2026-702",
+                        "saved_by_name": "Ezgi Nur AKIN",
+                        "saved_by_role": "STUDY_DIRECTOR",
+                        "saved_at": "2026-11-19T08:00:00Z",
+                        "approved_fingerprint": fp_initial,
+                        "status": "APPROVED",
+                        "history": [],
+                    }
+                }
+            }
+        }
+        # Matching fingerprint -> returns approved value
+        self.assertEqual(
+            raw_forms.get_active_sd_field_value(study, "sd_dermal_toxicological_interpretation", fp_initial),
+            "Approved commentary for 0/0 scores.",
+        )
+        # Scores change to Polar = 2 -> fingerprint changes -> get_active_sd_field_value returns TBD (reopened for review)
+        doc_fm177_changed = SimpleNamespace(
+            extracted_data={
+                "summary": {
+                    "animal_01": ["2", "0", "0", "0"],
+                    "animal_02": ["2", "0", "0", "0"],
+                    "animal_03": ["2", "0", "0", "0"],
+                    "overall_mean": ["2", "0", "0", "0"],
+                    "final_polar_score": "2",
+                    "final_nonpolar_score": "0",
+                }
+            }
+        )
+        fp_changed = raw_forms.compute_study_data_fingerprints({"FM177": doc_fm177_changed})["dermal_scores"]
+        self.assertNotEqual(fp_initial, fp_changed)
+        self.assertEqual(
+            raw_forms.get_active_sd_field_value(study, "sd_dermal_toxicological_interpretation", fp_changed),
+            "TBD",
+        )
+
+    def test_figure_1_and_appendices_and_fm225_and_slight_removal(self):
+        from datetime import date, datetime
+        from types import SimpleNamespace
+        from app.models.document import Document as DbDocument
+
+        class _FakeQ:
+            def __init__(self, items):
+                self._items = items
+            def filter(self, *_a, **_k):
+                return self
+            def order_by(self, *_a, **_k):
+                return self
+            def all(self):
+                return self._items
+            def first(self):
+                return self._items[0] if self._items else None
+
+        fm225_doc = SimpleNamespace(
+            id=901,
+            dossier_key="RAW-FM225:703",
+            doc_category="RAW_FM225",
+            original_filename="FM.225.pdf",
+            status="VERIFIED",
+            uploaded_at=datetime(2026, 9, 26, 10, 0),
+            primary_study_code="GLP2026-703",
+            study_codes=["GLP2026-703"],
+            extracted_data={
+                "summary": {
+                    "surface_area_cm2": "67.25",
+                    "extract_volume_ml": "11.20",
+                    "control_volume_ml": "11.20",
+                    "start_date": "18.09.2026",
+                    "start_time": "09:41",
+                    "end_date": "21.09.2026",
+                    "end_time": "10:19",
+                    "actual_duration_en": "72 hr and 38 minutes",
+                    "nonpolar_control_condition_tr": "Sarı, şeffaf, sıvı",
+                    "nonpolar_extract_condition_tr": "Sarı renkli, şeffaf, sıvı",
+                    "polar_control_condition_tr": "Berrak, şeffaf, sıvı, partikülsüz",
+                    "polar_extract_condition_tr": "Berrak, sıvı, partikülsüz",
+                },
+                "rows": [],
+            },
+        )
+
+        class _FakeS:
+            def query(self, model):
+                if model is DbDocument:
+                    return _FakeQ([fm225_doc])
+                return _FakeQ([])
+
+        study = SimpleNamespace(
+            id=703,
+            study_code="GLP2026-703",
+            title="Intracutaneous Reactivity Test of PRP Syringe Extract",
+            test_item_name="PRP Syringe",
+            sponsor_name="T-LAB",
+            sponsor_contact="info@tlab.test",
+            test_item_batch="S0440724",
+            manufacture_date="07.2024",
+            expiry_date="07.2029",
+            test_item_storage_condition="15 – 30°C",
+            physical_state="Solid",
+            sterility="Sterile",
+            extraction_ratio="6 cm²/mL",
+            animal_birth_date=None,
+            animal_count=3,
+            acclimatization_start_date=date(2026, 9, 17),
+            target_start_date=date(2026, 9, 17),
+            target_end_date=date(2026, 9, 25),
+            protocol_approved_at=None,
+            actual_end_date=None,
+            study_director_id=10,
+            study_director=SimpleNamespace(id=10, full_name="Ezgi Nur AKIN", email="ezgi@nanolab.test", phone="+90 500 000 00 00"),
+            qa_officer=None,
+            dossier_metadata={},
+        )
+        bw_rows = [
+            {"animal": "01", "day": -5, "date": "2026-09-17", "include": True, "reviewed_weight_g": "3680"},
+            {"animal": "01", "day": 0, "date": "2026-09-22", "include": True, "reviewed_weight_g": "3824"},
+            {"animal": "01", "day": 3, "date": "2026-09-25", "include": True, "reviewed_weight_g": "3935"},
+            {"animal": "02", "day": -5, "date": "2026-09-17", "include": True, "reviewed_weight_g": "3791"},
+            {"animal": "02", "day": 0, "date": "2026-09-22", "include": True, "reviewed_weight_g": "3926"},
+            {"animal": "02", "day": 3, "date": "2026-09-25", "include": True, "reviewed_weight_g": "4021"},
+            {"animal": "03", "day": -5, "date": "2026-09-17", "include": True, "reviewed_weight_g": "3576"},
+            {"animal": "03", "day": 0, "date": "2026-09-22", "include": True, "reviewed_weight_g": "3576"},
+            {"animal": "03", "day": 3, "date": "2026-09-25", "include": True, "reviewed_weight_g": "3976"},
+        ]
+
+        blob = fm084.build_draft_report(_FakeS(), study, "FM.084.pdf", bw_rows)
+        doc = Document(io.BytesIO(blob))
+
+        # 1. Figure-1 drawing present in Table 13 R[0] C[0] and legend in R[1] C[0]
+        t13_xml = doc.tables[13].rows[0].cells[0]._tc.xml
+        self.assertIn("<w:drawing", t13_xml)
+        self.assertIn("Figure-1: Arrangement of Injection Sites", doc.tables[13].rows[1].cells[0].text)
+
+        # 2. Appendices not confirmed -> no "attached" in Table 11 R[8], and no drawing in P[413..420]
+        t11_r8_text = doc.tables[11].rows[8].cells[1].text
+        self.assertNotIn("attached", t11_r8_text)
+        for p_idx in range(413, 421):
+            self.assertNotIn("<w:drawing", doc.paragraphs[p_idx]._p.xml)
+
+        # 3. FM.225 4-row appearance distinct and free of "viscous"
+        t12 = doc.tables[12]
+        self.assertEqual(t12.rows[1].cells[6].text.strip(), "Yellow, transparent liquid*")
+        self.assertEqual(t12.rows[2].cells[6].text.strip(), "Yellow-colored, transparent liquid*")
+        self.assertEqual(t12.rows[3].cells[6].text.strip(), "Clear, transparent liquid; no particulates*")
+        self.assertEqual(t12.rows[4].cells[6].text.strip(), "Clear liquid; no particulates*")
+        for r_idx in range(1, 5):
+            self.assertNotIn("viscous", t12.rows[r_idx].cells[6].text.lower())
+
+        # 4. Unverified "24 minutes" removed from P[241]
+        self.assertNotIn("24 minutes", doc.paragraphs[241].text)
+
+        # 5. "slight" removed from FM.084 body weight sentences
+        self.assertNotIn("slight", doc.paragraphs[193].text.lower())
+        self.assertNotIn("slight", doc.paragraphs[282].text.lower())
+        self.assertIn("All rabbits showed an increase in body weight from Day 0 to Day 3", doc.paragraphs[193].text)
+
+

@@ -124,6 +124,18 @@ def validate_and_sanitize_upload(
                 status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                 detail="Güvenlik İhlali: Geçersiz Excel (.xls) dosya başlığı.",
             )
+    elif ext == "docx":
+        if not content.startswith(b"PK\x03\x04"):
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Güvenlik İhlali: Geçersiz Word (.docx) dosya başlığı ('PK' ZIP/OOXML imzası bulunamadı).",
+            )
+    elif ext == "doc":
+        if not (content.startswith(b"\xd0\xcf\x11\xe0") or content.startswith(b"PK\x03\x04")):
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Güvenlik İhlali: Geçersiz Word (.doc) dosya başlığı.",
+            )
     elif ext == "png":
         if not content.startswith(b"\x89PNG\r\n\x1a\n"):
             raise HTTPException(

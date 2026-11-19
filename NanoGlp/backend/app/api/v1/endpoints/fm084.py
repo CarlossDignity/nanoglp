@@ -16,7 +16,7 @@ from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.document import Document
 from app.models.study import Study
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.services import fm084
 from app.services import raw_forms
 from app.services.document_parser import DocumentParsingError
@@ -39,6 +39,52 @@ class RowDecision(BaseModel):
 
 class ReviewInput(BaseModel):
     rows: list[RowDecision] = Field(min_length=1, max_length=300)
+
+
+class SdFieldEntryInput(BaseModel):
+    field_key: str = Field(min_length=1, max_length=120)
+    value: str = Field("", max_length=4000)
+    basis: str = Field("", max_length=1000)
+    status: str = Field("APPROVED", max_length=32)
+
+
+class SdWorkspaceInput(BaseModel):
+    entries: list[SdFieldEntryInput] = Field(min_length=1, max_length=50)
+
+
+_ALLOWED_SD_FIELD_KEYS = {
+    "sponsor_name",
+    "sponsor_address",
+    "intended_use_en",
+    "test_item_storage_condition",
+    "study_initiation_date",
+    "study_completion_date",
+    "sd_signature_date",
+    "sd_phone",
+    "sd_email",
+    "study_personnel_names",
+    "positive_control_study_code",
+    "positive_control_completion_date",
+    "positive_control_mean_score",
+    "positive_control_statement",
+    "extract_usage_window",
+    "dosing_clock_time",
+    "prep_hours_before_dosing",
+    "study_plan_amendment",
+    "no_study_plan_amendments_confirmed",
+    "monitoring_scientist_name",
+    "monitoring_scientist_email",
+    "monitoring_scientist_phone",
+    "water_analysis_applicable",
+    "feed_analysis_applicable",
+    "sd_mortality_clinical_interpretation",
+    "sd_body_weight_interpretation",
+    "sd_dermal_toxicological_interpretation",
+    "sd_conclusion_verification",
+}
+
+_QA_ONLY_FIELD_KEYS = {"qa_inspections", "qa_signature_date", "qa_auditor_name"}
+_TFM_ONLY_FIELD_KEYS = {"management_name", "tfm_name", "tfm_signature_date"}
 
 
 def get_study(db: Session, study_id: int) -> Study:
@@ -94,9 +140,10 @@ def upload_study_raw_form(
     study = get_study(db, study_id)
     limit = settings.MAX_UPLOAD_MB
     content = file.file.read(limit * 1024 * 1024 + 1)
-    filename, _ = validate_and_sanitize_upload(file.filename or "", content, {"pdf"}, limit)
-
     resolved_code = form_code.upper()
+    allowed_exts = {"pdf", "doc", "docx"} if resolved_code in {"STUDY_PLAN", "AUTO"} else {"pdf"}
+    filename, ext = validate_and_sanitize_upload(file.filename or "", content, allowed_exts, limit)
+
     if resolved_code == "AUTO":
         detected = raw_forms.detect_form_code_from_filename(filename)
         if not detected:
@@ -107,6 +154,9 @@ def upload_study_raw_form(
             raw_forms.validate_raw_form_selection(resolved_code, filename, content)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    if resolved_code != "STUDY_PLAN" and ext != "pdf":
+        raise HTTPException(415, "Ham veri (FM) sekmelerine yalnızca PDF dosyası yüklenebilir.")
 
     if resolved_code == "FM084":
         return upload_fm084(study_id=study_id, file_content=content, raw_filename=filename, db=db, user=user)
@@ -141,11 +191,11 @@ def upload_study_raw_form(
 
     root = Path(settings.UPLOAD_DIR)
     root.mkdir(parents=True, exist_ok=True)
-    stored = root / f"raw-{resolved_code.lower()}-{uuid4().hex}.pdf"
+    stored = root / f"raw-{resolved_code.lower()}-{uuid4().hex}.{ext}"
     doc = Document(
         original_filename=filename[:255],
         stored_filename=stored.name,
-        content_type="application/pdf",
+        content_type="application/pdf" if ext == "pdf" else "application/msword",
         size_bytes=len(content),
         sha256=digest,
         dossier_key=dossier_key,
@@ -190,6 +240,129 @@ def upload_study_raw_form(
         "extracted": doc.extracted_data,
         "report_sources": raw_forms.build_report_sources_status(db, study),
     }
+
+
+@router.get("/sd-workspace")
+def get_study_sd_workspace(
+    study_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_management_read),
+):
+    study = get_study(db, study_id)
+    return raw_forms.build_report_sources_status(db, study)
+
+
+@router.post("/sd-workspace")
+@router.put("/sd-workspace")
+def save_study_sd_workspace(
+    study_id: int,
+    payload: SdWorkspaceInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_management_read),
+):
+    study = get_study(db, study_id)
+    is_assigned_sd = bool(study.study_director_id and user.id == study.study_director_id)
+    is_test_sysadmin = user.role == UserRole.SYSADMIN
+    if not (is_assigned_sd or is_test_sysadmin):
+        raise HTTPException(
+            403,
+            "Yetkisiz işlem: Çalışma Direktörü (SD) alanları ve bilimsel onayları yalnızca bu çalışmanın yetkili Çalışma Direktörü tarafından kaydedilebilir.",
+        )
+
+    docs_map = raw_forms.get_study_raw_forms_map(db, study.id)
+    fingerprints = raw_forms.compute_study_data_fingerprints(docs_map)
+    fp_map = {
+        "sd_mortality_clinical_interpretation": fingerprints["mortality_clinical"],
+        "sd_body_weight_interpretation": fingerprints["body_weight"],
+        "sd_dermal_toxicological_interpretation": fingerprints["dermal_scores"],
+        "sd_conclusion_verification": fingerprints["dermal_scores"],
+    }
+
+    dmeta = dict(study.dossier_metadata or {})
+    ws = dict(dmeta.get("sd_workspace") or {})
+    fields = dict(ws.get("fields") or {})
+    now_iso = datetime.now(timezone.utc).isoformat()
+    role_str = user.role.value if hasattr(user.role, "value") else str(user.role)
+    saved_keys: list[str] = []
+
+    for item in payload.entries:
+        fkey = item.field_key.strip()
+        if fkey in _QA_ONLY_FIELD_KEYS:
+            raise HTTPException(403, "QA beyanı ve denetim tarihleri yalnızca Kalite Güvence (QA) sorumlusu tarafından doldurulabilir.")
+        if fkey in _TFM_ONLY_FIELD_KEYS:
+            raise HTTPException(403, "Yönetim (TFM) beyanı ve imzası yalnızca Test Tesisi Yönetimi sorumlusu tarafından doldurulabilir.")
+        if fkey not in _ALLOWED_SD_FIELD_KEYS:
+            raise HTTPException(422, f"Bilinmeyen SD alanı: {fkey}")
+        if is_test_sysadmin and not is_assigned_sd and fkey in {"sd_signature_date", "study_completion_date"} and item.value.strip():
+            raise HTTPException(
+                422,
+                "Test rolüyle yapılan örnek işlem resmî Çalışma Direktörü imzası veya çalışma kapanış tarihi yerine geçemez.",
+            )
+
+        val_clean = item.value.strip()
+        basis_clean = item.basis.strip()
+        if val_clean and val_clean.upper() != "TBD" and not basis_clean:
+            raise HTTPException(422, f"'{fkey}' alanı için dayanak / kaynak açıklaması zorunludur.")
+
+        prev_rec = fields.get(fkey) if isinstance(fields.get(fkey), dict) else None
+        history = list(prev_rec.get("history") or []) if prev_rec else []
+        if prev_rec and prev_rec.get("value") and prev_rec.get("value") != val_clean:
+            history = [
+                {
+                    "value": prev_rec.get("value"),
+                    "basis": prev_rec.get("basis"),
+                    "saved_by_name": prev_rec.get("saved_by_name"),
+                    "saved_by_role": prev_rec.get("saved_by_role"),
+                    "saved_at": prev_rec.get("saved_at"),
+                    "approved_fingerprint": prev_rec.get("approved_fingerprint"),
+                },
+                *history,
+            ]
+
+        fields[fkey] = {
+            "study_id": study.id,
+            "study_code": study.study_code,
+            "field_key": fkey,
+            "value": val_clean,
+            "basis": basis_clean,
+            "status": "APPROVED" if (val_clean and val_clean.upper() != "TBD") else "PENDING",
+            "saved_by_id": user.id,
+            "saved_by_username": user.username,
+            "saved_by_name": user.full_name,
+            "saved_by_role": role_str,
+            "is_test_role_entry": not is_assigned_sd,
+            "saved_at": now_iso,
+            "approved_fingerprint": fp_map.get(fkey),
+            "history": history,
+        }
+        saved_keys.append(fkey)
+
+    ws["fields"] = fields
+    ws["updated_at"] = now_iso
+    ws["updated_by"] = user.full_name
+    dmeta["sd_workspace"] = ws
+    study.dossier_metadata = dmeta
+    flag_modified(study, "dossier_metadata")
+
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            entity_name="Study",
+            entity_id=study.id,
+            action="SD_WORKSPACE_SAVE",
+            new_values={
+                "study_id": study.id,
+                "study_code": study.study_code,
+                "saved_keys": saved_keys,
+                "saved_by": user.full_name,
+                "saved_by_role": role_str,
+                "is_test_role_entry": not is_assigned_sd,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(study)
+    return raw_forms.build_report_sources_status(db, study)
 
 
 @router.get("/draft")
