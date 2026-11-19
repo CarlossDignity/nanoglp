@@ -45,8 +45,10 @@ FIELD_LABELS: Dict[str, str] = {
     "test_type": "Test Türü",
     "guideline": "Standart / Kılavuz",
     "sponsor_name": "Sponsor Firma Ünvanı",
+    "sponsor_address": "Sponsor Adresi",
     "sponsor_contact": "Sponsor İletişim / Adres",
     "test_item_name": "Test Maddesi Adı",
+    "intended_use": "Kullanım Amacı",
     "lot_batch_no": "Lot / Batch / Seri No",
     "manufacture_date": "Üretim Tarihi",
     "expiry_date": "Son Kullanma Tarihi",
@@ -298,8 +300,10 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
             "test_type": {"type": ["string", "null"]},
             "guideline": {"type": ["string", "null"]},
             "sponsor_name": {"type": ["string", "null"]},
+            "sponsor_address": {"type": ["string", "null"]},
             "sponsor_contact": {"type": ["string", "null"]},
             "test_item_name": {"type": ["string", "null"]},
+            "intended_use": {"type": ["string", "null"]},
             "lot_batch_no": {"type": ["string", "null"]},
             "manufacture_date": {"type": ["string", "null"]},
             "expiry_date": {"type": ["string", "null"]},
@@ -329,8 +333,10 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
             "test_type",
             "guideline",
             "sponsor_name",
+            "sponsor_address",
             "sponsor_contact",
             "test_item_name",
+            "intended_use",
             "lot_batch_no",
             "manufacture_date",
             "expiry_date",
@@ -568,8 +574,10 @@ def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
         "test_type": test_type,
         "guideline": guideline,
         "sponsor_name": _clean_str(raw.get("sponsor_name")),
+        "sponsor_address": _clean_str(raw.get("sponsor_address")),
         "sponsor_contact": _clean_str(raw.get("sponsor_contact")),
         "test_item_name": _clean_str(raw.get("test_item_name")),
+        "intended_use": _clean_str(raw.get("intended_use")),
         "lot_batch_no": _clean_str(raw.get("lot_batch_no")),
         "manufacture_date": _clean_str(raw.get("manufacture_date")),
         "expiry_date": _clean_str(raw.get("expiry_date")),
@@ -649,6 +657,81 @@ def _detect_field_pages(extracted: ExtractedContent, normalized: Dict[str, Any])
     return out
 
 
+def extract_tiis_text_fields(content_or_text: bytes | str) -> Dict[str, str]:
+    """
+    TIIS (Test Maddesi Bilgi Formu) PDF'inin gömülü metin katmanından
+    `sponsor_address` ve `intended_use` alanlarını deterministik olarak çıkarır.
+    """
+    text = ""
+    if isinstance(content_or_text, str):
+        text = content_or_text
+    elif isinstance(content_or_text, (bytes, bytearray)) and content_or_text:
+        try:
+            import fitz
+
+            doc = fitz.open(stream=bytes(content_or_text), filetype="pdf")
+            text = "\n".join((page.get_text("text") or "") for page in doc)
+            doc.close()
+        except Exception:
+            text = ""
+    if not text:
+        return {}
+
+    out: Dict[str, str] = {}
+    m_addr = re.search(
+        r"\(Sponsor address\)\s*\n\s*(.+?)(?=\n\s*(?:E-mail|E-posta|Telefon|İletişim kurulacak kişi|\(Contact person\)|Test Maddesi İade))",
+        text,
+        flags=re.S | re.I,
+    )
+    if m_addr:
+        addr = " ".join(line.strip() for line in m_addr.group(1).splitlines() if line.strip())
+        if addr:
+            out["sponsor_address"] = addr
+
+    m_use = re.search(
+        r"\(Intended use of medical device\)\s*\n\s*(.+?)(?=\n\s*(?:Vücutla Teması|\(Contact with human body\)|Cihaz ve/veya|\(Classification))",
+        text,
+        flags=re.S | re.I,
+    )
+    if m_use:
+        use_val = " ".join(line.strip() for line in m_use.group(1).splitlines() if line.strip())
+        if use_val:
+            out["intended_use"] = use_val
+
+    return out
+
+
+def supplement_tiis_fields_from_stored_doc(doc: Any) -> Dict[str, str]:
+    """
+    Mevcut yüklenmiş TIIS_FORM belgesinin `extracted_data` sözlüğünde `sponsor_address`
+    veya `intended_use` eksikse, diskteki kayıtlı PDF'ten tekrar yükleme gerektirmeden okur.
+    """
+    ed = (getattr(doc, "extracted_data", None) or {}) if doc else {}
+    cat = getattr(doc, "doc_category", None) or ed.get("doc_category")
+    if cat != "TIIS_FORM":
+        return {}
+    out: Dict[str, str] = {}
+    if _clean_str(ed.get("sponsor_address")):
+        out["sponsor_address"] = _clean_str(ed.get("sponsor_address"))  # type: ignore[assignment]
+    if _clean_str(ed.get("intended_use")):
+        out["intended_use"] = _clean_str(ed.get("intended_use"))  # type: ignore[assignment]
+    if "sponsor_address" in out and "intended_use" in out:
+        return out
+
+    stored_name = getattr(doc, "stored_filename", None)
+    if stored_name:
+        pdf_path = _Path(settings.UPLOAD_DIR) / stored_name
+        if pdf_path.is_file():
+            try:
+                parsed_tiis = extract_tiis_text_fields(pdf_path.read_bytes())
+                for k in ("sponsor_address", "intended_use"):
+                    if k not in out and parsed_tiis.get(k):
+                        out[k] = parsed_tiis[k]
+            except Exception:
+                pass
+    return out
+
+
 def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     """
     Belgeyi PyMuPDF Vision / metin olarak işler, GPT-4o ile kapsamlı GLP şemasına ayrıştırır.
@@ -656,6 +739,11 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     """
     extracted = extract_content(content, filename)
     raw = _llm_call(_build_messages(extracted, filename))
+    if (raw.get("doc_category") == "TIIS_FORM" or "Test Maddesi Bilgi Formu" in (extracted.text or "")):
+        tiis_extra = extract_tiis_text_fields(extracted.text or content)
+        for k, v in tiis_extra.items():
+            if not _clean_str(raw.get(k)):
+                raw[k] = v
 
     normalized = _normalize_llm_output(raw)
     field_pages = _detect_field_pages(extracted, normalized)
@@ -700,8 +788,10 @@ MERGEABLE_FIELDS = (
     "test_type",
     "guideline",
     "sponsor_name",
+    "sponsor_address",
     "sponsor_contact",
     "test_item_name",
+    "intended_use",
     "lot_batch_no",
     "manufacture_date",
     "expiry_date",
@@ -725,8 +815,10 @@ MERGEABLE_FIELDS = (
 # Hangi alan için hangi belge kategorisi önceliklidir (Master kaynak önceliği)
 FIELD_CATEGORY_PRIORITY: Dict[str, Tuple[str, ...]] = {
     "sponsor_name": ("CONTRACT_ORDER", "TIIS_FORM", "COA_CERTIFICATE"),
+    "sponsor_address": ("TIIS_FORM", "CONTRACT_ORDER"),
     "sponsor_contact": ("CONTRACT_ORDER", "TIIS_FORM"),
     "test_item_name": ("TIIS_FORM", "COA_CERTIFICATE", "CONTRACT_ORDER", "SD_ASSIGNMENT"),
+    "intended_use": ("TIIS_FORM", "CONTRACT_ORDER", "SD_ASSIGNMENT"),
     "lot_batch_no": ("TIIS_FORM", "COA_CERTIFICATE", "CONTRACT_ORDER"),
     "manufacture_date": ("COA_CERTIFICATE", "TIIS_FORM"),
     "expiry_date": ("COA_CERTIFICATE", "TIIS_FORM"),

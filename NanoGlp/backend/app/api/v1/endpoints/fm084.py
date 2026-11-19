@@ -102,6 +102,11 @@ def upload_study_raw_form(
         if not detected:
             raise HTTPException(422, "Dosya adından FM form türü belirlenemedi; listeden ilgili bölümü/formu seçin.")
         resolved_code = detected
+    else:
+        try:
+            raw_forms.validate_raw_form_selection(resolved_code, filename, content)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     if resolved_code == "FM084":
         return upload_fm084(study_id=study_id, file_content=content, raw_filename=filename, db=db, user=user)
@@ -282,6 +287,10 @@ def upload_fm084(
     user: User,
 ):
     study = get_study(db, study_id)
+    try:
+        raw_forms.validate_raw_form_selection("FM084", raw_filename, file_content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     digest = hashlib.sha256(file_content).hexdigest()
     documents = source_query(db, study_id)
     existing = documents.filter(Document.sha256 == digest).order_by(Document.id).first()

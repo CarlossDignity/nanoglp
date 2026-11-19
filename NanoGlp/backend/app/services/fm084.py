@@ -393,13 +393,102 @@ def _extract_contact_parts(contact_raw: str) -> tuple[str, str]:
     return phone, email
 
 
+_REVISION_AND_COMMENT_TAGS = (
+    qn("w:ins"),
+    qn("w:del"),
+    qn("w:moveFrom"),
+    qn("w:moveTo"),
+    qn("w:moveFromRangeStart"),
+    qn("w:moveFromRangeEnd"),
+    qn("w:moveToRangeStart"),
+    qn("w:moveToRangeEnd"),
+    qn("w:rPrChange"),
+    qn("w:pPrChange"),
+    qn("w:sectPrChange"),
+    qn("w:tblPrChange"),
+    qn("w:trPrChange"),
+    qn("w:tcPrChange"),
+    qn("w:tblGridChange"),
+    qn("w:commentRangeStart"),
+    qn("w:commentRangeEnd"),
+    qn("w:commentReference"),
+    qn("w:proofErr"),
+)
+
+
+def _clean_docx_revisions_and_comments(doc: Document) -> None:
+    """
+    Şablondan taşınan tüm yorumları (comments), değişiklik izlerini (w:ins, w:del,
+    w:*Change dahil 330 rPrChange ve 2 ins) gövde, üstbilgi ve altbilgide temizler;
+    word/settings.xml içindeki Değişiklikleri İzle (w:trackRevisions) ayarını kapatır.
+    """
+    roots = [doc.element.body]
+    for section in doc.sections:
+        for attr in (
+            "header",
+            "first_page_header",
+            "even_page_header",
+            "footer",
+            "first_page_footer",
+            "even_page_footer",
+        ):
+            part = getattr(section, attr, None)
+            if part is not None and getattr(part, "_element", None) is not None:
+                roots.append(part._element)
+
+    seen_roots = set()
+    for root in roots:
+        if root in seen_roots:
+            continue
+        seen_roots.add(root)
+        for tag in _REVISION_AND_COMMENT_TAGS:
+            for el in list(root.iter(tag)):
+                parent = el.getparent()
+                if parent is not None:
+                    parent.remove(el)
+
+    settings_el = getattr(getattr(doc, "settings", None), "element", None)
+    if settings_el is not None:
+        for tr_el in list(settings_el.iter(qn("w:trackRevisions"))):
+            parent = tr_el.getparent()
+            if parent is not None:
+                parent.remove(tr_el)
+
+
+def _resolve_fm090_sex(
+    fm090_sum: dict[str, Any] | None,
+    fm091_sum: dict[str, Any] | None,
+    fm083_sum: dict[str, Any] | None,
+    animals: list[str],
+) -> str:
+    if not fm090_sum:
+        return "TBD"
+    direct_sex = _val(fm090_sum.get("sex"))
+    if direct_sex != "TBD":
+        return direct_sex
+    fm090_range = _val(fm090_sum.get("animal_range"))
+    if fm090_range == "TBD":
+        return "TBD"
+    if fm091_sum and _val(fm091_sum.get("animal_range")) == fm090_range:
+        s91 = _val(fm091_sum.get("sex"))
+        if s91 != "TBD":
+            return s91
+    if fm083_sum:
+        s83 = _val(fm083_sum.get("sex"))
+        cnt83 = int(fm083_sum.get("animal_count") or 0)
+        expected_range = f"01 to {cnt83:02d}" if cnt83 > 0 else ""
+        if s83 != "TBD" and (fm090_range == expected_range or (animals and f"{animals[0]} to {animals[-1]}" == fm090_range)):
+            return s83
+    return "TBD"
+
+
 def build_draft_report(db: Session, study: Study, filename: str = "", rows: list[dict] | None = None) -> bytes:
     """
     SR&SP klasöründeki orijinal `DRAFT REPORT 1 OF 2.docx` şablonunu (`nanolab_ic_draft_report_template.docx`)
     metin, başlıklar, bölüm sırası, tablolar, sayfa düzeni, üstbilgi ve altbilgisiyle birebir koruyarak;
     yalnızca değişken alanları bu çalışmanın belgeleri ve doğrulanmış FM form verileriyle doldurur.
-    Eksik kaynaklara bağlı alanlar Word'de `TBD` bırakılır; referans çalışmanın eski sonuçları ve
-    editör notları yeni belgeye taşınmaz.
+    Eksik kaynaklara bağlı alanlar Word'de `TBD` bırakılır; referans çalışmanın eski sonuçları,
+    yorumları ve değişiklik izleri yeni belgeye taşınmaz.
     """
     if not DRAFT_REPORT_TEMPLATE_PATH.exists():
         return build_weight_section(study.study_code, filename, rows or [])
@@ -434,25 +523,36 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         and d.doc_category not in raw_categories
         and not str(d.dossier_key or "").startswith(raw_prefixes)
     ]
+    doc_data_by_id: dict[int, dict[str, Any]] = {}
+    for d in own_docs:
+        ed_copy = dict(d.extracted_data or {})
+        if (d.doc_category or ed_copy.get("doc_category")) == "TIIS_FORM":
+            for k, v in parser.supplement_tiis_fields_from_stored_doc(d).items():
+                if not ed_copy.get(k):
+                    ed_copy[k] = v
+        doc_data_by_id[d.id] = ed_copy
+
     dossier_fields: dict[str, Any] = {}
-    keys = {k for d in own_docs for k in (d.extracted_data or {})}
+    keys = {k for ed in doc_data_by_id.values() for k in ed}
     for key in keys:
-        eligible = [d for d in own_docs if (d.extracted_data or {}).get(key) not in (None, "", [])]
+        eligible = [d for d in own_docs if doc_data_by_id.get(d.id, {}).get(key) not in (None, "", [])]
         priority = parser.FIELD_CATEGORY_PRIORITY.get(key, ())
 
         def _rank(doc):
-            cat = doc.doc_category or (doc.extracted_data or {}).get("doc_category")
+            cat = doc.doc_category or doc_data_by_id.get(doc.id, {}).get("doc_category")
             return priority.index(cat) if cat in priority else len(priority)
 
         if eligible:
-            dossier_fields[key] = min(eligible, key=_rank).extracted_data[key]
+            winner = min(eligible, key=_rank)
+            dossier_fields[key] = doc_data_by_id[winner.id][key]
 
+    dmeta = getattr(study, "dossier_metadata", None) or {}
     sample = db.query(SampleRecord).filter(SampleRecord.study_code == code).first() if code else None
 
     def value(study_field: str | None, doc_field: str, sample_field: str | None = None) -> str:
         rec = getattr(study, study_field, None) if study_field else None
         smp = getattr(sample, sample_field, None) if sample and sample_field else None
-        return _val(rec, smp, dossier_fields.get(doc_field))
+        return _val(rec, smp, dmeta.get(doc_field), dossier_fields.get(doc_field))
 
     # Load verified raw forms for this study
     raw_map = {}
@@ -489,24 +589,58 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     test_item_name = value("test_item_name", "test_item_name", "test_item_name")
     study_title = f"Intracutaneous Reactivity Test of {test_item_name} Extract in New Zealand White Rabbits"
     sponsor_name = value("sponsor_name", "sponsor_name", "sponsor_name")
-    sponsor_address = _val(dossier_fields.get("sponsor_address"))
-    sample_contacts = (
-        "; ".join(
-            " ".join(str(c.get(k) or "") for k in ("name", "email", "phone")).strip()
-            for c in (sample.contacts or [])
-            if isinstance(c, dict)
-        )
-        if sample
-        else None
-    )
-    sponsor_contact = _val(study.sponsor_contact, sample_contacts, dossier_fields.get("sponsor_contact"))
-    sponsor_phone, sponsor_email = _extract_contact_parts(sponsor_contact)
-    sponsor_rep = _val(dossier_fields.get("sponsor_representative"))
+    sponsor_address = _val(dmeta.get("sponsor_address"), dossier_fields.get("sponsor_address"))
 
+    # Study Director strictly from user profile
     sd_name = _val(study.study_director.full_name if study.study_director else None)
     sd_phone = _val(study.study_director.phone if study.study_director else None)
     sd_email = _val(study.study_director.email if study.study_director else None)
-    qa_name = _val(study.qa_officer.full_name if study.qa_officer else None)
+
+    # Monitoring Scientist strictly from its own role record
+    mon_sci_name = _val(dmeta.get("monitoring_scientist_name"), dossier_fields.get("monitoring_scientist_name"))
+    mon_sci_email = _val(dmeta.get("monitoring_scientist_email"), dossier_fields.get("monitoring_scientist_email"))
+    mon_sci_phone = _val(dmeta.get("monitoring_scientist_phone"), dossier_fields.get("monitoring_scientist_phone"))
+
+    # Verified Study Initiation / Completion, QA, and Signature dates
+    study_init_date_str = _fmt_date_ddmmyyyy(
+        _val(
+            dmeta.get("study_initiation_date"),
+            dossier_fields.get("study_initiation_date"),
+            study.protocol_approved_at.date().isoformat() if getattr(study, "protocol_approved_at", None) else None,
+        )
+    )
+    study_comp_date_str = _fmt_date_ddmmyyyy(
+        _val(
+            dmeta.get("study_completion_date"),
+            dossier_fields.get("study_completion_date"),
+            study.actual_end_date.isoformat() if getattr(study, "actual_end_date", None) else None,
+        )
+    )
+    sd_sign_date_str = _fmt_date_ddmmyyyy(
+        _val(
+            dmeta.get("sd_signature_date"),
+            dossier_fields.get("sd_signature_date"),
+            study_comp_date_str if study_comp_date_str != "TBD" else None,
+        )
+    )
+    qa_name = _val(
+        study.qa_officer.full_name if getattr(study, "qa_officer", None) else None,
+        dmeta.get("qa_auditor_name"),
+        dossier_fields.get("qa_auditor_name"),
+    )
+    qa_sign_date_str = _fmt_date_ddmmyyyy(
+        _val(dmeta.get("qa_signature_date"), dossier_fields.get("qa_signature_date"))
+    )
+    qa_inspections = dmeta.get("qa_inspections") or dossier_fields.get("qa_inspections")
+    management_name = _val(
+        dmeta.get("management_name"),
+        dmeta.get("tfm_name"),
+        dossier_fields.get("management_name"),
+        dossier_fields.get("tfm_name"),
+    )
+    tfm_sign_date_str = _fmt_date_ddmmyyyy(
+        _val(dmeta.get("tfm_signature_date"), dossier_fields.get("tfm_signature_date"))
+    )
 
     lot_batch = value("test_item_batch", "lot_batch_no", "lot_no")
     mfg_date = _fmt_date_ddmmyyyy(value("manufacture_date", "manufacture_date", "manufacture_date"))
@@ -515,7 +649,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     physical_state = _translate_appearance_en(value("physical_state", "physical_state"))
     sterility = _translate_sterility_en(value("sterility", "sterility"))
     extraction_ratio = value("extraction_ratio", "extraction_ratio").replace("cm²/ml", "cm2/mL").replace("cm²/mL", "cm2/mL")
-    intended_use = _val(dossier_fields.get("intended_use"))
+    intended_use = _val(dmeta.get("intended_use"), dossier_fields.get("intended_use"))
 
     steps = (
         db.query(StudyStep)
@@ -544,12 +678,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     assigned = {u.id: u for st in steps for u in st.assignees}
     personnel = [u for u in assigned.values() if u.id != study.study_director_id]
     study_personnel_names = _val(", ".join(u.full_name for u in personnel))
-    management_name = _val(
-        (study.dossier_metadata or {}).get("management_name")
-        if getattr(study, "dossier_metadata", None)
-        else None,
-        dossier_fields.get("management_name"),
-    )
 
     # Body weights (FM.084)
     confirmed_rows = [r for r in rows if r.get("include") is not False and r.get("reviewed_weight_g") is not None]
@@ -592,6 +720,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         fm090_sum.get("sex") if fm090_sum else None,
         fm091_sum.get("sex") if fm091_sum else None,
     )
+    fm090_sex = _resolve_fm090_sex(fm090_sum, fm091_sum, fm083_sum, animals)
     animal_source = _val(
         origin_sum.get("source") if origin_sum else None,
         dossier_fields.get("animal_source"),
@@ -609,15 +738,12 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     )
 
     doc = Document(str(DRAFT_REPORT_TEMPLATE_PATH))
+    _clean_docx_revisions_and_comments(doc)
 
-    # 0) Footers — study code & strip template editor notes (<w:ins>) while preserving PAGE/NUMPAGES fields
+    # 0) Footers — study code & strip template editor notes while preserving PAGE/NUMPAGES fields
     for section in doc.sections:
         for attr in ("footer", "first_page_footer", "even_page_footer"):
             part = getattr(section, attr)
-            for ins_el in list(part._element.xpath(".//w:ins")):
-                parent = ins_el.getparent()
-                if parent is not None:
-                    parent.remove(ins_el)
             for p in part.paragraphs:
                 for note_str in (
                     "  (Çalışma planından alınmalı)",
@@ -639,30 +765,42 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     if len(doc.tables) > 1:
         _set_cell_val(doc.tables[1].rows[0].cells[2], sd_name)
-        _set_cell_val(doc.tables[1].rows[2].cells[2], "TBD")
+        _set_cell_val(doc.tables[1].rows[2].cells[2], sd_sign_date_str)
 
     if len(doc.tables) > 3:
         t_qa = doc.tables[3]
         for r_idx in range(1, min(11, len(t_qa.rows))):
-            _set_cell_val(t_qa.rows[r_idx].cells[2], "TBD")
-            _set_cell_val(t_qa.rows[r_idx].cells[4], "TBD")
+            insp_dt = "TBD"
+            rep_dt = "TBD"
+            if isinstance(qa_inspections, dict):
+                row_rec = qa_inspections.get(str(r_idx)) or qa_inspections.get(r_idx)
+                if isinstance(row_rec, dict):
+                    insp_dt = _fmt_date_ddmmyyyy(_val(row_rec.get("inspection_date")))
+                    rep_dt = _fmt_date_ddmmyyyy(_val(row_rec.get("report_date")))
+            elif isinstance(qa_inspections, list) and r_idx - 1 < len(qa_inspections):
+                row_rec = qa_inspections[r_idx - 1]
+                if isinstance(row_rec, dict):
+                    insp_dt = _fmt_date_ddmmyyyy(_val(row_rec.get("inspection_date")))
+                    rep_dt = _fmt_date_ddmmyyyy(_val(row_rec.get("report_date")))
+            _set_cell_val(t_qa.rows[r_idx].cells[2], insp_dt)
+            _set_cell_val(t_qa.rows[r_idx].cells[4], rep_dt)
         if len(t_qa.rows) > 12:
             _set_cell_val(t_qa.rows[12].cells[0], qa_name)
         if len(t_qa.rows) > 14:
-            _set_cell_val(t_qa.rows[14].cells[0], "Date: TBD")
+            _set_cell_val(t_qa.rows[14].cells[0], f"Date: {qa_sign_date_str}")
 
     if len(doc.tables) > 5:
         _set_cell_val(doc.tables[5].rows[0].cells[2], management_name)
-        _set_cell_val(doc.tables[5].rows[2].cells[2], "TBD")
+        _set_cell_val(doc.tables[5].rows[2].cells[2], tfm_sign_date_str)
 
     if len(doc.tables) > 7:
         sched_map = {
-            "Study Initiation Date": "TBD",
+            "Study Initiation Date": study_init_date_str,
             "Experiment Start Date": exp_start_str,
             "Acclimatization Start Date": exp_start_str,
             "Administration of test item": app_date_str,
             "Experiment Completion Date": exp_end_str,
-            "Study Completion Date": "TBD",
+            "Study Completion Date": study_comp_date_str,
         }
         for row in doc.tables[7].rows:
             lbl = row.cells[0].text.strip()
@@ -760,7 +898,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             ac_rng = _val(fm090_sum.get("acclimatization_day_range"))
             tr_rng = _val(fm090_sum.get("treatment_day_range"))
             _set_cell_val(t14.rows[0].cells[2], _val(fm090_sum.get("animal_range")))
-            _set_cell_val(t14.rows[1].cells[2], _val(fm090_sum.get("sex")))
+            _set_cell_val(t14.rows[1].cells[2], fm090_sex)
             _set_cell_val(t14.rows[3].cells[0], f"Acclimatization Period\n{ac_rng}" if ac_rng != "TBD" else "Acclimatization Period\nTBD")
             _set_cell_val(t14.rows[3].cells[1], _val(fm090_sum.get("acclimatization_mortality")))
             _set_cell_val(t14.rows[3].cells[2], _val(fm090_sum.get("acclimatization_incidences")))
@@ -770,8 +908,10 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         else:
             _set_cell_val(t14.rows[0].cells[2], "TBD")
             _set_cell_val(t14.rows[1].cells[2], animal_sex)
+            _set_cell_val(t14.rows[3].cells[0], "Acclimatization Period\nTBD")
             _set_cell_val(t14.rows[3].cells[1], "TBD")
             _set_cell_val(t14.rows[3].cells[2], "TBD")
+            _set_cell_val(t14.rows[4].cells[0], "Treatment Phase \nTBD")
             _set_cell_val(t14.rows[4].cells[1], "TBD")
             _set_cell_val(t14.rows[4].cells[2], "TBD")
 
@@ -792,8 +932,10 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         else:
             _set_cell_val(t15.rows[0].cells[2], "TBD")
             _set_cell_val(t15.rows[1].cells[2], animal_sex)
+            _set_cell_val(t15.rows[3].cells[0], "Acclimatization Period \nTBD")
             _set_cell_val(t15.rows[3].cells[1], "TBD")
             _set_cell_val(t15.rows[3].cells[2], "TBD")
+            _set_cell_val(t15.rows[4].cells[0], "Treatment Phase TBD")
             _set_cell_val(t15.rows[4].cells[1], "TBD")
             _set_cell_val(t15.rows[4].cells[2], "TBD")
 
@@ -820,6 +962,9 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                         d_key = str(tr_days[idx - 7]) if idx - 7 < len(tr_days) else None
                         _set_cell_val(t16.rows[r_idx].cells[idx], _val(grid.get(anim, {}).get(d_key) if d_key else None))
         else:
+            for c_idx in list(range(1, 6)) + list(range(7, 11)):
+                if c_idx < len(t16.rows[2].cells):
+                    _set_cell_val(t16.rows[2].cells[c_idx], "TBD")
             for r_idx in range(3, len(t16.rows)):
                 for c_idx in list(range(1, 6)) + list(range(7, 11)):
                     if c_idx < len(t16.rows[r_idx].cells):
@@ -949,10 +1094,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     fm225_vol_raw = _val(fm225_sum.get("extract_volume_ml") if fm225_sum else None)
     fm225_vol = f"{fm225_vol_raw} mL" if fm225_vol_raw != "TBD" else "TBD"
     fm219_hrs = _val(
+        dmeta.get("prep_hours_before_dosing"),
         dossier_fields.get("prep_hours_before_dosing"),
         fm219_sum.get("prep_hours_before_dosing") if fm219_sum else None,
     )
-    pos_ctrl_no = _val(dossier_fields.get("positive_control_study_code"))
+    pos_ctrl_stmt = _val(dmeta.get("positive_control_statement"), dossier_fields.get("positive_control_statement"))
+    pos_ctrl_no = _val(dmeta.get("positive_control_study_code"), dossier_fields.get("positive_control_study_code"))
+    pos_ctrl_dt = _val(dmeta.get("positive_control_completion_date"), dossier_fields.get("positive_control_completion_date"))
+    pos_ctrl_score = _val(dmeta.get("positive_control_mean_score"), dossier_fields.get("positive_control_mean_score"))
+    pos_ctrl_neg = _val(dmeta.get("positive_control_negative_score"), dossier_fields.get("positive_control_negative_score"), "0")
 
     # Summary body weight transition string (e.g., Animal 01: 3680 → 3791 g; ...)
     bw_example_span = "TBD"
@@ -998,7 +1148,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif txt.startswith("Study Director:"):
             _replace_text_in_paragraph(p, "Ezgi Nur AKIN", sd_name)
         elif txt.startswith("Study Completion Date:"):
-            _replace_text_in_paragraph(p, "30.10.2026", "TBD")
+            _replace_text_in_paragraph(p, "30.10.2026", study_comp_date_str)
         elif "extractable / leachable constituents from the PRP Syringe" in txt:
             _replace_text_in_paragraph(p, "PRP Syringe", test_item_name, count=-1)
         elif "irritation potential of the test item PRP Syringe" in txt:
@@ -1006,7 +1156,19 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif "Intracutaneous Reactivity Test of the PRP Syringe extract" in txt:
             _replace_text_in_paragraph(p, "PRP Syringe", test_item_name, count=-1)
         elif "Study No. GLP2026-022" in txt:
-            _replace_text_in_paragraph(p, "GLP2026-022", pos_ctrl_no)
+            if pos_ctrl_stmt != "TBD":
+                _set_para_text(p, pos_ctrl_stmt)
+            elif "TBD" not in (pos_ctrl_no, pos_ctrl_dt, pos_ctrl_score):
+                _set_para_text(
+                    p,
+                    "Positive control trials for intracutaneous reactivity test are carried out periodically at Nanolab "
+                    "using sodium lauryl sulphate (10%) as the positive control, to comply with the requirements of ISO 10993-23. "
+                    f"The most recent positive control study (Study No. {pos_ctrl_no}) completed on {pos_ctrl_dt} within the test facility "
+                    f"indicated a clear positive result (Mean reaction score of {pos_ctrl_score}) and the negative control used in the study "
+                    f"gave a mean irritation score of {pos_ctrl_neg}. Therefore, the assay was considered valid.",
+                )
+            else:
+                _set_para_text(p, "TBD")
         elif "HADYEK Protocol No." in txt:
             _replace_text_in_paragraph(p, "PRP Syringe", test_item_name, count=-1)
             _replace_text_in_paragraph(p, "2026/30", hadyek_no)
@@ -1015,9 +1177,16 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _replace_text_in_paragraph(p, "6 cm2/mL", extraction_ratio)
             _replace_text_in_paragraph(p, "72 hr and 38 minutes", fm225_dur)
         elif "approximately 11.20 mL of extract was obtained" in txt:
-            _replace_text_in_paragraph(p, "11.20 mL", fm225_vol)
+            if fm225_sum:
+                _replace_text_in_paragraph(p, "11.20 mL", fm225_vol)
+            else:
+                _set_para_text(p, "TBD")
         elif "Approximately 17 hours before the administration" in txt:
-            _replace_text_in_paragraph(p, "17 hours", fm219_hrs)
+            _replace_text_in_paragraph(
+                p,
+                "17 hours",
+                f"{fm219_hrs} hours" if (fm219_hrs != "TBD" and "hour" not in fm219_hrs.lower()) else fm219_hrs,
+            )
         elif "All rabbits showed a" in txt and "Animal 01:" in txt:
             if all_weights_confirmed:
                 _replace_text_in_paragraph(
@@ -1035,6 +1204,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif txt == "No mortality and no abnormal clinical signs were observed; animals remained normal during acclimatization and treatment/observation days.":
             if not (fm090_zero_mortality and fm091_all_normal):
                 _set_para_text(p, "TBD")
+        elif txt.startswith("Toxicological interpretation: This supports the absence of overt acute systemic intolerance"):
+            if not (fm090_zero_mortality and fm091_all_normal):
+                _set_para_text(p, "TBD")
+        elif txt == "There was no mortality observed during the course of experiment. All animals were humanely euthanised by using over dosage of anesthetics at the end of the experiment.":
+            if not fm090_zero_mortality:
+                _set_para_text(p, "TBD")
+        elif txt == "As there was no mortality observed during the experiment period, gross necropsy was not performed.":
+            if not fm090_zero_mortality:
+                _set_para_text(p, "TBD")
         elif txt == "There was no mortality observed among any of the animals used in this experiment. (Refer Table-22.1).":
             if not fm090_zero_mortality:
                 _set_para_text(p, "TBD (Refer Table-22.1).")
@@ -1043,7 +1221,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 _set_para_text(p, "TBD (Refer Table-22.2 & Table-22.3).")
         elif txt.startswith("A final intracutaneous reaction score of 0"):
             if not has_skin_scores:
-                _replace_text_in_paragraph(p, "score of 0", "score of TBD")
+                _set_para_text(p, "TBD")
         elif txt == "No erythema or oedema was observed at any evaluated injection site in any animal for the polar test item extract, Normal Saline solvent control, non-polar test item extract or Cottonseed Oil solvent control.":
             if not has_skin_scores:
                 _set_para_text(p, "TBD")
@@ -1075,8 +1253,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             if not has_skin_scores:
                 _replace_text_in_paragraph(p, "= 0.", "= TBD.", count=-1)
         elif txt.startswith("A change in the Study Director occurred during the conduct of this study"):
-            amendment_txt = _val(dossier_fields.get("study_plan_amendment"))
-            dmeta = getattr(study, "dossier_metadata", None) or {}
+            amendment_txt = _val(dmeta.get("study_plan_amendment"), dossier_fields.get("study_plan_amendment"))
             no_amendment_confirmed = bool(
                 dossier_fields.get("no_study_plan_amendments_confirmed")
                 or dmeta.get("no_study_plan_amendments_confirmed")
@@ -1088,12 +1265,13 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             else:
                 _set_para_text(p, "TBD")
         elif txt == "Name: Pınar ERKEKOĞLU":
-            _set_para_text(p, f"Name: {sponsor_rep}")
+            _set_para_text(p, f"Name: {mon_sci_name}")
         elif txt == "E-mail: pinartox@gmail.com":
-            _set_para_text(p, f"E-mail: {sponsor_email}")
+            _set_para_text(p, f"E-mail: {mon_sci_email}")
         elif txt == "Telephone: +90 532 515 14 00":
-            _set_para_text(p, f"Telephone: {sponsor_phone}")
+            _set_para_text(p, f"Telephone: {mon_sci_phone}")
 
+    _clean_docx_revisions_and_comments(doc)
     stream = io.BytesIO()
     doc.save(stream)
     return stream.getvalue()

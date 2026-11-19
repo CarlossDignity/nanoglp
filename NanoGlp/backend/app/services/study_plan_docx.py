@@ -518,18 +518,28 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     ).order_by(DbDocument.uploaded_at.desc(), DbDocument.id.desc()).all() if code else []
     own_docs = [d for d in candidates if d.dossier_key == code or d.primary_study_code == code
                 or (isinstance(d.study_codes, list) and code in d.study_codes)]
+    from app.services import document_parser as _parser_svc
+    doc_data_by_id = {}
+    for d in own_docs:
+        ed_copy = dict(d.extracted_data or {})
+        if (d.doc_category or ed_copy.get("doc_category")) == "TIIS_FORM":
+            for k, v in _parser_svc.supplement_tiis_fields_from_stored_doc(d).items():
+                if not ed_copy.get(k):
+                    ed_copy[k] = v
+        doc_data_by_id[d.id] = ed_copy
     dossier_fields = {}
     # Reuse category precedence without the aggregate dossier's demo bonuses,
     # inferred study mappings, or default personnel resolution.
-    keys = {k for d in own_docs for k in (d.extracted_data or {})}
+    keys = {k for ed in doc_data_by_id.values() for k in ed}
     for key in keys:
-        eligible = [d for d in own_docs if (d.extracted_data or {}).get(key) not in (None, "", [])]
+        eligible = [d for d in own_docs if doc_data_by_id.get(d.id, {}).get(key) not in (None, "", [])]
         priority = FIELD_CATEGORY_PRIORITY.get(key, ())
         def rank(doc):
-            category = doc.doc_category or (doc.extracted_data or {}).get("doc_category")
+            category = doc.doc_category or doc_data_by_id.get(doc.id, {}).get("doc_category")
             return priority.index(category) if category in priority else len(priority)
         if eligible:
-            dossier_fields[key] = min(eligible, key=rank).extracted_data[key]
+            winner = min(eligible, key=rank)
+            dossier_fields[key] = doc_data_by_id[winner.id][key]
     sample = db.query(SampleRecord).filter(SampleRecord.study_code == code).first() if code else None
     def value(study_field, document_field, sample_field=None):
         recorded = getattr(study, study_field, None) if study_field else None
@@ -617,6 +627,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     management_name = _val(dossier_fields.get("tfm_name"))
 
     doc = DocxDocument(str(TEMPLATE_PATH))
+    _fm084_svc._clean_docx_revisions_and_comments(doc)
 
     # Convert example names only in their original approval-role fields, before
     # any real data is inserted. Identical names elsewhere are literal content.

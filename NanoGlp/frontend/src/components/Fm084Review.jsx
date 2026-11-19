@@ -197,7 +197,7 @@ export default function Fm084Review({ study, onClose }) {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
       setError(await extractBlobError(err, 'Word taslağı indirilemedi.'));
     } finally {
@@ -263,16 +263,39 @@ export default function Fm084Review({ study, onClose }) {
                 );
               })}
             </div>
-            {(reportSources.missing_sources || []).length > 0 && (
+            {((reportSources.tbd_fields || []).length > 0 || (reportSources.missing_sources || []).length > 0) && (
               <div data-testid="missing-report-sources" className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950">
                 <p className="font-semibold">
-                  Eksik Kaynaklar (Word çıktısında bu alanlar otomatik olarak TBD bırakılır):
+                  Kalan TBD Alanları ve Gereken Kaynaklar (Word taslağında kaynağı henüz bulunmayan bu alanlar TBD bırakılır):
                 </p>
-                <ul className="mt-1 list-disc pl-4 space-y-0.5">
-                  {reportSources.missing_sources.map(item => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
+                {(reportSources.tbd_fields || []).length > 0 ? (
+                  <div className="mt-1.5 overflow-x-auto">
+                    <table data-testid="remaining-tbd-table" className="w-full text-left text-xs border border-amber-200 bg-white/80">
+                      <thead className="bg-amber-100/80 text-amber-950">
+                        <tr>
+                          <th className="p-1.5 font-semibold">Rapor Bölümü</th>
+                          <th className="p-1.5 font-semibold">TBD Kalan Alan</th>
+                          <th className="p-1.5 font-semibold">Gereken Doğrulanmış Kaynak / Teyit</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {reportSources.tbd_fields.map((item, idx) => (
+                          <tr key={`${item.section}-${item.field}-${idx}`} className="border-t border-amber-200">
+                            <td className="p-1.5 font-medium whitespace-nowrap">{item.section}</td>
+                            <td className="p-1.5 font-semibold">{item.field}</td>
+                            <td className="p-1.5">{item.required_source}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                    {reportSources.missing_sources.map(item => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </div>

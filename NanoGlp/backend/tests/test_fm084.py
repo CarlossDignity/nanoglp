@@ -223,3 +223,153 @@ class Fm084DraftTests(unittest.TestCase):
         report = Document(io.BytesIO(fm084.build_weight_section("GLP2026-041", "FM.084.pdf", reviewed)))
         headers = [c.text for c in report.tables[0].rows[0].cells]
         self.assertEqual(headers, ["Animal", "Day -5\n2026-09-17", "Day 0\n2026-09-22", "Day 3\n2026-09-25"])
+
+    def test_docx_xml_has_zero_track_changes_and_second_study_has_zero_pilot_carryover(self):
+        from datetime import date, datetime
+        from types import SimpleNamespace as NS
+        import xml.etree.ElementTree as ET
+        import zipfile
+        from app.services import raw_forms
+
+        # 1) Wrong-tab PDF selection rejection
+        with self.assertRaisesRegex(ValueError, "FM083"):
+            raw_forms.validate_raw_form_selection("ANIMAL_ORIGIN", "FM.083.pdf", b"%PDF-1.4")
+        with self.assertRaisesRegex(ValueError, "FM083"):
+            raw_forms.validate_raw_form_selection("FM090", "FM.083.pdf", b"%PDF-1.4")
+        with self.assertRaisesRegex(ValueError, "FM090"):
+            raw_forms.validate_raw_form_selection("FM084", "FM.090.pdf", b"%PDF-1.4")
+
+        # 2) Second study with distinct values and no raw forms -> zero pilot carryover
+        sd2 = NS(id=99, full_name="Dr. Emre KAYA", phone="+90 555 111 22 33", email="emre.kaya@nano-lab.test")
+        qa2 = NS(id=98, full_name="Zeynep DEMİR")
+        study2 = NS(
+            id=77,
+            study_code="GLP2026-099",
+            test_item_name="Titanium Bone Screw",
+            sponsor_name="OrthoMed Cihaz A.Ş.",
+            sponsor_contact="iletisim@orthomed.test",
+            test_item_batch="TBS-2026-09",
+            manufacture_date="15.01.2026",
+            expiry_date="15.01.2031",
+            test_item_storage_condition="Room temperature",
+            physical_state="Solid",
+            sterility="Sterile",
+            extraction_ratio="3 cm²/mL",
+            animal_birth_date=None,
+            animal_count=3,
+            acclimatization_start_date=date(2026, 10, 1),
+            target_start_date=date(2026, 10, 1),
+            target_end_date=date(2026, 10, 9),
+            protocol_approved_at=datetime(2026, 9, 30, 10, 0),
+            actual_end_date=None,
+            study_director_id=99,
+            study_director=sd2,
+            qa_officer=qa2,
+            dossier_metadata={
+                "sponsor_address": "Teknopark Bulvarı No:10 Pendik / İSTANBUL",
+                "intended_use": "Orthopedic bone fixation",
+                "monitoring_scientist_name": "Dr. Burak YILMAZ",
+                "monitoring_scientist_email": "burak@orthomed.test",
+                "monitoring_scientist_phone": "+90 544 999 88 77",
+                "positive_control_study_code": "GLP2026-055",
+                "positive_control_completion_date": "10 August 2026",
+                "positive_control_mean_score": "3.95",
+            },
+        )
+
+        class _EmptyQuery:
+            def filter(self, *_a, **_k):
+                return self
+            def order_by(self, *_a, **_k):
+                return self
+            def all(self):
+                return []
+            def first(self):
+                return None
+
+        class _EmptySession:
+            def query(self, _model):
+                return _EmptyQuery()
+
+        blob2 = fm084.build_draft_report(_EmptySession(), study2, "", [])
+
+        # Verify inside DOCX XML that 330 rPrChange, 2 ins, del, trackRevisions, comments are 0
+        with zipfile.ZipFile(io.BytesIO(blob2), "r") as zf:
+            for name in zf.namelist():
+                if name.endswith(".xml"):
+                    root = ET.fromstring(zf.read(name))
+                    for el in root.iter():
+                        tag = el.tag.split("}")[-1]
+                        self.assertNotIn(
+                            tag,
+                            {
+                                "ins",
+                                "del",
+                                "rPrChange",
+                                "pPrChange",
+                                "sectPrChange",
+                                "tblPrChange",
+                                "trPrChange",
+                                "tcPrChange",
+                                "tblGridChange",
+                                "trackRevisions",
+                                "commentRangeStart",
+                                "commentRangeEnd",
+                                "commentReference",
+                            },
+                            f"Found residual revision/comment tag {tag} in {name}",
+                        )
+
+        doc2 = Document(io.BytesIO(blob2))
+        all_p_text = "\n".join(p.text for p in doc2.paragraphs)
+        all_t_text = "\n".join(c.text for t in doc2.tables for r in t.rows for c in r.cells)
+        combined = all_p_text + "\n" + all_t_text
+
+        # Second study values are present
+        self.assertIn("GLP2026-099", combined)
+        self.assertIn("Titanium Bone Screw", combined)
+        self.assertIn("OrthoMed Cihaz A.Ş.", combined)
+        self.assertIn("Teknopark Bulvarı No:10 Pendik / İSTANBUL", combined)
+        self.assertIn("Orthopedic bone fixation", combined)
+        self.assertIn("Dr. Emre KAYA", combined)
+        self.assertIn("Dr. Burak YILMAZ", combined)
+        self.assertIn("GLP2026-055", combined)
+        self.assertIn("10 August 2026", combined)
+        self.assertIn("3.95", combined)
+
+        # Zero pilot / template study data leaked into second study
+        for forbidden in (
+            "GLP2026-041",
+            "PRP Syringe",
+            "T-LAB",
+            "DUMLUPINAR",
+            "GOKEVLER",
+            "Ezgi Nur AKIN",
+            "Selin CUMALI",
+            "Selin BOLCAN",
+            "Shivadasan ANOOP",
+            "Pınar ERKEKOĞLU",
+            "pinartox@gmail.com",
+            "+90 532 515 14 00",
+            "S0440724",
+            "GLP2026-022",
+            "19 June 2026",
+            "4.18",
+            "2026/30",
+            "07.09.2026",
+            "3576",
+            "3680",
+            "3791",
+            "3824",
+            "3926",
+            "3935",
+            "3976",
+            "4021",
+            "67.25",
+            "11.20",
+            "72 hr and 38 minutes",
+            "17 hours",
+            "30.10.2026",
+        ):
+            self.assertNotIn(forbidden, combined)
+

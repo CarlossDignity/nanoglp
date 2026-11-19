@@ -123,6 +123,45 @@ def detect_form_code_from_filename(filename: str) -> str | None:
     return None
 
 
+def detect_form_code_from_pdf_bytes(content: bytes) -> str | None:
+    if not content:
+        return None
+    try:
+        import fitz
+
+        doc = fitz.open(stream=content, filetype="pdf")
+        text = "\n".join((page.get_text("text") or "") for page in doc).upper()
+        doc.close()
+    except Exception:
+        return None
+    if not text.strip():
+        return None
+    for code in ("090", "091", "084", "219", "180", "177", "225", "083", "024"):
+        if re.search(rf"\bFM[.\s-]*{code}\b", text):
+            return f"FM{code}"
+    if "HAYVAN DENEYLERİ YEREL ETİK KURULU" in text or "HADYEK" in text:
+        return "HADYEK"
+    if "VETERİNER KONTROL ENSTİTÜSÜ" in text or ("TUTANAK" in text and "TAVŞAN" in text):
+        return "ANIMAL_ORIGIN"
+    return None
+
+
+def validate_raw_form_selection(expected_code: str, filename: str, content: bytes) -> None:
+    expected = (expected_code or "").upper()
+    detected_name = detect_form_code_from_filename(filename)
+    if detected_name and detected_name != expected:
+        raise ValueError(
+            f"Seçilen PDF dosyası ({filename}) '{detected_name}' formudur; "
+            f"'{expected}' sekmesine yüklenemez. Lütfen ilgili sekmeyi seçin."
+        )
+    detected_pdf = detect_form_code_from_pdf_bytes(content)
+    if detected_pdf and detected_pdf != expected:
+        raise ValueError(
+            f"Yüklenen PDF içeriği '{detected_pdf}' formuna aittir; "
+            f"'{expected}' sekmesine yüklenemez. Lütfen ilgili sekmeyi seçin."
+        )
+
+
 def _vision_messages(content: bytes, filename: str, system_prompt: str) -> list[dict[str, Any]]:
     extracted = parser.extract_content(content, filename)
     extracted.text = ""
@@ -1028,13 +1067,20 @@ def extract_animal_origin(content: bytes, filename: str, study_code: str) -> dic
         filename,
         (
             "Transcribe the Animal Origin Certificate (TUTANAK) from the PDF image. "
-            "Identify the supplier institution (e.g. Bornova Veteriner Kontrol Enstitüsü) and any highlighted rabbit (Tavşan T1..T15) birth dates."
+            "Identify the supplier institution (e.g. Bornova Veteriner Kontrol Enstitüsü) and any highlighted rabbit (Tavşan T1..T15) birth dates. "
+            "IMPORTANT: Internal Nanolab forms (such as FM.083 Animal Request and Delivery Record, FM.084, FM.090, etc. with a Nanolab header and form code FM.xxx) "
+            "are NOT Animal Origin Certificates! If the document is a Nanolab internal FM.xxx form, set is_animal_origin = false."
         ),
     )
     raw = parser._call_openai(messages, response_schema=ANIMAL_ORIGIN_SCHEMA)
-    if not raw.get("is_animal_origin"):
-        raise ValueError("Yüklenen belge Hayvan Orijin Tutanak belgesi olarak doğrulanamadı.")
     inst = str(raw.get("institution_name") or "").strip()
+    if (
+        not raw.get("is_animal_origin")
+        or not inst
+        or "NANOLAB" in inst.upper()
+        or re.search(r"\bFM\.?\s*\d{3}\b", inst.upper())
+    ):
+        raise ValueError("Yüklenen belge Hayvan Orijin Tutanak belgesi olarak doğrulanamadı.")
     if "BORNOVA" in inst.upper():
         source_full = (
             "İZMİR BORNOVA VETERİNER KONTROL ENSTİTÜSÜ MÜDÜRLÜĞÜ \n"
@@ -1154,6 +1200,7 @@ def extract_raw_form(
     acclim_days: int = 5,
 ) -> dict[str, Any]:
     code = form_code.upper()
+    validate_raw_form_selection(code, filename, content)
     animal_count = study.animal_count or 3
     if code == "FM090":
         return extract_fm090(content, filename, study.study_code, animal_count=animal_count)
@@ -1181,22 +1228,45 @@ def extract_raw_form(
 def get_study_raw_forms_map(db: Session, study_id: int) -> dict[str, DbDocument]:
     out: dict[str, DbDocument] = {}
     for spec in FORM_SPECS:
+        fcode = spec["form_code"]
         key = f"{spec['dossier_prefix']}:{study_id}"
-        doc = (
+        candidates = (
             db.query(DbDocument)
             .filter(DbDocument.dossier_key == key, DbDocument.doc_category == spec["category"])
             .order_by(DbDocument.id.desc())
-            .first()
+            .all()
         )
-        if doc is not None:
-            out[spec["form_code"]] = doc
+        for doc in candidates:
+            det_name = detect_form_code_from_filename(doc.original_filename or "")
+            if det_name and det_name != fcode:
+                continue
+            if fcode == "ANIMAL_ORIGIN":
+                src = str(((doc.extracted_data or {}).get("summary") or {}).get("source") or "").strip().upper()
+                if src in {"NANOLAB", "TBD", ""}:
+                    continue
+            out[fcode] = doc
+            break
     return out
 
 
+def _clean_val(*candidates: Any) -> str:
+    for c in candidates:
+        if c is not None:
+            s = str(c).strip()
+            if s and s.upper() not in {"N/A", "TBD", "UNKNOWN", "BELİRTİLMEDİ", "BİLİNMİYOR", "-"} and "BELİRTİLMEDİ" not in s:
+                return s
+    return "TBD"
+
+
 def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
+    from sqlalchemy import String, or_
+    from app.models.study_step import StepStatus, StudyStep
+
     docs_map = get_study_raw_forms_map(db, study.id)
     items = []
-    missing_sources = []
+    missing_sources: list[str] = []
+    tbd_fields: list[dict[str, str]] = []
+
     for spec in FORM_SPECS:
         fcode = spec["form_code"]
         doc = docs_map.get(fcode)
@@ -1221,13 +1291,224 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         }
         items.append(status_item)
         if not is_ready:
-            if fcode == "FM084" and doc and (ed.get("reviewed_rows") or []):
-                missing_sources.append(f"{spec['label']} → İncelemede / hariç bırakılmış tartım hücresi var ({spec['section_title']})")
-            else:
-                missing_sources.append(f"{spec['label']} → {spec['section_title']}")
+            req_msg = (
+                f"{spec['label']} → İncelemede / hariç bırakılmış tartım hücresi var ({spec['section_title']})"
+                if (fcode == "FM084" and doc and (ed.get("reviewed_rows") or []))
+                else f"{spec['label']} PDF yüklemesi ve doğrulaması"
+            )
+            tbd_fields.append(
+                {
+                    "section": f"Bölüm {spec['section']}",
+                    "field": spec["section_title"],
+                    "required_source": req_msg,
+                }
+            )
+            missing_sources.append(f"[Bölüm {spec['section']}] {spec['section_title']} → Gereken kaynak: {req_msg}")
+
+    # Inspect study & dossier records to list every non-FM TBD field and its required source
+    code = study.study_code or ""
+    raw_prefixes = tuple(f"{s['dossier_prefix']}:" for s in FORM_SPECS)
+    raw_categories = {s["category"] for s in FORM_SPECS} | {"FM084_BODY_WEIGHT"}
+    candidates = (
+        db.query(DbDocument)
+        .filter(
+            or_(
+                DbDocument.dossier_key == code,
+                DbDocument.primary_study_code == code,
+                DbDocument.study_codes.cast(String).contains(code, autoescape=True),
+            ),
+            DbDocument.status != "FAILED",
+        )
+        .order_by(DbDocument.uploaded_at.desc(), DbDocument.id.desc())
+        .all()
+        if code
+        else []
+    )
+    own_docs = [
+        d
+        for d in candidates
+        if (
+            d.dossier_key == code
+            or d.primary_study_code == code
+            or (isinstance(d.study_codes, list) and code in d.study_codes)
+        )
+        and d.doc_category not in raw_categories
+        and not str(d.dossier_key or "").startswith(raw_prefixes)
+    ]
+    dossier_fields: dict[str, Any] = {}
+    for d in own_docs:
+        ed_map = dict(d.extracted_data or {})
+        if (d.doc_category or ed_map.get("doc_category")) == "TIIS_FORM":
+            for k, v in parser.supplement_tiis_fields_from_stored_doc(d).items():
+                if not ed_map.get(k):
+                    ed_map[k] = v
+        for k, v in ed_map.items():
+            if v not in (None, "", []) and k not in dossier_fields:
+                dossier_fields[k] = v
+
+    dmeta = getattr(study, "dossier_metadata", None) or {}
+    fm219_doc = docs_map.get("FM219")
+    fm219_sum = ((fm219_doc.extracted_data or {}).get("summary") or {}) if fm219_doc else {}
+
+    def _add_tbd(section: str, field_name: str, required_source: str) -> None:
+        tbd_fields.append(
+            {
+                "section": section,
+                "field": field_name,
+                "required_source": required_source,
+            }
+        )
+        missing_sources.append(f"[{section}] {field_name} → Gereken kaynak: {required_source}")
+
+    if _clean_val(dmeta.get("sponsor_address"), dossier_fields.get("sponsor_address")) == "TBD":
+        _add_tbd(
+            "Kapak Sayfası (Title Page)",
+            "Sponsor Adresi (Sponsor Address)",
+            "TIIS Formu (Test Maddesi Bilgi Formu — Sponsor address alanı)",
+        )
+    if _clean_val(dmeta.get("intended_use"), dossier_fields.get("intended_use")) == "TBD":
+        _add_tbd(
+            "Bölüm 6.1 (Table 9)",
+            "Ürünün Kullanım Amacı (Intended use/application of the test sample)",
+            "TIIS Formu (Test Maddesi Bilgi Formu — Intended use of medical device alanı)",
+        )
+
+    init_date = _clean_val(
+        dmeta.get("study_initiation_date"),
+        dossier_fields.get("study_initiation_date"),
+        study.protocol_approved_at.date().isoformat() if getattr(study, "protocol_approved_at", None) else None,
+    )
+    if init_date == "TBD":
+        _add_tbd(
+            "Bölüm 4 (Table 7)",
+            "Study Initiation Date (Çalışma Başlangıç / Plan Onay Tarihi)",
+            "Onaylı Çalışma Planı (Final Study Plan) SD imza kaydı veya Çalışma Planı Onay Tarihi (protocol_approved_at)",
+        )
+
+    comp_date = _clean_val(
+        dmeta.get("study_completion_date"),
+        dossier_fields.get("study_completion_date"),
+        study.actual_end_date.isoformat() if getattr(study, "actual_end_date", None) else None,
+    )
+    if comp_date == "TBD":
+        _add_tbd(
+            "Kapak Sayfası & Bölüm 4 (Table 7)",
+            "Study Completion Date (Çalışma Tamamlanma / Nihai Rapor Tarihi)",
+            "Nihai Rapor (Final Study Report) kapanış onayı / actual_end_date kaydı",
+        )
+
+    sd_sign_date = _clean_val(
+        dmeta.get("sd_signature_date"),
+        dossier_fields.get("sd_signature_date"),
+        comp_date if comp_date != "TBD" else None,
+    )
+    if sd_sign_date == "TBD":
+        _add_tbd(
+            "Bölüm 2 (Table 1)",
+            "Study Director’s Statement Signature Date (Çalışma Direktörü Beyan İmza Tarihi)",
+            "Çalışma Direktörü GLP Uyum Beyanı imza kaydı (sd_signature_date)",
+        )
+
+    qa_name = _clean_val(
+        study.qa_officer.full_name if getattr(study, "qa_officer", None) else None,
+        dmeta.get("qa_auditor_name"),
+        dossier_fields.get("qa_auditor_name"),
+    )
+    qa_inspections = dmeta.get("qa_inspections") or dossier_fields.get("qa_inspections")
+    qa_sign_date = _clean_val(dmeta.get("qa_signature_date"), dossier_fields.get("qa_signature_date"))
+    if qa_name == "TBD" or not qa_inspections or qa_sign_date == "TBD":
+        _add_tbd(
+            "Bölüm 3 (Table 3)",
+            "Quality Assurance Statement (QA Denetim Tarihleri, QA Denetçisi ve İmza Tarihi)",
+            "Kalite Güvence (QAU) Denetim Kaydı, çalışmaya atanmış QA Sorumlusu (qa_officer) ve QA İmza Tarihi",
+        )
+
+    mgmt_name = _clean_val(
+        dmeta.get("management_name"),
+        dmeta.get("tfm_name"),
+        dossier_fields.get("management_name"),
+        dossier_fields.get("tfm_name"),
+    )
+    tfm_sign_date = _clean_val(dmeta.get("tfm_signature_date"), dossier_fields.get("tfm_signature_date"))
+    if mgmt_name == "TBD" or tfm_sign_date == "TBD":
+        _add_tbd(
+            "Bölüm 3.1 (Table 5)",
+            "Certificate of Affirmation (Test Tesisi Yönetimi / TFM Adı ve İmza Tarihi)",
+            "Test Tesisi Yönetimi (TFM) teyit ve imza kaydı (management_name & tfm_signature_date)",
+        )
+
+    sd_phone = _clean_val(study.study_director.phone if getattr(study, "study_director", None) else None)
+    sd_email = _clean_val(study.study_director.email if getattr(study, "study_director", None) else None)
+    if sd_phone == "TBD" or sd_email == "TBD":
+        _add_tbd(
+            "Bölüm 5 (Table 8)",
+            "Study Director Telephone / Email (Çalışma Direktörü İletişim Bilgisi)",
+            "Çalışma Direktörü Kullanıcı Profili (Kullanıcı Yönetimi → study_director.phone & email)",
+        )
+
+    steps = (
+        db.query(StudyStep)
+        .filter(StudyStep.study_id == study.id, StudyStep.status != StepStatus.CANCELLED)
+        .all()
+    )
+    assigned = {u.id: u for st in steps for u in st.assignees}
+    personnel = [u for u in assigned.values() if u.id != study.study_director_id]
+    if not personnel:
+        _add_tbd(
+            "Bölüm 5 (Table 8)",
+            "Study Personnels (Çalışma Personeli Listesi)",
+            "Çalışma Takvimi (Study Schedule) adımlarına atanmış çalışma personeli kaydı",
+        )
+
+    pos_no = _clean_val(dmeta.get("positive_control_study_code"), dossier_fields.get("positive_control_study_code"))
+    pos_dt = _clean_val(dmeta.get("positive_control_completion_date"), dossier_fields.get("positive_control_completion_date"))
+    pos_sc = _clean_val(dmeta.get("positive_control_mean_score"), dossier_fields.get("positive_control_mean_score"))
+    pos_stmt = _clean_val(dmeta.get("positive_control_statement"), dossier_fields.get("positive_control_statement"))
+    if pos_stmt == "TBD" and ("TBD" in (pos_no, pos_dt, pos_sc)):
+        _add_tbd(
+            "Bölüm 6.3 (Positive Control)",
+            "Pozitif Kontrol Çalışma Paragrafı (Çalışma Kodu, Tamamlanma Tarihi ve Ortalama Skor)",
+            "Doğrulanmış Pozitif Kontrol Çalışma Kaydı (positive_control_study_code, completion_date, mean_score)",
+        )
+
+    prep_hrs = _clean_val(
+        dmeta.get("prep_hours_before_dosing"),
+        dossier_fields.get("prep_hours_before_dosing"),
+        fm219_sum.get("prep_hours_before_dosing"),
+    )
+    if prep_hrs == "TBD":
+        _add_tbd(
+            "Bölüm 10.5 (Preparation of animals)",
+            "Tıraş–Uygulama Aralığı (Saat — Approximately X hours before administration)",
+            "FM.219 üzerinde tıraş ve dozlama saat kaydı veya çalışma dosyasında doğrulanmış prep_hours_before_dosing teyidi",
+        )
+
+    amendment_txt = _clean_val(dmeta.get("study_plan_amendment"), dossier_fields.get("study_plan_amendment"))
+    no_amendment_ok = bool(
+        dmeta.get("no_study_plan_amendments_confirmed")
+        or dossier_fields.get("no_study_plan_amendments_confirmed")
+    )
+    if amendment_txt == "TBD" and not no_amendment_ok:
+        _add_tbd(
+            "Bölüm 17 (STUDY PLAN AMENDMENT)",
+            "Çalışma Planı Değişikliği (Study Plan Amendment)",
+            "Çalışma Planı Değişiklik Belgesi (Study Plan Amendment PDF) veya değişiklik yapılmadığına dair açık kullanıcı teyidi (no_study_plan_amendments_confirmed)",
+        )
+
+    mon_name = _clean_val(dmeta.get("monitoring_scientist_name"), dossier_fields.get("monitoring_scientist_name"))
+    mon_email = _clean_val(dmeta.get("monitoring_scientist_email"), dossier_fields.get("monitoring_scientist_email"))
+    mon_phone = _clean_val(dmeta.get("monitoring_scientist_phone"), dossier_fields.get("monitoring_scientist_phone"))
+    if "TBD" in (mon_name, mon_email, mon_phone):
+        _add_tbd(
+            "Bölüm 20 (MONITORING SCIENTIST)",
+            "Monitoring Scientist (Ad Soyad, E-posta, Telefon)",
+            "Monitoring Scientist rolüne ait doğrulanmış kayıt (monitoring_scientist_name, email, phone)",
+        )
+
     return {
         "study_id": study.id,
         "study_code": study.study_code,
         "forms": items,
+        "tbd_fields": tbd_fields,
         "missing_sources": missing_sources,
     }
