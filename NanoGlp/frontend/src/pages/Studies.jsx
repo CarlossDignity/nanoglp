@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Plus,
+  Search,
   Calendar,
   User,
   FileDown,
@@ -47,6 +48,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const { formatStatusBadge } = usePreferences();
   const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
   const [downloadingReportId, setDownloadingReportId] = useState(null);
   const [fm084Study, setFm084Study] = useState(null);
@@ -131,25 +133,86 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
     setScheduleError(null);
   };
 
+  const filteredStudies = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    if (!q) return studies;
+    return studies.filter((study) => {
+      const fields = [
+        study.study_code,
+        study.sponsor_name,
+        study.title,
+        study.test_item_name,
+        study.test_item_batch,
+        study.guideline,
+        study.test_type,
+        study.study_director?.full_name,
+      ];
+      return fields.some((val) =>
+        String(val || '').toLocaleLowerCase('tr-TR').includes(q)
+      );
+    });
+  }, [studies, searchQuery]);
+
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-800">GLP Çalışmaları</h2>
         </div>
-        {!isReadOnly && (
-          <button
-            onClick={() => setShowModal(true)}
-            className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center space-x-2 shadow-xs transition"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Yeni GLP Çalışması Başlat</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative w-72 sm:w-80">
+            <Search className="w-4 h-4 text-[#667085] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              data-testid="studies-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Çalışma kodu, sponsor, test maddesi ara…"
+              className="w-full rounded-lg border border-[#D0D5DD] dark:border-[#333741] bg-white dark:bg-[#161B26] pl-9 pr-8 py-2 text-xs text-[#101828] dark:text-[#F5F5F6] placeholder:text-[#667085] shadow-xs focus:border-[#7F56D9] focus:outline-none focus:ring-2 focus:ring-[#7F56D9]/20 transition"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Aramayı temizle"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#667085] hover:text-[#101828] dark:hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {!isReadOnly && (
+            <button
+              onClick={() => setShowModal(true)}
+              className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center space-x-2 shadow-xs transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Yeni GLP Çalışması Başlat</span>
+            </button>
+          )}
+        </div>
       </div>
 
+      {filteredStudies.length === 0 ? (
+        <div className="rounded-xl border border-[#EAECF0] dark:border-[#1F242F] bg-white dark:bg-[#0C111D] p-10 text-center space-y-2">
+          <p className="text-sm font-medium text-[#344054] dark:text-[#CECFD2]">
+            {searchQuery.trim()
+              ? `“${searchQuery.trim()}” aramasıyla eşleşen GLP çalışması bulunamadı.`
+              : 'Henüz kayıtlı GLP çalışması bulunmuyor.'}
+          </p>
+          {searchQuery.trim() && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-xs font-semibold text-[#7F56D9] hover:underline"
+            >
+              Aramayı temizle
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {studies.map((study) => (
+        {filteredStudies.map((study) => (
           <div key={study.id} className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs space-y-3">
             <div className="flex items-start justify-between">
               <div>
@@ -303,6 +366,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
           </div>
         ))}
       </div>
+      )}
       {fm084Study && (
         <StudyRawDataModal
           key={`${fm084Study.id}-${fm084InitialTab}`}
