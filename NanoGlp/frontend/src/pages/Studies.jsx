@@ -12,10 +12,18 @@ import {
   AlertTriangle,
   Clock,
 } from 'lucide-react';
-import { createStudy, downloadStudyPlanDocx, downloadOperationPlanExcel, getStudySchedule, extractError } from '../services/api';
+import {
+  createStudy,
+  downloadStudyPlanDocx,
+  downloadStudyReportDocx,
+  downloadOperationPlanExcel,
+  getStudySchedule,
+  extractError,
+  extractBlobError,
+} from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
-import Fm084Review from '../components/Fm084Review';
+import StudyRawDataModal from '../components/StudyRawDataModal';
 import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 
 const FORBIDDEN_SD_ROLES = new Set(['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE']);
@@ -40,7 +48,9 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [downloadingReportId, setDownloadingReportId] = useState(null);
   const [fm084Study, setFm084Study] = useState(null);
+  const [fm084InitialTab, setFm084InitialTab] = useState('FM084');
   const [scheduleModalStudy, setScheduleModalStudy] = useState(null);
   const [scheduleDetail, setScheduleDetail] = useState(null);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
@@ -125,10 +135,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h2 className="text-xl font-bold text-slate-800">GLP Test Çalışmaları (Studies)</h2>
-          <p className="text-sm text-slate-500">
-            Nanolab Edirne GLP akreditasyonuna uygun kayıtlı test ve çalışma protokolleri.
-          </p>
+          <h2 className="text-xl font-bold text-slate-800">GLP Çalışmaları</h2>
         </div>
         {!isReadOnly && (
           <button
@@ -246,17 +253,64 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 <FileDown className="w-3.5 h-3.5" />
                 <span>Study Schedule İndir (.xlsx)</span>
               </button>
-              {!isReadOnly && study.template_code === 'ISO_10993_23_IC' && (
-                <button type="button" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  onClick={() => setFm084Study(study)}>
-                  FM.084 ağırlık kaydı
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid={`study-ham-veriler-btn-${study.id}`}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D6BBFB] bg-[#F9F5FF] px-3 py-2 text-xs font-semibold text-[#6941C6] hover:bg-[#F4EBFF] transition"
+                  onClick={() => {
+                    setFm084InitialTab('ham_veriler');
+                    setFm084Study(study);
+                  }}
+                >
+                  <span>Ham Veriler</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  data-testid={`study-rapor-btn-${study.id}`}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] transition"
+                  onClick={() => {
+                    setFm084InitialTab('rapor');
+                    setFm084Study(study);
+                  }}
+                >
+                  <span>Rapor</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={downloadingReportId === study.id}
+                onClick={async () => {
+                  setDownloadingReportId(study.id);
+                  try {
+                    await downloadStudyReportDocx(study.id, study.study_code);
+                  } catch (err) {
+                    window.alert(await extractBlobError(err, 'Study Report indirilemedi.'));
+                  } finally {
+                    setDownloadingReportId(null);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg px-3 py-2 transition disabled:opacity-50"
+              >
+                {downloadingReportId === study.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" />
+                )}
+                <span>Study Report İndir (.docx)</span>
+              </button>
             </div>
           </div>
         ))}
       </div>
-      {fm084Study && <Fm084Review key={fm084Study.id} study={fm084Study} onClose={() => setFm084Study(null)} />}
+      {fm084Study && (
+        <StudyRawDataModal
+          key={`${fm084Study.id}-${fm084InitialTab}`}
+          study={fm084Study}
+          initialView={fm084InitialTab}
+          onClose={() => setFm084Study(null)}
+        />
+      )}
 
       {showModal && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">

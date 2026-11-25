@@ -103,8 +103,8 @@ function buildSdDraftFromSources(rs) {
   return draft;
 }
 
-export default function Fm084Review({ study, onClose }) {
-  const [activeFormCode, setActiveFormCode] = useState('FM084');
+export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
+  const [activeFormCode, setActiveFormCode] = useState(initialTab);
   const [reportSources, setReportSources] = useState(null);
   const [sdDraft, setSdDraft] = useState({});
   const [sdDirty, setSdDirty] = useState(false);

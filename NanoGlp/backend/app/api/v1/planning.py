@@ -1236,6 +1236,37 @@ def api_get_my_tasks(
 
     workload = calculate_personnel_workload(db, current_user.id, target_date)
 
+    # NanoGLP Faz 1 Kapanış: Görev gerçekleşme durumundan BAĞIMSIZ, sunucu tesis saatine bağlı manuel veri özeti
+    from app.services.raw_data_verification import build_task_raw_data_summary
+
+    raw_summaries = build_task_raw_data_summary(db, all_steps)
+
+    def _enrich_step(step_obj: StudyStep) -> dict:
+        item = _serialize_step(step_obj)
+        item["raw_data_summary"] = raw_summaries.get(step_obj.id)
+        return item
+
+    enriched_today = [_enrich_step(s) for s in todays_steps]
+    enriched_all = [_enrich_step(s) for s in all_steps]
+
+    today_expected_manual: list[dict] = []
+    overdue_manual: list[dict] = []
+    for t_item in enriched_all:
+        rds = t_item.get("raw_data_summary") or {}
+        for sl in rds.get("slots") or []:
+            slot_card = {
+                **sl,
+                "study_id": t_item["study_id"],
+                "study_code": t_item["study_code"],
+                "step_id": t_item["id"],
+                "step_name": t_item["step_name"],
+                "step_status": t_item["status"],
+            }
+            if sl.get("expected_date") == target_date.isoformat():
+                today_expected_manual.append(slot_card)
+            if sl.get("overdue"):
+                overdue_manual.append(slot_card)
+
     return {
         "user": {
             "id": current_user.id,
@@ -1245,8 +1276,10 @@ def api_get_my_tasks(
         },
         "target_date": target_date.isoformat(),
         "today_workload": workload,
-        "todays_tasks": [_serialize_step(s) for s in todays_steps],
-        "all_assigned_tasks": [_serialize_step(s) for s in all_steps],
+        "todays_tasks": enriched_today,
+        "all_assigned_tasks": enriched_all,
+        "today_expected_manual_entries": today_expected_manual,
+        "overdue_manual_entries": overdue_manual,
     }
 
 

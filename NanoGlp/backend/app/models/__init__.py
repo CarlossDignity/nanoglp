@@ -13,6 +13,17 @@ from app.models.role_permission import RolePermission
 from app.models.test_restriction import TestRestriction
 from app.models.room_capacity import AnimalRoomCapacity
 from app.models.sample import SampleRecord
+from app.models.raw_data_verification import (
+    RawManualEntry,
+    RawManualEntryVersion,
+    RawScanBatch,
+    RawScanPage,
+    RawScanFieldReading,
+    RawFieldVerification,
+    RawSharedSourceLink,
+    RawDraftApproval,
+    RawReportApproval,
+)
 
 __all__ = [
     "Document",
@@ -21,6 +32,15 @@ __all__ = [
     "TestRestriction",
     "AnimalRoomCapacity",
     "SampleRecord",
+    "RawManualEntry",
+    "RawManualEntryVersion",
+    "RawScanBatch",
+    "RawScanPage",
+    "RawScanFieldReading",
+    "RawFieldVerification",
+    "RawSharedSourceLink",
+    "RawDraftApproval",
+    "RawReportApproval",
     "User",
     "UserRole",
     "Room",

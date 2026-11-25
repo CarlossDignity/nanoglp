@@ -1,0 +1,733 @@
+"""NanoGLP Faz 1 Kapanış — Kapsamlı otomatik kabul, güvenlik, 7+ sayfa PDF, çoklu form ve rapor tutarlılık testleri.
+
+Tüm testler yalnızca sentetik çalışma kodları (SYNTH-2026-...) ve izole geçici SQLite veritabanı +
+geçici yükleme dizini kullanır. Hiçbir gerçek müşteri/çalışma kaydı veya canlı OpenAI çağrısı içermez.
+OCR çıktıları üretim HTTP arayüzünden değil, yalnızca test düzeneğindeki unittest.mock.patch ile enjekte edilir.
+"""
+
+from datetime import date, datetime, timedelta
+import io
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import fitz  # PyMuPDF
+from docx import Document as DocxDocument
+from fastapi.testclient import TestClient
+
+_TMP_RAW = tempfile.TemporaryDirectory(prefix="nanoglp_faz1_closure_test_")
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_RAW.name}/test_faz1.db"
+os.environ["UPLOAD_DIR"] = f"{_TMP_RAW.name}/uploads"
+os.environ["SEED_DEMO_SAMPLES"] = "false"
+
+from app.database import Base, SessionLocal, engine
+from app.main import app
+from app.models.document import Document as DbDocument
+from app.models.raw_data_verification import RawManualEntry
+from app.models.study import Study, StudyStatus
+from app.models.study_step import StudyStep, StepStatus
+from app.models.user import User, UserRole
+from app.services import document_parser as parser_svc
+from app.services import fm084 as fm084_service
+from app.services import raw_data_verification as svc
+from app.utils.security import create_access_token, get_password_hash
+
+
+def _make_synthetic_pdf(page_texts: list[str]) -> bytes:
+    doc = fitz.open()
+    for txt in page_texts:
+        page = doc.new_page()
+        page.insert_text((72, 72), txt, fontsize=12)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _auth_header(user: User) -> dict[str, str]:
+    token = create_access_token({"sub": str(user.id), "username": user.username, "role": user.role.value})
+    return {"Authorization": f"Bearer {token}"}
+
+
+class Faz1ClosureAcceptanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        cls.client = TestClient(app)
+
+        db = SessionLocal()
+        try:
+            cls.operator = User(
+                username="synth_op1",
+                email="op1@synth.test",
+                full_name="Sentetik Operatör 1",
+                hashed_password=get_password_hash("Test1234!"),
+                role=UserRole.TECHNICIAN,
+                is_active=True,
+            )
+            cls.other_operator = User(
+                username="synth_op2",
+                email="op2@synth.test",
+                full_name="Yetkisiz Operatör 2",
+                hashed_password=get_password_hash("Test1234!"),
+                role=UserRole.TECHNICIAN,
+                is_active=True,
+            )
+            cls.reviewer_sd = User(
+                username="synth_sd1",
+                email="sd1@synth.test",
+                full_name="Sentetik Çalışma Direktörü",
+                hashed_password=get_password_hash("Test1234!"),
+                role=UserRole.STUDY_DIRECTOR,
+                is_active=True,
+            )
+            cls.unrelated_sd = User(
+                username="synth_sd2",
+                email="sd2@synth.test",
+                full_name="Başka Çalışmanın SD'si",
+                hashed_password=get_password_hash("Test1234!"),
+                role=UserRole.STUDY_DIRECTOR,
+                is_active=True,
+            )
+            cls.qa_user = User(
+                username="synth_qa1",
+                email="qa1@synth.test",
+                full_name="Sentetik QA",
+                hashed_password=get_password_hash("Test1234!"),
+                role=UserRole.QA,
+                is_active=True,
+            )
+            db.add_all([cls.operator, cls.other_operator, cls.reviewer_sd, cls.unrelated_sd, cls.qa_user])
+            db.commit()
+            for u in (cls.operator, cls.other_operator, cls.reviewer_sd, cls.unrelated_sd, cls.qa_user):
+                db.refresh(u)
+
+            cls.op_headers = _auth_header(cls.operator)
+            cls.other_op_headers = _auth_header(cls.other_operator)
+            cls.sd_headers = _auth_header(cls.reviewer_sd)
+            cls.unrelated_sd_headers = _auth_header(cls.unrelated_sd)
+            cls.qa_headers = _auth_header(cls.qa_user)
+        finally:
+            db.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def _create_study(
+        self,
+        code: str,
+        raw_templates: dict[str, list[dict]],
+        step_specs: list[tuple[int, date, list[User]]] | None = None,
+        extra_meta: dict | None = None,
+    ) -> tuple[int, dict[int, int]]:
+        db = SessionLocal()
+        try:
+            dmeta = {"raw_form_templates": raw_templates, **(extra_meta or {})}
+            base_date = step_specs[0][1] if step_specs else date(2026, 11, 25)
+            study = Study(
+                study_code=code,
+                title=f"Synthetic GLP Study {code}",
+                template_code="ISO_10993_23_IC",
+                test_item_name="Synthetic Test Item",
+                study_director_id=self.reviewer_sd.id,
+                qa_officer_id=self.qa_user.id,
+                status=StudyStatus.IN_PROGRESS,
+                animal_count=3,
+                acclimatization_start_date=base_date,
+                target_start_date=base_date,
+                target_end_date=base_date + timedelta(days=3),
+                dossier_metadata=dmeta,
+            )
+            db.add(study)
+            db.flush()
+
+            step_ids_by_order: dict[int, int] = {}
+            specs = step_specs or [(1, base_date, [self.operator])]
+            for order_no, st_date, assignees in specs:
+                step = StudyStep(
+                    study_id=study.id,
+                    step_order=order_no,
+                    step_name=f"Sentetik Adım {order_no}",
+                    planned_start=datetime.combine(st_date, datetime.min.time().replace(hour=9)),
+                    planned_end=datetime.combine(st_date, datetime.min.time().replace(hour=10)),
+                    status=StepStatus.IN_PROGRESS,
+                )
+                step.assignees = [db.get(User, u.id) for u in assignees]
+                db.add(step)
+                db.flush()
+                step_ids_by_order[order_no] = step.id
+
+            db.commit()
+            return study.id, step_ids_by_order
+        finally:
+            db.close()
+
+    def _upload_with_mock_ocr(
+        self,
+        study_id: int,
+        pdf_bytes: bytes,
+        ocr_result: dict,
+        *,
+        form_code: str = "FM084",
+        filename: str = "scan.pdf",
+        headers: dict | None = None,
+    ):
+        with patch.object(svc, "extract_scan_pages", return_value=ocr_result):
+            return self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/scan-batches",
+                headers=headers or self.sd_headers,
+                files={"file": (filename, pdf_bytes, "application/pdf")},
+                data={"form_code": form_code},
+            )
+
+    # ------------------------------------------------------------------
+    # 1) Operatör → Görevlerim → Veri Gir → Çok satırlı kısmi kayıt (FM.084 & FM.090)
+    # ------------------------------------------------------------------
+    def test_01_batch_partial_save_fm084_and_fm090_and_scoped_task_rows(self):
+        today = date(2026, 11, 25)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-02", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-03", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                # Gelecek görevdeki başka sayfa — bugün görevinde 9 satır değil yalnız bugünkü 3 satır görünmeli!
+                {"page_key": "FM084-P2", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 3, "expected_date": (today + timedelta(days=5)).isoformat()},
+            ],
+            "FM090": [
+                {"page_key": "FM090-P1", "day": -5, "row_key": "DAY--5", "field_key": "morning_mortality", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM090-P1", "day": -5, "row_key": "DAY--5", "field_key": "evening_mortality", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM090-P1", "day": -5, "row_key": "DAY--5", "field_key": "dead_count", "unit": "adet", "step_order": 1, "expected_date": today.isoformat()},
+            ],
+        }
+        study_id, steps = self._create_study(
+            "SYNTH-F1-001",
+            raw_tpls,
+            step_specs=[(1, today, [self.operator]), (3, today + timedelta(days=5), [self.operator])],
+        )
+
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 10, 15)):
+            # Görev ekranı yalnız ilgili görevin form örneğini (3 satır FM.084 + 3 alan FM.090) gösterir
+            mt = self.client.get(f"/api/v1/planning/my-tasks?target_date={today.isoformat()}", headers=self.op_headers)
+            self.assertEqual(mt.status_code, 200)
+            task1 = next(t for t in mt.json()["todays_tasks"] if t["id"] == steps[1])
+            inst_by_code = {fi["form_code"]: fi for fi in task1["raw_data_summary"]["form_instances"]}
+            self.assertEqual(inst_by_code["FM084"]["expected_count"], 3)
+            self.assertEqual(inst_by_code["FM084"]["ui_status"], "Giriş Bekliyor")
+            self.assertEqual(inst_by_code["FM090"]["expected_count"], 3)
+
+            # FM.084 kısmi kayıt: 1 geçerli, 1 hatalı ('350O'), 1 boş bırakılan zorunlu alan
+            b_res = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries/batch",
+                headers=self.op_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "step_id": steps[1],
+                    "items": [
+                        {"row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3450", "unit": "g"},
+                        {"row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "350O", "unit": "g"},
+                        {"row_key": "ANIMAL-03", "field_key": "weight_g", "raw_value": "", "unit": "g"},
+                    ],
+                },
+            )
+            self.assertEqual(b_res.status_code, 200, b_res.text)
+            body = b_res.json()
+            self.assertEqual(body["saved_count"], 1)
+            self.assertEqual(body["error_count"], 1)
+            self.assertEqual(body["missing_required_count"], 2)  # ANIMAL-02 (hatalı) + ANIMAL-03 (boş)
+
+            # FM.090 farklı alan tipleri (enum H/E + integer adet) aynı genel form uç noktasından kaydedilir
+            m90 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries/batch",
+                headers=self.op_headers,
+                json={
+                    "form_code": "FM090",
+                    "page_key": "FM090-P1",
+                    "step_id": steps[1],
+                    "items": [
+                        {"row_key": "DAY--5", "field_key": "morning_mortality", "raw_value": "H"},
+                        {"row_key": "DAY--5", "field_key": "evening_mortality", "raw_value": "H"},
+                        {"row_key": "DAY--5", "field_key": "dead_count", "raw_value": "0", "unit": "adet"},
+                    ],
+                },
+            )
+            self.assertEqual(m90.status_code, 200, m90.text)
+            self.assertEqual(m90.json()["saved_count"], 3)
+            self.assertEqual(m90.json()["missing_required_count"], 0)
+            self.assertEqual(m90.json()["workspace"]["form_ui_status"], "Tarama Bekliyor")
+
+    # ------------------------------------------------------------------
+    # 2) Aynı gün, ertesi gün, gece yarısı sınırı, gelecekteki görev ve yetkili tarih kanıtı
+    # ------------------------------------------------------------------
+    def test_02_same_day_midnight_boundary_next_day_future_task_and_date_evidence(self):
+        day1 = date(2026, 11, 25)
+        day_future = date(2026, 11, 28)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": day1.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-02", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": day1.isoformat()},
+                {"page_key": "FM084-P2", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 3, "expected_date": day_future.isoformat()},
+            ]
+        }
+        study_id, steps = self._create_study(
+            "SYNTH-F1-002",
+            raw_tpls,
+            step_specs=[(1, day1, [self.operator]), (3, day_future, [self.operator])],
+        )
+
+        # (a) 23:55 aynı gün -> gecikme yok, observed_date boş (kaynak yok)
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 23, 55)):
+            r1 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3500", "step_id": steps[1]},
+            )
+            self.assertEqual(r1.status_code, 201, r1.text)
+            self.assertFalse(r1.json()["is_late"])
+            self.assertIsNone(r1.json()["observed_date"])
+            self.assertEqual(r1.json()["planned_date"], day1.isoformat())
+
+            # (b) Gelecek tarihli görev (2026-11-28) -> 409 engellenir
+            r_fut = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P2", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3600", "step_id": steps[3]},
+            )
+            self.assertEqual(r_fut.status_code, 409)
+
+        # (c) Gece yarısını geçtikten 5 dk sonra (2026-11-26 00:05) -> ANIMAL-02 gecikmiş görünür ve geç kaydedilir
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 26, 0, 5)):
+            ws_before = self.client.get(f"/api/v1/studies/{study_id}/raw-verification/workspace?form_code=FM084", headers=self.op_headers).json()
+            row2_before = next(r for r in ws_before["rows"] if r["row_key"] == "ANIMAL-02")
+            self.assertTrue(row2_before["overdue"])
+            self.assertEqual(row2_before["ui_status"], "Gecikti")
+
+            r2 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3510", "step_id": steps[1]},
+            )
+            self.assertEqual(r2.status_code, 201)
+            self.assertTrue(r2.json()["is_late"])
+            self.assertEqual(r2.json()["delay_days"], 1)
+            self.assertEqual(r2.json()["facility_recorded_date"], "2026-11-26")
+            entry2_id = r2.json()["entry_id"]
+
+            # Yetkili tarih kanıtı düzeltmesi ilk dijital kayıt zamanını ve gecikmeyi KORUR
+            amend = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries/{entry2_id}/date-evidence",
+                headers=self.sd_headers,
+                json={"observed_date": "2026-11-25", "reason": "Kâğıt FM.084 formunda 25.11.2026 tarihli tartım teyit edildi."},
+            )
+            self.assertEqual(amend.status_code, 200, amend.text)
+            self.assertEqual(amend.json()["observed_date"], "2026-11-25")
+            self.assertTrue(amend.json()["is_late"])
+            self.assertEqual(amend.json()["delay_days"], 1)
+
+    # ------------------------------------------------------------------
+    # 3) Parça parça P1 & P2 taramaları + hatalı yükleme P1'i bozmaz + yalnız değişen P1 yeniden açılır
+    # ------------------------------------------------------------------
+    def test_03_incremental_p1_p2_scans_preserve_p1_verification_and_isolate_reopen(self):
+        today = date(2026, 11, 25)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P2", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+            ]
+        }
+        study_id, steps = self._create_study("SYNTH-F1-003", raw_tpls, step_specs=[(1, today, [self.operator])])
+
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 10, 0)):
+            for pk, val in (("FM084-P1", "3400"), ("FM084-P2", "3500")):
+                self.client.post(
+                    f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                    headers=self.op_headers,
+                    json={"form_code": "FM084", "page_key": pk, "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": val, "step_id": steps[1]},
+                )
+
+            # 1) Yalnız P1 taraması yüklenir ve doğrulanır
+            pdf_p1 = _make_synthetic_pdf(["SYNTH-F1-003 P1"])
+            self._upload_with_mock_ocr(
+                study_id,
+                pdf_p1,
+                {
+                    "page_count": 1,
+                    "ocr_status": "COMPLETED",
+                    "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-003", "detected_page_key": "FM084-P1", "detected_observed_date": "2026-11-25", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3400", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}],
+                },
+                filename="P1.pdf",
+            )
+            v_p1 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "P1 kâğıtla doğrulandı"},
+            )
+            self.assertEqual(v_p1.status_code, 200)
+
+            # 2) P2 ayrı PDF olarak yüklenir -> P1 doğrulaması GEÇERLİ KALIR, hem P1 hem P2 birikir!
+            pdf_p2 = _make_synthetic_pdf(["SYNTH-F1-003 P2"])
+            u_p2 = self._upload_with_mock_ocr(
+                study_id,
+                pdf_p2,
+                {
+                    "page_count": 1,
+                    "ocr_status": "COMPLETED",
+                    "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-003", "detected_page_key": "FM084-P2", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3500", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}],
+                },
+                filename="P2.pdf",
+            )
+            ws2 = u_p2.json()["workspace"]
+            by_pk = {r["page_key"]: r for r in ws2["rows"]}
+            self.assertTrue(by_pk["FM084-P1"]["is_verified"])
+            self.assertEqual(len(ws2["accumulated_pages"]), 2)
+            self.assertEqual(by_pk["FM084-P2"]["comparison_status"], svc.COMP_MATCHED)
+
+            # P2 de doğrulanır
+            self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P2", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "P2 doğrulandı"},
+            )
+
+            # 3) Yanlış çalışma + boş sayfa yüklemesi -> Önceki geçerli P1 ve P2 devre dışı KALMAZ!
+            pdf_bad = _make_synthetic_pdf(["OTHER-STUDY", ""])
+            u_bad = self._upload_with_mock_ocr(
+                study_id,
+                pdf_bad,
+                {
+                    "page_count": 2,
+                    "ocr_status": "COMPLETED",
+                    "pages": [
+                        {"pdf_page_number": 1, "detected_study_code": "WRONG-999", "detected_page_key": "FM084-P1", "page_state": "readable"},
+                        {"pdf_page_number": 2, "detected_study_code": "SYNTH-F1-003", "detected_page_key": None, "page_state": "blank"},
+                    ],
+                },
+                filename="bad.pdf",
+            )
+            by_pk_bad = {r["page_key"]: r for r in u_bad.json()["workspace"]["rows"]}
+            self.assertTrue(by_pk_bad["FM084-P1"]["is_verified"])
+            self.assertTrue(by_pk_bad["FM084-P2"]["is_verified"])
+
+            # 4) Yalnız P1'in yeni geçerli sürümü yüklenir -> YALNIZ P1 yeniden açılır, P2 doğrulu kalır!
+            pdf_p1_v2 = _make_synthetic_pdf(["SYNTH-F1-003 P1 rescan v2"])
+            u_p1_v2 = self._upload_with_mock_ocr(
+                study_id,
+                pdf_p1_v2,
+                {
+                    "page_count": 1,
+                    "ocr_status": "COMPLETED",
+                    "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-003", "detected_page_key": "FM084-P1", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3400", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}],
+                },
+                filename="P1_v2.pdf",
+            )
+            by_pk_v2 = {r["page_key"]: r for r in u_p1_v2.json()["workspace"]["rows"]}
+            self.assertFalse(by_pk_v2["FM084-P1"]["is_verified"])
+            self.assertEqual(by_pk_v2["FM084-P1"]["verification_status"], svc.VERIF_STALE)
+            self.assertTrue(by_pk_v2["FM084-P2"]["is_verified"])
+
+            # 5) Aynı dosya tekrar yüklenirse idempotent (kopya yok)
+            u_dup = self._upload_with_mock_ocr(study_id, pdf_p1_v2, {"page_count": 1, "ocr_status": "COMPLETED", "pages": []}, filename="P1_v2_retry.pdf")
+            self.assertTrue(u_dup.json()["idempotent_replay"])
+
+    # ------------------------------------------------------------------
+    # 4) 7+ sayfa (8 sayfalık gerçek PDF) parça parça işleme ve sahte olmayan confidence=None
+    # ------------------------------------------------------------------
+    def test_04_over_six_pages_real_pdf_chunked_extraction_and_unknown_confidence(self):
+        pdf_8 = _make_synthetic_pdf([f"SYNTH-F1-004 Page {i}" for i in range(1, 9)])
+        imgs, total_pages, _ = parser_svc.extract_all_pdf_page_images(pdf_8)
+        self.assertEqual(total_pages, 8)
+        self.assertEqual(len(imgs), 8)
+
+        # extract_scan_pages 8 sayfayı 5 + 3 olarak 2 Vision çağrısında kesintisiz işler ve confidence=None bırakır
+        expected_slots = [{"page_key": f"FM084-P{i}", "row_key": "ANIMAL-01", "field_key": "weight_g"} for i in range(1, 9)]
+        chunk_calls = []
+
+        def fake_openai(messages, response_schema=None):
+            chunk_calls.append(len(messages[1]["content"]))
+            if len(chunk_calls) == 1:
+                pages = [
+                    {"pdf_page_number": p, "detected_study_code": "SYNTH-F1-004", "detected_form_code": "FM084", "detected_page_key": f"FM084-P{p}", "detected_observed_date": None, "page_state": "readable", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_raw_text": "3500", "ocr_value": "3500", "ocr_unit": "g", "ocr_state": "readable"}]}
+                    for p in range(1, 6)
+                ]
+            else:
+                pages = [
+                    {"pdf_page_number": p, "detected_study_code": "SYNTH-F1-004", "detected_form_code": "FM084", "detected_page_key": f"FM084-P{p}", "detected_observed_date": None, "page_state": "readable", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_raw_text": "3500", "ocr_value": "3500", "ocr_unit": "g", "ocr_state": "readable"}]}
+                    for p in range(6, 9)
+                ]
+            return {"pages": pages}
+
+        with patch.object(parser_svc, "_call_openai", side_effect=fake_openai):
+            res = svc.extract_scan_pages(pdf_8, "eight_pages.pdf", "SYNTH-F1-004", "FM084", expected_slots)
+
+        self.assertEqual(len(chunk_calls), 2)
+        self.assertEqual(res["page_count"], 8)
+        self.assertEqual([p["pdf_page_number"] for p in res["pages"]], [1, 2, 3, 4, 5, 6, 7, 8])
+        # Sağlayıcı skor vermediği için confidence sahte sayı değil, None olmalıdır!
+        self.assertIsNone(res["pages"][6]["readings"][0]["confidence"])
+
+    # ------------------------------------------------------------------
+    # 5) 7/4 uyuşmazlık, 4/4 yanlış otomatik eşleşme, sürüm kilidi (409) ve çalışma/görev yetki denetimi (403)
+    # ------------------------------------------------------------------
+    def test_05_reviewer_version_lock_mismatch_false_match_and_study_authz(self):
+        today = date(2026, 11, 25)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": 0, "row_key": "ANIMAL-02", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+            ]
+        }
+        study_id, steps = self._create_study("SYNTH-F1-005", raw_tpls, step_specs=[(1, today, [self.operator])])
+
+        # Yetkisiz operatör ve başka çalışmanın SD'si 403 ile reddedilir
+        self.assertEqual(self.client.get(f"/api/v1/studies/{study_id}/raw-verification/overview", headers=self.other_op_headers).status_code, 403)
+        self.assertEqual(self.client.get(f"/api/v1/studies/{study_id}/raw-verification/overview", headers=self.unrelated_sd_headers).status_code, 403)
+
+        # Şablonda olmayan rastgele alan reddedilir (422)
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 11, 0)):
+            bad_slot = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FAKE-P9", "row_key": "ANIMAL-99", "field_key": "weight_g", "raw_value": "7"},
+            )
+            self.assertEqual(bad_slot.status_code, 422)
+
+            # ANIMAL-01: kâğıt=7, manuel=7, OCR=4 (uyuşmazlık) | ANIMAL-02: kâğıt=7, manuel=4, OCR=4 (yanlış otomatik eşleşme)
+            m1 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "7", "step_id": steps[1]},
+            )
+            m2 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "4", "step_id": steps[1]},
+            )
+            e2_id = m2.json()["entry_id"]
+
+            pdf = _make_synthetic_pdf(["SYNTH-F1-005 P1: A1=7, A2=7"])
+            self._upload_with_mock_ocr(
+                study_id,
+                pdf,
+                {
+                    "page_count": 1,
+                    "ocr_status": "COMPLETED",
+                    "pages": [
+                        {
+                            "pdf_page_number": 1,
+                            "detected_study_code": "SYNTH-F1-005",
+                            "detected_page_key": "FM084-P1",
+                            "readings": [
+                                {"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "4", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"},
+                                {"row_key": "ANIMAL-02", "field_key": "weight_g", "ocr_value": "4", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"},
+                            ],
+                        }
+                    ],
+                },
+            )
+
+            # İnceleme kuyruğunda uyuşmazlık (ANIMAL-01) otomatik eşleşmeden (ANIMAL-02) ÖNCE gelir!
+            q = self.client.get(f"/api/v1/studies/{study_id}/raw-verification/review-queue", headers=self.sd_headers).json()
+            self.assertEqual(q["items"][0]["row_key"], "ANIMAL-01")
+            self.assertEqual(q["items"][0]["comparison_status"], svc.COMP_MISMATCHED)
+            self.assertEqual(q["items"][1]["row_key"], "ANIMAL-02")
+            self.assertEqual(q["items"][1]["comparison_status"], svc.COMP_MATCHED)
+
+            # Eski sürüm ID ile karar göndermek 409 Conflict ile reddedilir!
+            stale_rev = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "row_key": "ANIMAL-01",
+                    "field_key": "weight_g",
+                    "decision": "VERIFY",
+                    "reason": "Eski sürüm testi",
+                    "expected_manual_version_id": 999999,
+                },
+            )
+            self.assertEqual(stale_rev.status_code, 409)
+
+            # Kendi girdiği kaydı operatör doğrulayamaz (403)
+            self_rev = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "Kendi kaydım"},
+            )
+            self.assertEqual(self_rev.status_code, 403)
+
+            # Bağımsız SD ANIMAL-01'i doğrular, yanlış eşleşen ANIMAL-02'yi iade eder
+            ok1 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "row_key": "ANIMAL-01",
+                    "field_key": "weight_g",
+                    "decision": "VERIFY",
+                    "reason": "Kâğıtta 7 görüldü, OCR 4 okumuş.",
+                    "expected_manual_version_id": q["items"][0]["manual_entry"]["current_version_id"],
+                    "expected_scan_page_id": q["items"][0]["ocr_reading"]["scan_page_id"],
+                },
+            )
+            self.assertEqual(ok1.status_code, 200)
+
+            ret2 = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-02", "field_key": "weight_g", "decision": "RETURN_TO_OPERATOR", "reason": "Kâğıtta 7 yazıyor, hem manuel hem OCR 4"},
+            )
+            self.assertEqual(ret2.status_code, 200)
+
+            # Operatör 4 -> 7 düzeltir, SD doğrular
+            corr = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries/{e2_id}/corrections",
+                headers=self.op_headers,
+                json={"expected_version": 1, "new_value": "7", "reason": "Kâğıt forma göre düzeltildi"},
+            )
+            self.assertEqual(corr.status_code, 200)
+
+    # ------------------------------------------------------------------
+    # 6) FM.084 tamam, FM.090 eksikken final engellenir + ortak kaynak FM.024 + müşteri taslak onayı + tüm Word yolları tutarlı
+    # ------------------------------------------------------------------
+    def test_06_multi_form_gate_customer_draft_approval_and_all_docx_paths_ignore_legacy_rows(self):
+        today = date(2026, 11, 25)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+            ],
+            "FM090": [
+                {"page_key": "FM090-P1", "day": 0, "row_key": "DAY-0", "field_key": "morning_mortality", "step_order": 1, "expected_date": today.isoformat()},
+            ],
+            "FM024": [
+                {"page_key": "FM024-P1", "day": 0, "row_key": "ROOM-ENV", "field_key": "temp_min_c", "unit": "°C", "step_order": 1, "expected_date": today.isoformat()},
+            ],
+        }
+        study_id, steps = self._create_study("SYNTH-F1-006", raw_tpls, step_specs=[(1, today, [self.operator])])
+
+        # Çelişen ESKİ PDF reviewed_rows (9999 g) kaydı veritabanında mevcut olsun — hiçbir taslak yolu bunu kullanmamalı!
+        db = SessionLocal()
+        try:
+            legacy_doc = DbDocument(
+                original_filename="legacy_fm084.pdf",
+                stored_filename="legacy_fm084.pdf",
+                content_type="application/pdf",
+                size_bytes=100,
+                sha256="a" * 64,
+                dossier_key=f"RAW-FM084:{study_id}",
+                doc_category=fm084_service.CATEGORY,
+                status="PARSED",
+                extracted_data={
+                    "rows": [{"id": 1, "page": 1, "animal": "01", "day": 0, "date": today.isoformat(), "raw": "9999", "weight_g": "9999", "state": "readable"}],
+                    "reviewed_rows": [{"id": 1, "include": True, "animal": "01", "day": 0, "date": today.isoformat(), "reviewed_weight_g": "9999", "review_note": "Legacy"}],
+                },
+                uploaded_by_id=self.reviewer_sd.id,
+            )
+            db.add(legacy_doc)
+            db.commit()
+            legacy_doc_id = legacy_doc.id
+        finally:
+            db.close()
+
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 14, 0)):
+            # Yalnız FM.084 tamamlanır ve doğrulanır (3520 g)
+            self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3520", "step_id": steps[1]},
+            )
+            self._upload_with_mock_ocr(
+                study_id,
+                _make_synthetic_pdf(["SYNTH-F1-006 FM084=3520"]),
+                {"page_count": 1, "ocr_status": "COMPLETED", "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-006", "detected_page_key": "FM084-P1", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3520", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}]},
+                form_code="FM084",
+                filename="fm084.pdf",
+            )
+            self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "FM.084 doğrulandı"},
+            )
+
+            # FM.084 tamam, FM.090 eksikken final onay 409 ile engellenir!
+            blocked = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/final-report-approve",
+                headers=self.sd_headers,
+                json={"require_customer_approval": True, "include_supporting_check": False},
+            )
+            self.assertEqual(blocked.status_code, 409)
+            self.assertTrue(any("FM090" in r for r in blocked.json()["detail"]["blocking_reasons"]))
+
+            # FM.090 tamamlanıp doğrulanır + FM.024 ortak oda kaynağı bağlanır
+            self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.op_headers,
+                json={"form_code": "FM090", "page_key": "FM090-P1", "row_key": "DAY-0", "field_key": "morning_mortality", "raw_value": "H", "step_id": steps[1]},
+            )
+            self._upload_with_mock_ocr(
+                study_id,
+                _make_synthetic_pdf(["SYNTH-F1-006 FM090=H"]),
+                {"page_count": 1, "ocr_status": "COMPLETED", "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-006", "detected_page_key": "FM090-P1", "readings": [{"row_key": "DAY-0", "field_key": "morning_mortality", "ocr_value": "H", "ocr_unit": None, "confidence": None, "ocr_state": "readable"}]}]},
+                form_code="FM090",
+                filename="fm090.pdf",
+            )
+            self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/reviews",
+                headers=self.sd_headers,
+                json={"form_code": "FM090", "page_key": "FM090-P1", "row_key": "DAY-0", "field_key": "morning_mortality", "decision": "VERIFY", "reason": "FM.090 doğrulandı"},
+            )
+            sh = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/shared-sources",
+                headers=self.sd_headers,
+                json={"form_code": "FM024", "source_scope": "ROOM", "source_reference": "RABBIT-ROOM-2026-11"},
+            )
+            self.assertEqual(sh.status_code, 200)
+
+            # Müşteri taslak onayı olmadan final serbest bırakma hâlâ 409 ile engellenir!
+            no_cust = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/final-report-approve",
+                headers=self.sd_headers,
+                json={"require_customer_approval": True, "include_supporting_check": False},
+            )
+            self.assertEqual(no_cust.status_code, 409)
+
+            # Müşteri taslak onayı ayrı kaydedilir -> ardından final serbest bırakma 200 OK
+            cust = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/draft-approvals",
+                headers=self.sd_headers,
+                json={"customer_approver_name": "Sponsor QA Lead", "customer_approval_ref": "EMAIL-2026-11-25-OK"},
+            )
+            self.assertEqual(cust.status_code, 200, cust.text)
+            draft_app_id = cust.json()["draft_approval_id"]
+
+            rel = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/final-report-approve",
+                headers=self.sd_headers,
+                json={"require_customer_approval": True, "include_supporting_check": False},
+            )
+            self.assertEqual(rel.status_code, 200, rel.text)
+            self.assertEqual(rel.json()["draft_approval_id"], draft_app_id)
+
+            # ÜÇ GÖRÜNÜR WORD İNDİRME YOLUNUN TAMAMI eski 9999 yerine doğrulanmış 3520 değerini ve izlenebilirliği üretir!
+            for url, method in (
+                (f"/api/v1/studies/{study_id}/raw-verification/draft-report", "GET"),
+                (f"/api/v1/studies/{study_id}/fm084/draft", "GET"),
+                (f"/api/v1/studies/{study_id}/fm084/{legacy_doc_id}/draft", "POST"),
+            ):
+                resp = self.client.request(method, url, headers=self.sd_headers)
+                self.assertEqual(resp.status_code, 200, f"{method} {url}: {resp.text}")
+                docx_obj = DocxDocument(io.BytesIO(resp.content))
+                full_txt = "\n".join(p.text for p in docx_obj.paragraphs)
+                table_txt = "\n".join(c.text for t in docx_obj.tables for r in t.rows for c in r.cells)
+                combined = full_txt + "\n" + table_txt
+                self.assertIn("3520", combined, f"{url} doğrulanmış 3520 değerini içermeli")
+                self.assertNotIn("9999", combined, f"{url} eski 9999 değerini sessizce kullanmamalı!")
+                self.assertIn("Manual Entry #", full_txt)
+                self.assertIn("RABBIT-ROOM-2026-11", full_txt)
+
+
+if __name__ == "__main__":
+    unittest.main()

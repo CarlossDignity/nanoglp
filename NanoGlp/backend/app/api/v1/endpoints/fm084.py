@@ -375,9 +375,16 @@ def export_study_draft_report(
     user: User = Depends(require_management_write),
 ):
     study = get_study(db, study_id)
-    fm084_doc = source_query(db, study_id).order_by(Document.id.desc()).first()
-    rows = (fm084_doc.extracted_data or {}).get("reviewed_rows") if fm084_doc else None
-    fname = fm084_doc.original_filename if fm084_doc else ""
+    from app.services import raw_data_verification as raw_verif
+
+    if raw_verif.is_dual_entry_study(db, study):
+        # Aktif çift kayıt akışında eski PDF reviewed_rows ASLA sessizce kullanılmaz!
+        rows = None
+        fname = ""
+    else:
+        fm084_doc = source_query(db, study_id).order_by(Document.id.desc()).first()
+        rows = (fm084_doc.extracted_data or {}).get("reviewed_rows") if fm084_doc else None
+        fname = fm084_doc.original_filename if fm084_doc else ""
     blob = fm084.build_draft_report(db, study, fname, rows)
     db.add(
         AuditLog(
@@ -567,10 +574,15 @@ def export_fm084(
     user: User = Depends(require_management_write),
 ):
     study = get_study(db, study_id)
+    from app.services import raw_data_verification as raw_verif
+
     source = source_query(db, study_id).filter(Document.id == document_id).first()
     if not source:
         raise HTTPException(404, "Bu çalışmaya ait FM.084 kaynağı bulunamadı.")
-    if review is not None:
+    if raw_verif.is_dual_entry_study(db, study):
+        # Çift kayıt akışındaki çalışmalarda tüm görünür taslak yolları aynı doğrulanmış kaynağı kullanır
+        rows = None
+    elif review is not None:
         try:
             rows = fm084.review_rows(source.extracted_data["rows"], [row.model_dump() for row in review.rows])
         except ValueError as exc:

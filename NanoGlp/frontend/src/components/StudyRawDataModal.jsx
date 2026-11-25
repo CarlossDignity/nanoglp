@@ -1,0 +1,959 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  FileUp,
+  Eye,
+  CheckCircle2,
+  AlertTriangle,
+  FileDown,
+  ShieldCheck,
+  Lock,
+  Link2,
+  Edit3,
+  ChevronDown,
+  ChevronUp,
+  X,
+  RefreshCw,
+  FileText,
+} from 'lucide-react';
+import {
+  getRawStudyOverview,
+  getRawReviewQueue,
+  getRawVerificationWorkspace,
+  uploadRawScanBatch,
+  getRawScanPageImage,
+  submitRawFieldReview,
+  linkSharedRawSource,
+  recordCustomerDraftApproval,
+  approveFinalReportRawData,
+  downloadUnifiedDraftReportDocx,
+  uploadStudyRawForm,
+  extractError,
+} from '../services/api';
+import { useAuth } from '../state/AuthContext';
+import FormManualEntrySheet from './FormManualEntrySheet';
+import Fm084Review from './Fm084Review';
+
+const STATUS_STYLE = {
+  Planlandı: 'bg-[#F9FAFB] text-[#475467] border-[#EAECF0]',
+  'Giriş Bekliyor': 'bg-[#EFF8FF] text-[#175CD3] border-[#B2DDFF]',
+  Gecikti: 'bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]',
+  'Tarama Bekliyor': 'bg-[#F9FAFB] text-[#344054] border-[#D0D5DD]',
+  'İnceleme Bekliyor': 'bg-[#F9F5FF] text-[#6941C6] border-[#D6BBFB]',
+  'Düzeltmeye İade Edildi': 'bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]',
+  Doğrulandı: 'bg-[#ECFDF3] text-[#027A48] border-[#ABEFC6]',
+};
+
+const COMP_LABEL = {
+  MISMATCHED: 'Uyuşmazlık',
+  UNREADABLE: 'Okunamadı / Belirsiz',
+  OCR_ERROR: 'OCR Hatası',
+  SOURCE_UNMATCHED: 'Kaynak Eşleştirilemedi',
+  MATCHED: 'Eşleşti (İnceleme Bekler)',
+  MANUAL_MISSING: 'Manuel Giriş Eksik',
+  SCAN_MISSING: 'Tarama Eksik',
+  BOTH_MISSING: 'Eksik Kayıt',
+};
+
+export default function StudyRawDataModal({ study, initialView = 'ham_veriler', onClose }) {
+  const { user, isReadOnly } = useAuth();
+  const [activeView, setActiveView] = useState(initialView); // 'ham_veriler' | 'inceleme' | 'rapor'
+  const [overview, setOverview] = useState(null);
+  const [queue, setQueue] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Form içi veri girişi seçimi
+  const [entryFormWs, setEntryFormWs] = useState(null);
+  const [selectedPageKey, setSelectedPageKey] = useState('');
+
+  // Ortak kaynak (FM.024 / FM.083) bağlama
+  const [sharedModalForm, setSharedModalForm] = useState(null);
+  const [sharedRef, setSharedRef] = useState('');
+
+  // İnceleme ekranı: yan yana PDF sayfa görüntüsü + karar gerekçesi + detay açılırı
+  const [selectedReviewItem, setSelectedReviewItem] = useState(null);
+  const [reviewReason, setReviewReason] = useState('');
+  const [previewImg, setPreviewImg] = useState({ key: '', url: '', loading: false, error: '' });
+  const [expandedDetailKey, setExpandedDetailKey] = useState('');
+
+  // Rapor ekranı: Müşteri Taslak Onayı & SD Çalışma Alanı erişimi
+  const [custApprover, setCustApprover] = useState('');
+  const [custRef, setCustRef] = useState('');
+  const [custNotes, setCustNotes] = useState('');
+  const [showSdModal, setShowSdModal] = useState(false);
+
+  const role = String(user?.role || '').toUpperCase();
+  const canManageReport = ['STUDY_DIRECTOR', 'TFM', 'SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR'].includes(role);
+  const canReview = !['EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(role);
+  const canUploadOrEnter = !isReadOnly && !['QA', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(role);
+
+  const loadAll = useCallback(async () => {
+    if (!study?.id) return;
+    setLoading(true);
+    setError('');
+    try {
+      const [ovRes, qRes] = await Promise.all([
+        getRawStudyOverview(study.id, { include_supporting_check: true }),
+        canReview ? getRawReviewQueue(study.id).catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+      ]);
+      setOverview(ovRes.data);
+      if (qRes?.data) {
+        setQueue(qRes.data);
+        if (qRes.data.items?.length > 0 && !selectedReviewItem) {
+          setSelectedReviewItem(qRes.data.items[0]);
+        }
+      }
+    } catch (err) {
+      setError(extractError(err, 'Çalışma ham verileri yüklenemedi.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [study?.id, canReview]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    return () => {
+      if (previewImg.url) URL.revokeObjectURL(previewImg.url);
+    };
+  }, [previewImg.url]);
+
+  // Seçili inceleme kaydının PDF sayfasını otomatik yan yana yükle
+  useEffect(() => {
+    const ocr = selectedReviewItem?.ocr_reading;
+    if (!ocr?.scan_batch_id || !ocr?.pdf_page_number) {
+      setPreviewImg((prev) => {
+        if (prev.url) URL.revokeObjectURL(prev.url);
+        return { key: '', url: '', loading: false, error: '' };
+      });
+      return;
+    }
+    const targetKey = `${ocr.scan_batch_id}-${ocr.pdf_page_number}`;
+    let active = true;
+    setPreviewImg((prev) => ({ ...prev, key: targetKey, loading: true, error: '' }));
+    getRawScanPageImage(study.id, ocr.scan_batch_id, ocr.pdf_page_number)
+      .then((res) => {
+        if (!active) return;
+        const url = URL.createObjectURL(new Blob([res.data], { type: 'image/png' }));
+        setPreviewImg((prev) => {
+          if (prev.url) URL.revokeObjectURL(prev.url);
+          return { key: targetKey, url, loading: false, error: '' };
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setPreviewImg({ key: targetKey, url: '', loading: false, error: extractError(err, 'Sayfa görüntüsü yüklenemedi.') });
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedReviewItem, study?.id]);
+
+  const openFormEntry = async (formCode) => {
+    setBusy(`${formCode} formu açılıyor…`);
+    setError('');
+    try {
+      const { data } = await getRawVerificationWorkspace(study.id, { form_code: formCode });
+      setEntryFormWs(data);
+      const pages = Array.from(new Set((data.rows || []).map((r) => r.page_key)));
+      setSelectedPageKey(pages[0] || '');
+    } catch (err) {
+      setError(extractError(err, 'Form verileri alınamadı.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleUploadScanForForm = async (formCode, file) => {
+    if (!file || busy) return;
+    setBusy(`${formCode} taraması yükleniyor…`);
+    setError('');
+    setNotice('');
+    try {
+      const { data } = await uploadRawScanBatch(study.id, file, formCode);
+      setNotice(
+        data.idempotent_replay
+          ? `${formCode}: Aynı tarama dosyası zaten kayıtlı (Sürüm ${data.scan_version}); kopya oluşturulmadı.`
+          : `${formCode}: Tarama Sürüm ${data.scan_version} (${data.page_count} sayfa) eklendi; önceki geçerli sayfalar korundu.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(extractError(err, 'Tarama yüklenemedi.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleReviewDecision = async (decision) => {
+    if (!selectedReviewItem || busy) return;
+    if (reviewReason.trim().length < 3) {
+      setError('Lütfen inceleme kararı için en az 3 karakterlik gerekçe yazın.');
+      return;
+    }
+    setBusy('İnceleme kararı kaydediliyor…');
+    setError('');
+    setNotice('');
+    try {
+      await submitRawFieldReview(study.id, {
+        form_code: selectedReviewItem.form_code,
+        page_key: selectedReviewItem.page_key,
+        row_key: selectedReviewItem.row_key,
+        field_key: selectedReviewItem.field_key,
+        decision,
+        reason: reviewReason.trim(),
+        expected_manual_version_id: selectedReviewItem.manual_entry?.current_version_id ?? null,
+        expected_scan_page_id: selectedReviewItem.ocr_reading?.scan_page_id ?? null,
+      });
+      setReviewReason('');
+      setNotice('İnceleme kararı kaydedildi.');
+      const qRes = await getRawReviewQueue(study.id);
+      setQueue(qRes.data);
+      setSelectedReviewItem(qRes.data.items?.[0] || null);
+      await loadAll();
+    } catch (err) {
+      setError(extractError(err, 'İnceleme kararı kaydedilemedi.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleLinkShared = async (e) => {
+    e.preventDefault();
+    if (!sharedModalForm || !sharedRef.trim()) return;
+    setBusy('Ortak kaynak bağlanıyor…');
+    setError('');
+    try {
+      await linkSharedRawSource(study.id, {
+        form_code: sharedModalForm.form_code,
+        source_scope: sharedModalForm.shared_scope || 'ROOM',
+        source_reference: sharedRef.trim(),
+      });
+      setSharedModalForm(null);
+      setSharedRef('');
+      setNotice(`${sharedModalForm.short_name} ortak kaynağı çalışmaya bağlandı.`);
+      await loadAll();
+    } catch (err) {
+      setError(extractError(err, 'Ortak kaynak bağlanamadı.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleRecordCustomerApproval = async (e) => {
+    e.preventDefault();
+    setBusy('Müşteri taslak onayı kaydediliyor…');
+    setError('');
+    setNotice('');
+    try {
+      const { data } = await recordCustomerDraftApproval(study.id, {
+        customer_approver_name: custApprover,
+        customer_approval_ref: custRef,
+        notes: custNotes,
+      });
+      setOverview(data.overview);
+      setCustApprover('');
+      setCustRef('');
+      setCustNotes('');
+      setNotice(`Taslak v${data.draft_version} için müşteri onayı kaydedildi.`);
+    } catch (err) {
+      setError(extractError(err, 'Müşteri taslak onayı kaydedilemedi.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleFinalRelease = async () => {
+    setBusy('Nihai rapor serbest bırakma kontrol ediliyor…');
+    setError('');
+    setNotice('');
+    try {
+      const { data } = await approveFinalReportRawData(study.id, {
+        reason: 'Tüm uygulanabilir formlar, belgeler ve müşteri taslak onayı doğrulandı.',
+        require_customer_approval: true,
+        include_supporting_check: true,
+      });
+      setNotice(`Nihai rapor serbest bırakıldı (Taslak v${data.draft_version} · ${data.approved_by_name}).`);
+      await loadAll();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      if (detail && typeof detail === 'object' && Array.isArray(detail.blocking_reasons)) {
+        setError(`${detail.message} — ${detail.blocking_reasons.slice(0, 3).join(' | ')}`);
+      } else {
+        setError(extractError(err, 'Nihai rapor serbest bırakılamadı.'));
+      }
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const forms = overview?.forms || [];
+  const reviewItems = queue?.items || [];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-3 sm:p-5 font-['Inter',sans-serif]">
+      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[#EAECF0] bg-[#F9FAFB] shadow-2xl">
+        {/* Üst Başlık ve Yalın 3 Görünüm */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAECF0] bg-white px-5 py-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-md border border-[#D6BBFB] bg-[#F9F5FF] px-2 py-0.5 font-mono text-xs font-semibold text-[#6941C6]">
+                {study.study_code}
+              </span>
+              <h2 className="text-base font-semibold text-[#101828]">{study.title}</h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] p-0.5">
+              <button
+                type="button"
+                data-testid="study-tab-ham-veriler"
+                onClick={() => {
+                  setActiveView('ham_veriler');
+                  setEntryFormWs(null);
+                }}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  activeView === 'ham_veriler' ? 'bg-white text-[#101828] shadow-xs' : 'text-[#475467] hover:text-[#101828]'
+                }`}
+              >
+                Ham Veriler
+              </button>
+              {canReview && (
+                <button
+                  type="button"
+                  data-testid="study-tab-inceleme"
+                  onClick={() => setActiveView('inceleme')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                    activeView === 'inceleme' ? 'bg-white text-[#101828] shadow-xs' : 'text-[#475467] hover:text-[#101828]'
+                  }`}
+                >
+                  <span>İnceleme Bekleyenler</span>
+                  {reviewItems.length > 0 && (
+                    <span className="rounded-full bg-[#FEF3F2] px-1.5 py-0.5 text-[10px] font-bold text-[#B42318]">
+                      {reviewItems.length}
+                    </span>
+                  )}
+                </button>
+              )}
+              {canManageReport && (
+                <button
+                  type="button"
+                  data-testid="study-tab-rapor"
+                  onClick={() => setActiveView('rapor')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                    activeView === 'rapor' ? 'bg-white text-[#101828] shadow-xs' : 'text-[#475467] hover:text-[#101828]'
+                  }`}
+                >
+                  Rapor
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={loadAll}
+              className="rounded-lg border border-[#D0D5DD] bg-white p-1.5 text-[#475467] hover:bg-[#F9FAFB]"
+              title="Yenile"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[#D0D5DD] bg-white p-1.5 text-[#475467] hover:bg-[#F9FAFB]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Gövde */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {busy && <div className="rounded-lg border border-[#D6BBFB] bg-[#F9F5FF] px-3.5 py-2 text-xs font-medium text-[#6941C6]">{busy}</div>}
+          {error && <div className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2.5 text-xs font-medium text-[#B42318]">{error}</div>}
+          {notice && <div className="rounded-lg border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-medium text-[#027A48]">{notice}</div>}
+
+          {/* 1) HAM VERİLER GÖRÜNÜMÜ */}
+          {activeView === 'ham_veriler' && (
+            entryFormWs ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {Array.from(new Set((entryFormWs.rows || []).map((r) => r.page_key))).map((pk) => {
+                    const pRow = entryFormWs.rows.find((r) => r.page_key === pk);
+                    return (
+                      <button
+                        key={pk}
+                        type="button"
+                        onClick={() => setSelectedPageKey(pk)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                          selectedPageKey === pk
+                            ? 'border-[#7F56D9] bg-[#7F56D9] text-white'
+                            : 'border-[#D0D5DD] bg-white text-[#344054]'
+                        }`}
+                      >
+                        {pRow?.page_label || pk}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedPageKey && (() => {
+                  const pageSlots = (entryFormWs.rows || []).filter((r) => r.page_key === selectedPageKey);
+                  return (
+                    <FormManualEntrySheet
+                      key={`${entryFormWs.form_template.form_code}-${selectedPageKey}`}
+                      studyId={study.id}
+                      studyCode={study.study_code}
+                      formCode={entryFormWs.form_template.form_code}
+                      formTitle={entryFormWs.form_template.title}
+                      pageKey={selectedPageKey}
+                      pageLabel={pageSlots[0]?.page_label || selectedPageKey}
+                      stepId={pageSlots[0]?.step_id || null}
+                      plannedDate={pageSlots[0]?.planned_date || null}
+                      slots={pageSlots}
+                      onSaved={() => {
+                        openFormEntry(entryFormWs.form_template.form_code);
+                        loadAll();
+                      }}
+                      onClose={() => setEntryFormWs(null)}
+                    />
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {forms.map((f) => {
+                    const pillCls = STATUS_STYLE[f.ui_status] || STATUS_STYLE['Giriş Bekliyor'];
+                    return (
+                      <div key={f.form_code} className="rounded-xl border border-[#EAECF0] bg-white p-4 shadow-xs space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-semibold text-[#101828]">{f.title}</h3>
+                            <p className="text-xs text-[#667085] mt-0.5">
+                              {f.shared_source_link
+                                ? `Bağlı ortak kaynak: ${f.shared_source_link.source_reference}`
+                                : `Girilen: ${f.counts.manual_completed}/${f.counts.required_total} · Doğrulanan: ${f.counts.verified}/${f.counts.required_total}`}
+                            </p>
+                          </div>
+                          <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${pillCls}`}>
+                            {f.ui_status}
+                          </span>
+                        </div>
+
+                        {/* Önceki günlerde ve bugün yüklenen tüm geçerli sayfalar ekranda kalır */}
+                        {f.accumulated_pages?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {f.accumulated_pages.map((pg) => (
+                              <span
+                                key={pg.page_key}
+                                className="inline-flex items-center gap-1 rounded-md border border-[#EAECF0] bg-[#F9FAFB] px-2 py-0.5 text-[11px] text-[#344054]"
+                              >
+                                <CheckCircle2 className="h-3 w-3 text-[#12B76A]" />
+                                {pg.page_key} (s.{pg.pdf_page_number})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {canUploadOrEnter && !f.shared_source_link && (
+                            <button
+                              type="button"
+                              onClick={() => openFormEntry(f.form_code)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#6941C6]"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" /> Veri Gir
+                            </button>
+                          )}
+
+                          {canUploadOrEnter && !f.shared_source_link && (
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]">
+                              <FileUp className="h-3.5 w-3.5 text-[#6941C6]" />
+                              <span>Tarama Yükle</span>
+                              <input
+                                type="file"
+                                accept=".pdf,application/pdf"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) handleUploadScanForForm(f.form_code, file);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
+
+                          {canManageReport && f.entry_mode === 'SHARED_OR_MANUAL' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSharedModalForm(f);
+                                setSharedRef(f.shared_source_link?.source_reference || '');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs font-medium text-[#344054] hover:bg-[#F9FAFB]"
+                            >
+                              <Link2 className="h-3.5 w-3.5" /> Ortak Kaynak Bağla
+                            </button>
+                          )}
+
+                          {canReview && f.counts.pending_review > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const first = reviewItems.find((it) => it.form_code === f.form_code);
+                                if (first) setSelectedReviewItem(first);
+                                setActiveView('inceleme');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#D6BBFB] bg-[#F9F5FF] px-2.5 py-1.5 text-xs font-semibold text-[#6941C6]"
+                            >
+                              <Eye className="h-3.5 w-3.5" /> İncele ({f.counts.pending_review})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* FM.177 Türetilmiş Özet Mutabakat Kartı */}
+                {overview?.fm177 && (
+                  <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-[#101828]">{overview.fm177.title}</h4>
+                      <p className="text-xs text-[#475467] mt-0.5">
+                        Doğrulanmış FM.180 verilerinden onaylı ISO 10993-23 kuralıyla türetilir.
+                        {overview.fm177.discrepancy_note && (
+                          <span className="ml-1 font-semibold text-[#B42318]">{overview.fm177.discrepancy_note}</span>
+                        )}
+                      </p>
+                    </div>
+                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${overview.fm177.reconciled ? STATUS_STYLE.Doğrulandı : STATUS_STYLE['Giriş Bekliyor']}`}>
+                      {overview.fm177.reconciled ? 'Mutabakat Tamam' : 'FM.180 Doğrulaması Bekleniyor'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )
+          )}
+
+          {/* 2) İNCELEME BEKLEYENLER (Uyuşmazlıklar Önce, Yan Yana PDF) */}
+          {activeView === 'inceleme' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-5 space-y-2 max-h-[68vh] overflow-y-auto pr-1">
+                {reviewItems.length === 0 ? (
+                  <div className="rounded-xl border border-[#EAECF0] bg-white p-8 text-center text-sm text-[#475467]">
+                    İnceleme bekleyen kayıt bulunmuyor.
+                  </div>
+                ) : (
+                  reviewItems.map((item) => {
+                    const key = `${item.form_code}-${item.page_key}-${item.row_key}-${item.field_key}`;
+                    const isSelected =
+                      selectedReviewItem &&
+                      selectedReviewItem.form_code === item.form_code &&
+                      selectedReviewItem.page_key === item.page_key &&
+                      selectedReviewItem.row_key === item.row_key &&
+                      selectedReviewItem.field_key === item.field_key;
+                    const isMismatch = item.comparison_status === 'MISMATCHED';
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedReviewItem(item);
+                          setReviewReason('');
+                        }}
+                        className={`w-full text-left rounded-xl border p-3.5 transition ${
+                          isSelected
+                            ? 'border-[#7F56D9] bg-[#F9F5FF]/60 ring-2 ring-[#7F56D9]/15'
+                            : 'border-[#EAECF0] bg-white hover:bg-[#F9FAFB]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#101828]">
+                            {item.form_code} · {item.page_key} · {item.row_label}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              isMismatch
+                                ? 'border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]'
+                                : 'border-[#D0D5DD] bg-[#F9FAFB] text-[#344054]'
+                            }`}
+                          >
+                            {COMP_LABEL[item.comparison_status] || item.ui_status}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-xs text-[#475467]">
+                          <span>
+                            {item.field_label}: <strong>{item.manual_entry?.value ?? '—'}</strong> {item.unit || ''}
+                          </span>
+                          <span>
+                            OCR: <strong>{item.ocr_reading?.ocr_value ?? '—'}</strong>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="lg:col-span-7">
+                {selectedReviewItem ? (
+                  <div className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EAECF0] pb-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[#101828]">
+                          {selectedReviewItem.form_title} — {selectedReviewItem.page_label}
+                        </h3>
+                        <p className="text-xs text-[#475467] mt-0.5">
+                          {selectedReviewItem.row_label} · {selectedReviewItem.field_label}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const k = `${selectedReviewItem.form_code}-${selectedReviewItem.page_key}-${selectedReviewItem.row_key}-${selectedReviewItem.field_key}`;
+                          setExpandedDetailKey(expandedDetailKey === k ? '' : k);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D0D5DD] px-2.5 py-1 text-xs font-medium text-[#344054]"
+                      >
+                        Denetim Detayı {expandedDetailKey ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+
+                    {/* Manuel Değer vs OCR Değeri */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
+                        <div className="text-[11px] text-[#667085]">Manuel Değer</div>
+                        <div className="mt-0.5 font-mono text-lg font-bold text-[#101828]">
+                          {selectedReviewItem.manual_entry?.value ?? 'Girilmedi'} {selectedReviewItem.unit || ''}
+                        </div>
+                        {selectedReviewItem.manual_entry && (
+                          <div className="mt-1 text-[11px] text-[#475467]">
+                            {selectedReviewItem.manual_entry.entered_by_name} · Sisteme kayıt:{' '}
+                            {selectedReviewItem.manual_entry.recorded_at_facility_display || selectedReviewItem.manual_entry.facility_recorded_date}
+                            {selectedReviewItem.manual_entry.is_late && (
+                              <span className="ml-1 font-semibold text-[#B54708]">
+                                (+{selectedReviewItem.manual_entry.delay_days} gün geç)
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
+                        <div className="text-[11px] text-[#667085]">OCR Değeri (Karşılaştırma Girdisi)</div>
+                        <div className="mt-0.5 font-mono text-lg font-bold text-[#101828]">
+                          {selectedReviewItem.ocr_reading?.ocr_value ?? '—'} {selectedReviewItem.ocr_reading?.ocr_unit || ''}
+                        </div>
+                        <div className="mt-1 text-[11px] text-[#475467]">
+                          {selectedReviewItem.ocr_reading?.pdf_page_number
+                            ? `PDF Sayfa ${selectedReviewItem.ocr_reading.pdf_page_number}`
+                            : 'Eşleşen kaynak sayfa yok'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* İnceleme Karar Alanı (Kaynak sayfa yoksa Doğrula sunulmaz!) */}
+                    <div className="space-y-2.5 rounded-lg border border-[#EAECF0] bg-[#FCFCFD] p-3.5">
+                      <label className="block text-xs font-medium text-[#344054]">
+                        İnceleme Gerekçesi (Zorunlu)
+                        <input
+                          type="text"
+                          value={reviewReason}
+                          onChange={(e) => setReviewReason(e.target.value)}
+                          placeholder="Örn: Kâğıt kaynakta değer 7 g olarak teyit edildi."
+                          className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs focus:border-[#7F56D9] focus:outline-none"
+                        />
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {selectedReviewItem.can_verify ? (
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => handleReviewDecision('VERIFY')}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#027A48] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#05603A] disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Doğrula
+                          </button>
+                        ) : (
+                          <span className="text-xs font-medium text-[#B54708]">
+                            Eşleşen kaynak tarama sayfası olmadan doğrulama yapılamaz.
+                          </span>
+                        )}
+                        {selectedReviewItem.manual_entry && (
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => handleReviewDecision('RETURN_TO_OPERATOR')}
+                            className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs font-semibold text-[#B42318] hover:bg-[#FEE4E2]"
+                          >
+                            Düzeltmeye İade Et
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={Boolean(busy)}
+                          onClick={() => handleReviewDecision('REQUEST_RESCAN')}
+                          className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3 py-2 text-xs font-semibold text-[#B54708]"
+                        >
+                          Yeniden Tara
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(busy)}
+                          onClick={() => handleReviewDecision('PAPER_CORRECTION_REQUIRED')}
+                          className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-medium text-[#344054]"
+                        >
+                          Kâğıt Düzeltme
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* PDF Kaynak Görüntüsü */}
+                    <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
+                      <div className="text-xs font-semibold text-[#344054] mb-2">Kaynak PDF Sayfası</div>
+                      {previewImg.loading && <div className="py-8 text-center text-xs text-[#667085]">Kaynak sayfa yükleniyor…</div>}
+                      {previewImg.error && <div className="py-4 text-xs text-[#B42318]">{previewImg.error}</div>}
+                      {!previewImg.loading && !previewImg.url && !previewImg.error && (
+                        <div className="py-8 text-center text-xs text-[#667085]">Bu kayıt için henüz eşleşen tarama sayfası yüklenmedi.</div>
+                      )}
+                      {previewImg.url && (
+                        <img
+                          src={previewImg.url}
+                          alt="Taranmış kaynak sayfa"
+                          className="max-h-[420px] w-full rounded-lg border border-[#EAECF0] object-contain bg-white"
+                        />
+                      )}
+                    </div>
+
+                    {/* Açılır Denetim Detayları (SHA-256, sürümler, geçmiş, varsa OCR skoru) */}
+                    {expandedDetailKey && (
+                      <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3 text-xs space-y-1.5 text-[#475467]">
+                        <div>
+                          <strong>Tarama Dosyası:</strong> {selectedReviewItem.ocr_reading?.scan_filename || '—'} ·{' '}
+                          <strong>SHA-256:</strong> <span className="font-mono">{selectedReviewItem.ocr_reading?.scan_sha256 || '—'}</span>
+                        </div>
+                        <div>
+                          <strong>OCR Güven Skoru:</strong>{' '}
+                          {selectedReviewItem.ocr_reading?.confidence != null
+                            ? `%${Math.round(selectedReviewItem.ocr_reading.confidence * 100)}`
+                            : 'Bilinmiyor (sağlayıcı alan skoru döndürmedi)'}
+                        </div>
+                        <div>
+                          <strong>Manuel Sürümler:</strong>{' '}
+                          {(selectedReviewItem.manual_entry?.versions || [])
+                            .map((v) => `v${v.version}=${v.value} (${v.entered_by_name})`)
+                            .join(' → ') || '—'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[#EAECF0] bg-white p-8 text-center text-sm text-[#667085]">
+                    Soldan bir kayıt seçin.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 3) RAPOR GÖRÜNÜMÜ */}
+          {activeView === 'rapor' && overview && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#101828]">Çalışma Raporu, Destek Belgeleri ve Serbest Bırakma</h3>
+                  <p className="text-xs text-[#475467] mt-0.5">
+                    İç veri doğrulaması: <strong>{overview.internal_verification_ready ? 'Tamamlandı' : 'Eksikler var'}</strong> ·
+                    Müşteri taslak onayı: <strong>{overview.customer_approval_valid ? 'Onaylı' : 'Bekleniyor'}</strong>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSdModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                  >
+                    <FileText className="h-3.5 w-3.5" /> SD Alanları & Ekler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadUnifiedDraftReportDocx(study.id, study.study_code)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                  >
+                    <FileDown className="h-3.5 w-3.5" /> Taslak Rapor İndir (.docx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFinalRelease}
+                    disabled={Boolean(busy)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                      overview.can_release_final_report
+                        ? 'bg-[#7F56D9] text-white hover:bg-[#6941C6]'
+                        : 'border border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]'
+                    }`}
+                  >
+                    {overview.can_release_final_report ? <ShieldCheck className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                    Nihai Raporu Serbest Bırak
+                  </button>
+                </div>
+              </div>
+
+              {/* Kalan Engeller (İlgili Forma Bağlı) */}
+              {overview.blocking_items?.length > 0 && (
+                <div className="rounded-xl border border-[#FEDF89] bg-[#FFFAEB] p-4 space-y-2">
+                  <div className="text-xs font-semibold text-[#B54708]">
+                    Kalan Engeller ({overview.blocking_items.length})
+                  </div>
+                  <ul className="space-y-1.5 text-xs text-[#93370D]">
+                    {overview.blocking_items.map((b, i) => (
+                      <li key={i} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{b.message}</span>
+                        {['FM084', 'FM090', 'FM091', 'FM219', 'FM180', 'FM225', 'FM024', 'FM083'].includes(b.form_code) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveView('ham_veriler');
+                              openFormEntry(b.form_code);
+                            }}
+                            className="rounded border border-[#F79009] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#B54708]"
+                          >
+                            {b.form_code} Formuna Git →
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Destek Belgeleri (HADYEK, Study Plan, Hayvan Orijin) */}
+              {overview.supporting_docs?.length > 0 && (
+                <div className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-2.5">
+                  <h4 className="text-xs font-semibold text-[#101828]">Destek Belgeleri</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {overview.supporting_docs.map((doc) => (
+                      <div key={doc.form_code} className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-[#101828]">{doc.label}</div>
+                          <div className="text-[11px] text-[#667085]">{doc.verified ? doc.filename : 'Yüklenmedi'}</div>
+                        </div>
+                        <label className="cursor-pointer rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#344054]">
+                          Yükle
+                          <input
+                            type="file"
+                            accept=".pdf,.doc,.docx"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              setBusy(`${doc.form_code} yükleniyor…`);
+                              try {
+                                await uploadStudyRawForm(study.id, doc.form_code, f);
+                                setNotice(`${doc.label} yüklendi.`);
+                                await loadAll();
+                              } catch (err) {
+                                setError(extractError(err, 'Destek belgesi yüklenemedi.'));
+                              } finally {
+                                setBusy('');
+                                e.target.value = '';
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Müşteri Taslak Onayı (İç Doğrulamadan Ayrı Kayıt) */}
+              <form onSubmit={handleRecordCustomerApproval} className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-[#101828]">Müşteri / Sponsor Taslak Onayı</h4>
+                  {overview.latest_draft_approval && (
+                    <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${overview.customer_approval_valid ? STATUS_STYLE.Doğrulandı : STATUS_STYLE.Gecikti}`}>
+                      {overview.customer_approval_valid
+                        ? `Taslak v${overview.latest_draft_approval.draft_version} Onaylı (${overview.latest_draft_approval.customer_approver_name})`
+                        : 'Önceki onay veri değişikliği nedeniyle geçersiz'}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Müşteri Onaylayan Adı"
+                    value={custApprover}
+                    onChange={(e) => setCustApprover(e.target.value)}
+                    className="rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Onay Referansı (E-posta / Belge No)"
+                    value={custRef}
+                    onChange={(e) => setCustRef(e.target.value)}
+                    className="rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!overview.internal_verification_ready || Boolean(busy)}
+                    className="rounded-lg bg-[#101828] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D2939] disabled:opacity-40"
+                  >
+                    Müşteri Taslak Onayını Kaydet
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Ortak Kaynak Bağlama Modalı (FM.024 / FM.083) */}
+      {sharedModalForm && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-[#101828]/50 p-4">
+          <form onSubmit={handleLinkShared} className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-3">
+            <h4 className="text-sm font-semibold text-[#101828]">
+              {sharedModalForm.short_name} — Doğrulanmış Ortak Kaynak Bağla
+            </h4>
+            <p className="text-xs text-[#475467]">
+              Hâlihazırda doğrulanmış ortak {sharedModalForm.shared_scope === 'ROOM' ? 'oda sıcaklık/nem' : 'hayvan kabul'} kaydının referans kodunu bağlayın; aynı kayıt bu çalışma için yeniden yazılmaz.
+            </p>
+            <input
+              type="text"
+              required
+              placeholder="Örn: RABBIT_ROOM-2026-11 veya KABUL-2026-014"
+              value={sharedRef}
+              onChange={(e) => setSharedRef(e.target.value)}
+              className="w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setSharedModalForm(null)} className="rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-medium">
+                Vazgeç
+              </button>
+              <button type="submit" className="rounded-lg bg-[#7F56D9] px-3.5 py-1.5 text-xs font-semibold text-white">
+                Bağla
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Yetkili SD Alanları ve Ekler Drawer'ı (yalnızca Rapor ekranından erişilir) */}
+      {showSdModal && (
+        <Fm084Review
+          study={study}
+          initialTab="SD_WORKSPACE"
+          onClose={() => {
+            setShowSdModal(false);
+            loadAll();
+          }}
+        />
+      )}
+    </div>
+  );
+}

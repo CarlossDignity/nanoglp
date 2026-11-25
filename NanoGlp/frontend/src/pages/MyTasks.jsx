@@ -11,7 +11,12 @@ import {
   FlaskConical,
   Save,
 } from 'lucide-react';
-import { getMyTasks, updateStepStatus, extractError } from '../services/api';
+import {
+  getMyTasks,
+  updateStepStatus,
+  extractError,
+} from '../services/api';
+import FormManualEntrySheet from '../components/FormManualEntrySheet';
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { fmtDateTime, fmtTime, fmtMinutes, todayISO, ROLE_LABEL } from '../utils/format';
@@ -55,6 +60,7 @@ export default function MyTasks() {
   const [taskGuidance, setTaskGuidance] = useState({});
   const [noteInputs, setNoteInputs] = useState({});
   const [savedNoticeId, setSavedNoticeId] = useState(null);
+  const [activeEntrySheet, setActiveEntrySheet] = useState(null); // { task, formInstance }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -204,7 +210,86 @@ export default function MyTasks() {
 
   const todaysTasks = data?.todays_tasks || [];
   const allAssignedTasks = data?.all_assigned_tasks || [];
+  const todayExpectedManual = data?.today_expected_manual_entries || [];
+  const overdueManual = data?.overdue_manual_entries || [];
   const workload = data?.today_workload || { total_minutes: 0, limit_minutes: 540, exceeds_limit: false };
+
+  const renderManualDataPanel = (task) => {
+    const rds = task.raw_data_summary;
+    if (!rds || !rds.has_expected_entries) return null;
+    const instances = rds.form_instances || [];
+    if (instances.length === 0) return null;
+
+    const pillClsMap = {
+      Planlandı: 'bg-[#F9FAFB] text-[#475467] border-[#EAECF0]',
+      'Giriş Bekliyor': 'bg-[#EFF8FF] text-[#175CD3] border-[#B2DDFF]',
+      Gecikti: 'bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]',
+      'Tarama Bekliyor': 'bg-[#F9FAFB] text-[#344054] border-[#D0D5DD]',
+      'İnceleme Bekliyor': 'bg-[#F9F5FF] text-[#6941C6] border-[#D6BBFB]',
+      'Düzeltmeye İade Edildi': 'bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]',
+      Doğrulandı: 'bg-[#ECFDF3] text-[#027A48] border-[#ABEFC6]',
+    };
+
+    return (
+      <div className="mt-2.5 space-y-2">
+        {instances.map((inst) => {
+          const isActive =
+            activeEntrySheet &&
+            activeEntrySheet.task.id === task.id &&
+            activeEntrySheet.formInstance.form_code === inst.form_code &&
+            activeEntrySheet.formInstance.page_key === inst.page_key;
+          const pillCls = pillClsMap[inst.ui_status] || pillClsMap['Giriş Bekliyor'];
+          return (
+            <div key={`${inst.form_code}-${inst.page_key}`} className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EAECF0] bg-[#F9FAFB] px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[#101828]">{inst.form_title}</span>
+                  <span className="text-[#475467]">· {inst.page_label}</span>
+                  <span className="rounded bg-white border border-[#EAECF0] px-2 py-0.5 text-[11px] font-medium text-[#344054]">
+                    {inst.completed_count} / {inst.expected_count} beklenen kayıt
+                  </span>
+                  <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${pillCls}`}>
+                    {inst.ui_status}
+                  </span>
+                </div>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    data-testid={`open-veri-gir-${task.id}-${inst.form_code}`}
+                    disabled={!canExecuteTask(task) || !inst.can_enter_today}
+                    onClick={() =>
+                      setActiveEntrySheet(isActive ? null : { task, formInstance: inst })
+                    }
+                    className="rounded-lg bg-[#7F56D9] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#6941C6] disabled:opacity-45"
+                  >
+                    {isActive ? 'Kapat' : 'Veri Gir'}
+                  </button>
+                )}
+              </div>
+
+              {isActive && (
+                <FormManualEntrySheet
+                  studyId={task.study_id}
+                  studyCode={task.study_code}
+                  formCode={inst.form_code}
+                  formTitle={inst.form_title}
+                  pageKey={inst.page_key}
+                  pageLabel={inst.page_label}
+                  stepId={task.id}
+                  plannedDate={inst.planned_date}
+                  slots={inst.slots}
+                  onSaved={() => {
+                    load();
+                  }}
+                  onClose={() => setActiveEntrySheet(null)}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
   const limit = workload.limit_minutes || 540;
   const barPct = Math.min((workload.total_minutes / limit) * 100, 100);
 
@@ -434,12 +519,9 @@ export default function MyTasks() {
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-semibold text-slate-900">Bugünkü Görevlerim</h2>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
-              {user?.full_name} · {ROLE_LABEL[user?.role] || user?.role}
+              {user?.full_name} · {String(ROLE_LABEL[user?.role] || user?.role || '').replace(/\s*\([^)]*\)\s*$/, '')}
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-0.5">
-            GLP protokollerine göre şahsınıza atanmış günlük uygulama, ekstraksiyon ve gözlem adımları.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -468,6 +550,31 @@ export default function MyTasks() {
 
       {error && (
         <div className="p-3 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
+      )}
+
+      {(overdueManual.length > 0 || todayExpectedManual.length > 0) && (
+        <div className="rounded-xl border border-[#EAECF0] bg-white p-4 shadow-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#101828]">
+              Günlük Beklenen Manuel Ham Veri Girişleri ({targetDate})
+            </span>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="rounded-full border border-[#B2DDFF] bg-[#EFF8FF] px-2.5 py-0.5 font-medium text-[#175CD3]">
+                Bugün Beklenen: {todayExpectedManual.length}
+              </span>
+              {overdueManual.length > 0 && (
+                <span className="rounded-full border border-[#FECDCA] bg-[#FEF3F2] px-2.5 py-0.5 font-semibold text-[#B42318]">
+                  Gecikmiş Giriş: {overdueManual.length}
+                </span>
+              )}
+            </div>
+          </div>
+          {overdueManual.length > 0 && (
+            <p className="text-xs text-[#B42318]">
+              Gün sonunda girilmemiş {overdueManual.length} beklenen manuel kayıt gecikmiş olarak işaretlendi. Geç yapılan girişlerde ölçüm tarihi ve sistem kayıt zamanı ayrı saklanır.
+            </p>
+          )}
+        </div>
       )}
 
       {/* Özet Kartları */}
@@ -668,6 +775,7 @@ export default function MyTasks() {
                   )}
                   {renderActualTimesPanel(task)}
                   {renderReferenceTimePanel(task)}
+                  {renderManualDataPanel(task)}
                 </li>
               );
             })}

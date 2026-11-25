@@ -28,6 +28,8 @@ from app.config import settings
 SUPPORTED_EXTENSIONS = {"pdf", "xlsx", "txt", "csv", "png", "jpg", "jpeg"}
 VISION_DPI = 175
 MAX_VISION_PAGES = 6
+MAX_SCAN_VISION_PAGES = 30
+VISION_CHUNK_SIZE = 5
 
 DOC_CATEGORY_LABELS: Dict[str, str] = {
     "CONTRACT_ORDER": "Sözleşme / Hizmet Siparişi",
@@ -165,6 +167,50 @@ def _extract_pdf_vision(content: bytes) -> ExtractedContent:
         raise
     except Exception as exc:
         raise DocumentParsingError(f"PDF dosyası işlenemedi: {exc}")
+
+
+def extract_all_pdf_page_images(
+    content: bytes,
+    *,
+    dpi: int = VISION_DPI,
+    max_pages: int = MAX_SCAN_VISION_PAGES,
+) -> Tuple[List[str], int, List[str]]:
+    """PDF'nin tüm sayfalarını (7+ sayfa dahil, üst sınır max_pages) görsel olarak çıkarır.
+
+    Returns: (page_images_b64, total_pages, page_texts)
+    Üst sınırı aşan PDF'leri sessizce kesmek yerine açık hata (DocumentParsingError) fırlatır.
+    """
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(stream=content, filetype="pdf")
+        if doc.is_encrypted:
+            if not doc.authenticate(""):
+                raise DocumentParsingError("PDF parola korumalı; içerik okunamıyor.")
+
+        total_pages = len(doc)
+        if total_pages == 0:
+            doc.close()
+            raise DocumentParsingError("PDF dosyasında sayfa bulunamadı.")
+        if total_pages > max_pages:
+            doc.close()
+            raise DocumentParsingError(
+                f"PDF {total_pages} sayfa içeriyor; tek yüklemede desteklenen üst sınır {max_pages} sayfadır. Lütfen taramayı bölerek yükleyin."
+            )
+
+        images_b64: List[str] = []
+        page_texts: List[str] = []
+        for idx in range(total_pages):
+            page = doc[idx]
+            page_texts.append((page.get_text("text") or "").strip())
+            pix = page.get_pixmap(dpi=dpi, alpha=False)
+            images_b64.append(base64.b64encode(pix.tobytes("png")).decode("ascii"))
+        doc.close()
+        return images_b64, total_pages, page_texts
+    except DocumentParsingError:
+        raise
+    except Exception as exc:
+        raise DocumentParsingError(f"PDF sayfaları görsele dönüştürülemedi: {exc}")
 
 
 def _extract_image_vision(content: bytes) -> ExtractedContent:

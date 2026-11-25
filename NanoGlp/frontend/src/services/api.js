@@ -161,6 +161,75 @@ export const saveStudySdWorkspace = (studyId, entries) =>
 export const exportFm084Draft = (studyId, documentId, rows = null) =>
   api.post(`/studies/${studyId}/fm084/${documentId}/draft`, rows ? { rows } : undefined, { responseType: 'blob' });
 
+// NanoGLP Faz 1 Kapanış: Çok Formlu Manuel Ham Veri & Tarama Doğrulama + Rapor Serbest Bırakma
+export const getRawStudyOverview = (studyId, params = {}) =>
+  api.get(`/studies/${studyId}/raw-verification/overview`, { params });
+
+export const getRawReviewQueue = (studyId) =>
+  api.get(`/studies/${studyId}/raw-verification/review-queue`);
+
+export const getRawVerificationWorkspace = (studyId, params = {}) =>
+  api.get(`/studies/${studyId}/raw-verification/workspace`, { params });
+
+export const createManualRawEntry = (studyId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/manual-entries`, data);
+
+export const batchSaveManualRawEntries = (studyId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/manual-entries/batch`, data);
+
+export const correctManualRawEntry = (studyId, entryId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/manual-entries/${entryId}/corrections`, data);
+
+export const amendManualRawEntryDateEvidence = (studyId, entryId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/manual-entries/${entryId}/date-evidence`, data);
+
+export const uploadRawScanBatch = (studyId, file, formCode = 'FM084') => {
+  const body = new FormData();
+  body.append('file', file);
+  body.append('form_code', formCode);
+  return api.post(`/studies/${studyId}/raw-verification/scan-batches`, body, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 180000,
+  });
+};
+
+export const getRawScanBatchPdf = (studyId, batchId) =>
+  api.get(`/studies/${studyId}/raw-verification/scan-batches/${batchId}/pdf`, { responseType: 'blob' });
+
+export const getRawScanPageImage = (studyId, batchId, pageNo) =>
+  api.get(`/studies/${studyId}/raw-verification/scan-batches/${batchId}/pages/${pageNo}/image`, { responseType: 'blob' });
+
+export const submitRawFieldReview = (studyId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/reviews`, data);
+
+export const linkSharedRawSource = (studyId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/shared-sources`, data);
+
+export const getRawReportTraceability = (studyId, params = {}) =>
+  api.get(`/studies/${studyId}/raw-verification/report-traceability`, { params });
+
+export const recordCustomerDraftApproval = (studyId, data) =>
+  api.post(`/studies/${studyId}/raw-verification/draft-approvals`, data);
+
+export const approveFinalReportRawData = (studyId, data = {}) =>
+  api.post(`/studies/${studyId}/raw-verification/final-report-approve`, data);
+
+export const downloadUnifiedDraftReportDocx = async (studyId, studyCode = '') => {
+  const res = await api.get(`/studies/${studyId}/raw-verification/draft-report`, { responseType: 'blob' });
+  const blob = new Blob([res.data], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeCode = (studyCode || `Study_${studyId}`).replace(/[^A-Za-z0-9_.-]+/g, '_');
+  a.href = url;
+  a.download = `${safeCode}_Draft_Report.docx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+};
+
 export const downloadStudyPlanDocx = async (studyId, studyCode = '') => {
   const res = await exportStudyPlanDocx(studyId);
   const blob = new Blob([res.data], {
@@ -171,6 +240,22 @@ export const downloadStudyPlanDocx = async (studyId, studyCode = '') => {
   const safeCode = (studyCode || `Study_${studyId}`).replace(/[^A-Za-z0-9_.-]+/g, '_');
   a.href = url;
   a.download = `GLP_Study_Plan_Draft_${safeCode}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+};
+
+export const downloadStudyReportDocx = async (studyId, studyCode = '') => {
+  const res = await exportStudyDraftReport(studyId);
+  const blob = new Blob([res.data], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeCode = (studyCode || `Study_${studyId}`).replace(/[^A-Za-z0-9_.-]+/g, '_');
+  a.href = url;
+  a.download = `${safeCode}_Draft_Report.docx`;
   document.body.appendChild(a);
   a.click();
   a.remove();
