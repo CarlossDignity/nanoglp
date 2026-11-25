@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Clock, Save, ArrowLeft } from 'lucide-react';
 import { batchSaveManualRawEntries, extractError } from '../services/api';
 
@@ -32,19 +32,47 @@ export default function FormManualEntrySheet({
   slots = [],
   onSaved,
   onClose,
+  onDirtyChange,
 }) {
-  const [values, setValues] = useState(() => {
+  const initialValues = useMemo(() => {
     const init = {};
     for (const s of slots) {
       const k = `${s.row_key}::${s.field_key}`;
       init[k] = s.manual_entry?.value ?? '';
     }
     return init;
-  });
+  }, [slots]);
+
+  const [values, setValues] = useState(initialValues);
   const [reasons, setReasons] = useState({});
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setValues(initialValues);
+    setReasons({});
+  }, [initialValues]);
+
+  const isDirty = useMemo(() => {
+    for (const s of slots) {
+      const k = `${s.row_key}::${s.field_key}`;
+      if (String(values[k] ?? '').trim() !== String(initialValues[k] ?? '').trim()) {
+        return true;
+      }
+      if (String(reasons[k] ?? '').trim().length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }, [slots, values, initialValues, reasons]);
+
+  useEffect(() => {
+    if (onDirtyChange) onDirtyChange(isDirty);
+    return () => {
+      if (onDirtyChange) onDirtyChange(false);
+    };
+  }, [isDirty, onDirtyChange]);
 
   // Satırları kâğıttaki sırasıyla grupla (her satırda 1 veya birden çok alan olabilir — örn. FM.090 / FM.180)
   const groupedRows = useMemo(() => {

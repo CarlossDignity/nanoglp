@@ -67,6 +67,10 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   // Form içi veri girişi seçimi
   const [entryFormWs, setEntryFormWs] = useState(null);
   const [selectedPageKey, setSelectedPageKey] = useState('');
+  const [entrySheetDirty, setEntrySheetDirty] = useState(false);
+
+  // Kaydedilmemiş veri varken çıkış onayı
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
   // Ortak kaynak (FM.024 / FM.083) bağlama
   const [sharedModalForm, setSharedModalForm] = useState(null);
@@ -111,6 +115,47 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
       setLoading(false);
     }
   }, [study?.id, canReview]);
+
+  const hasUnsavedChanges = Boolean(
+    entrySheetDirty ||
+      reviewReason.trim().length > 0 ||
+      (sharedModalForm && sharedRef.trim() !== String(sharedModalForm.shared_source_link?.source_reference || '').trim()) ||
+      custApprover.trim().length > 0 ||
+      custRef.trim().length > 0 ||
+      custNotes.trim().length > 0
+  );
+
+  const requestClose = useCallback(() => {
+    if (hasUnsavedChanges) {
+      setConfirmCloseOpen(true);
+      return;
+    }
+    onClose();
+  }, [hasUnsavedChanges, onClose]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (showSdModal) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (confirmCloseOpen) {
+        setConfirmCloseOpen(false);
+        return;
+      }
+      if (sharedModalForm) {
+        if (sharedRef.trim() !== String(sharedModalForm.shared_source_link?.source_reference || '').trim()) {
+          setConfirmCloseOpen(true);
+        } else {
+          setSharedModalForm(null);
+        }
+        return;
+      }
+      requestClose();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [showSdModal, confirmCloseOpen, sharedModalForm, sharedRef, requestClose]);
 
   useEffect(() => {
     loadAll();
@@ -363,8 +408,9 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="rounded-lg border border-[#D0D5DD] bg-white p-1.5 text-[#475467] hover:bg-[#F9FAFB]"
+              title="Kapat (Esc)"
             >
               <X className="h-4 w-4" />
             </button>
@@ -414,11 +460,16 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       stepId={pageSlots[0]?.step_id || null}
                       plannedDate={pageSlots[0]?.planned_date || null}
                       slots={pageSlots}
+                      onDirtyChange={setEntrySheetDirty}
                       onSaved={() => {
+                        setEntrySheetDirty(false);
                         openFormEntry(entryFormWs.form_template.form_code);
                         loadAll();
                       }}
-                      onClose={() => setEntryFormWs(null)}
+                      onClose={() => {
+                        setEntrySheetDirty(false);
+                        setEntryFormWs(null);
+                      }}
                     />
                   );
                 })()}
@@ -940,6 +991,49 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Kaydedilmemiş Veri Çıkış Onayı */}
+      {confirmCloseOpen && (
+        <div
+          data-testid="unsaved-exit-confirm-modal"
+          className="fixed inset-0 z-70 flex items-center justify-center bg-[#101828]/55 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FFFAEB] text-[#B54708] border border-[#FEDF89]">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-[#101828]">Kaydedilmemiş veriler var</h4>
+                <p className="mt-1 text-xs text-[#475467]">
+                  Kaydetmediğiniz değişiklikler kaybolacak. Çıkmak istediğinizden emin misiniz?
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmCloseOpen(false)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-discard-exit-btn"
+                onClick={() => {
+                  setConfirmCloseOpen(false);
+                  setEntrySheetDirty(false);
+                  onClose();
+                }}
+                className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318]"
+              >
+                Kaydetmeden Çık
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
