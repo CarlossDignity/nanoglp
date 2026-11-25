@@ -34,6 +34,13 @@ export default function FormManualEntrySheet({
   onClose,
   onDirtyChange,
 }) {
+  const slotsSignature = slots
+    .map(
+      (s) =>
+        `${s.page_key || ''}|${s.row_key}|${s.field_key}|${s.manual_entry?.current_version ?? 0}|${s.manual_entry?.value ?? ''}`
+    )
+    .join(';;');
+
   const initialValues = useMemo(() => {
     const init = {};
     for (const s of slots) {
@@ -41,7 +48,8 @@ export default function FormManualEntrySheet({
       init[k] = s.manual_entry?.value ?? '';
     }
     return init;
-  }, [slots]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slotsSignature]);
 
   const [values, setValues] = useState(initialValues);
   const [reasons, setReasons] = useState({});
@@ -52,7 +60,7 @@ export default function FormManualEntrySheet({
   useEffect(() => {
     setValues(initialValues);
     setReasons({});
-  }, [initialValues]);
+  }, [slotsSignature, initialValues]);
 
   const isDirty = useMemo(() => {
     for (const s of slots) {
@@ -69,10 +77,13 @@ export default function FormManualEntrySheet({
 
   useEffect(() => {
     if (onDirtyChange) onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
     return () => {
       if (onDirtyChange) onDirtyChange(false);
     };
-  }, [isDirty, onDirtyChange]);
+  }, [onDirtyChange]);
 
   // Satırları kâğıttaki sırasıyla grupla (her satırda 1 veya birden çok alan olabilir — örn. FM.090 / FM.180)
   const groupedRows = useMemo(() => {

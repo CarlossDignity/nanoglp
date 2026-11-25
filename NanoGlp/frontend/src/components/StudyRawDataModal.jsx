@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FileUp,
   Eye,
@@ -338,6 +338,11 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const forms = overview?.forms || [];
   const reviewItems = queue?.items || [];
 
+  const activePageSlots = useMemo(() => {
+    if (!entryFormWs || !selectedPageKey) return [];
+    return (entryFormWs.rows || []).filter((r) => r.page_key === selectedPageKey);
+  }, [entryFormWs, selectedPageKey]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-3 sm:p-5 font-['Inter',sans-serif]">
       <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[#EAECF0] bg-[#F9FAFB] shadow-2xl">
@@ -446,9 +451,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                     );
                   })}
                 </div>
-                {selectedPageKey && (() => {
-                  const pageSlots = (entryFormWs.rows || []).filter((r) => r.page_key === selectedPageKey);
-                  return (
+                {selectedPageKey && activePageSlots.length > 0 && (
                     <FormManualEntrySheet
                       key={`${entryFormWs.form_template.form_code}-${selectedPageKey}`}
                       studyId={study.id}
@@ -456,10 +459,10 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       formCode={entryFormWs.form_template.form_code}
                       formTitle={entryFormWs.form_template.title}
                       pageKey={selectedPageKey}
-                      pageLabel={pageSlots[0]?.page_label || selectedPageKey}
-                      stepId={pageSlots[0]?.step_id || null}
-                      plannedDate={pageSlots[0]?.planned_date || null}
-                      slots={pageSlots}
+                      pageLabel={activePageSlots[0]?.page_label || selectedPageKey}
+                      stepId={activePageSlots[0]?.step_id || null}
+                      plannedDate={activePageSlots[0]?.planned_date || null}
+                      slots={activePageSlots}
                       onDirtyChange={setEntrySheetDirty}
                       onSaved={() => {
                         setEntrySheetDirty(false);
@@ -471,8 +474,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                         setEntryFormWs(null);
                       }}
                     />
-                  );
-                })()}
+                )}
               </div>
             ) : (
               <div className="space-y-4">
