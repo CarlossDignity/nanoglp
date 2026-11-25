@@ -236,7 +236,9 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             body = b_res.json()
             self.assertEqual(body["saved_count"], 1)
             self.assertEqual(body["error_count"], 1)
-            self.assertEqual(body["missing_required_count"], 2)  # ANIMAL-02 (hatalı) + ANIMAL-03 (boş)
+            # Yalnızca gerçekten boş bırakılan ANIMAL-03 missing_required sayılır; hatalı girilmiş ANIMAL-02 "boş" sayılmaz!
+            self.assertEqual(body["missing_required_count"], 1)
+            self.assertEqual(body["missing_required"][0]["row_key"], "ANIMAL-03")
 
             # FM.090 farklı alan tipleri (enum H/E + integer adet) aynı genel form uç noktasından kaydedilir
             m90 = self.client.post(
@@ -727,6 +729,183 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 self.assertNotIn("9999", combined, f"{url} eski 9999 değerini sessizce kullanmamalı!")
                 self.assertIn("Manual Entry #", full_txt)
                 self.assertIn("RABBIT-ROOM-2026-11", full_txt)
+
+    # ------------------------------------------------------------------
+    # 7) GLP2026-001 Uçtan Uca: Teknisyen Eksikliği Tespiti → Teknisyen Atama → Plan Onayı → FM.084 Girişi
+    # ------------------------------------------------------------------
+    def test_07_glp2026_001_technician_assignment_plan_approval_pre_entry_blocks_and_fm084_save(self):
+        from app.models.conflict import Conflict, ConflictType
+        from app.services.scheduling_engine import schedule_new_study
+
+        # Çarşamba 2026-12-09 başlangıç -> Ekstraksiyon Cuma (11.12), Uygulama Pzt (14.12), 24/48/72s Sal-Çar-Per (sıfır hafta sonu çakışması)
+        start_d = date(2026, 12, 9)
+        app_d = date(2026, 12, 14)
+
+        # (a) Aktif TECHNICIAN yokken GLP2026-001 planlandığında 5 adım için QUALIFICATION_MISMATCH oluşur
+        db = SessionLocal()
+        try:
+            techs = db.query(User).filter(User.role == UserRole.TECHNICIAN).all()
+            for t in techs:
+                t.is_active = False
+            tfm = User(
+                username="synth_tfm_001",
+                email="tfm001@synth.test",
+                full_name="Sentetik TFM",
+                hashed_password=get_password_hash("Test1234!"),
+                role=UserRole.TFM,
+                is_active=True,
+            )
+            db.add(tfm)
+            db.commit()
+            db.refresh(tfm)
+
+            study = Study(
+                study_code="GLP2026-001",
+                title="ISO 10993-23 Sentetik Pilot Çalışma",
+                template_code="ISO_10993_23_IC",
+                test_item_name="Sentetik Ekstrakt",
+                study_director_id=self.reviewer_sd.id,
+                qa_officer_id=self.qa_user.id,
+                status=StudyStatus.DRAFT,
+                animal_count=3,
+                acclimatization_start_date=start_d,
+                target_start_date=start_d,
+                extraction_polar=True,
+                extraction_non_polar=True,
+            )
+            db.add(study)
+            db.commit()
+            db.refresh(study)
+            sid = study.id
+
+            schedule_new_study(db, sid, start_d)
+            q_conflicts = (
+                db.query(Conflict)
+                .filter(
+                    Conflict.study_id == sid,
+                    Conflict.conflict_type == ConflictType.QUALIFICATION_MISMATCH,
+                    Conflict.is_resolved == False,  # noqa: E712
+                )
+                .all()
+            )
+            self.assertEqual(len(q_conflicts), 1)
+            self.assertIn("TECHNICIAN", q_conflicts[0].title)
+            self.assertIn("5 adımda", q_conflicts[0].description)
+
+            # (b) Aktif TECHNICIAN etkinleştirilip yeniden planlandığında 5 adımın tamamına teknisyen atanır
+            for t in techs:
+                t.is_active = True
+            db.commit()
+
+            schedule_new_study(db, sid, start_d)
+            q_after = (
+                db.query(Conflict)
+                .filter(
+                    Conflict.study_id == sid,
+                    Conflict.conflict_type == ConflictType.QUALIFICATION_MISMATCH,
+                    Conflict.is_resolved == False,  # noqa: E712
+                )
+                .all()
+            )
+            self.assertEqual(len(q_after), 0)
+            steps = db.query(StudyStep).filter(StudyStep.study_id == sid).order_by(StudyStep.step_order).all()
+            self.assertEqual(len(steps), 6)
+            tech_steps = [s for s in steps if s.step_order in (2, 3, 4, 5, 6)]
+            self.assertTrue(all(any(u.role == UserRole.TECHNICIAN for u in s.assignees) for s in tech_steps))
+            assigned_tech = next(u for u in tech_steps[0].assignees if u.role == UserRole.TECHNICIAN)
+            assigned_tech_headers = _auth_header(assigned_tech)
+            tfm_headers = _auth_header(tfm)
+        finally:
+            db.close()
+
+        # (c) DRAFT iken ham veri ekranı Kaydet'e basmadan önce PLAN_NOT_APPROVED engelini döner
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 16, 0)):
+            ws_draft = self.client.get(
+                f"/api/v1/studies/{sid}/raw-verification/workspace?form_code=FM084",
+                headers=self.sd_headers,
+            ).json()
+            p1_rows = [r for r in ws_draft["rows"] if r["page_key"] == "FM084-P1"]
+            self.assertTrue(all(r["entry_blocked"] for r in p1_rows))
+            self.assertEqual(p1_rows[0]["entry_block_code"], "PLAN_NOT_APPROVED")
+
+            # DRAFT iken batch Kaydet 3 kez tekrarlanan satır hatası değil TEK 409 engeli döner
+            draft_save = self.client.post(
+                f"/api/v1/studies/{sid}/raw-verification/manual-entries/batch",
+                headers=self.sd_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "items": [
+                        {"row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3400"},
+                        {"row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3500"},
+                        {"row_key": "ANIMAL-03", "field_key": "weight_g", "raw_value": "3600"},
+                    ],
+                },
+            )
+            self.assertEqual(draft_save.status_code, 409)
+            self.assertEqual(draft_save.json()["detail"]["code"], "PLAN_NOT_APPROVED")
+
+        # (d) Operasyonel plan onayı -> Study APPROVED olur
+        app_res = self.client.post(
+            f"/api/v1/planning/studies/{sid}/approve",
+            headers=self.sd_headers,
+        )
+        self.assertEqual(app_res.status_code, 200, app_res.text)
+
+        # (e) Plan onaylandı ama görev tarihi (2026-12-09) henüz gelmedi -> FUTURE_TASK_DATE engeli önceden görünür
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 16, 0)):
+            ws_future = self.client.get(
+                f"/api/v1/studies/{sid}/raw-verification/workspace?form_code=FM084",
+                headers=self.sd_headers,
+            ).json()
+            p1_f = [r for r in ws_future["rows"] if r["page_key"] == "FM084-P1"]
+            self.assertTrue(all(r["entry_blocked"] for r in p1_f))
+            self.assertEqual(p1_f[0]["entry_block_code"], "FUTURE_TASK_DATE")
+
+        # (f) Planlanan günde (2026-12-09): engel kalkar ve FM.084 3 satırı tek seferde kaydedilir (PDF olmadan!)
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 12, 9, 10, 0)):
+            ws_open = self.client.get(
+                f"/api/v1/studies/{sid}/raw-verification/workspace?form_code=FM084",
+                headers=tfm_headers,
+            ).json()
+            p1_open = [r for r in ws_open["rows"] if r["page_key"] == "FM084-P1"]
+            self.assertFalse(any(r["entry_blocked"] for r in p1_open))
+
+            save_ok = self.client.post(
+                f"/api/v1/studies/{sid}/raw-verification/manual-entries/batch",
+                headers=tfm_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "items": [
+                        {"row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3410"},
+                        {"row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3520"},
+                        {"row_key": "ANIMAL-03", "field_key": "weight_g", "raw_value": "3630"},
+                    ],
+                },
+            )
+            self.assertEqual(save_ok.status_code, 200, save_ok.text)
+            self.assertEqual(save_ok.json()["saved_count"], 3)
+            self.assertEqual(save_ok.json()["error_count"], 0)
+            self.assertEqual(save_ok.json()["missing_required_count"], 0)
+
+        # (g) Uygulama gününde (2026-12-14, step 3 teknisyene atanmış) teknisyen FM.084-P2 satırlarını kaydedebilir!
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 12, 14, 9, 30)):
+            tech_save = self.client.post(
+                f"/api/v1/studies/{sid}/raw-verification/manual-entries/batch",
+                headers=assigned_tech_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P2",
+                    "items": [
+                        {"row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3480"},
+                        {"row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3590"},
+                        {"row_key": "ANIMAL-03", "field_key": "weight_g", "raw_value": "3700"},
+                    ],
+                },
+            )
+            self.assertEqual(tech_save.status_code, 200, tech_save.text)
+            self.assertEqual(tech_save.json()["saved_count"], 3)
 
 
 if __name__ == "__main__":

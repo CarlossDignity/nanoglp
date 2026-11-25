@@ -963,6 +963,32 @@ def _invalidate_active_verifications(
     return len(active_rows)
 
 
+def _get_entry_block_info(
+    study: Study,
+    matched_slot: dict[str, Any],
+    local_today: date,
+) -> tuple[str | None, str | None]:
+    """Çalışma planı onayı veya görev tarihi girişe engelse (block_code, türkçe_sebep) döner."""
+    if study.status not in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS):
+        status_val = study.status.value if hasattr(study.status, "value") else str(study.status)
+        if status_val == "DRAFT":
+            return (
+                "PLAN_NOT_APPROVED",
+                "Çalışma planı henüz onaylanmadığı (Taslak) için manuel ham veri girişi yapılamaz. Önce operasyonel planı onaylayın.",
+            )
+        return (
+            "STUDY_STATUS_CLOSED",
+            f"Çalışma durumu ({status_val}) manuel ham veri girişine kapalıdır.",
+        )
+    exp_date: date | None = matched_slot.get("expected_date")
+    if exp_date is not None and exp_date > local_today:
+        return (
+            "FUTURE_TASK_DATE",
+            f"Bu formun planlanan görev tarihi ({exp_date.strftime('%d.%m.%Y')}) henüz gelmediği için ({local_today.strftime('%d.%m.%Y')}) erken veri girişi kapalıdır.",
+        )
+    return None, None
+
+
 def _check_entry_schedule_policy(
     study: Study,
     matched_slot: dict[str, Any],
@@ -970,17 +996,9 @@ def _check_entry_schedule_policy(
     user: User,
 ) -> None:
     """Onaysız çalışma veya ileri tarihli görevde normal operatör girişini mevcut politikaya göre sınırlar."""
-    if study.status not in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS):
-        raise VerificationServiceError(
-            "Manuel ham veri girişi için çalışma planı onaylanmış (APPROVED) veya devam ediyor (IN_PROGRESS) olmalıdır.",
-            status_code=409,
-        )
-    exp_date: date | None = matched_slot.get("expected_date")
-    if exp_date is not None and exp_date > local_today:
-        raise VerificationServiceError(
-            f"İleri tarihli form ({matched_slot['page_key']} — Planlanan: {exp_date.isoformat()}) için bugünden ({local_today.isoformat()}) önce manuel veri girilemez.",
-            status_code=409,
-        )
+    block_code, block_reason = _get_entry_block_info(study, matched_slot, local_today)
+    if block_code is not None and block_reason is not None:
+        raise VerificationServiceError(block_reason, status_code=409)
 
 
 def _create_single_manual_entry_tx(
@@ -1193,8 +1211,27 @@ def batch_save_manual_entries(
     # Yetki kontrolü
     authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=step_id)
 
+    local_today = _server_facility_today()
+
+    # Çalışma planı onayı veya sayfa görev tarihi toplu girişe engelse aynı hatayı satır başına tekrarlama!
+    scoped_target_slots = [
+        s
+        for s in slots
+        if (page_key is None or s["page_key"] == page_key)
+        and (step_id is None or s["step_id"] == step_id)
+    ]
+    if scoped_target_slots:
+        block_code, block_reason = _get_entry_block_info(study, scoped_target_slots[0], local_today)
+        if block_code is not None and block_reason is not None:
+            raise VerificationServiceError(
+                block_reason,
+                status_code=409,
+                detail_payload={"code": block_code, "message": block_reason},
+            )
+
     saved: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
+    submitted_non_empty_keys: set[tuple[str, str, str]] = set()
 
     for idx, item in enumerate(items):
         pk = str(item.get("page_key") or page_key or "")
@@ -1228,6 +1265,8 @@ def batch_save_manual_entries(
         if not raw_val:
             # Boş bırakılan alan kısmi kayıtta atlanır; zorunluysa missing_required listesinde gösterilir
             continue
+
+        submitted_non_empty_keys.add((pk, rk, fk))
 
         existing = (
             db.query(RawManualEntry)
@@ -1322,6 +1361,7 @@ def batch_save_manual_entries(
         .filter(RawManualEntry.study_id == study.id, RawManualEntry.form_code == norm_code)
         .all()
     }
+    # YALNIZCA gerçekten boş bırakılmış zorunlu alanları raporla (kullanıcının değer girdiği ama hata veren satırları "boş" sayma!)
     missing_required = [
         {
             "page_key": s["page_key"],
@@ -1332,6 +1372,7 @@ def batch_save_manual_entries(
         }
         for s in scoped_slots
         if (s["page_key"], s["row_key"], s["field_key"]) not in existing_keys
+        and (s["page_key"], s["row_key"], s["field_key"]) not in submitted_non_empty_keys
     ]
 
     return {
@@ -2079,6 +2120,7 @@ def _compute_ui_status_label(
 
 
 def _compute_slot_view(
+    study: Study,
     slot: dict[str, Any],
     manual_entry: RawManualEntry | None,
     has_any_scan_batch: bool,
@@ -2149,6 +2191,7 @@ def _compute_slot_view(
     is_future = bool(exp_date is not None and exp_date > today_local)
     overdue_missing = bool(manual_entry is None and exp_date is not None and today_local > exp_date)
     overdue_days = (today_local - exp_date).days if overdue_missing and exp_date else 0
+    entry_block_code, entry_block_reason = _get_entry_block_info(study, slot, today_local)
 
     if manual_entry is None:
         manual_state = "PLANNED" if is_future else ("OVERDUE" if overdue_missing else "PENDING")
@@ -2207,6 +2250,9 @@ def _compute_slot_view(
         "planned_date": exp_date.isoformat() if exp_date else None,
         "expected_date": exp_date.isoformat() if exp_date else None,
         "is_future": is_future,
+        "entry_blocked": entry_block_code is not None,
+        "entry_block_code": entry_block_code,
+        "entry_block_reason": entry_block_reason,
         "overdue": overdue_missing,
         "overdue_days": overdue_days,
         "ui_status": ui_status,
@@ -2397,6 +2443,7 @@ def build_verification_workspace(
         key = (sl["page_key"], sl["row_key"], sl["field_key"])
         rows_view.append(
             _compute_slot_view(
+                study=study,
                 slot=sl,
                 manual_entry=manual_by_key.get(key),
                 has_any_scan_batch=bool(batches),

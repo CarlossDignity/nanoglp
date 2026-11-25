@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Clock, Save, ArrowLeft } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Clock, Save, ArrowLeft, Lock } from 'lucide-react';
 import { batchSaveManualRawEntries, extractError } from '../services/api';
 
 const UI_PILL_STYLE = {
@@ -99,13 +99,26 @@ export default function FormManualEntrySheet({
     return order;
   }, [slots]);
 
+  const entryBlockReason = useMemo(() => {
+    const blockedSlot = slots.find((s) => s.entry_blocked && s.entry_block_reason);
+    return blockedSlot ? blockedSlot.entry_block_reason : '';
+  }, [slots]);
+
+  const sharedBatchError = useMemo(() => {
+    const errs = result?.errors || [];
+    if (errs.length <= 1) return '';
+    const uniqueMsgs = Array.from(new Set(errs.map((e) => String(e.error || '').trim()).filter(Boolean)));
+    return uniqueMsgs.length === 1 ? uniqueMsgs[0] : '';
+  }, [result]);
+
   const errorByKey = useMemo(() => {
+    if (sharedBatchError) return {};
     const m = {};
     for (const e of result?.errors || []) {
       m[`${e.row_key}::${e.field_key}`] = e.error;
     }
     return m;
-  }, [result]);
+  }, [result, sharedBatchError]);
 
   const savedByKey = useMemo(() => {
     const m = {};
@@ -125,7 +138,7 @@ export default function FormManualEntrySheet({
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || entryBlockReason) return;
     setSaving(true);
     setError('');
     setResult(null);
@@ -151,7 +164,12 @@ export default function FormManualEntrySheet({
       setResult(data);
       if (onSaved) onSaved(data);
     } catch (err) {
-      setError(extractError(err, 'Kayıt gönderilemedi.'));
+      const detail = err?.response?.data?.detail;
+      if (detail && typeof detail === 'object' && detail.message) {
+        setError(detail.message);
+      } else {
+        setError(extractError(err, 'Kayıt gönderilemedi.'));
+      }
     } finally {
       setSaving(false);
     }
@@ -162,7 +180,8 @@ export default function FormManualEntrySheet({
     const val = values[k] ?? '';
     const hasErr = Boolean(errorByKey[k]);
     const isMissing = missingSet.has(k) && !val;
-    const baseCls = `w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#7F56D9]/20 focus:border-[#7F56D9] ${
+    const isDisabled = Boolean(entryBlockReason) || saving;
+    const baseCls = `w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#7F56D9]/20 focus:border-[#7F56D9] disabled:bg-[#F2F4F7] disabled:text-[#667085] disabled:cursor-not-allowed ${
       hasErr
         ? 'border-[#F04438] bg-[#FEF3F2]'
         : isMissing
@@ -173,6 +192,7 @@ export default function FormManualEntrySheet({
     if ((sl.value_type === 'enum' || sl.value_type === 'score_0_4') && Array.isArray(sl.options) && sl.options.length > 0) {
       return (
         <select
+          disabled={isDisabled}
           data-testid={`manual-input-${sl.row_key}-${sl.field_key}`}
           value={val}
           onChange={(e) => setValues((p) => ({ ...p, [k]: e.target.value }))}
@@ -191,6 +211,7 @@ export default function FormManualEntrySheet({
     return (
       <input
         type="text"
+        disabled={isDisabled}
         inputMode={sl.value_type === 'number' || sl.value_type === 'integer' ? 'decimal' : 'text'}
         data-testid={`manual-input-${sl.row_key}-${sl.field_key}`}
         placeholder={sl.value_type === 'time_hhmm' ? 'HH:MM' : sl.unit ? `Değer (${sl.unit})` : 'Değer'}
@@ -231,14 +252,27 @@ export default function FormManualEntrySheet({
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || Boolean(entryBlockReason)}
           data-testid="manual-sheet-save-btn"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6941C6] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6941C6] disabled:opacity-45 disabled:cursor-not-allowed"
         >
-          <Save className="h-3.5 w-3.5" />
+          {entryBlockReason ? <Lock className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
           {saving ? 'Kaydediliyor…' : 'Kaydet'}
         </button>
       </div>
+
+      {entryBlockReason && (
+        <div
+          data-testid="manual-sheet-entry-blocked"
+          className="flex items-start gap-2.5 rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3.5 py-3 text-xs text-[#B54708]"
+        >
+          <Lock className="h-4 w-4 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold text-[#93370D]">Veri girişi şu an kapalı</div>
+            <p className="mt-0.5">{entryBlockReason}</p>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2.5 text-xs font-medium text-[#B42318]">
@@ -257,16 +291,21 @@ export default function FormManualEntrySheet({
               <span>{result.saved_count} kayıt kaydedildi.</span>
             </div>
           )}
-          {result.error_count > 0 && (
+          {sharedBatchError ? (
             <div className="flex items-center gap-2 rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2 text-xs font-medium text-[#B42318]">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{result.error_count} satırda hata var; lütfen kırmızı işaretli alanları kontrol edin.</span>
+              <span>{sharedBatchError}</span>
             </div>
-          )}
+          ) : result.error_count > 0 ? (
+            <div className="flex items-center gap-2 rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2 text-xs font-medium text-[#B42318]">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{result.error_count} satırda geçersiz değer var; lütfen kırmızı işaretli alanları kontrol edin.</span>
+            </div>
+          ) : null}
           {result.missing_required_count > 0 && (
             <div className="flex items-center gap-2 rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3.5 py-2 text-xs font-medium text-[#B54708]">
               <Clock className="h-4 w-4 shrink-0" />
-              <span>Bu formda hâlâ {result.missing_required_count} zorunlu alan boş bırakılmış durumda.</span>
+              <span>Bu formda boş bırakılmış {result.missing_required_count} zorunlu alan bulunuyor.</span>
             </div>
           )}
         </div>
