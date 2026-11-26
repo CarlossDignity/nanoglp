@@ -164,6 +164,9 @@ export default function Login() {
                 {submitting ? t('Giriş Yapılıyor…', 'Signing In…') : t('Giriş Yap', 'Sign In')}
               </button>
             </form>
+            <p className="text-center text-xs text-slate-600 dark:text-slate-400">
+              2026 NanoLab | YKA
+            </p>
           </div>
         </div>
       </div>
