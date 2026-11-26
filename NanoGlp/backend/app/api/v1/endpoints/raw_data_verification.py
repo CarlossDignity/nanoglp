@@ -334,11 +334,46 @@ async def api_upload_scan_batch(
         return {
             "batch_id": batch.id,
             "scan_version": batch.scan_version,
+            "filename": batch.filename,
             "sha256": batch.sha256,
             "page_count": batch.page_count,
             "ocr_status": batch.ocr_status,
+            "ocr_error_message": batch.ocr_error_message,
             "idempotent_replay": idempotent_replay,
             "workspace": ws,
+        }
+    except svc.VerificationServiceError as exc:
+        _raise_service_error(exc)
+
+
+@router.post("/scan-batches/{batch_id}/retry-ocr", summary="Kayıtlı Tarama PDF'sini Aynı Dosya ve Sürüm Üzerinden OCR ile Yeniden İşle")
+def api_retry_scan_batch_ocr(
+    study_id: int,
+    batch_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    study = _get_study_or_404(db, study_id)
+    try:
+        batch = svc.retry_scan_batch_ocr(
+            db,
+            study,
+            batch_id,
+            current_user,
+        )
+        ws = svc.build_verification_workspace(db, study, form_code=batch.form_code)
+        overview = svc.build_study_report_readiness(db, study, include_supporting_check=True)
+        return {
+            "batch_id": batch.id,
+            "form_code": batch.form_code,
+            "scan_version": batch.scan_version,
+            "filename": batch.filename,
+            "sha256": batch.sha256,
+            "page_count": batch.page_count,
+            "ocr_status": batch.ocr_status,
+            "ocr_error_message": batch.ocr_error_message,
+            "workspace": ws,
+            "overview": overview,
         }
     except svc.VerificationServiceError as exc:
         _raise_service_error(exc)

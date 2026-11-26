@@ -907,6 +907,155 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(tech_save.status_code, 200, tech_save.text)
             self.assertEqual(tech_save.json()["saved_count"], 3)
 
+    # ------------------------------------------------------------------
+    # 8) OCR başarısız kayıtlı PDF görünürlüğü + PDF'yi Aç + aynı dosya/sürümde OCR'ı Yeniden Dene
+    # ------------------------------------------------------------------
+    def test_08_scan_ocr_failure_visibility_pdf_open_and_same_version_retry_comparison(self):
+        from app.models.audit_log import AuditLog
+        from app.models.raw_data_verification import RawScanBatch
+
+        today = date(2026, 11, 26)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-02", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-03", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+            ]
+        }
+        study_id, steps = self._create_study("SYNTH-F1-008", raw_tpls, step_specs=[(1, today, [self.operator])])
+
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 26, 8, 15)):
+            # 1) Manuel FM.084-P1 kayıtları girilir
+            save_res = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries/batch",
+                headers=self.op_headers,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "step_id": steps[1],
+                    "items": [
+                        {"row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3232", "unit": "g"},
+                        {"row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3332", "unit": "g"},
+                        {"row_key": "ANIMAL-03", "field_key": "weight_g", "raw_value": "3433", "unit": "g"},
+                    ],
+                },
+            )
+            self.assertEqual(save_res.status_code, 200, save_res.text)
+            self.assertEqual(save_res.json()["saved_count"], 3)
+
+            # 2) PDF yüklenir ancak OCR yetki hatası (401) verir -> Sürüm 1 OCR_ERROR olarak kaydedilir
+            pdf_v1 = _make_synthetic_pdf(["SYNTH-F1-008 FM084-P1 Page 1", "SYNTH-F1-008 FM084-P1 Page 2"])
+            up_err = self._upload_with_mock_ocr(
+                study_id,
+                pdf_v1,
+                {
+                    "page_count": 2,
+                    "ocr_status": "OCR_ERROR",
+                    "ocr_error_message": "OCR servisi hatası (sayfalar 1–2): OpenAI API anahtarı geçersiz veya yetkisiz (401).",
+                    "pages": [],
+                },
+                filename="FM.084.pdf",
+            )
+            self.assertEqual(up_err.status_code, 200, up_err.text)
+            up_body = up_err.json()
+            batch_id = up_body["batch_id"]
+            orig_sha = up_body["sha256"]
+            self.assertEqual(up_body["scan_version"], 1)
+            self.assertEqual(up_body["ocr_status"], "OCR_ERROR")
+
+            # 3) Overview'da FM.084 kartı kayıtlı PDF'yi OCR_ERROR durumuyla döner ve PDF'yi Aç çalışır
+            ov_err = self.client.get(
+                f"/api/v1/studies/{study_id}/raw-verification/overview?include_supporting_check=true",
+                headers=self.sd_headers,
+            ).json()
+            fm84_card = next(f for f in ov_err["forms"] if f["form_code"] == "FM084")
+            self.assertEqual(len(fm84_card["scan_batches"]), 1)
+            self.assertEqual(fm84_card["scan_batches"][0]["id"], batch_id)
+            self.assertEqual(fm84_card["scan_batches"][0]["scan_version"], 1)
+            self.assertEqual(fm84_card["scan_batches"][0]["ocr_status"], "OCR_ERROR")
+            self.assertEqual(fm84_card["scan_batches"][0]["filename"], "FM.084.pdf")
+
+            pdf_get = self.client.get(
+                f"/api/v1/studies/{study_id}/raw-verification/scan-batches/{batch_id}/pdf",
+                headers=self.sd_headers,
+            )
+            self.assertEqual(pdf_get.status_code, 200)
+            self.assertEqual(pdf_get.headers["content-type"], "application/pdf")
+            self.assertTrue(pdf_get.content.startswith(b"%PDF"))
+
+            # Yetkisiz QA kullanıcısı retry-ocr çağıramaz (403)
+            qa_retry = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/scan-batches/{batch_id}/retry-ocr",
+                headers=self.qa_headers,
+            )
+            self.assertEqual(qa_retry.status_code, 403)
+
+            # 4) Yetkili kullanıcı AYNI dosya ve Sürüm 1 üzerinden OCR'ı Yeniden Dene çağırır
+            ok_ocr = {
+                "page_count": 2,
+                "ocr_status": "COMPLETED",
+                "ocr_error_message": None,
+                "pages": [
+                    {
+                        "pdf_page_number": 1,
+                        "detected_study_code": "SYNTH-F1-008",
+                        "detected_form_code": "FM084",
+                        "detected_page_key": "FM084-P1",
+                        "detected_observed_date": "2026-11-26",
+                        "page_state": "readable",
+                        "readings": [
+                            {"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3232", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"},
+                            {"row_key": "ANIMAL-02", "field_key": "weight_g", "ocr_value": "3350", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"},
+                            {"row_key": "ANIMAL-03", "field_key": "weight_g", "ocr_value": "3433", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"},
+                        ],
+                    }
+                ],
+            }
+            with patch.object(svc, "extract_scan_pages", return_value=ok_ocr):
+                retry_res = self.client.post(
+                    f"/api/v1/studies/{study_id}/raw-verification/scan-batches/{batch_id}/retry-ocr",
+                    headers=self.sd_headers,
+                )
+            self.assertEqual(retry_res.status_code, 200, retry_res.text)
+            rb = retry_res.json()
+            # Aynı batch_id, aynı scan_version (1) ve aynı SHA-256 korunur!
+            self.assertEqual(rb["batch_id"], batch_id)
+            self.assertEqual(rb["scan_version"], 1)
+            self.assertEqual(rb["sha256"], orig_sha)
+            self.assertEqual(rb["ocr_status"], "COMPLETED")
+            self.assertIsNone(rb["ocr_error_message"])
+
+            # DB'de ikinci bir batch satırı oluşmamış ve AuditLog kaydedilmiş olmalıdır
+            db = SessionLocal()
+            try:
+                batches = db.query(RawScanBatch).filter(RawScanBatch.study_id == study_id, RawScanBatch.form_code == "FM084").all()
+                self.assertEqual(len(batches), 1)
+                self.assertEqual(batches[0].scan_version, 1)
+                audit = (
+                    db.query(AuditLog)
+                    .filter(AuditLog.entity_name == "RawScanBatch", AuditLog.entity_id == batch_id, AuditLog.action == "RETRY_RAW_SCAN_OCR")
+                    .first()
+                )
+                self.assertIsNotNone(audit)
+            finally:
+                db.close()
+
+            # 5) Manuel değerlerle OCR karşılaştırması çalışma alanına ve inceleme kuyruğuna gelir (uyuşmazlık önce!)
+            ws_rows = {r["row_key"]: r for r in rb["workspace"]["rows"]}
+            self.assertEqual(ws_rows["ANIMAL-01"]["comparison_status"], svc.COMP_MATCHED)
+            self.assertEqual(ws_rows["ANIMAL-02"]["comparison_status"], svc.COMP_MISMATCHED)
+            self.assertEqual(ws_rows["ANIMAL-03"]["comparison_status"], svc.COMP_MATCHED)
+            self.assertEqual(ws_rows["ANIMAL-02"]["manual_entry"]["value"], "3332")
+            self.assertEqual(ws_rows["ANIMAL-02"]["ocr_reading"]["ocr_value"], "3350")
+
+            q_res = self.client.get(
+                f"/api/v1/studies/{study_id}/raw-verification/review-queue",
+                headers=self.sd_headers,
+            ).json()
+            self.assertEqual(q_res["mismatch_count"], 1)
+            self.assertEqual(q_res["items"][0]["row_key"], "ANIMAL-02")
+            self.assertEqual(q_res["items"][0]["comparison_status"], svc.COMP_MISMATCHED)
+
 
 if __name__ == "__main__":
     unittest.main()

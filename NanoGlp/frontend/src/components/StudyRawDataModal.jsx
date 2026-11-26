@@ -14,12 +14,16 @@ import {
   X,
   RefreshCw,
   FileText,
+  ExternalLink,
+  RotateCcw,
 } from 'lucide-react';
 import {
   getRawStudyOverview,
   getRawReviewQueue,
   getRawVerificationWorkspace,
   uploadRawScanBatch,
+  getRawScanBatchPdf,
+  retryRawScanBatchOcr,
   getRawScanPageImage,
   submitRawFieldReview,
   linkSharedRawSource,
@@ -28,6 +32,7 @@ import {
   downloadUnifiedDraftReportDocx,
   uploadStudyRawForm,
   extractError,
+  extractBlobError,
 } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import FormManualEntrySheet from './FormManualEntrySheet';
@@ -220,14 +225,70 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     setNotice('');
     try {
       const { data } = await uploadRawScanBatch(study.id, file, formCode);
-      setNotice(
-        data.idempotent_replay
-          ? `${formCode}: Aynı tarama dosyası zaten kayıtlı (Sürüm ${data.scan_version}); kopya oluşturulmadı.`
-          : `${formCode}: Tarama Sürüm ${data.scan_version} (${data.page_count} sayfa) eklendi; önceki geçerli sayfalar korundu.`
-      );
+      if (data.ocr_status === 'OCR_ERROR') {
+        setError(
+          `${formCode} Sürüm ${data.scan_version} (${data.filename || file.name}) yüklendi ancak OCR başarısız oldu: ${
+            data.ocr_error_message || 'OCR servisi yanıt vermedi.'
+          }`
+        );
+      } else {
+        setNotice(
+          data.idempotent_replay
+            ? `${formCode}: Aynı tarama dosyası zaten kayıtlı (Sürüm ${data.scan_version}); kopya oluşturulmadı.`
+            : `${formCode}: Tarama Sürüm ${data.scan_version} (${data.page_count} sayfa) eklendi; önceki geçerli sayfalar korundu.`
+        );
+      }
       await loadAll();
     } catch (err) {
       setError(extractError(err, 'Tarama yüklenemedi.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleOpenScanPdf = async (batch) => {
+    if (!batch?.id) return;
+    setError('');
+    try {
+      const res = await getRawScanBatchPdf(study.id, batch.id);
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const url = window.URL.createObjectURL(blob);
+      const popup = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!popup) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = batch.filename || `tarama_v${batch.scan_version || 1}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setTimeout(() => window.URL.revokeObjectURL(url), 300000);
+    } catch (err) {
+      setError(await extractBlobError(err, 'Kayıtlı PDF açılamadı.'));
+    }
+  };
+
+  const handleRetryScanOcr = async (formCode, batch) => {
+    if (!batch?.id || busy) return;
+    setBusy(`${formCode} Sürüm ${batch.scan_version} OCR yeniden deneniyor…`);
+    setError('');
+    setNotice('');
+    try {
+      const { data } = await retryRawScanBatchOcr(study.id, batch.id);
+      if (data.ocr_status === 'OCR_ERROR') {
+        setError(
+          `${formCode} Sürüm ${data.scan_version} (${data.filename}) OCR yeniden denemesi başarısız: ${
+            data.ocr_error_message || 'OCR servisi yanıt vermedi.'
+          }`
+        );
+      } else {
+        setNotice(
+          `${formCode} Sürüm ${data.scan_version} (${data.filename}) aynı dosya üzerinden yeniden işlendi; karşılaştırma güncellendi.`
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      setError(extractError(err, 'OCR yeniden denemesi başlatılamadı.'));
     } finally {
       setBusy('');
     }
@@ -496,6 +557,87 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                             {f.ui_status}
                           </span>
                         </div>
+
+                        {/* Kayıtlı tarama PDF'leri (başarısız OCR dahil görünür; PDF'yi Aç + OCR'ı Yeniden Dene) */}
+                        {f.scan_batches?.length > 0 && (
+                          <div className="space-y-1.5">
+                            {f.scan_batches.map((b) => {
+                              const isOcrError = b.ocr_status === 'OCR_ERROR';
+                              const isCompleted = b.ocr_status === 'COMPLETED';
+                              return (
+                                <div
+                                  key={b.id}
+                                  data-testid={`scan-batch-card-${f.form_code}-v${b.scan_version}`}
+                                  className={`rounded-lg border px-2.5 py-2 text-xs space-y-1.5 ${
+                                    isOcrError
+                                      ? 'border-[#FECDCA] bg-[#FEF3F2]/70'
+                                      : 'border-[#EAECF0] bg-[#F9FAFB]'
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <FileText
+                                        className={`h-3.5 w-3.5 shrink-0 ${
+                                          isOcrError ? 'text-[#B42318]' : 'text-[#667085]'
+                                        }`}
+                                      />
+                                      <span className="font-medium text-[#101828] truncate max-w-[180px]" title={b.filename}>
+                                        {b.filename}
+                                      </span>
+                                      <span className="text-[11px] text-[#667085]">
+                                        Sürüm {b.scan_version} · {b.page_count} sayfa
+                                      </span>
+                                    </div>
+                                    <span
+                                      data-testid={`scan-batch-status-${b.id}`}
+                                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                        isOcrError
+                                          ? 'border-[#FECDCA] bg-white text-[#B42318]'
+                                          : isCompleted
+                                            ? 'border-[#ABEFC6] bg-[#ECFDF3] text-[#027A48]'
+                                            : 'border-[#D0D5DD] bg-white text-[#344054]'
+                                      }`}
+                                    >
+                                      {isOcrError
+                                        ? 'Yüklendi · OCR başarısız'
+                                        : isCompleted
+                                          ? 'Yüklendi · OCR tamamlandı'
+                                          : 'Yüklendi'}
+                                    </span>
+                                  </div>
+
+                                  {isOcrError && b.ocr_error_message && (
+                                    <p className="text-[11px] text-[#B42318] leading-snug">
+                                      {b.ocr_error_message}
+                                    </p>
+                                  )}
+
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      data-testid={`open-scan-pdf-${b.id}`}
+                                      onClick={() => handleOpenScanPdf(b)}
+                                      className="inline-flex items-center gap-1 rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                                    >
+                                      <ExternalLink className="h-3 w-3" /> PDF’yi Aç
+                                    </button>
+                                    {canUploadOrEnter && (isOcrError || !b.pages?.length) && (
+                                      <button
+                                        type="button"
+                                        data-testid={`retry-scan-ocr-${b.id}`}
+                                        disabled={Boolean(busy)}
+                                        onClick={() => handleRetryScanOcr(f.form_code, b)}
+                                        className="inline-flex items-center gap-1 rounded-md border border-[#FECDCA] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B42318] hover:bg-[#FEE4E2] disabled:opacity-50"
+                                      >
+                                        <RotateCcw className="h-3 w-3" /> OCR’ı Yeniden Dene
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         {/* Önceki günlerde ve bugün yüklenen tüm geçerli sayfalar ekranda kalır */}
                         {f.accumulated_pages?.length > 0 && (

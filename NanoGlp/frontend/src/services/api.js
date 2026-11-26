@@ -68,6 +68,9 @@ export const deleteRole = (roleCode) => api.delete(`/users/roles/${roleCode}`);
 export const getHealth = () => api.get('/health');
 export const getStudies = () => api.get('/studies/');
 export const createStudy = (data) => api.post('/studies/', data);
+export const deleteStudy = (id, deleteLinkedSample = true) =>
+  api.delete(`/studies/${id}`, { params: { delete_linked_sample: deleteLinkedSample } });
+export const resetAllOperationalData = () => api.post('/studies/reset-all-data');
 export const updatePersonnelContact = (id, data) => api.patch(`/personnel/${id}/contact`, data);
 export const getPersonnel = () => api.get('/personnel/');
 export const createPersonnel = (data) => api.post('/personnel/', data);
@@ -196,6 +199,9 @@ export const uploadRawScanBatch = (studyId, file, formCode = 'FM084') => {
 export const getRawScanBatchPdf = (studyId, batchId) =>
   api.get(`/studies/${studyId}/raw-verification/scan-batches/${batchId}/pdf`, { responseType: 'blob' });
 
+export const retryRawScanBatchOcr = (studyId, batchId) =>
+  api.post(`/studies/${studyId}/raw-verification/scan-batches/${batchId}/retry-ocr`, {}, { timeout: 180000 });
+
 export const getRawScanPageImage = (studyId, batchId, pageNo) =>
   api.get(`/studies/${studyId}/raw-verification/scan-batches/${batchId}/pages/${pageNo}/image`, { responseType: 'blob' });
 
@@ -303,7 +309,8 @@ export const getNextSampleCode = () => api.get('/samples/next-code');
 export const getSample = (id) => api.get(`/samples/${id}`);
 export const createSample = (data) => api.post('/samples', data);
 export const updateSample = (id, data) => api.put(`/samples/${id}`, data);
-export const deleteSample = (id) => api.delete(`/samples/${id}`);
+export const deleteSample = (id, cascadeStudy = true) =>
+  api.delete(`/samples/${id}`, { params: { cascade_study: cascadeStudy } });
 export const planSample = (id, data = {}) => api.post(`/samples/${id}/plan`, data, { timeout: 120000 });
 export const autoScheduleAllSamples = () => api.post('/samples/auto-schedule-all', {}, { timeout: 300000 });
 export const sampleWorkflowAction = (id, step, data) => api.post(`/samples/${id}/workflow/${step}`, data);

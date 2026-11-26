@@ -438,17 +438,51 @@ def _build_messages(extracted: ExtractedContent, filename: str) -> List[Dict[str
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_content}]
 
 
+_INITIAL_SETTINGS_OPENAI_KEY = settings.OPENAI_API_KEY
+
+
+def _resolve_openai_api_key() -> Optional[str]:
+    """Güncel OpenAI API anahtarını okur; backend/.env güncellendiğinde yeniden başlatmadan taze değeri alır."""
+    # Testlerde settings.OPENAI_API_KEY monkeypatch edildiyse doğrudan onu kullan
+    if settings.OPENAI_API_KEY != _INITIAL_SETTINGS_OPENAI_KEY:
+        return settings.OPENAI_API_KEY
+
+    env_val = (os.environ.get("OPENAI_API_KEY") or "").strip().strip('"').strip("'").strip()
+    if env_val:
+        return env_val
+
+    from app.config import BASE_DIR
+
+    env_file = BASE_DIR / ".env"
+    if env_file.is_file():
+        try:
+            for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                if k.strip() == "OPENAI_API_KEY":
+                    cleaned = v.strip().strip('"').strip("'").strip()
+                    if cleaned:
+                        return cleaned
+        except OSError:
+            pass
+
+    return settings.OPENAI_API_KEY
+
+
 def _call_openai(messages: List[Dict[str, Any]], *, response_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """OpenAI Chat Completions (GPT-4o Vision + Structured Outputs)."""
-    if not settings.OPENAI_API_KEY:
+    api_key = _resolve_openai_api_key()
+    if not api_key:
         raise DocumentParsingError(
-            "OPENAI_API_KEY tanımlı değil. backend/.env dosyasına anahtarı ekleyip API sunucusunu yeniden başlatın.",
+            "OPENAI_API_KEY tanımlı değil. backend/.env dosyasına geçerli anahtarı ekleyin.",
             status_code=503,
         )
     import openai
 
     client = openai.OpenAI(
-        api_key=settings.OPENAI_API_KEY,
+        api_key=api_key,
         base_url=getattr(settings, "OPENAI_BASE_URL", None) or None,
         timeout=settings.OPENAI_TIMEOUT_SECONDS,
         max_retries=2,
@@ -460,7 +494,13 @@ def _call_openai(messages: List[Dict[str, Any]], *, response_schema: Optional[Di
             temperature=0,
             response_format={"type": "json_schema", "json_schema": response_schema or RESPONSE_SCHEMA},
         )
-    except openai.AuthenticationError:
+    except openai.AuthenticationError as exc:
+        err_low = str(exc).lower()
+        if "expired_secret_key" in err_low or "expired" in err_low:
+            raise DocumentParsingError(
+                "OpenAI API anahtarının süresi dolmuş (401 · expired_secret_key). Yeni bir anahtar oluşturup backend/.env dosyasını güncelleyin.",
+                502,
+            )
         raise DocumentParsingError("OpenAI API anahtarı geçersiz veya yetkisiz (401). backend/.env dosyasını kontrol edin.", 502)
     except openai.PermissionDeniedError as exc:
         raise DocumentParsingError(f"OpenAI erişimi reddedildi (403): {exc}", 502)

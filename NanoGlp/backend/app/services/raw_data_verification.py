@@ -1761,114 +1761,18 @@ def _parse_optional_iso_date(val: Any) -> date | None:
     return None
 
 
-def ingest_scan_batch(
+def _persist_scan_batch_pages(
     db: Session,
     study: Study,
-    user: User,
-    *,
-    form_code: str,
-    filename: str,
-    pdf_bytes: bytes,
-    ocr_extractor: Callable[..., dict[str, Any]] | None = None,
-) -> tuple[RawScanBatch, bool]:
-    """Tek veya çok sayfalı PDF taramasını sürümleyerek kaydeder ve sayfa bazlı biriktirir.
-
-    - Aynı çalışma + form + SHA-256 tekrar yüklenirse yeni kayıt üretmez (`idempotent_replay=True`).
-    - Başarısız veya yanlış eşleşen yükleme, önceki geçerli eşleşmiş sayfaları ASLA devre dışı bırakmaz.
-    - Yeni P2 yüklemesi P1'i ve P1 doğrulamalarını korur; yalnızca yeni geçerli sürüm gelen `page_key` yeniden açılır!
-    """
-    authorize_study_access(db, study, user, action="SCAN_UPLOAD")
-
-    norm_code = normalize_form_code(form_code)
-    tpl = get_form_template(norm_code)
-
-    if not pdf_bytes:
-        raise VerificationServiceError("Yüklenen PDF dosyası boş olamaz.", status_code=422)
-
-    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
-
-    # İdempotent kontrol
-    existing = (
-        db.query(RawScanBatch)
-        .options(selectinload(RawScanBatch.pages), selectinload(RawScanBatch.readings))
-        .filter(
-            RawScanBatch.study_id == study.id,
-            RawScanBatch.form_code == norm_code,
-            RawScanBatch.sha256 == sha256,
-        )
-        .first()
-    )
-    if existing is not None:
-        return existing, True
-
-    # Dosyayı kalıcı depolamaya yaz
-    scan_dir = Path(settings.UPLOAD_DIR) / "raw_scans" / str(study.id)
-    scan_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(filename or "scan.pdf").name) or "scan.pdf"
-    stored_path = scan_dir / f"{uuid4().hex}_{safe_name}"
-    stored_path.write_bytes(pdf_bytes)
-
-    doc_record = Document(
-        original_filename=safe_name,
-        stored_filename=str(stored_path.name),
-        content_type="application/pdf",
-        size_bytes=len(pdf_bytes),
-        sha256=sha256,
-        doc_category=f"RAW_{norm_code}_SCAN",
-        doc_category_label=f"{tpl['short_name']} Tarama",
-        primary_study_code=study.study_code,
-        study_codes=[study.study_code],
-        dossier_key=f"RAW-{norm_code}:{study.id}",
-        uploaded_by_id=user.id,
-        status="PARSED",
-        extraction_method="PDF_VISION",
-    )
-    db.add(doc_record)
-    db.flush()
-
-    prev_max = (
-        db.query(RawScanBatch.scan_version)
-        .filter(RawScanBatch.study_id == study.id, RawScanBatch.form_code == norm_code)
-        .order_by(RawScanBatch.scan_version.desc())
-        .first()
-    )
-    next_scan_version = (prev_max[0] + 1) if prev_max else 1
-
-    expected_slots = resolve_expected_slots(db, study, norm_code)
-    valid_page_keys = {s["page_key"] for s in expected_slots}
-
-    extractor = ocr_extractor or extract_scan_pages
-    try:
-        extracted = extractor(pdf_bytes, safe_name, study.study_code, norm_code, expected_slots)
-    except Exception as exc:
-        extracted = {
-            "page_count": 1,
-            "ocr_status": "OCR_ERROR",
-            "ocr_error_message": f"OCR çıkarıcı hatası: {exc}",
-            "pages": [],
-        }
-
+    batch: RawScanBatch,
+    norm_code: str,
+    extracted: dict[str, Any],
+    valid_page_keys: set[str],
+) -> set[str]:
+    """OCR çıktısındaki sayfa ve alan okumalarını verilen RawScanBatch kaydına yazar ve eşleşen page_key kümesini döner."""
     ocr_status = str(extracted.get("ocr_status") or "COMPLETED")
     ocr_error_message = extracted.get("ocr_error_message")
     raw_pages = list(extracted.get("pages") or [])
-    page_count = int(extracted.get("page_count") or max(1, len(raw_pages)))
-
-    batch = RawScanBatch(
-        study_id=study.id,
-        form_code=norm_code,
-        document_id=doc_record.id,
-        filename=safe_name,
-        file_path=str(stored_path),
-        sha256=sha256,
-        scan_version=next_scan_version,
-        page_count=page_count,
-        ocr_status=ocr_status,
-        ocr_error_message=ocr_error_message,
-        uploaded_by_id=user.id,
-        uploaded_by_name=user.full_name,
-    )
-    db.add(batch)
-    db.flush()
 
     target_study_norm = normalize_study_code(study.study_code)
     page_key_counts: dict[str, int] = {}
@@ -1957,6 +1861,127 @@ def ingest_scan_batch(
                 )
             )
 
+    return matched_page_keys_in_this_batch
+
+
+def ingest_scan_batch(
+    db: Session,
+    study: Study,
+    user: User,
+    *,
+    form_code: str,
+    filename: str,
+    pdf_bytes: bytes,
+    ocr_extractor: Callable[..., dict[str, Any]] | None = None,
+) -> tuple[RawScanBatch, bool]:
+    """Tek veya çok sayfalı PDF taramasını sürümleyerek kaydeder ve sayfa bazlı biriktirir.
+
+    - Aynı çalışma + form + SHA-256 tekrar yüklenirse yeni kayıt üretmez (`idempotent_replay=True`).
+    - Başarısız veya yanlış eşleşen yükleme, önceki geçerli eşleşmiş sayfaları ASLA devre dışı bırakmaz.
+    - Yeni P2 yüklemesi P1'i ve P1 doğrulamalarını korur; yalnızca yeni geçerli sürüm gelen `page_key` yeniden açılır!
+    """
+    authorize_study_access(db, study, user, action="SCAN_UPLOAD")
+
+    norm_code = normalize_form_code(form_code)
+    tpl = get_form_template(norm_code)
+
+    if not pdf_bytes:
+        raise VerificationServiceError("Yüklenen PDF dosyası boş olamaz.", status_code=422)
+
+    sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+
+    # İdempotent kontrol
+    existing = (
+        db.query(RawScanBatch)
+        .options(selectinload(RawScanBatch.pages), selectinload(RawScanBatch.readings))
+        .filter(
+            RawScanBatch.study_id == study.id,
+            RawScanBatch.form_code == norm_code,
+            RawScanBatch.sha256 == sha256,
+        )
+        .first()
+    )
+    if existing is not None:
+        return existing, True
+
+    # Dosyayı kalıcı depolamaya yaz
+    scan_dir = Path(settings.UPLOAD_DIR) / "raw_scans" / str(study.id)
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(filename or "scan.pdf").name) or "scan.pdf"
+    stored_path = scan_dir / f"{uuid4().hex}_{safe_name}"
+    stored_path.write_bytes(pdf_bytes)
+
+    prev_max = (
+        db.query(RawScanBatch.scan_version)
+        .filter(RawScanBatch.study_id == study.id, RawScanBatch.form_code == norm_code)
+        .order_by(RawScanBatch.scan_version.desc())
+        .first()
+    )
+    next_scan_version = (prev_max[0] + 1) if prev_max else 1
+
+    expected_slots = resolve_expected_slots(db, study, norm_code)
+    valid_page_keys = {s["page_key"] for s in expected_slots}
+
+    extractor = ocr_extractor or extract_scan_pages
+    try:
+        extracted = extractor(pdf_bytes, safe_name, study.study_code, norm_code, expected_slots)
+    except Exception as exc:
+        extracted = {
+            "page_count": 1,
+            "ocr_status": "OCR_ERROR",
+            "ocr_error_message": f"OCR çıkarıcı hatası: {exc}",
+            "pages": [],
+        }
+
+    ocr_status = str(extracted.get("ocr_status") or "COMPLETED")
+    ocr_error_message = extracted.get("ocr_error_message")
+    raw_pages = list(extracted.get("pages") or [])
+    page_count = int(extracted.get("page_count") or max(1, len(raw_pages)))
+
+    doc_record = Document(
+        original_filename=safe_name,
+        stored_filename=str(stored_path.name),
+        content_type="application/pdf",
+        size_bytes=len(pdf_bytes),
+        sha256=sha256,
+        doc_category=f"RAW_{norm_code}_SCAN",
+        doc_category_label=f"{tpl['short_name']} Tarama",
+        primary_study_code=study.study_code,
+        study_codes=[study.study_code],
+        dossier_key=f"RAW-{norm_code}:{study.id}",
+        uploaded_by_id=user.id,
+        status="PARSED" if ocr_status == "COMPLETED" else "OCR_ERROR",
+        extraction_method="PDF_VISION",
+    )
+    db.add(doc_record)
+    db.flush()
+
+    batch = RawScanBatch(
+        study_id=study.id,
+        form_code=norm_code,
+        document_id=doc_record.id,
+        filename=safe_name,
+        file_path=str(stored_path),
+        sha256=sha256,
+        scan_version=next_scan_version,
+        page_count=page_count,
+        ocr_status=ocr_status,
+        ocr_error_message=ocr_error_message,
+        uploaded_by_id=user.id,
+        uploaded_by_name=user.full_name,
+    )
+    db.add(batch)
+    db.flush()
+
+    matched_page_keys_in_this_batch = _persist_scan_batch_pages(
+        db,
+        study,
+        batch,
+        norm_code,
+        extracted,
+        valid_page_keys,
+    )
+
     # KRİTİK DÜZELTME (Kod Bulgusu #1):
     # YALNIZCA bu partide yeni geçerli MATCHED_UNIQUE sürüm gelen `page_key` için önceki doğrulamalar yeniden açılır!
     # P2 yüklendiğinde P1 korunur; yanlış çalışma / başarısız yükleme önceki geçerli sayfayı ASLA devre dışı bırakmaz!
@@ -1995,6 +2020,150 @@ def ingest_scan_batch(
     db.commit()
     db.refresh(batch)
     return batch, False
+
+
+def retry_scan_batch_ocr(
+    db: Session,
+    study: Study,
+    batch_id: int,
+    user: User,
+    *,
+    ocr_extractor: Callable[..., dict[str, Any]] | None = None,
+) -> RawScanBatch:
+    """Kayıtlı bir PDF taramasını AYNI dosya ve AYNI sürüm numarası üzerinden OCR ile yeniden işler.
+
+    - Yeni RawScanBatch satırı oluşturmaz, scan_version artmaz, SHA-256 dosya bütünlüğü korunur.
+    - Başarısız yeniden deneme önceki geçerli diğer sürümlerin sayfalarını bozmaz.
+    """
+    authorize_study_access(db, study, user, action="SCAN_UPLOAD")
+
+    batch = (
+        db.query(RawScanBatch)
+        .options(selectinload(RawScanBatch.pages), selectinload(RawScanBatch.readings))
+        .filter(RawScanBatch.id == batch_id, RawScanBatch.study_id == study.id)
+        .first()
+    )
+    if batch is None:
+        raise VerificationServiceError("Tarama sürümü bulunamadı.", status_code=404)
+
+    pdf_path = Path(batch.file_path)
+    if not pdf_path.is_file():
+        raise VerificationServiceError("Kayıtlı PDF dosyası diskte bulunamadı.", status_code=404)
+
+    pdf_bytes = pdf_path.read_bytes()
+    actual_sha = hashlib.sha256(pdf_bytes).hexdigest()
+    if actual_sha != batch.sha256:
+        raise VerificationServiceError(
+            "Kayıtlı PDF dosyasının SHA-256 bütünlüğü doğrulanamadı; yeniden OCR işlemi durduruldu.",
+            status_code=409,
+        )
+
+    norm_code = normalize_form_code(batch.form_code)
+    tpl = get_form_template(norm_code)
+    expected_slots = resolve_expected_slots(db, study, norm_code)
+    valid_page_keys = {s["page_key"] for s in expected_slots}
+
+    old_ocr_status = batch.ocr_status
+    old_ocr_error = batch.ocr_error_message
+
+    extractor = ocr_extractor or extract_scan_pages
+    try:
+        extracted = extractor(pdf_bytes, batch.filename, study.study_code, norm_code, expected_slots)
+    except Exception as exc:
+        extracted = {
+            "page_count": batch.page_count or 1,
+            "ocr_status": "OCR_ERROR",
+            "ocr_error_message": f"OCR çıkarıcı hatası: {exc}",
+            "pages": [],
+        }
+
+    new_ocr_status = str(extracted.get("ocr_status") or "COMPLETED")
+    new_ocr_error = extracted.get("ocr_error_message")
+    raw_pages = list(extracted.get("pages") or [])
+    new_page_count = int(extracted.get("page_count") or batch.page_count or max(1, len(raw_pages)))
+
+    # Bu sürümün eski sayfa/okuma kayıtlarını FK bütünlüğünü koruyarak temizle
+    old_page_ids = [pg.id for pg in batch.pages]
+    old_reading_ids = [rd.id for rd in batch.readings]
+    if old_page_ids or old_reading_ids:
+        now_utc = _server_utc_now()
+        linked_verifs = (
+            db.query(RawFieldVerification)
+            .filter(RawFieldVerification.scan_batch_id == batch.id)
+            .all()
+        )
+        for vf in linked_verifs:
+            if vf.is_active:
+                vf.is_active = False
+                vf.invalidated_reason = f"Tarama Sürüm {batch.scan_version} OCR ile yeniden işlendi; yeniden inceleme gerekli."
+                vf.invalidated_at = now_utc
+            vf.scan_page_id = None
+            vf.scan_reading_id = None
+        db.flush()
+
+        for rd in list(batch.readings):
+            db.delete(rd)
+        for pg in list(batch.pages):
+            db.delete(pg)
+        db.flush()
+
+    batch.page_count = new_page_count
+    batch.ocr_status = new_ocr_status
+    batch.ocr_error_message = new_ocr_error
+
+    if batch.document_id:
+        doc_rec = db.get(Document, batch.document_id)
+        if doc_rec is not None:
+            doc_rec.status = "PARSED" if new_ocr_status == "COMPLETED" else "OCR_ERROR"
+
+    matched_page_keys_in_this_batch = _persist_scan_batch_pages(
+        db,
+        study,
+        batch,
+        norm_code,
+        extracted,
+        valid_page_keys,
+    )
+
+    invalidated_count = 0
+    for pk in sorted(matched_page_keys_in_this_batch):
+        invalidated_count += _invalidate_active_verifications(
+            db,
+            study.id,
+            norm_code,
+            reason=f"'{pk}' sayfası için Sürüm {batch.scan_version} ({batch.filename}) OCR yeniden işlendi; yeniden inceleme gerekli.",
+            page_key=pk,
+        )
+
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            user_email=user.email,
+            entity_name="RawScanBatch",
+            entity_id=batch.id,
+            action="RETRY_RAW_SCAN_OCR",
+            old_values={
+                "ocr_status": old_ocr_status,
+                "ocr_error_message": old_ocr_error,
+            },
+            new_values={
+                "study_id": study.id,
+                "form_code": norm_code,
+                "scan_version": batch.scan_version,
+                "filename": batch.filename,
+                "sha256": batch.sha256,
+                "page_count": batch.page_count,
+                "ocr_status": batch.ocr_status,
+                "ocr_error_message": batch.ocr_error_message,
+                "matched_page_keys": sorted(matched_page_keys_in_this_batch),
+                "invalidated_prior_verifications": invalidated_count,
+            },
+            reason=f"{tpl['short_name']} tarama Sürüm {batch.scan_version} OCR yeniden denendi",
+        )
+    )
+    db.commit()
+    db.refresh(batch)
+    return batch
 
 
 # ---------------------------------------------------------------------------
@@ -3070,6 +3239,8 @@ def build_study_report_readiness(
                 "form_ready": ws["form_ready"],
                 "counts": ws["counts"],
                 "accumulated_pages": ws["accumulated_pages"],
+                "scan_batches": ws["scan_batches"],
+                "latest_scan_batch": ws["scan_batches"][0] if ws["scan_batches"] else None,
                 "shared_source_link": ws["shared_source_link"],
                 "unmatched_pages": ws["unmatched_pages"],
             }
