@@ -6,15 +6,15 @@ from app.database import Base
 
 
 class UserRole(str, enum.Enum):
-    SYSADMIN = "SYSADMIN"                          # Sistem Yöneticisi (Kurumsal Admin)
-    EXECUTIVE = "EXECUTIVE"                        # Üst Yönetim (GM / GMY — Salt Okunur İzleme)
-    TFM = "TFM"                                    # Test Facility Management (Test Tesis Yöneticisi)
-    STUDY_DIRECTOR = "STUDY_DIRECTOR"              # Çalışma Yöneticisi (SD)
-    PLANNING_COORDINATOR = "PLANNING_COORDINATOR"  # Planlama Koordinatörü
-    QA = "QA"                                      # Kalite Güvence Birimi
-    ANALYST = "ANALYST"                            # Analist
-    TECHNICIAN = "TECHNICIAN"                      # Teknisyen
-    ADMIN = "ADMIN"                                # Eski uyumluluk rolü
+    SYSADMIN = "SYSADMIN"
+    EXECUTIVE = "EXECUTIVE"
+    TFM = "TFM"
+    STUDY_DIRECTOR = "STUDY_DIRECTOR"
+    PLANNING_COORDINATOR = "PLANNING_COORDINATOR"
+    QA = "QA"
+    ANALYST = "ANALYST"
+    TECHNICIAN = "TECHNICIAN"
+    ADMIN = "ADMIN"
 
 
 class DynamicRole(str):
@@ -52,9 +52,7 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    # Kurumsal kullanıcı adı: boşluksuz, benzersiz, alfanumerik ve _ - . karakterleri
     username = Column(String(100), unique=True, index=True, nullable=False)
-    # E-posta opsiyoneldir: GLP gereği sistem kişiye ait veri uyduramaz; bilinmiyorsa boş bırakılır.
     email = Column(String(255), unique=True, index=True, nullable=True)
     phone = Column(String(60), nullable=True)
     hashed_password = Column(String(255), nullable=True)
@@ -63,17 +61,15 @@ class User(Base):
     department = Column(String(120), nullable=True)
     is_active = Column(Boolean, default=True)
 
-    # Personel GLP yetkinlik sertifikaları ve yapabileceği test türleri listesi
     qualifications = Column(JSON, default=list)
 
-    # Günlük maksimum çalışma saati (GLP aşırı yük/yorgunluk engeli)
+    custom_screen_permissions = Column(JSON, default=dict, nullable=True)
+
     max_daily_hours = Column(Integer, default=9)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    # Relationships
     directed_studies = relationship("Study", foreign_keys="[Study.study_director_id]", back_populates="study_director")
     qa_studies = relationship("Study", foreign_keys="[Study.qa_officer_id]", back_populates="qa_officer")
-    # Çok kişilik görev ataması (örn. Gün 7 uygulaması: SD + Teknisyen)
     assigned_steps = relationship("StudyStep", secondary="study_step_assignees", back_populates="assignees")

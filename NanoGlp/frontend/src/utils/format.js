@@ -26,7 +26,7 @@ export const fmtTime = (iso) =>
 const WEEKDAY_ABBR_TR = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
 const WEEKDAY_ABBR_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/** "08.08.2026 Cmt" biçiminde tarih + kısa gün adı */
+
 export const fmtDateWeekday = (iso) => {
   if (!iso) return '—';
   const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
@@ -45,7 +45,7 @@ export const fmtMinutes = (m) => {
   return h ? `${h} sa${r ? ` ${r} dk` : ''}` : `${r} dk`;
 };
 
-/** "3 gün sonra", "Bugün", "2 saat sonra" gibi göreli metin */
+
 export const relativeFromNow = (iso) => {
   const diffMs = new Date(iso) - new Date();
   const hours = Math.round(diffMs / 3600000);

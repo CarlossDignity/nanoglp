@@ -53,7 +53,7 @@ export default function Personnel({ onChanged }) {
   const { isReadOnly, isExecutive, role } = useAuth();
   const { t, tr, lang } = usePreferences();
   const [date, setDate] = useState(todayISO());
-  const [viewTab, setViewTab] = useState('daily'); // 'daily' | 'weekly'
+  const [viewTab, setViewTab] = useState('daily');
   const [autoFocused, setAutoFocused] = useState(false);
 
   const [data, setData] = useState(null);
@@ -77,8 +77,7 @@ export default function Personnel({ onChanged }) {
       const dData = dailyRes.data;
       const wData = weeklyRes.data;
 
-      // Eğer açılışta bugünün tarihinde (örn. 30.10.2026) hiç görev yoksa ve sistemde görevli tarihler varsa
-      // otomatik olarak ilk görevli tarihe (örn. 30.07.2026) odaklan
+
       const totalToday = (dData?.personnel || []).reduce((acc, p) => acc + (p.total_minutes || 0), 0);
       if (
         !autoFocused &&
@@ -147,13 +146,13 @@ export default function Personnel({ onChanged }) {
         <div>
           <h2 className="text-xl font-semibold text-slate-900">Personel ve İş Yükü Yönetimi</h2>
           <p className="text-sm text-slate-500">
-            Günlük yasal/GLP üst sınır: {fmtMinutes(limit)} ({limit} dk) • Seçili Tarih:{' '}
+            Seçili Tarih:{' '}
             <strong>{fmtShortDateTR(date)} ({date})</strong>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Görünüm Sekmesi: Günlük Barlar / Haftalık Matris */}
+
           <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1 shadow-xs">
             <button
               type="button"
@@ -205,7 +204,7 @@ export default function Personnel({ onChanged }) {
         </div>
       </div>
 
-      {/* FAZ 6.3: Görev Olan Aktif Tarihler Kısayol Çubuğu */}
+
       {activeDates.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-lg p-3.5 shadow-xs space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -259,9 +258,7 @@ export default function Personnel({ onChanged }) {
         </div>
       )}
 
-      {/* =====================================================================
-          SEKME 1: GÜNLÜK İŞ YÜKÜ BARLARI
-         ===================================================================== */}
+
       {viewTab === 'daily' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs divide-y divide-slate-100">
           {loading && !data && <p className="p-8 text-center text-sm text-slate-400">Yükleniyor…</p>}
@@ -363,9 +360,7 @@ export default function Personnel({ onChanged }) {
         </div>
       )}
 
-      {/* =====================================================================
-          SEKME 2: HAFTALIK İŞ YÜKÜ MATRİSİ (PAZARTESİ - PAZAR)
-         ===================================================================== */}
+
       {viewTab === 'weekly' && weeklyData && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-200 space-y-3">

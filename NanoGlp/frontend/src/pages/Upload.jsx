@@ -110,17 +110,9 @@ export default function Upload() {
   const canUpload = canWriteManagement && !isReadOnly;
 
   const [items, setItems] = useState([]);
-  const [dossierPackages, setDossierPackages] = useState([
-    {
-      dossier_key: 'DOSSIER-DEFAULT',
-      dossier_label: 'Varsayılan Çalışma Klasörü',
-      document_count: 0,
-    },
-  ]);
-  const [activeDossierKey, setActiveDossierKey] = useState('DOSSIER-DEFAULT');
-  const [activeDossierLabel, setActiveDossierLabel] = useState(
-    'Varsayılan Çalışma Klasörü'
-  );
+  const [dossierPackages, setDossierPackages] = useState([]);
+  const [activeDossierKey, setActiveDossierKey] = useState('');
+  const [activeDossierLabel, setActiveDossierLabel] = useState('');
   const [showNewDossierForm, setShowNewDossierForm] = useState(false);
   const [newDossierKey, setNewDossierKey] = useState('');
   const [newDossierLabel, setNewDossierLabel] = useState('');
@@ -133,9 +125,9 @@ export default function Upload() {
   const [reparsingIds, setReparsingIds] = useState({});
   const [historyError, setHistoryError] = useState(null);
   const [openTech, setOpenTech] = useState({});
-  // FAZ 7.1: Detaylı belge verileri ve kaynak PDF listesi varsayılan olarak kapalı akordeon içinde
+
   const [showDossierDetails, setShowDossierDetails] = useState(false);
-  // FAZ 9.3: Çapraz kontrol uyarıları varsayılan olarak gizli; yalnızca rozete tıklandığında veya yeniden analizde açılır
+
   const [showCrossChecks, setShowCrossChecks] = useState(false);
   const dragDepth = useRef(0);
   const inputRef = useRef(null);
@@ -150,7 +142,7 @@ export default function Upload() {
       raw[activeDossierKey] = true;
       localStorage.setItem('nanolab_dismissed_crosschecks', JSON.stringify(raw));
     } catch {
-      /* ignore */
+
     }
     setShowCrossChecks(false);
   };
@@ -168,14 +160,27 @@ export default function Upload() {
         getDocuments({ limit: 100, dossier_key: resolvedKey }),
         getDossier(resolvedKey),
       ]);
-      const serverPkgs = pkgsRes.data?.dossiers || [];
+      const serverPkgs = (pkgsRes.data?.dossiers || []).filter(
+        (p) => p.dossier_key !== 'DOSSIER-DEFAULT' && p.dossier_key !== 'GLP2026-041'
+      );
       setDossierPackages((prev) => {
         const merged = [...serverPkgs];
         prev.forEach((p) => {
-          if (!merged.some((m) => m.dossier_key === p.dossier_key)) merged.push(p);
+          if (
+            p.dossier_key &&
+            p.dossier_key !== 'DOSSIER-DEFAULT' &&
+            p.dossier_key !== 'GLP2026-041' &&
+            !merged.some((m) => m.dossier_key === p.dossier_key)
+          ) {
+            merged.push(p);
+          }
         });
         return merged;
       });
+      if (!resolvedKey && serverPkgs.length > 0) {
+        setActiveDossierKey(serverPkgs[0].dossier_key);
+        setActiveDossierLabel(serverPkgs[0].dossier_label || serverPkgs[0].dossier_key);
+      }
       setItems((prev) => {
         const pending = prev.filter((it) => it.status === 'UPLOADING' || it.status === 'ANALYZING');
         const fromServer = (docsRes.data || []).map((doc) => ({
@@ -225,7 +230,7 @@ export default function Upload() {
       const autoSd = resolveAutoSdId(res.data?.sd_resolution);
       setSelectedSdId(autoSd);
     } catch {
-      // ignore
+
     }
   };
 
@@ -283,7 +288,7 @@ export default function Upload() {
         delete raw[activeDossierKey];
         localStorage.setItem('nanolab_dismissed_crosschecks', JSON.stringify(raw));
       } catch {
-        /* ignore */
+
       }
       setShowCrossChecks(true);
       await refreshDossierOnly();
@@ -413,7 +418,7 @@ export default function Upload() {
   const crossCheckIssues = (dossier?.cross_checks || []).filter((c) => c.status !== 'MATCH');
   const glpWarningCount = crossCheckIssues.length;
 
-  // Sıradaki boş GLP çalışma kodunu hesapla
+
   const nextSuggestedGlpCode = (() => {
     if (dossier?.next_glp_code) return dossier.next_glp_code;
     const codes = [
@@ -433,7 +438,7 @@ export default function Upload() {
 
   return (
     <div className="space-y-6" {...dropHandlers}>
-      {/* Gizli dosya seçici: hem üst bardaki buton hem de sürükle-bırak alanı tarafından tetiklenir */}
+
       <input
         ref={inputRef}
         type="file"
@@ -447,17 +452,12 @@ export default function Upload() {
         }}
       />
 
-      {/* FAZ 7.1 — Üst Başlık ve Doğrudan "+ Yeni Müşteri Belgeleri Yükle (PDF Seç / Sürükle-Bırak)" Alanı */}
+
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-900">
-            Belge Yükleme ve Çoklu Belge Dosya Birleştirme (Vision OCR)
+            Çalışma Kaydı &amp; Belge Yükle
           </h2>
-          <p className="text-sm text-slate-500">
-            Sözleşme, TIIS, CoA, Hayvan Menşei Sertifikası ve FM.083 belgelerini yükleyin; GPT-4o Vision tüm sayfaları,
-            tabloları ve işaretli kutucukları (<span className="font-mono">[X]</span>) okuyarak aktif müşteri klasöründe
-            birleştirir.
-          </p>
         </div>
 
         {canUpload && (
@@ -514,7 +514,7 @@ export default function Upload() {
         <div className="p-3 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">{historyError}</div>
       )}
 
-      {/* FAZ 7.1 — MÜŞTERİ / BAŞVURU KLASÖRÜ SEÇİMİ */}
+
       <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -542,11 +542,15 @@ export default function Upload() {
               }}
               className="border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
-              {dossierPackages.map((pkg) => (
-                <option key={pkg.dossier_key} value={pkg.dossier_key}>
-                  {pkg.dossier_key} — {pkg.dossier_label} ({pkg.document_count ?? 0} Belge)
-                </option>
-              ))}
+              {dossierPackages.length === 0 ? (
+                <option value="">Klasör bulunmuyor — Yeni Müşteri Klasörü Açın</option>
+              ) : (
+                dossierPackages.map((pkg) => (
+                  <option key={pkg.dossier_key} value={pkg.dossier_key}>
+                    {pkg.dossier_key} — {pkg.dossier_label} ({pkg.document_count ?? 0} Belge)
+                  </option>
+                ))
+              )}
             </select>
 
             {canUpload && (

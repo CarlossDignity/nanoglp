@@ -1,4 +1,3 @@
-// Only a single unambiguous document/account match may preselect a director.
 export function directorIdFromDocument(resolution) {
   if (!resolution || resolution.status !== 'MATCHED' || resolution.requires_selection || resolution.requires_handover) {
     return '';

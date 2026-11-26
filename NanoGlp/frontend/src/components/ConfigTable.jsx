@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
 import { Pencil, Trash2, Plus, Save, X } from 'lucide-react';
 
-/**
- * Satır içi düzenlenebilir yapılandırma tablosu.
- * columns: [{ key, label, type: 'text'|'number'|'select', options?, min?, max?, suffix?, className? }]
- * validate(values, editingId) → hata metni | null
- */
+
 export default function ConfigTable({
   title, description, icon: Icon, columns, rows, newRowDefaults,
   onAdd, onUpdate, onDelete, validate, canEdit, lockedReason, emptyText,

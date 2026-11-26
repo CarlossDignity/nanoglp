@@ -25,7 +25,6 @@ from app.utils.security import (
 
 router = APIRouter(prefix="/auth", tags=["Kimlik Doğrulama ve Yetkilendirme (Auth & RBAC)"])
 
-# FAZ 10: IP Bazlı Brute-Force (Kaba Kuvvet) Koruması — 60 saniyede >5 başarısız deneme → 5 dk (300 sn) kilit
 RATE_LIMIT_WINDOW_SECONDS = 60
 RATE_LIMIT_MAX_FAILED_ATTEMPTS = 5
 RATE_LIMIT_LOCKOUT_SECONDS = 300
@@ -112,15 +111,12 @@ async def login(request: Request, db: Session = Depends(get_db)):
     client_ip = _get_client_ip(request)
     now = time.time()
 
-    # 1. IP Kilit Kontrolü (HTTP 429 Too Many Requests)
     locked_until = _LOCKED_IPS.get(client_ip, 0.0)
     if locked_until > now:
         remaining = max(1, int(locked_until - now))
-        # Preserve 429 even for malformed bodies during lockout; log only identifier.
         try:
             ident, _ = await _extract_credentials(request)
         except Exception:
-            # A malformed locked-out request must still receive the existing 429.
             ident = None
         known = _unique_login_identity(db, ident) if ident else None
         record_access(db, request, "LOGIN_FAILED", known, ident)
@@ -153,7 +149,6 @@ async def login(request: Request, db: Session = Depends(get_db)):
     pw_valid = _verify_user_password(password, user.hashed_password) if user is not None else False
 
     if not user or not pw_valid:
-        # An inactive account still has a known identity, but remains unable to log in.
         snapshot_user = identity
         record_access(db, request, "LOGIN_FAILED", snapshot_user, ident)
         recent = [ts for ts in _FAILED_LOGIN_ATTEMPTS.get(client_ip, []) if now - ts <= RATE_LIMIT_WINDOW_SECONDS]
@@ -188,14 +183,13 @@ async def login(request: Request, db: Session = Depends(get_db)):
                     headers={"Retry-After": str(RATE_LIMIT_LOCKOUT_SECONDS)},
                 )
 
-        db.commit()  # Failed authentication still persists its access event.
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Kullanıcı adı veya şifre hatalı.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Başarılı girişte IP başarısız deneme sayacını temizle
     _FAILED_LOGIN_ATTEMPTS.pop(client_ip, None)
     _LOCKED_IPS.pop(client_ip, None)
 
@@ -289,7 +283,6 @@ class ActivityLogoutIn(BaseModel):
 
 
 def _commit_activity(db, action):
-    # Unique keys make duplicate opens safe across workers and request retries.
     for attempt in range(2):
         try:
             result = action()

@@ -1,5 +1,3 @@
-"""Import example/historical records; the planning engine owns generated calendars."""
-
 import copy
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -9,7 +7,6 @@ from app.models.study_step import StudyStep, StepStatus
 from app.models.audit_log import AuditLog
 from app.models.user import User, UserRole
 
-# These fields are shared facts. All other Excel fields belong to SampleRecord.
 SHARED = {
     "sponsor_name": "sponsor_name",
     "test_item_name": "test_item_name",
@@ -19,8 +16,6 @@ SHARED = {
     "storage_condition": "test_item_storage_condition",
     "requested_analysis": "test_type",
 }
-# Source dates can describe an unplanned historical record. Once steps exist,
-# these fields belong to the generated plan, not to a later Excel upload.
 SCHEDULE = {
     "planned_start": "target_start_date",
     "planned_end": "target_end_date",
@@ -57,15 +52,10 @@ class SheetColumns:
                     raise ValueError(f"{sheet.title}: yinelenen sütun: {key}")
                 headers[key] = c
         canonical = HEADERS[kind]
-        # Empty-header historical fixtures use the original layout. A named lot
-        # extension alone does not turn them into a partially mapped workbook.
         mapped = any(key in headers for key in canonical.values())
         self.mapping = (
             {c: headers.get(key) for c, key in canonical.items()} if mapped else None
         )
-        # The official GLP template has note columns immediately after Status,
-        # either unnamed or with an explicit NOTLAR/NOTES header. Do not treat
-        # other named extension columns (e.g. Lot No) as notes.
         if mapped and kind == "glp":
             for note_key in NOTE_HEADERS:
                 if note_key in headers and not self.mapping.get(26):
@@ -174,7 +164,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
             workflow_matched=0,
             **counts,
         )
-    # Do not create/modify personnel before the file has passed validation.
     ss.ensure_excel_personnel_users(db, commit=False)
     samples = {}
     studies = {}
@@ -266,9 +255,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
                 continue
             old = getattr(sample, field)
             if steps and field in SCHEDULE:
-                # Preserve the generated calendar, including unexecuted drafts.
-                # Record changes to the historical source, not differences
-                # between an example's dates and the engine's computed dates.
                 source_before = previous.get(field)
                 if json_value(value) != source_before:
                     if protected:
@@ -299,8 +285,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
                         "Onaylı/başlamış plan korunuyor; Excel kaynak bilgisi saklandı",
                     )
                 continue
-            # Compare the last source too: scheduler-derived dates must not cause
-            # repeated imports of the identical source to reset the plan.
             if not new and previous.get(field, object()) == json_value(value):
                 continue
             if old != value:
@@ -372,8 +356,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
                         old_ids = [person.id for person in step.assignees]
                         if previous_director_id not in old_ids:
                             continue
-                        # Replace only the previous study director; technicians,
-                        # QA and all other assignments retain their identity.
                         assignees = [
                             person
                             for person in step.assignees
@@ -425,7 +407,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
             imported = ss._build_workflow_from_markers(
                 markers[code], None, None, None, None, None, None, None, None
             )
-            # Keep application signatures verbatim; source markers are separate.
             incoming["workflow_markers"] = imported
             for key, entry in imported.items():
                 current = workflow.get(key)
@@ -434,8 +415,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
                     and current.get("source") == "excel"
                     and set(current).issubset({"source", "marker", "done", "abroad"})
                 )
-                # Application actions (including undo and empty revoked
-                # approvals) own their entries even when they are not done.
                 if (key not in workflow or excel_owned) and current != entry:
                     workflow[key] = entry
                     report(
@@ -469,8 +448,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
         result["created" if new else "updated" if differences else "unchanged"] += 1
         result["changes"].extend(differences)
         result["reviews"].extend(reviews)
-    # Evaluate after all rows, so two SD changes in one workbook see each
-    # other's final assignments. This remains inside the atomic import.
     if revalidate_ids:
         from app.services.scheduling_engine import revalidate_study_conflicts
 
@@ -495,7 +472,6 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
     return result
 
 
-# Exact normalized headers from the supported Study Status workbook template.
 NOTE_HEADERS = (
     "notlar notes",
     "notlar",

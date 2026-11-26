@@ -1,5 +1,3 @@
-"""Shared presentation rules for the study schedule exports."""
-
 from datetime import date, timedelta
 from typing import Iterator
 

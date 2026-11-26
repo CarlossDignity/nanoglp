@@ -4,14 +4,8 @@ from app.database import Base
 
 
 class TestRestriction(Base):
-    """
-    FAZ 8.1 — Test Kısıtlama ve Uygunluk Takvimi (Blackout Period).
 
-    "XXX testini XXX sebebinden dolayı ŞU TARİHE KADAR yapamayız" kaydı.
-    template_code = 'ALL' ise tüm testler için geçerlidir.
-    """
-
-    __test__ = False  # pytest toplayıcısı bu sınıfı test sanmasın
+    __test__ = False
     __tablename__ = "test_restrictions"
 
     id = Column(Integer, primary_key=True, index=True)

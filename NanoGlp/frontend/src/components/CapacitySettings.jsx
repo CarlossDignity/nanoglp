@@ -17,10 +17,7 @@ const LEVEL = {
 
 const planningOf = (physical, pct) => Math.round(Number(physical || 0) * (1 + Number(pct || 0) / 100));
 
-/**
- * FAZ 8.1 — Hayvan Odaları Kafes Kapasite Tablosu (Dr. Anoop esneklik yüzdesi) ve 24-72+ saatlik darboğaz cihazlar.
- * Sistem Planlama Kapasitesi = Fiziksel Kafes Sayısı × (1 + Esneklik Yüzdesi / 100)
- */
+
 export default function CapacitySettings({ canEdit = false }) {
   const { t, tr, lang } = usePreferences();
   const [rooms, setRooms] = useState([]);

@@ -1,11 +1,4 @@
-"""
-FAZ 8.1 — Numune ve Çalışma Takip servisi.
-
-* 11 adımlı numune iş akışı (dikey stepper) durum hesabı, rol bazlı yetkiler
-* Excel (.xlsx / .csv) içe aktarma (sütun adlarını otomatik eşler)
-* Numuneden otomatik taslak çalışma + takvim üretimi (kısıtlama ve kafes/cihaz kurallarıyla)
-* Örnek veri tohumlama (GLP2026-072 / 031 / 076 / 073 / 026 ...)
-"""
+# Developer & Designer: Vioniqa
 import copy
 import csv
 import io
@@ -21,6 +14,7 @@ from app.models.sample import APPROVAL_ROLES, WORKFLOW_STEPS, SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User, UserRole
+from app.utils.security import is_yigit_kadir
 from app.utils.facility_time import facility_today
 from app.services.capacity_service import get_auto_schedule_notice, next_business_day, require_available_manual_start
 from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, get_template, resolve_template_code
@@ -60,34 +54,52 @@ def role_of(user: User) -> str:
     return user.role.value if hasattr(user.role, "value") else str(user.role)
 
 
-# ---------------------------------------------------------------------------
-# YETKİLER
-# ---------------------------------------------------------------------------
 def sample_permissions(user: User) -> Dict[str, Any]:
-    """Rol bazlı numune ekranı yetkileri (kayıt düzenleme, planlama, belge yükleme, iş akışı)."""
+    """Rol ve ekran bazlı numune ekranı yetkileri (kayıt düzenleme, planlama, belge yükleme, iş akışı)."""
     r = role_of(user)
+    sp = getattr(user, "screen_permissions", None)
+    samples_access = sp.get("samples") if isinstance(sp, dict) else None
+    if samples_access in ("READ", "NONE"):
+        return {
+            "role": r,
+            "is_read_only": True,
+            "can_edit_sales": False,
+            "can_edit_trm": False,
+            "can_plan": False,
+            "can_import": False,
+            "can_delete": False,
+            "can_upload_documents": False,
+            "can_assign_planning": False,
+            "workflow_steps": [],
+            "approval_roles": [],
+        }
+
+    custom_sp = getattr(user, "custom_screen_permissions", None)
+    has_custom_write = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).upper() == "WRITE"
+    is_dynamic_full_write = has_custom_write or (
+        samples_access == "WRITE" and r not in (SUPER_ROLES | PLAN_ROLES | TRM_ROLES | {"SALES"})
+    )
+
     steps_allowed = [
         s["no"] for s in WORKFLOW_STEPS
-        if s["kind"] in ("manual", "auto_or_manual") and (r in SUPER_ROLES or r in s["roles"])
+        if s["kind"] in ("manual", "auto_or_manual") and (r in SUPER_ROLES or is_dynamic_full_write or r in s["roles"])
     ]
-    approvals = [k for k, v in APPROVAL_ROLES.items() if r in ("SYSADMIN", "ADMIN") or r in v["roles"]]
+    approvals = [k for k, v in APPROVAL_ROLES.items() if r in ("SYSADMIN", "ADMIN") or is_dynamic_full_write or r in v["roles"]]
     return {
         "role": r,
-        "can_edit_sales": r in SUPER_ROLES or r == "SALES",
-        "can_edit_trm": r in SUPER_ROLES or r in TRM_ROLES,
-        "can_plan": r in PLAN_ROLES,
-        "can_import": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"},
-        "can_delete": r in SUPER_ROLES,
-        "can_upload_documents": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"},
-        "can_assign_planning": r in PLAN_ROLES or r == "SALES",
+        "is_read_only": False,
+        "can_edit_sales": r in SUPER_ROLES or is_dynamic_full_write or r == "SALES",
+        "can_edit_trm": r in SUPER_ROLES or is_dynamic_full_write or r in TRM_ROLES,
+        "can_plan": r in PLAN_ROLES or is_dynamic_full_write,
+        "can_import": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"} or is_dynamic_full_write,
+        "can_delete": is_yigit_kadir(user),
+        "can_upload_documents": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"} or is_dynamic_full_write,
+        "can_assign_planning": r in PLAN_ROLES or r == "SALES" or is_dynamic_full_write,
         "workflow_steps": steps_allowed,
         "approval_roles": approvals,
     }
 
 
-# ---------------------------------------------------------------------------
-# YARDIMCILAR
-# ---------------------------------------------------------------------------
 def _ascii(s: Any) -> str:
     s = unicodedata.normalize("NFKD", str(s or ""))
     s = "".join(c for c in s if not unicodedata.combining(c))
@@ -126,7 +138,6 @@ def parse_date_any(v: Any, epoch: Any = None) -> Optional[date]:
     return None
 
 
-# FAZ 8.3: İntrakütanöz/İrritasyon kuralları Akut'tan ÖNCE gelmeli (çünkü "intrakutanoz" içinde "akut" alt dizisi vardır)
 _TEMPLATE_PATTERNS = (
     (r"(6\s*ay|26\s*hafta|26\s*week|6\s*month|180\s*gun).*implant|implant.*(6\s*ay|26\s*hafta|26\s*week|6\s*month|180\s*gun)", "ISO_10993_6_IMP_26W"),
     (r"(3\s*ay|13\s*hafta|13\s*week|3\s*month|90\s*gun).*implant|implant.*(3\s*ay|13\s*hafta|13\s*week|3\s*month|90\s*gun)", "ISO_10993_6_IMP_13W"),
@@ -203,17 +214,13 @@ def sync_dates_from_study(db: Session, sample: SampleRecord, study: Optional[Stu
         sample.auto_schedule_notice = notice.get("text") if notice else None
 
 
-# ---------------------------------------------------------------------------
-# DURUM, İŞ AKIŞI VE GECİKME HESABI
-# ---------------------------------------------------------------------------
 def _approvals_done(state: Dict[str, Any]) -> bool:
     ap = state.get("approvals") or {}
     return all(k in ap for k in APPROVAL_ROLES)
 
 
-REFERENCE_DATE = date(2026, 11, 3)  # Historical compatibility boundary, never the live clock.
+REFERENCE_DATE = date(2026, 11, 3)
 
-# FAZ 9.3: Excel 4. Sekme (SPONSOR SÖZLŞ.-SPONSOR AGREEM.) firma sözleşme ve taahhüt tarihleri kataloğu
 SPONSOR_AGREEMENT_CATALOG: Dict[str, Dict[str, Any]] = {
     "toxlab": {
         "agreement_date": date(2026, 7, 16),
@@ -319,7 +326,6 @@ SPONSOR_AGREEMENT_CATALOG: Dict[str, Dict[str, Any]] = {
 
 
 def classify_animal_consumable_status(raw_status: Optional[str]) -> Dict[str, Any]:
-    """FAZ 9.3: Excel 16. sütun (Hayvan/Sarf Malzeme Yeterlilik Durumu) rozet ve karantina analizi."""
     k = norm_key(raw_status)
     if not k or k == "-":
         return {
@@ -566,7 +572,6 @@ def effective_status(sample: SampleRecord, stepper: List[Dict[str, Any]], today:
     final_done = next((s["done"] for s in stepper if s["no"] == 11), False)
     if final_done or stored == "COMPLETED":
         return "COMPLETED"
-    # FAZ 8.3: Excel'den gelen resmi durum (raw_status_text) mevcutsa EXPECTED / PLANNED / ONGOING ayrımını koru
     if sample.raw_status_text:
         if stored in ("EXPECTED", "PLANNED", "ONGOING", "COMPLETED"):
             return stored
@@ -613,7 +618,6 @@ def serialize_sample(
     reasons = overdue_reasons(s, status, stepper, today=today)
     end = s.planned_end
 
-    # FAZ 9.3: Hayvan / Sarf durumu ve Karantina (+7g) TAT hesabı
     anim_info = classify_animal_consumable_status(s.animal_consumable_status)
     q_days = anim_info["quarantine_days"]
     tpl_code = resolve_template_code(s.template_code) or infer_template_code(s.requested_analysis) or DEFAULT_TEMPLATE_CODE
@@ -627,7 +631,6 @@ def serialize_sample(
     else:
         final_dt = base_final
 
-    # FAZ 9.3: Devam Eden (ONGOING) çalışmalar için "Sahada Deneyde" (11) vs "Rapor / QA Aşamasında" (22) kırılımı
     ongoing_phase = None
     ongoing_phase_label = None
     if status == "ONGOING":
@@ -645,7 +648,6 @@ def serialize_sample(
         and s.draft_report_date < today
     )
 
-    # FAZ 9.3: Sponsor sözleşme ve müşteri taahhüt (planlanan gönderim) tarihi eşleştirmesi
     sp_info = resolve_sponsor_agreement_info(s)
     ag_dt = s.study_agreement_date or sp_info["agreement_date"]
     commit_dt = sp_info["commitment_date"]
@@ -810,9 +812,6 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
     }
 
 
-# ---------------------------------------------------------------------------
-# ALAN GÜNCELLEME (ROL BAZLI)
-# ---------------------------------------------------------------------------
 def apply_field_updates(sample: SampleRecord, payload: Dict[str, Any], fields: Tuple[str, ...]) -> List[str]:
     changed: List[str] = []
     for f in fields:
@@ -859,7 +858,6 @@ def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_field
     changed = []
     for source in sorted(fields):
         if source == "contacts":
-            # Same representation used by the Excel refresh and plan_sample.
             value = "; ".join(
                 f"{c.get('name', '')} <{c.get('email', '')}>".replace(" <>", "")
                 for c in (sample.contacts or [])
@@ -876,9 +874,6 @@ def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_field
     return changed
 
 
-# ---------------------------------------------------------------------------
-# NUMUNEDEN OTOMATİK TASLAK ÇALIŞMA + TAKVİM
-# ---------------------------------------------------------------------------
 def default_start_for_sample(sample: SampleRecord) -> date:
     today = date.today()
     arrival = sample.lab_arrival_date or sample.expected_arrival_date or today
@@ -899,7 +894,6 @@ def plan_sample(
 
     study = existing_study if existing_study is not None else find_study(db, sample.study_code)
     if study is not None:
-        # Must precede field updates, the DRAFT override and the early commit.
         ensure_no_execution_for_full_replan(db, study)
 
     if not historical_import and start_date is None:
@@ -1022,9 +1016,6 @@ def plan_sample(
     }
 
 
-# ---------------------------------------------------------------------------
-# EXCEL / CSV İÇE AKTARMA
-# ---------------------------------------------------------------------------
 _COLUMN_SYNONYMS: Dict[str, Tuple[str, ...]] = {
     "study_code": ("glp no", "glp", "glp kodu", "calisma kodu", "calisma no", "study code", "study no", "study", "glp calisma no"),
     "requested_analysis": ("talep edilen analiz", "analiz", "test", "test adi", "talep edilen test", "analiz adi"),
@@ -1167,9 +1158,6 @@ def import_rows(db: Session, records: List[Dict[str, Any]], user: User) -> Dict[
     return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50], "total_rows": len(records)}
 
 
-# ---------------------------------------------------------------------------
-# ÖRNEK VERİ TOHUMLAMA (yalnızca eksik kayıtlar eklenir; mevcutlara dokunulmaz)
-# ---------------------------------------------------------------------------
 SEED_USERS = (
     ("ayse.ozgur", "Ayşe Özgür", "STUDY_DIRECTOR"),
     ("burcu.diger", "Burcu DİGER KULAK", "STUDY_DIRECTOR"),
@@ -1299,28 +1287,19 @@ def seed_sample_tracking(db: Session, include_samples: bool = True) -> Dict[str,
     return {"users": new_users, "samples": new_samples}
 
 
-# ---------------------------------------------------------------------------
-# FAZ 8.3 — STUDY STATUS LAST VERSION (2).XLSX TAM İÇE AKTARIM, PERSONEL & İŞ AKIŞI EŞLEŞTİRME
-# ---------------------------------------------------------------------------
 EXCEL_PERSONNEL_ACCOUNTS: Tuple[Tuple[str, str, str, bool], ...] = (
-    # Study Directors (SD)
     ("ezgi.nur", "Ezgi Nur AKIN", "STUDY_DIRECTOR", True),
     ("ayse.ozgur", "Ayşe Özgür", "STUDY_DIRECTOR", True),
     ("burcu.diger", "Burcu DİGER KULAKSIZ", "STUDY_DIRECTOR", True),
     ("ceyla.abay", "Ceyla Abay", "STUDY_DIRECTOR", True),
-    # Yiğit Babaoğlu işten ayrıldı: sadece geçmiş (Biten/Finished) çalışmalarda pasif kayıt olarak korunur;
-    # aktif SYSADMIN "yigit" (Yiğit Kadir) hesabına kesinlikle dokunulmaz!
     ("yigit.babaoglu", "Yiğit Babaoğlu", "STUDY_DIRECTOR", False),
-    # Üst Yönetim (GM / GMY)
     ("shivadasan.anoop", "Dr. Shivadasan Anoop", "EXECUTIVE", True),
     ("ozkan.bey", "Özkan Bey", "EXECUTIVE", True),
-    # Satış Yöneticileri (SALES)
     ("ilknur.toklu", "İlknur Toklu", "SALES", True),
     ("aysenur.dural", "Ayşenur Dural", "SALES", True),
     ("tugrul.tuzlali", "Tuğrul Tuzlalı", "SALES", True),
     ("nil.discioglu", "Nil Dişçioğlu", "SALES", True),
     ("alp.soganci", "Alp Soğancı", "SALES", True),
-    # TRM Kabul, QA ve TFM
     ("trm_kabul", "TRM Kabul", "TRM_KABUL", True),
     ("trm.acceptance", "TRM Acceptance", "TRM_ACCEPTANCE", True),
     ("selin.bolcan", "Selin Bolcan", "QA", True),
@@ -1501,7 +1480,6 @@ def _build_workflow_from_markers(
     draft_dt: Optional[date],
     final_dt: Optional[date],
 ) -> Dict[str, Any]:
-    # Imported assertions are source information, never application signatures.
     return {str(i): {"done": m == "+", "marker": m, "source": "excel",
                      **({"abroad": True} if m == "yurt dışı" else {})}
             for i, m in enumerate(markers, 1)}
@@ -1563,7 +1541,6 @@ def _is_placeholder_study_code(code: Any) -> bool:
 
 
 def _validate_import_study_code(code: Any, location: str) -> None:
-    # A display placeholder cannot identify a study or safely match an existing row.
     if _is_missing_study_code(code) or _is_placeholder_study_code(code):
         raise ValueError(
             f"{location}: Çalışma Kodu boş veya yer tutucu. "
@@ -1700,7 +1677,6 @@ def _import_study_status_workbook(
         if m_key is not None:
             historical_abroad_by_key.setdefault(m_key, []).append(existing_sample)
 
-    # 1) Sponsor sözleşme sekmesinden yedek iletişim / sözleşme tarihi sözlüğü
     sponsor_lookup: Dict[str, Dict[str, Any]] = {}
     if ws_sp is not None:
         for r in range(4, ws_sp.max_row + 1):
@@ -1719,9 +1695,6 @@ def _import_study_status_workbook(
                     "agreement_date": ag_date,
                 }
 
-    # 2) NUMUNE İŞ AKIŞI sekmesi (47 satır: R5..R51)
-    # Sütunlar: Col 1=Firma Adı, Col 2=Numune/Test Adı, Col 3..7=Adım 1..5,
-    # Col 8..10=Adım 6 (ÇY, KG, TBY), Col 11..14=Adım 7..10, Col 15..17=Adım 11 (ÇY, KG, TBY)
     wf_rows: List[Dict[str, Any]] = []
     if ws_wf is not None:
         for r in range(5, ws_wf.max_row + 1):
@@ -1745,7 +1718,6 @@ def _import_study_status_workbook(
                 }
             )
 
-    # 3) GLP Medikal sekmesi
     glp_parsed: List[Dict[str, Any]] = []
     skipped_rows: List[Dict[str, Any]] = []
     initial_abroad_created = False
@@ -1937,7 +1909,6 @@ def _import_study_status_workbook(
             }
         )
 
-    # 4) NUMUNE İŞ AKIŞI (47 satır) -> Sira 4..50 (47 çalışma) birebir eşleştirme
     sira_pool = sorted([row for row in glp_parsed if 4 <= row["serial_no"] <= 50], key=lambda x: x["serial_no"])
     used_codes = set()
     wf_by_code: Dict[str, List[str]] = {}
@@ -1958,7 +1929,6 @@ def _import_study_status_workbook(
             used_codes.add(matched["study_code"])
             wf_by_code[matched["study_code"]] = wr["markers"]
 
-    # 5) Fiziksel Kimyasal non-GLP sekmesi (satır 7..11 -> 5 Non-GLP çalışması)
     nglp_parsed: List[Dict[str, Any]] = []
     if ws_nglp is not None:
         nglp_sheet_title = ws_nglp.sheet.title.strip() or "Fiziksel Kimyasal Non-GLP"
@@ -2097,8 +2067,6 @@ class _ExcelTransactionSession(Session):
 
 
 def import_study_status_workbook(db, content, user, auto_schedule=True, prune_non_excel=False):
-    # A separate identity map prevents helper commits from persisting partial rows.
-    # rollback_only joins the caller's transaction without owning its connection.
     worker = _ExcelTransactionSession(bind=db.connection(), join_transaction_mode="rollback_only")
     try:
         actor = worker.get(User, user.id)
@@ -2120,14 +2088,6 @@ def auto_schedule_excel_studies(
     user: User,
     target_study_codes: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
-    """
-    FAZ 8.3 Adım 4:
-    - `Planlanan/Planning` (14 GLP + 2 Non-GLP)
-    - `Beklenen/Expected` (3 GLP: GLP2026-059, 057, 058 — `stored_status = 'EXPECTED'` korunur!)
-    - `Devem eden/On going` olup bitiş tarihi / takvimi olmayan (`GLP2026-030` vb.)
-    çalışmalar için takvim motorunu (`plan_sample`) çalıştırır.
-    Excel'de `Planlanan Çalışma Başlangıç Tarihi` doluysa o tarihi, boşsa çakışmasız kademeli (staggered) Gün 0 tarihini atar.
-    """
     samples = (
         db.query(SampleRecord)
         .order_by(SampleRecord.serial_no.asc().nullslast(), SampleRecord.study_code.asc())
@@ -2182,18 +2142,7 @@ def auto_schedule_excel_studies(
     }
 
 
-# ---------------------------------------------------------------------------
-# FAZ 9.3 — SÖZLEŞME / TAAHHÜT TARİHLERİ, KARANTİNA (+7G), SAYAÇ & EXCEL (.XLSX) DIŞA AKTARIM
-# ---------------------------------------------------------------------------
 def sync_faz_9_3_sample_fields(db: Session) -> Dict[str, Any]:
-    """
-    FAZ 9.3 veri senkronizasyonu (hiçbir çalışma veya adım silinmez):
-    1) SPONSOR SÖZLŞ.-SPONSOR AGREEM. sekmesindeki 10 firmanın sözleşme tarihi, iletişim bilgisi ve
-       taahhüt (`Planlanan Gönderim Tarihi`) tarihlerini eşleştirir.
-    2) Non-GLP çalışmalarda ayrı Taslak Rapor sütunu olmadığı için `draft_report_date = None` yapar.
-    3) `Mevcut (Karantina)` olan Planlanan/Beklenen çalışmalarda (`+7g` karantina TAT farkı)
-       `draft_report_date` ve `final_report_date` tarihlerini karantina süresini içerecek şekilde günceller.
-    """
     pruned_test_codes: List[str] = []
     updated_contracts = 0
     updated_quarantine_dates = 0

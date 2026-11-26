@@ -1,13 +1,3 @@
-"""
-GLP Çakışma Yönetimi ve Kural Doğrulama Motoru (Conflict Engine)
-
-TEMEL GLP KURALLARI (MIMARI.md):
-1. Biyolojik saatler (is_biological_fixed_time=True) hiçbir zaman kaydırılamaz.
-2. Bir personele aynı saat diliminde birden fazla görev atanamaz.
-3. Bir cihaz aynı saat diliminde birden fazla teste atanamaz.
-4. Kalibrasyon tarihi geçmiş cihazlar teste tahsis edilemez.
-5. Oda kapasitesi aşılamaz.
-"""
 from typing import List, Dict, Any
 from sqlalchemy.orm import Session
 from app.models.study_step import StudyStep
@@ -23,7 +13,6 @@ class ConflictEngine:
         conflicts = []
         steps = self.db.query(StudyStep).filter(StudyStep.study_id == study_id).order_by(StudyStep.planned_start).all()
         
-        # Biyolojik saat doğrulaması
         for step in steps:
             if step.is_biological_fixed_time and step.actual_start:
                 time_diff = abs((step.actual_start - step.planned_start).total_seconds()) / 60.0

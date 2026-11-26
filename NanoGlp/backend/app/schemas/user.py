@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from app.models.user import UserRole
 
@@ -65,6 +65,7 @@ class UserBase(ContactFields):
 
 class UserCreate(UserBase):
     password: Optional[str] = None
+    custom_screen_permissions: Optional[Dict[str, str]] = None
 
 
 class PersonnelCreate(ContactFields):
@@ -94,6 +95,7 @@ class UserUpdate(ContactFields):
     qualifications: Optional[List[str]] = None
     max_daily_hours: Optional[int] = None
     password: Optional[str] = None
+    custom_screen_permissions: Optional[Dict[str, str]] = None
 
     @field_validator("username")
     @classmethod
@@ -114,6 +116,10 @@ class UserOut(UserBase):
     id: int
     role_label: Optional[str] = None
     allowed_menus: Optional[List[str]] = None
+    read_only_menus: Optional[List[str]] = None
+    write_menus: Optional[List[str]] = None
+    screen_permissions: Optional[Dict[str, str]] = None
+    custom_screen_permissions: Optional[Dict[str, str]] = None
     is_read_only: Optional[bool] = None
     created_at: datetime
     updated_at: datetime
@@ -126,6 +132,7 @@ class RolePermissionCreate(BaseModel):
     role_code: str
     role_label: str
     allowed_menus: List[str] = []
+    screen_permissions: Optional[Dict[str, str]] = None
     is_read_only: bool = False
 
     @field_validator("role_code")
@@ -137,6 +144,7 @@ class RolePermissionCreate(BaseModel):
 class RolePermissionUpdate(BaseModel):
     role_label: Optional[str] = None
     allowed_menus: Optional[List[str]] = None
+    screen_permissions: Optional[Dict[str, str]] = None
     is_read_only: Optional[bool] = None
 
 
@@ -145,6 +153,7 @@ class RolePermissionOut(BaseModel):
     role_code: str
     role_label: str
     allowed_menus: List[str]
+    screen_permissions: Optional[Dict[str, str]] = None
     is_read_only: bool
     is_system: bool
     updated_at: Optional[datetime] = None

@@ -1,6 +1,3 @@
-"""
-FAZ 10 — Dosya Yükleme Güvenliği (Path Traversal, Boyut Sınırı, Uzantı Beyaz Listesi ve Magic Bytes Doğrulaması).
-"""
 import os
 import re
 from typing import Iterable, Tuple
@@ -37,7 +34,6 @@ def sanitize_filename(raw_filename: str) -> str:
             detail="Güvenlik İhlali: Dosya adında geçersiz yol geçişi (Path Traversal '..') tespit edildi.",
         )
 
-    # os.path.basename + Windows/Unix ayırıcı temizliği
     base = os.path.basename(raw_filename.replace("\\", "/")).strip()
     if not base or base in (".", "..") or ".." in base:
         raise HTTPException(
@@ -45,7 +41,6 @@ def sanitize_filename(raw_filename: str) -> str:
             detail="Güvenlik İhlali: Geçersiz dosya adı.",
         )
 
-    # Yalnızca güvenli karakterlere izin ver
     cleaned = re.sub(r"[^A-Za-z0-9_.\-\sğüşıöçĞÜŞİÖÇ()]", "_", base).strip(" .")
     if not cleaned or "." not in cleaned:
         raise HTTPException(
@@ -90,7 +85,6 @@ def validate_and_sanitize_upload(
             detail=f"Desteklenmeyen dosya türü '.{ext}'. İzin verilenler: {', '.join(sorted(allowed_set)).upper()}.",
         )
 
-    # 1. Her uzantıda zararlı/çalıştırılabilir başlık (magic bytes) kontrolü
     head = content[:512]
     for sig, desc in EXECUTABLE_MAGIC_SIGNATURES:
         if head.startswith(sig):
@@ -105,7 +99,6 @@ def validate_and_sanitize_upload(
             detail="Güvenlik İhlali: Dosya içeriğinde çalıştırılabilir betik (script/php) tespit edildi.",
         )
 
-    # 2. Uzantıya özgü Magic Bytes doğrulaması
     if ext == "pdf":
         if not content[:1024].startswith(b"%PDF-") and b"%PDF-" not in content[:1024]:
             raise HTTPException(

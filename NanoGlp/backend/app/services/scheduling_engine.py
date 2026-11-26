@@ -1,17 +1,4 @@
-"""
-NANOLAB GLP AI - OPERASYONEL PLANLAMA VE ÇAKIŞMA YÖNETİM MOTORU (SCHEDULING ENGINE)
-
-KESİN GLP KURALLARI:
-1. WORKLOAD_EXCEEDS_9H: Günlük çalışma süresi 540 dakikayı (9 saati) aşan personele CRITICAL PERSONNEL_OVERLAP.
-2. BİYOLOJİK ZAMAN KİLİDİ: is_biological_fixed_time == True olan görevler "personel dolu" veya
-   "mesai bitti / hafta sonu" gerekçesiyle kaydırılamaz. Doğrudan BIOLOGICAL_TIME_VIOLATION üretilir.
-3. YENİ ÇALIŞMA EKLEME (Non-Destructive): Onaylanmış (APPROVED / IN_PROGRESS) çalışmaların saatlerine
-   dokunulmaz. Yalnızca DRAFT çalışmalar (yeniden) planlanabilir.
-4. TASLAK ↔ TASLAK KONTROLÜ: Yeni taslak, diğer DRAFT çalışmalarla da kıyaslanır (onlar da değiştirilmez).
-
-Motor hiçbir koşulda görev saatini kendi kendine öteleyemez; yalnızca çakışmaları raporlar.
-"""
-
+# Developer & Designer: Vioniqa
 from datetime import datetime, date, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -39,16 +26,14 @@ from app.services.capacity_service import (
     persist_auto_schedule_notice,
 )
 
-MAX_DAILY_WORKLOAD_MINUTES = 540  # 9 Saat = 540 Dakika (Yasal & GLP Üst Sınırı)
+MAX_DAILY_WORKLOAD_MINUTES = 540
 WORKDAY_START = time(8, 0)
 WORKDAY_END = time(18, 0)
-REFERENCE_DATE = date(2026, 11, 3)  # FAZ 9.2 Referans Operasyon Tarihi (03.11.2026)
+REFERENCE_DATE = date(2026, 11, 3)
 
-# Yeni taslağın kıyaslandığı çalışma durumları (bu çalışmalar ASLA değiştirilmez)
 COMPARED_STUDY_STATUSES = (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS, StudyStatus.DRAFT)
 LOCKED_STUDY_STATUSES = (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS)
 
-# FAZ 8.4: Personel İş Yükü ve görev atamalarından hariç tutulan idari/satış/kabul rolleri
 EXCLUDED_WORKLOAD_ROLES = {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
 
 
@@ -84,9 +69,6 @@ def _working_hours_issue(start: datetime, end: datetime) -> Optional[str]:
     return None
 
 
-# ---------------------------------------------------------------------------
-# KURAL 1: 9 SAAT İŞ YÜKÜ
-# ---------------------------------------------------------------------------
 def calculate_personnel_workload(
     db: Session,
     personnel_id: int,
@@ -135,7 +117,6 @@ def calculate_personnel_workload(
     tasks = []
     for step in steps:
         st_obj = study_steps_override[0] if (study_steps_override and step.study_id == study_steps_override[0].id) else step.study
-        # Görevin o gün içerisine düşen süresi (gece yarısını aşan görevler bölünür)
         minutes = _overlap_minutes(step.planned_start, step.planned_end, day_start, day_end + timedelta(microseconds=1))
         total_minutes += minutes
         tasks.append({
@@ -232,9 +213,6 @@ def check_personnel_workload(
     return conflict
 
 
-# ---------------------------------------------------------------------------
-# KURAL 2: BİYOLOJİK ZAMAN KİLİDİ
-# ---------------------------------------------------------------------------
 def register_biological_time_violation(
     db: Session,
     step: StudyStep,
@@ -276,9 +254,6 @@ def register_biological_time_violation(
     return conflict
 
 
-# ---------------------------------------------------------------------------
-# KURAL 3 & 4: YENİ ÇALIŞMA (ŞABLONDAN) — NON-DESTRUCTIVE, TASLAK ↔ TASLAK KONTROLLÜ
-# ---------------------------------------------------------------------------
 def ensure_no_execution_for_full_replan(db: Session, study: Study) -> None:
     """Reject destructive replanning before callers change or commit study fields.
 
@@ -327,7 +302,6 @@ def _supersede_previous_plan(db: Session, study: Study, now: datetime) -> Tuple[
 
     old_ids = [sid for (sid,) in db.query(StudyStep.id).filter(StudyStep.study_id == study.id).all()]
     if old_ids:
-        # Geçmiş çakışma kayıtları adım silinirken cascade ile yok olmasın
         db.query(Conflict).filter(Conflict.step_id.in_(old_ids)).update(
             {Conflict.step_id: None}, synchronize_session=False
         )
@@ -346,18 +320,11 @@ def _find_free_slot_for_flexible_step(
     busy_steps: List[StudyStep],
     busy_assignees_map: Dict[int, set],
 ) -> Tuple[datetime, datetime]:
-    """
-    FAZ 6.4 (Madde 2B): Esnek (is_biological_fixed_time == False) bir adım atanırken,
-    atanacak personelin varsayılan saat diliminde (örn. 09:00-11:00) başka bir görevi varsa,
-    yeni görevi aynı saate üst üste bindirmek yerine personelin o günkü ilk boş saat dilimine
-    (örn. 11:00-13:00) otomatik yerleştirir.
-    """
     default_end = default_start + timedelta(minutes=duration_minutes)
     assignee_ids = {u.id for u in assignees}
     if not assignee_ids:
         return default_start, default_end
 
-    # Bu personellerin o günkü mevcut dolu aralıklarını topla
     day_start_bound = datetime.combine(target_day, WORKDAY_START)
     day_end_bound = datetime.combine(target_day, WORKDAY_END)
 
@@ -376,8 +343,6 @@ def _find_free_slot_for_flexible_step(
     if _is_free(default_start, default_end):
         return default_start, default_end
 
-    # Aday başlangıç saatleri: önce varsayılan saatten (örn. 09:00) mesai bitimine kadar olan
-    # görev bitiş noktaları ve 30 dk'lık dilimler; bulunamazsa 08:00..default_start arası.
     post_candidates = {default_start}
     pre_candidates = set()
     for _, b_e in busy_intervals:
@@ -631,15 +596,11 @@ def build_conflict_resolutions(
     water_bath: Optional[Equipment] = None,
     step_by_id: Optional[Dict[int, StudyStep]] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    FAZ 6.2 — Her çakışma/uyarı kartının içine doğrudan "Tek Tık Çözüm Butonları" üretir.
-    """
     if conflict.is_resolved:
         return []
     study = study or conflict.study
     resolutions: List[Dict[str, Any]] = []
 
-    # a) Hafta Sonu / Mesai Dışı Görevi (WARNING)
     if (
         conflict.conflict_type == ConflictType.BIOLOGICAL_TIME_VIOLATION
         and (conflict.severity == ConflictSeverity.WARNING or "Mesai Dışında" in conflict.title or "Hafta Sonu" in conflict.title)
@@ -679,7 +640,6 @@ def build_conflict_resolutions(
             )
         return resolutions
 
-    # b) Personel 9 Saat Aşımı / Çakışması (PERSONNEL_OVERLAP veya Personel Dolu)
     if conflict.conflict_type == ConflictType.PERSONNEL_OVERLAP or (
         conflict.conflict_type == ConflictType.BIOLOGICAL_TIME_VIOLATION and "Personel Dolu" in conflict.title
     ):
@@ -731,7 +691,6 @@ def build_conflict_resolutions(
         )
         return resolutions
 
-    # c0) FAZ 8.1: Kafes kapasitesi / 24-72s uzun süreli cihaz kapasitesi aşımı → ilk boşalan tarihe yönlendir
     if study and is_capacity_conflict(conflict):
         base_day0 = study.acclimatization_start_date or study.target_start_date or date.today()
         if fast_mode:
@@ -757,7 +716,6 @@ def build_conflict_resolutions(
             )
         return resolutions
 
-    # c) Cihaz Kapasite Aşımı (EQUIPMENT_OVERLAP)
     if conflict.conflict_type == ConflictType.EQUIPMENT_OVERLAP and study:
         water_bath = water_bath or seed_default_equipment(db)
         base_day0 = study.acclimatization_start_date or study.target_start_date or date.today()
@@ -1009,7 +967,6 @@ def compute_biological_dependency_info(
                 expected_study_day = (expected_start.date() - base_day0).days
                 expected_day_changed = expected_study_day != s.study_day
                 schedule_deviation_minutes = int(round((expected_start - s.planned_start).total_seconds() / 60.0))
-                # Bağımlı gözlemin planlanan saatten kayması YALNIZCA gözlemin kendi toleransına (dep_tol) göre değerlendirilir
                 schedule_exceeds_dep_tol = abs(schedule_deviation_minutes) > dep_tol
                 eligible_for_rev, ineligible_reason = check_step_revision_eligibility(
                     s, schedule_deviation_minutes, has_source_actual_reference=True
@@ -1021,7 +978,6 @@ def compute_biological_dependency_info(
                     s, 0, has_source_actual_reference=False
                 )
 
-            # Gözlemin gerçek yapılma zamanı (actual_reference_time) beklenen biyolojik saate (expected_start) göre denetlenir
             if actual_ref_dt is not None and expected_start is not None:
                 actual_obs_dev_min = int(round((actual_ref_dt - expected_start).total_seconds() / 60.0))
                 actual_obs_exceeds_tol = abs(actual_obs_dev_min) > dep_tol
@@ -1247,11 +1203,6 @@ def evaluate_study_conflicts(
     preserve_approved_weekend_step_ids: Optional[set] = None,
     persist_conflicts: bool = True,
 ) -> List[Tuple[Conflict, List[int]]]:
-    """
-    FAZ 6.4 (Madde 3): Bir çalışmanın tüm adımları için hafta sonu/mesai dışı kontrolü,
-    personel eşzamanlı saat çakışması, Su Banyosu (EQ-WB-001) Polar/Apolar kapasite kontrolü,
-    biyolojik referans gecikmesi / bağımlı adım sapmaları ve 9 saatlik (540 dk) günlük iş yükü denetimini çalıştırır.
-    """
     findings: List[Tuple[Conflict, List[int]]] = []
     approved_wk_steps = preserve_approved_weekend_step_ids or set()
     if template is None:
@@ -1260,7 +1211,6 @@ def evaluate_study_conflicts(
         except Exception:
             template = None
 
-    # Personel aktif görev çakışması için yalnızca tamamlanmamış ve tarihsel-belirsiz olmayan aktif adımlar dikkate alınır
     active_personnel_steps = [
         ex for ex in existing_steps
         if ex.status != StepStatus.COMPLETED
@@ -1268,8 +1218,6 @@ def evaluate_study_conflicts(
         and not is_historical_unverified_step(ex, getattr(ex, "study", None))
         and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED))
     ]
-    # 72 saatlik Su Banyosu ve uzun süreli cihaz rezervasyonları için kurulum adımı COMPLETED olsa dahi
-    # çalışma devam ettiği sürece 72 saatlik cihaz rezervasyon penceresi aktif kalır!
     active_equipment_steps = [
         ex for ex in existing_steps
         if ex.status != StepStatus.CANCELLED
@@ -1284,7 +1232,6 @@ def evaluate_study_conflicts(
             db.add(conflict)
         findings.append((conflict, step_ids))
 
-    # 6.0) Şablonun gerektirdiği roller ile mevcut adım atamalarını (eksik, pasif veya uygunsuz rol) her doğrulamada denetle
     ts_by_order = {ts.order: ts for ts in template.steps} if (template and getattr(template, "steps", None)) else {}
     missing_role_steps: Dict[UserRole, List[int]] = {}
     if unfilled_roles:
@@ -1301,7 +1248,6 @@ def evaluate_study_conflicts(
         if s.status in (StepStatus.COMPLETED, StepStatus.CANCELLED) or is_historical_unverified_step(s, study):
             continue
         ts = ts_by_order.get(s.step_order)
-        # Mevcut atanan personelin aktiflik ve uygunluk kontrolü
         for u in s.assignees:
             if not getattr(u, "is_active", True) or not is_eligible_lab_personnel(u):
                 record(
@@ -1356,7 +1302,6 @@ def evaluate_study_conflicts(
             continue
 
         if step.status != StepStatus.COMPLETED:
-            # 6a) Biyolojik kilitli adım mesai dışı / hafta sonu → WARNING (Nöbetçi personel onayı veya Cuma hizalama sunulur)
             issue = _working_hours_issue(step.planned_start, step.planned_end)
             if step.is_biological_fixed_time and issue and step.id not in approved_wk_steps:
                 conflict = register_biological_time_violation(
@@ -1370,7 +1315,6 @@ def evaluate_study_conflicts(
                 )
                 findings.append((conflict, [step.id]))
 
-            # 6b) Aynı kişinin başka bir çalışmada (onaylı veya taslak) eşzamanlı görevi (planlanan VE beklenen biyolojik pencereler)
             for person in step.assignees:
                 for ex in active_personnel_steps:
                     if person.id not in existing_assignees.get(ex.id, set()):
@@ -1417,7 +1361,6 @@ def evaluate_study_conflicts(
                                     [step.id],
                                 )
 
-                    # Karşı çalışmanın referans gecikmesi nedeniyle kaymış beklenen biyolojik penceresi varsa onu da denetle
                     ex_shifted = other_shifted_windows.get(ex.id)
                     if ex_shifted is not None:
                         ex_exp_start, ex_exp_end = ex_shifted
@@ -1447,7 +1390,6 @@ def evaluate_study_conflicts(
                                     [step.id],
                                 )
 
-                # Aynı çalışma içindeki (intra-study) diğer aktif adımlarla planlanan pencere çakışması
                 for own_other in steps:
                     if (
                         own_other.id == step.id
@@ -1486,12 +1428,6 @@ def evaluate_study_conflicts(
                                 [step.id, own_other.id],
                             )
 
-        # 6c) Cihaz çakışması — Çalkalamalı Su Banyosu 1 (EQ-WB-001) Polar & Apolar 72s Kapasite Kilidi
-        # ve Genel Cihaz Eşzamanlı Tepe Kullanım (Peak Concurrent Usage) Denetimi:
-        # Kurulum adımı (90 dk / 4 saat vb.) COMPLETED olsa bile 72 saatlik su banyosu rezervasyonu devam eder.
-        # Bilinmeyen (None) ekstraksiyon bilgisi ASLA True (kesin polar kullanımı) olarak varsayılmaz.
-        # Yarı-açık aralık kuralına (`[start, end)`) göre hedef pencereyle kesişen diğer çalışmalar
-        # doğrudan toplanmaz; herhangi bir `t` anındaki maksimum eşzamanlı kullanım (`peak_concurrent_usage`) baz alınır.
         is_extraction = step.step_type == "Ekstraksiyon" or "Ekstraksiyon" in step.step_name
         study_uses_polar = study_ext_usage["uses_polar"]
         study_uses_apolar = study_ext_usage["uses_apolar"]
@@ -1641,12 +1577,9 @@ def evaluate_study_conflicts(
                             [step.id, own_eq.id],
                         )
 
-    # 6f) Biyolojik referans adımının gerçekleşen saati ve bağımlı (24/48/72s) gözlem adımlarının denetimi
     bio_info = compute_biological_dependency_info(study, steps, template)
     step_by_id = {s.id: s for s in steps}
 
-    # Bağımlı gözlem adımlarında tamamlanma sonrası gerçek gözlem saati (actual_reference_time) denetimi
-    # (Kaynak adım tamamlanmış olsun veya olmasın, gözlem adımı COMPLETED ise gerçek gözlem saati kontrol edilir)
     for s in steps:
         if s.status == StepStatus.CANCELLED or is_historical_unverified_step(s, study):
             continue
@@ -1748,7 +1681,6 @@ def evaluate_study_conflicts(
                 exp_end = datetime.fromisoformat(dep_item["expected_end"])
                 dep_sched_dev = dep_item.get("schedule_deviation_minutes", dep_item["deviation_minutes"])
 
-                # Henüz gerçekleşmemiş bağımlı adımda beklenen pencere kayması gözlemin kendi toleransını aşıyorsa
                 if (
                     dep_step.status != StepStatus.COMPLETED
                     and getattr(dep_step, "actual_reference_time", None) is None
@@ -1776,7 +1708,6 @@ def evaluate_study_conflicts(
                     )
 
                 if dep_sched_dev != 0 and dep_item.get("eligible_for_revision", True):
-                    # 1) Beklenen yeni pencerede diğer çalışmalarla (planlanan ve beklenen) oluşan personel çakışmalarını denetle
                     for person in dep_step.assignees:
                         for ex in active_personnel_steps:
                             if person.id not in existing_assignees.get(ex.id, set()):
@@ -1815,7 +1746,6 @@ def evaluate_study_conflicts(
                                     [dep_step.id],
                                 )
 
-                        # 2) Aynı çalışma içindeki (intra-study) diğer aktif adımlarla oluşan personel çakışmalarını denetle
                         for own_other in steps:
                             if (
                                 own_other.id == dep_step.id
@@ -1872,7 +1802,6 @@ def evaluate_study_conflicts(
                                 [dep_step.id, own_other.id],
                             )
 
-    # 6e) FAZ 8.1: Kafes kapasitesi (Fiziksel + Dr. Anoop esneklik) ve 24-72s uzun süreli cihaz (CO2 inkübatör / etüv) kapasitesi
     has_non_historical_step = (not steps) or any(
         s.status != StepStatus.COMPLETED and not is_historical_unverified_step(s, study)
         for s in steps
@@ -1903,7 +1832,6 @@ def evaluate_study_conflicts(
     if persist_conflicts:
         db.flush()
 
-    # 6d) KURAL 1: kişi-gün bazında 9 saat kontrolü (tüm çalışmalar dahil)
     person_days: Dict[Tuple[int, date], Tuple[User, List[int]]] = {}
     for step in steps:
         if step.status == StepStatus.COMPLETED or is_historical_unverified_step(step, study):
@@ -1933,11 +1861,6 @@ def revalidate_study_conflicts(
     study: Study,
     preserve_weekend_approvals: bool = True,
 ) -> List[Tuple[Conflict, List[int]]]:
-    """
-    FAZ 6.4 (Madde 3 & 6): Çözüm uygulandıktan, görev durumu/referans saat güncellendikten veya
-    ilişkili bir çalışma kaydırıldıktan sonra çakışma motorunu (eksik personel, hafta sonu,
-    personel 9 saat / saat çakışması, 72s cihaz kapasitesi, biyolojik bağımlılık sapması) yeniden çalıştırır.
-    """
     if study.status in (StudyStatus.COMPLETED, StudyStatus.CANCELLED):
         open_conflicts = (
             db.query(Conflict)
@@ -1969,7 +1892,6 @@ def revalidate_study_conflicts(
         )
         approved_wk_steps = {c.step_id for c in prev_approved if c.step_id is not None}
 
-    # Mevcut açık çakışmaları yeniden doğrulama öncesi SUPERSEDED olarak kapat
     note = f"SUPERSEDED: {study.study_code} çakışma denetimi {now:%d.%m.%Y %H:%M} UTC itibarıyla yeniden çalıştırıldı."
     db.query(Conflict).filter(
         Conflict.study_id == study.id,
@@ -2032,18 +1954,6 @@ def schedule_new_study(
     align_extraction_to_friday: bool = False,
     apply_restrictions: bool = True,
 ) -> Dict[str, Any]:
-    """
-    Seçilen şablonun adımlarını Gün 0 = acclimatization_start_date olacak şekilde dizer ve çakışmaları tespit eder.
-
-    * Non-Destructive: APPROVED / IN_PROGRESS çalışmalara dokunulmaz; yalnızca DRAFT çalışma planlanabilir.
-    * Diğer DRAFT çalışmalarla da kıyaslanır (onlar da değiştirilmez).
-    * FAZ 6.4 (Madde 2B): Esnek (is_biological_fixed_time == False) adımlarda personelin o saatte başka görevi
-      varsa aynı günkü ilk boş saat dilimine (örn. 11:00-13:00) otomatik yerleştirilir. Biyolojik kilitli
-      adımlarda saat sabit tutulur; çakışma varsa aynı roldeki boştaki diğer yetkin personele atanır, yoksa
-      PERSONNEL_OVERLAP üretilir.
-    * FAZ 6.4 (Madde 5 & 6): Şablon süreleri/toleransları ve Su Banyosu kapasiteleri doğrudan veritabanından okunur;
-      tüm adımların G kodları `(step_date - g0_date).days` ile birebir senkronize edilir.
-    """
     study = db.query(Study).filter(Study.id == study_id).first()
     if not study:
         raise ValueError(f"ID={study_id} olan GLP çalışması bulunamadı.")
@@ -2056,7 +1966,6 @@ def schedule_new_study(
     resolved_template_code = template_code or getattr(study, "template_code", None) or DEFAULT_TEMPLATE_CODE
     template = get_template(resolved_template_code, db=db)
     study.template_code = template.code
-    # FAZ 8.1: Test Kısıtlama Takvimi — Gün 0 kısıtlı aralıktaysa restricted_until + 1 (ilk iş günü) tarihine otomatik ötele
     requested_g0 = acclimatization_start_date
     if apply_restrictions:
         shift = apply_restriction_shift(db, template.code, acclimatization_start_date)
@@ -2078,16 +1987,12 @@ def schedule_new_study(
     study.extraction_start_offset_days = offset_days
     study.acclimatization_start_date = acclimatization_start_date
 
-    # 1) Bu taslağın eski planını kapat
     superseded_count, removed_steps = _supersede_previous_plan(db, study, now)
-    # _supersede_previous_plan içindeki db.expire_all() bekleyen değişiklikleri attığı için Gün 0, ekstraksiyon ofseti ve
-    # FAZ 8.1 otomatik tarih notunu burada (expire sonrası) yeniden yazıyoruz.
     study.template_code = template.code
     study.extraction_start_offset_days = offset_days
     study.acclimatization_start_date = acclimatization_start_date
     persist_auto_schedule_notice(study, shift)
 
-    # 2) Kıyas kümesi: onaylı + yürütülen + diğer taslaklar (hepsi salt-okunur)
     others = db.query(Study).filter(Study.id != study.id, Study.status.in_(COMPARED_STUDY_STATUSES)).all()
     other_ids = [s.id for s in others]
     existing_steps: List[StudyStep] = []
@@ -2100,7 +2005,6 @@ def schedule_new_study(
         )
     existing_assignees = {ex.id: {u.id for u in ex.assignees} for ex in existing_steps}
 
-    # 3) Ekstraksiyon ve onu izleyen adımlar birlikte ötelenir.
     day0 = datetime.combine(acclimatization_start_date, time.min)
     planned: List[Tuple[TemplateStep, datetime, datetime, int]] = []
     for ts in template.steps:
@@ -2108,11 +2012,9 @@ def schedule_new_study(
         start = day0 + timedelta(days=effective_day, hours=ts.start.hour, minutes=ts.start.minute)
         planned.append((ts, start, start + timedelta(minutes=ts.duration_minutes), effective_day))
 
-    # 4) Rol → varsayılan personel
     planned_3 = [(ts, s, e) for ts, s, e, _ in planned]
     assignment, unfilled_roles = _assign_roles(db, study, planned_3, existing_steps, existing_assignees)
 
-    # 5) Adımları oluştur (Esnek adımlarda boş saat dilimi arama + Biyolojik kilitli adımlarda yedek yetkin personel kontrolü)
     ext_usage = get_study_extraction_usage(study)
     new_steps: List[Tuple[TemplateStep, StudyStep]] = []
     for ts, start, end, _effective_day in planned:
@@ -2163,7 +2065,6 @@ def schedule_new_study(
                 busy_assignees_map=busy_map,
             )
 
-        # FAZ 6.4 (Madde 6): G etiketi her zaman (step_date - g0_date).days ile birebir uyumlu
         computed_day = (start.date() - acclimatization_start_date).days
         is_extraction = ts.step_type == "Ekstraksiyon" or "Ekstraksiyon" in ts.name
         eq_id = water_bath.id if (is_extraction and ext_usage["uses_water_bath"]) else None
@@ -2185,7 +2086,6 @@ def schedule_new_study(
         new_steps.append((ts, step))
     db.flush()
 
-    # 6) Çakışma tespiti
     step_objs = [s for _, s in new_steps]
     findings = evaluate_study_conflicts(
         db=db,
@@ -2198,12 +2098,10 @@ def schedule_new_study(
         template=template,
     )
 
-    # Diğer DRAFT çalışmaların bu çalışmayla ilişkili çakışmaları SUPERSEDED olduğu için onları da yeniden doğrula
     for other_study in others:
         if other_study.status == StudyStatus.DRAFT:
             revalidate_study_conflicts(db, other_study, preserve_weekend_approvals=True)
 
-    # 7) Çalışma meta verisi + GLP denetim izi
     study.target_start_date = acclimatization_start_date
     study.target_end_date = max(s.planned_end for _, s in new_steps).date()
     db.add(AuditLog(
@@ -2243,10 +2141,6 @@ def schedule_new_study(
 
 
 def _safe_capacity_report(db: Session, study: Study, template: Any) -> Dict[str, Any]:
-    """
-    FAZ 8.1: Kafes + uzun süreli cihaz kapasite raporu.
-    Hata durumunda sessizce None dönmez; 'verified: False' ve 'status: ERROR' içeren açık hata durumu döner.
-    """
     try:
         report = build_capacity_report(db, study, template)
         if not isinstance(report, dict):
@@ -2450,10 +2344,6 @@ def get_all_studies_calendar_details(
     studies: List[Study],
     all_steps_orm: List[StudyStep],
 ) -> List[Dict[str, Any]]:
-    """
-    FAZ 8.4 — Toplu Master Takvim (/api/v1/planning/calendar) için N+1 sorgusu yapmadan
-    tüm çalışmaların adımlarını ve açık çakışmalarını tek seferde bellekte birleştirir.
-    """
     from app.services.templates import TEMPLATES
 
     water_bath = seed_default_equipment(db)
@@ -2622,10 +2512,6 @@ def get_all_studies_calendar_details(
 
 
 def get_study_schedule_detail(db: Session, study: Study) -> Dict[str, Any]:
-    """
-    FAZ 6.3 — Veritabanında kayıtlı (DRAFT, APPROVED veya IN_PROGRESS) bir çalışmanın mevcut adımlarını,
-    açık çakışmalarını ve tek tık çözüm önerilerini yeniden planlama yapmadan (salt-okunur) döner.
-    """
     template = get_template(getattr(study, "template_code", None) or DEFAULT_TEMPLATE_CODE, db=db)
     base_day0 = study.acclimatization_start_date or study.target_start_date or date.today()
     others = db.query(Study).filter(Study.id != study.id, Study.status.in_(COMPARED_STUDY_STATUSES)).all()
@@ -3062,7 +2948,6 @@ def preview_biological_revision(db: Session, study_id: int) -> Dict[str, Any]:
             source_deviations = list(bio_info["source_deviations"])
             biological_revisions = list(bio_info["biological_revisions"])
 
-            # İptal edilmiş (CANCELLED) bağımlı biyolojik adımlar varsa onları da uygun olmayan adımlar listesine ekle
             ts_by_order = {ts.order: ts for ts in (getattr(template, "steps", None) or [])}
             step_by_order = {s.step_order: s for s in steps}
             for cs in cancelled_steps:
@@ -3269,18 +3154,6 @@ def approve_biological_revision(
     expected_steps: Optional[List[Dict[str, Any]]] = None,
     _fail_mid_transaction_for_test: bool = False,
 ) -> Dict[str, Any]:
-    """
-    SD Onaylı Biyolojik Plan Revizyonunu atomik olarak uygular:
-      1) Yetki (atanmış SD veya TFM/SYSADMIN), zorunlu gerekçe (`reason`) ve zorunlu `preview_token` doğrulaması yapar.
-      2) Çalışma durumunun `APPROVED` veya `IN_PROGRESS` olduğunu doğrular.
-      3) Canlı veriyi süreç belleğine bağımlı olmadan kontrol ederek bayat önizleme (`stale preview`) ve
-         mükerrer gönderimi (`idempotency`) engeller.
-      4) Yalnızca uygun (`PENDING` ve gerçekleşen verisi olmayan) bağımlı adımların `planned_start`, `planned_end`
-         ve `study_day` alanlarını günceller; kaynak adımın orijinal planını ve gerçek sapmasını korur.
-      5) Hem simülasyonda hem de son `revalidate_study_conflicts` / kapasite doğrulamasında kritik personel çakışması,
-         9 saat iş yükü aşımı, cihaz/oda/kafes kapasitesi aşımı, eksik zorunlu rol ataması veya kapasite doğrulama
-         hatası varsa işlemi tamamen geri alır.
-    """
     import copy
     from app.models.sample import SampleRecord
 
@@ -3322,7 +3195,6 @@ def approve_biological_revision(
     proposals = list(bio_info["revision_proposals"])
     source_deviations = list(bio_info["source_deviations"])
 
-    # 1) Mükerrer gönderim (Idempotency) ve kaynak referans kontrolü
     if not source_deviations or not any(sd.get("actual_reference_time") for sd in source_deviations):
         raise RuntimeError("Bu çalışmada kaydedilmiş gerçek biyolojik referans saati bulunmamaktadır.")
 
@@ -3336,7 +3208,6 @@ def approve_biological_revision(
             "Revize edilebilecek uygun (PENDING ve gerçekleşen verisi olmayan) bağımlı adım bulunmamaktadır."
         )
 
-    # 2) Zorunlu preview_token ve bayat önizleme (Stale Preview) kontrolü (süreç belleğine bağımlı değildir)
     initial_snapshot = _build_biological_revision_snapshot(
         study,
         steps,
@@ -3350,7 +3221,6 @@ def approve_biological_revision(
         expected_steps=expected_steps,
     )
 
-    # 3) Önerilen yeni saatlerde ön simülasyon kontrolü (kalıcı yazma yapmaz ve çağıranın transaction'ını kapatmaz)
     sim_result = _evaluate_revision_candidate_obstacles(
         db=db,
         study=study,
@@ -3365,10 +3235,7 @@ def approve_biological_revision(
             f"Önerilen yeni saatlerde kritik planlama/kapasite engeli bulunduğu için revizyon reddedildi: {titles}"
         )
 
-    # 4) Atomik uygulama ve son doğrulama (simülasyon ile uygulama arasındaki eşzamanlı değişiklikleri yakalar)
     if not caller_had_pending_tx:
-        # Okuma aşamasındaki snapshot'ı sonlandır ki başka bir Session simülasyon sırasında commit yaptıysa
-        # yazma işlemi güncel veritabanı durumunu görsün.
         db.rollback()
 
     savepoint = db.begin_nested()
@@ -3402,7 +3269,6 @@ def approve_biological_revision(
         ineligible_steps = list(live_bio_info["ineligible_revision_steps"])
         source_deviations = list(live_bio_info["source_deviations"])
 
-        # Simülasyon sonrasında kaynak referans, Gün 0, şablon veya adımlar eşzamanlı değiştiyse preview_token uyuşmaz -> 409
         live_snapshot = _build_biological_revision_snapshot(
             study,
             steps,
@@ -3530,7 +3396,6 @@ def approve_biological_revision(
         updated_meta["last_biological_revision"] = revision_entry
         study.dossier_metadata = updated_meta
 
-        # Kaynak adımın "Biyolojik Referans Saat Sapması" kaydını SD kararı ve gerekçesiyle çözüldü olarak işaretle
         resolution_note = (
             f"SD Biyolojik Plan Revizyon Onayı ({user.full_name}): {clean_reason} "
             f"[Kaynak Referans: {primary_source.get('actual_reference_time')}]"
@@ -3550,8 +3415,6 @@ def approve_biological_revision(
         if _fail_mid_transaction_for_test:
             raise RuntimeError("Test amaçlı işlem ortası kontrollü hata (atomik rollback testi).")
 
-        # Doğrulama yardımcılarının (revalidate_study_conflicts / _safe_capacity_report / get_template vb.)
-        # erken db.commit() çağırarak henüz doğrulanmamış revizyonu kalıcılaştırmasını engelle
         orig_approve_commit = db.commit
 
         def _forbid_premature_commit(*_args, **_kwargs):
@@ -3559,12 +3422,10 @@ def approve_biological_revision(
 
         db.commit = _forbid_premature_commit  # type: ignore[method-assign]
         try:
-            # Çalışmanın çakışmalarını yeni plan saatleriyle yeniden doğrula
             final_findings = revalidate_study_conflicts(db, study, preserve_weekend_approvals=True)
             final_cap_info = _safe_capacity_report(db, study, template)
             final_cap_verified = bool(final_cap_info and final_cap_info.get("verified") is True)
 
-            # Son revalidate_study_conflicts sonucundaki yeni kritik engeller commit öncesinde reddetme koşuludur
             final_blocking_titles: List[str] = []
             for c_fin, _sids_fin in final_findings:
                 if c_fin.severity == ConflictSeverity.CRITICAL and not _is_non_blocking_past_observation_violation(
@@ -3581,7 +3442,6 @@ def approve_biological_revision(
                     f"revizyon geri alındı: {', '.join(final_blocking_titles[:3])}"
                 )
 
-            # Bu çalışmayla ilişkili açık çakışması olan diğer çalışmaları da yeniden doğrula
             related_study_ids = {
                 row[0]
                 for row in db.query(Conflict.study_id)
@@ -3649,7 +3509,6 @@ def approve_biological_revision(
     return res
 
 
-
 def apply_conflict_resolution(
     db: Session,
     conflict_id: int,
@@ -3657,11 +3516,6 @@ def apply_conflict_resolution(
     user: User,
     target_user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """
-    FAZ 6.2 & 6.4 — Kullanıcının çakışma kartındaki "Tek Tık Çözüm Butonu"na tıklamasıyla tetiklenen
-    karar destek aksiyonlarını yürütür, takvim veya personel değiştiğinde çakışma motorunu yeniden
-    çalıştırır (re-validation), AuditLog'a yazar ve güncellenmiş çalışma takvimini döner.
-    """
     conflict = db.query(Conflict).filter(Conflict.id == conflict_id).first()
     if not conflict:
         raise ValueError(f"ID={conflict_id} olan çakışma kaydı bulunamadı.")
@@ -3674,7 +3528,6 @@ def apply_conflict_resolution(
     base_day0 = study.acclimatization_start_date or study.target_start_date or date.today()
 
     if action == "APPROVE_WEEKEND_DUTY":
-        # Çalışmaya ait tüm açık hafta sonu / mesai dışı uyarılarını denetim iziyle RESOLVED yap
         open_weekend = (
             db.query(Conflict)
             .filter(
@@ -3823,7 +3676,6 @@ def apply_conflict_resolution(
         conflict.resolution_notes = note
         db.flush()
 
-        # FAZ 6.4 (Madde 3): Çözüm uygulandıktan sonra çalışmanın çakışmalarını yeniden doğrula
         revalidate_study_conflicts(db, study, preserve_weekend_approvals=True)
 
         db.add(
@@ -3926,7 +3778,6 @@ def apply_conflict_resolution(
     else:
         raise ValueError(f"Tanımsız çözüm aksiyonu: '{action}'")
 
-    # Güncel çalışma durumunu döndür
     others = db.query(Study).filter(Study.id != study.id, Study.status.in_(COMPARED_STUDY_STATUSES)).all()
     other_ids = [s.id for s in others]
     existing_steps = (
@@ -3966,9 +3817,6 @@ def apply_conflict_resolution(
     return res
 
 
-# ---------------------------------------------------------------------------
-# FAZ 9.2 — GEÇMİŞ GÖREVLERİN KAPATILMASI, ÇAKIŞMA KATEGORİZASYONU & RECOMPUTE
-# ---------------------------------------------------------------------------
 def sync_historical_completion_and_conflicts(
     db: Session,
     ref_date: date = REFERENCE_DATE,
@@ -4166,10 +4014,6 @@ def classify_conflict_record(
     step: Optional[StudyStep],
     doc_study_codes: set,
 ) -> Dict[str, Any]:
-    """
-    FAZ 9.2 (Madde 2): Açık bir çakışmayı "Gerçek Çakışma" (`CONFIRMED_CONFLICT`) veya
-    "Eksik Bilgi Sebebiyle Çakışma" (`MISSING_INFO`) olarak sınıflandırır ve sebep rozetlerini üretir.
-    """
     reasons: List[Dict[str, str]] = []
     meta = (study.dossier_metadata or {}) if study else {}
     rel_meta = (related_study.dossier_metadata or {}) if related_study else {}
@@ -4184,7 +4028,6 @@ def classify_conflict_record(
             }
         )
 
-    # 1) Excel'de Test Başlangıç Tarihi boş (`-`) olduğu için sistem tarafından tahmini tarihe yerleştirilmişse
     study_missing_start = (
         sample is not None
         and sample.experiment_start_date is None
@@ -4204,7 +4047,6 @@ def classify_conflict_record(
             }
         )
 
-    # 2) Saha teknisyeni belirtilmediği için sistem otomatik varsayılan teknisyen (`In Vivo Teknisyeni 1/2`) atamışsa
     if (
         conflict.conflict_type == ConflictType.PERSONNEL_OVERLAP
         and ("Teknisyen" in title_str or "invivo_" in (conflict.description or "").lower())
@@ -4218,7 +4060,6 @@ def classify_conflict_record(
             }
         )
 
-    # 3) TIIS / CoA PDF henüz yüklenmemişse veya ekstraksiyon saati/cihazı manuel teyit edilmemişse
     study_code = study.study_code if study else ""
     has_docs = bool(
         study_code in doc_study_codes
@@ -4457,7 +4298,6 @@ def recompute_all_conflicts(
                 template=tpl,
                 preserve_approved_weekend_step_ids=approved_wk_steps,
             )
-            # Aynı kişi-gün için 9 saat iş yükü aşımı uyarısını tekilleştir (aşımı tetikleyen son çalışmada tut)
             for c, _ in findings:
                 if (c.title or "").startswith("9 Saat İş Yükü Aşımı:"):
                     if c.title in seen_workload_titles:

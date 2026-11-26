@@ -1,14 +1,30 @@
 import re
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.audit_log import AuditLog
+from app.models.conflict import Conflict
+from app.models.document import Document
+from app.models.raw_data_verification import (
+    RawDraftApproval,
+    RawFieldVerification,
+    RawManualEntry,
+    RawManualEntryVersion,
+    RawReportApproval,
+    RawScanBatch,
+    RawScanFieldReading,
+    RawScanPage,
+    RawSharedSourceLink,
+)
+from app.models.sample import SampleRecord
 from app.models.study import Study
+from app.models.study_step import StudyStep
 from app.models.user import User
 from app.schemas.study import StudyOut, StudyCreate
 from app.services.study_plan_docx import generate_study_plan_docx
-from app.utils.security import require_management_read, require_management_write
+from app.utils.security import require_management_read, require_management_write, require_yigit_kadir
 
 router = APIRouter(prefix="/studies", tags=["GLP Çalışmaları (Studies)"])
 
@@ -99,3 +115,139 @@ def export_study_plan_docx(
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def purge_study_cascade(db: Session, study: Study, *, delete_linked_sample: bool = False) -> dict:
+    """Bir GLP çalışmasını tüm bağlı adımlar, çakışmalar, ham veriler, taramalar ve belgeleriyle temizler."""
+    sid = study.id
+    scode = study.study_code
+
+    db.query(RawReportApproval).filter(RawReportApproval.study_id == sid).delete(synchronize_session=False)
+    db.query(RawDraftApproval).filter(RawDraftApproval.study_id == sid).delete(synchronize_session=False)
+    db.query(RawSharedSourceLink).filter(
+        or_(RawSharedSourceLink.study_id == sid, RawSharedSourceLink.source_study_id == sid)
+    ).delete(synchronize_session=False)
+    db.query(RawFieldVerification).filter(RawFieldVerification.study_id == sid).delete(synchronize_session=False)
+
+    batch_ids = [b[0] for b in db.query(RawScanBatch.id).filter(RawScanBatch.study_id == sid).all()]
+    if batch_ids:
+        db.query(RawScanFieldReading).filter(RawScanFieldReading.batch_id.in_(batch_ids)).delete(synchronize_session=False)
+        db.query(RawScanPage).filter(RawScanPage.batch_id.in_(batch_ids)).delete(synchronize_session=False)
+        db.query(RawScanBatch).filter(RawScanBatch.id.in_(batch_ids)).delete(synchronize_session=False)
+
+    entry_ids = [e[0] for e in db.query(RawManualEntry.id).filter(RawManualEntry.study_id == sid).all()]
+    if entry_ids:
+        db.query(RawManualEntryVersion).filter(RawManualEntryVersion.entry_id.in_(entry_ids)).delete(synchronize_session=False)
+        db.query(RawManualEntry).filter(RawManualEntry.id.in_(entry_ids)).delete(synchronize_session=False)
+
+    db.query(Conflict).filter(
+        or_(Conflict.study_id == sid, Conflict.related_study_id == sid)
+    ).delete(synchronize_session=False)
+
+    for st in db.query(StudyStep).filter(StudyStep.study_id == sid).all():
+        st.assignees = []
+        db.delete(st)
+
+    db.query(Document).filter(
+        or_(
+            Document.dossier_key == scode,
+            Document.dossier_key.like(f"%:{sid}"),
+            Document.primary_study_code == scode,
+        )
+    ).delete(synchronize_session=False)
+
+    deleted_sample = False
+    if delete_linked_sample and scode:
+        cnt = db.query(SampleRecord).filter(SampleRecord.study_code == scode).delete(synchronize_session=False)
+        deleted_sample = cnt > 0
+
+    db.delete(study)
+    return {"study_id": sid, "study_code": scode, "deleted_linked_sample": deleted_sample}
+
+
+@router.post(
+    "/reset-all-data",
+    summary="Tüm Operasyonel Çalışma, Numune, Plan, Ham Veri ve Belge Kayıtlarını Sıfırla (Sadece Yiğit Kadir)",
+)
+def reset_all_operational_data(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_yigit_kadir),
+):
+    """Test başlangıcı için tüm çalışma, numune, adım, çakışma, ham veri ve belgeleri siler;
+    kullanıcıları, rolleri, cihazları, odaları ve kalibrasyonları KORUR."""
+    studies_count = db.query(Study).count()
+    samples_count = db.query(SampleRecord).count()
+    docs_count = db.query(Document).count()
+
+    db.query(RawReportApproval).delete(synchronize_session=False)
+    db.query(RawDraftApproval).delete(synchronize_session=False)
+    db.query(RawSharedSourceLink).delete(synchronize_session=False)
+    db.query(RawFieldVerification).delete(synchronize_session=False)
+    db.query(RawScanFieldReading).delete(synchronize_session=False)
+    db.query(RawScanPage).delete(synchronize_session=False)
+    db.query(RawScanBatch).delete(synchronize_session=False)
+    db.query(RawManualEntryVersion).delete(synchronize_session=False)
+    db.query(RawManualEntry).delete(synchronize_session=False)
+    db.query(Conflict).delete(synchronize_session=False)
+
+    for st in db.query(StudyStep).all():
+        st.assignees = []
+        db.delete(st)
+    db.flush()
+
+    db.query(Study).delete(synchronize_session=False)
+    db.query(SampleRecord).delete(synchronize_session=False)
+    db.query(Document).delete(synchronize_session=False)
+
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            user_email=current_user.email,
+            entity_name="System",
+            entity_id=0,
+            action="RESET_ALL_OPERATIONAL_DATA",
+            old_values={
+                "studies_deleted": studies_count,
+                "samples_deleted": samples_count,
+                "documents_deleted": docs_count,
+            },
+            reason=f"{current_user.username}: Tüm operasyonel çalışma, numune, ham veri ve belge kayıtları test amaçlı sıfırlandı.",
+        )
+    )
+    db.commit()
+    return {
+        "status": "success",
+        "studies_deleted": studies_count,
+        "samples_deleted": samples_count,
+        "documents_deleted": docs_count,
+    }
+
+
+@router.delete(
+    "/{study_id}",
+    summary="GLP Çalışmasını ve Bağlı Tüm Verilerini Sil (Sadece Yiğit Kadir)",
+)
+def delete_study_by_id(
+    study_id: int,
+    delete_linked_sample: bool = Query(True, description="True ise aynı çalışma kodundaki Numune Takip kaydını da siler"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_yigit_kadir),
+):
+    study = db.query(Study).filter(Study.id == study_id).first()
+    if not study:
+        raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")
+
+    summary = purge_study_cascade(db, study, delete_linked_sample=delete_linked_sample)
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            user_email=current_user.email,
+            entity_name="Study",
+            entity_id=study_id,
+            action="DELETE_STUDY_ADMIN",
+            old_values=summary,
+            reason=f"{current_user.username}: '{summary['study_code']}' GLP çalışması ve bağlı tüm kayıtları silindi.",
+        )
+    )
+    db.commit()
+    return {"status": "success", **summary}

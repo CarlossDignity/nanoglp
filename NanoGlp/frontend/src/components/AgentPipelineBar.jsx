@@ -43,14 +43,14 @@ const TONES = {
   },
 };
 
-/** Dossier verisinden (aggregate_dossier çıktısı) 5 adımlık denetim hattı durumunu türetir. */
+
 export function buildPipelineSteps(dossier) {
   const totalDocs = dossier?.total_documents ?? 0;
   const codes = dossier?.study_codes || [];
   const sd = dossier?.sd_resolution;
   const birthCheck = (dossier?.cross_checks || []).find((c) => c.check === 'ANIMAL_BIRTH_DATE');
 
-  // 3) SD denetimi
+
   let sdStep;
   if (sd?.status === 'MULTIPLE_CANDIDATES') {
     sdStep = {
@@ -85,7 +85,7 @@ export function buildPipelineSteps(dossier) {
     };
   }
 
-  // 4) Çapraz belge kontrolü
+
   let crossStep;
   if (birthCheck?.status === 'MISMATCH') {
     crossStep = { tone: 'red', badge: 'GLP Uyarısı Yakalandı', Badge: AlertTriangle };
@@ -148,7 +148,7 @@ export function buildPipelineSteps(dossier) {
   ];
 }
 
-/** FAZ 7 — "AI Vision & GLP Denetim Hattı" (Agent Pipeline) yatay şeridi */
+
 export default function AgentPipelineBar({ dossier }) {
   const steps = buildPipelineSteps(dossier);
 

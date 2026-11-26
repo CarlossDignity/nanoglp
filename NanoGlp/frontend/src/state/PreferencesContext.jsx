@@ -13,29 +13,30 @@ function applyHtmlTheme(theme) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const isDark = theme === 'dark';
+  root.setAttribute('data-design', 'untitledui');
   if (isDark) {
     root.classList.add('dark');
     root.setAttribute('data-theme', 'dark');
     root.style.colorScheme = 'dark';
-    root.style.backgroundColor = '#090d16';
-    root.style.color = '#f8fafc';
+    root.style.backgroundColor = '#0C111D';
+    root.style.color = '#F5F5F6';
     if (document.body) {
       document.body.classList.add('dark');
       document.body.style.colorScheme = 'dark';
-      document.body.style.backgroundColor = '#090d16';
-      document.body.style.color = '#f8fafc';
+      document.body.style.backgroundColor = '#0C111D';
+      document.body.style.color = '#F5F5F6';
     }
   } else {
     root.classList.remove('dark');
     root.setAttribute('data-theme', 'light');
     root.style.colorScheme = 'light';
-    root.style.backgroundColor = '#f8fafc';
-    root.style.color = '#0f172a';
+    root.style.backgroundColor = '#F9FAFB';
+    root.style.color = '#101828';
     if (document.body) {
       document.body.classList.remove('dark');
       document.body.style.colorScheme = 'light';
-      document.body.style.backgroundColor = '#f8fafc';
-      document.body.style.color = '#0f172a';
+      document.body.style.backgroundColor = '#F9FAFB';
+      document.body.style.color = '#101828';
     }
   }
 }
@@ -56,7 +57,7 @@ function detectInitialTheme() {
       return saved;
     }
   } catch {
-    /* ignore */
+
   }
   applyHtmlTheme('light');
   return 'light';
@@ -79,7 +80,7 @@ function detectInitialLang() {
       return saved;
     }
   } catch {
-    /* ignore */
+
   }
   applyHtmlLang('tr');
   return 'tr';
@@ -94,7 +95,7 @@ export function PreferencesProvider({ children }) {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
-      /* ignore */
+
     }
   }, [theme]);
 
@@ -103,7 +104,7 @@ export function PreferencesProvider({ children }) {
     try {
       localStorage.setItem(LANG_STORAGE_KEY, lang);
     } catch {
-      /* ignore */
+
     }
   }, [lang]);
 
@@ -116,7 +117,7 @@ export function PreferencesProvider({ children }) {
         setLangState('en');
       }
     } catch {
-      /* ignore */
+
     }
   }, []);
 
@@ -128,7 +129,7 @@ export function PreferencesProvider({ children }) {
         if (parsed?.username) syncUserLanguagePreference(parsed.username);
       }
     } catch {
-      /* ignore */
+
     }
   }, [syncUserLanguagePreference]);
 
@@ -138,7 +139,7 @@ export function PreferencesProvider({ children }) {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, normalized);
     } catch {
-      /* ignore */
+
     }
     setThemeState(normalized);
   }, []);
@@ -150,7 +151,7 @@ export function PreferencesProvider({ children }) {
       try {
         localStorage.setItem(THEME_STORAGE_KEY, next);
       } catch {
-        /* ignore */
+
       }
       return next;
     });
@@ -163,7 +164,7 @@ export function PreferencesProvider({ children }) {
       localStorage.setItem(LANG_MANUAL_KEY, '1');
       localStorage.setItem(LANG_STORAGE_KEY, normalized);
     } catch {
-      /* ignore */
+
     }
     setLangState(normalized);
   }, []);
@@ -230,31 +231,30 @@ export function usePreferences() {
   return ctx;
 }
 
-/**
- * Kurumsal TR | EN Dil Değiştirici + İki Parçalı [ ☀️ Açık | 🌙 Koyu ] Tema Anahtarı
- */
+
 export function ThemeLanguageControls({ variant = 'header' }) {
   const { theme, setTheme, lang, setLang } = usePreferences();
   const isLogin = variant === 'login';
+  const isDark = theme === 'dark';
 
   return (
     <div
       data-no-i18n="true"
-      className={`inline-flex items-center gap-2 ${isLogin ? 'text-xs' : 'text-xs'}`}
+      className={`inline-flex items-center gap-2.5 ${isLogin ? 'text-xs' : 'text-xs'}`}
     >
-      {/* TR | EN Segmented Toggle */}
+
       <div
         role="group"
         aria-label="Language switcher"
-        className="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 font-mono text-[11px]"
+        className="inline-flex items-center rounded-lg border border-[#D0D5DD] dark:border-[#333741] bg-[#F9FAFB] dark:bg-[#161B26] p-0.5 text-[11px] shadow-[0_1px_2px_rgba(16,24,40,0.05)]"
       >
         <button
           type="button"
           onClick={() => setLang('tr')}
-          className={`px-2 py-0.5 rounded-sm font-semibold transition ${
+          className={`px-2.5 py-0.5 rounded-md font-semibold transition-all duration-200 ${
             lang === 'tr'
-              ? 'bg-slate-900 text-white dark:bg-blue-600 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-[#7F56D9] text-[#101828] dark:text-white shadow-xs'
+              : 'text-[#667085] dark:text-[#94969C] hover:text-[#101828] dark:hover:text-white'
           }`}
           title="Türkçe"
         >
@@ -263,10 +263,10 @@ export function ThemeLanguageControls({ variant = 'header' }) {
         <button
           type="button"
           onClick={() => setLang('en')}
-          className={`px-2 py-0.5 rounded-sm font-semibold transition ${
+          className={`px-2.5 py-0.5 rounded-md font-semibold transition-all duration-200 ${
             lang === 'en'
-              ? 'bg-slate-900 text-white dark:bg-blue-600 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-[#7F56D9] text-[#101828] dark:text-white shadow-xs'
+              : 'text-[#667085] dark:text-[#94969C] hover:text-[#101828] dark:hover:text-white'
           }`}
           title="English"
         >
@@ -274,39 +274,33 @@ export function ThemeLanguageControls({ variant = 'header' }) {
         </button>
       </div>
 
-      {/* [ ☀️ Açık | 🌙 Koyu ] Segmented Theme Switch */}
-      <div
-        role="group"
-        aria-label="Theme switcher"
-        className="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px]"
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={isDark}
+        aria-label={lang === 'en' ? 'Toggle light and dark theme' : 'Açık ve koyu tema geçişi'}
+        onClick={() => setTheme(isDark ? 'light' : 'dark')}
+        title={isDark ? (lang === 'en' ? 'Switch to Light Mode' : 'Açık Moda Geç') : (lang === 'en' ? 'Switch to Dark Mode' : 'Koyu Moda Geç')}
+        className="group relative inline-flex items-center h-7 w-[68px] rounded-full p-0.5 transition-colors duration-300 border border-[#D0D5DD] dark:border-[#333741] bg-[#F2F4F7] dark:bg-[#1F242F] shadow-inner focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7F56D9]"
       >
-        <button
-          type="button"
-          onClick={() => setTheme('light')}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-semibold transition ${
-            theme === 'light'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        <span className="sr-only">{isDark ? 'Koyu' : 'Açık'}</span>
+        <span className="w-full flex items-center justify-between px-1.5 text-[10px] font-semibold select-none pointer-events-none">
+          <Sun className={`w-3.5 h-3.5 transition-opacity duration-200 ${isDark ? 'text-[#94969C] opacity-60' : 'text-amber-500 opacity-0'}`} />
+          <Moon className={`w-3.5 h-3.5 transition-opacity duration-200 ${isDark ? 'text-[#D6BBFB] opacity-0' : 'text-[#667085] opacity-70'}`} />
+        </span>
+        <span
+          className={`absolute top-0.5 left-0.5 h-6 w-8 rounded-full bg-white dark:bg-[#7F56D9] shadow-md flex items-center justify-center transform transition-transform duration-300 ease-out ${
+            isDark ? 'translate-x-[30px]' : 'translate-x-0'
           }`}
-          title={lang === 'en' ? 'Light Mode' : 'Açık Mod'}
         >
-          <Sun className={`w-3.5 h-3.5 ${theme === 'light' ? 'text-amber-300' : 'text-amber-400'}`} />
-          <span>{lang === 'en' ? 'Light' : 'Açık'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTheme('dark')}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-semibold transition ${
-            theme === 'dark'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-          title={lang === 'en' ? 'Dark Mode' : 'Koyu Mod'}
-        >
-          <Moon className={`w-3.5 h-3.5 ${theme === 'dark' ? 'text-white' : 'text-slate-500'}`} />
-          <span>{lang === 'en' ? 'Dark' : 'Koyu'}</span>
-        </button>
-      </div>
+          {isDark ? (
+            <Moon className="w-3.5 h-3.5 text-white" />
+          ) : (
+            <Sun className="w-3.5 h-3.5 text-amber-500" />
+          )}
+        </span>
+      </button>
     </div>
   );
 }

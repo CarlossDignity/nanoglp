@@ -70,48 +70,9 @@ const fmtIsoDate = (iso) => {
 
 const CAP_DOT = { OK: 'bg-emerald-500', FLEX: 'bg-amber-400', EXCEEDED: 'bg-red-500' };
 
-/** FAZ 8.1 — Kafes (Fiziksel + Dr. Anoop esneklik) ve 24-72s cihaz kapasite bilgi etiketleri. */
-function CapacityTags({ info }) {
-  if (!info || (!info.cage && !(info.equipment || []).length)) return null;
-  const cage = info.cage;
-  return (
-    <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 text-xs space-y-1.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Kapasite Kontrolü</p>
-      {cage && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-800">
-          <span className={`w-1.5 h-1.5 rounded-full ${CAP_DOT[cage.level] || CAP_DOT.OK}`} />
-          <span className="font-medium">{cage.room_label}</span>
-          <span className="font-mono tabular-nums">
-            {cage.required} kafes · en yoğun gün {cage.peak_total} / Fiziksel {cage.physical} · Planlama {cage.planning_capacity}
-          </span>
-          <span className="text-slate-500">(Dr. Anoop esneklik %{cage.flexibility_pct})</span>
-          {cage.level === 'FLEX' && (
-            <span className="border border-amber-300 bg-amber-50 text-amber-900 rounded px-1.5 py-0.5">
-              Bilgi: esneklik payı kullanılıyor — çalışma engellenmedi
-            </span>
-          )}
-          {cage.level === 'EXCEEDED' && (
-            <span className="border border-red-300 bg-red-50 text-red-900 rounded px-1.5 py-0.5">
-              Planlama kapasitesi aşıldı{cage.first_free_date ? ` — ilk uygun başlangıç ${fmtIsoDate(cage.first_free_date)}` : ''}
-            </span>
-          )}
-        </p>
-      )}
-      {(info.equipment || []).map((eq) => (
-        <p key={`${eq.equipment_code}-${eq.window_start}`} className="flex flex-wrap items-center gap-x-2 text-slate-800">
-          <span className={`w-1.5 h-1.5 rounded-full ${CAP_DOT[eq.level] || CAP_DOT.OK}`} />
-          <span className="font-medium">{eq.equipment_name}</span>
-          <span className="font-mono text-[10px] text-slate-400">{eq.equipment_code}</span>
-          <span className="font-mono tabular-nums">
-            {eq.hours} saat · {eq.used} / {eq.capacity} eşzamanlı
-          </span>
-          {eq.level === 'EXCEEDED' && (
-            <span className="border border-red-300 bg-red-50 text-red-900 rounded px-1.5 py-0.5">Cihaz kapasitesi aşıldı</span>
-          )}
-        </p>
-      ))}
-    </div>
-  );
+
+function CapacityTags() {
+  return null;
 }
 
 const DAY_NAMES_TR = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
@@ -127,7 +88,7 @@ function toMondayISO(isoDate) {
   if (!isoDate) return todayISO();
   const [y, m, d] = isoDate.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
-  const day = dt.getDay(); // 0=Paz, 1=Pzt...
+  const day = dt.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   dt.setDate(dt.getDate() + diff);
   const yy = dt.getFullYear();
@@ -172,7 +133,7 @@ export default function Planning({ onScheduled }) {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // FAZ 6: Belge Yükleme ekranından AI ile çıkarılan veriler (yalnızca öneri; kullanıcı doğrular)
+
   const [prefill, setPrefill] = useState(() => location.state?.prefill || null);
 
   const [templates, setTemplates] = useState([]);
@@ -190,7 +151,7 @@ export default function Planning({ onScheduled }) {
     return String(prefill?.study_director_id || '');
   });
 
-  // FAZ 6.3: Kalıcı Master Operasyon Takvimi state'i
+
   const [calendarData, setCalendarData] = useState({
     studies: [],
     all_steps: [],
@@ -200,7 +161,7 @@ export default function Planning({ onScheduled }) {
     default_focus_week: toMondayISO(todayISO()),
   });
   const [loadingCalendar, setLoadingCalendar] = useState(true);
-  const [viewMode, setViewMode] = useState('study'); // 'study' | 'weekly' | 'daily'
+  const [viewMode, setViewMode] = useState('study');
   const [weekStart, setWeekStart] = useState(() => toMondayISO(todayISO()));
   const [dailyDate, setDailyDate] = useState(() => todayISO());
   const [calendarStudyFilter, setCalendarStudyFilter] = useState('ALL');
@@ -311,7 +272,7 @@ export default function Planning({ onScheduled }) {
       .catch(() => {});
 
     loadCalendar();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, []);
 
   const clearPrefill = () => {
@@ -346,7 +307,7 @@ export default function Planning({ onScheduled }) {
     );
   }, [studyCode, startDate, result, calendarData.studies]);
 
-  // Gün 0 seçimine göre şablon önizlemesi: mevcut çalışmanın çözülmüş takvimi varsa onu baz alır
+
   const preview = useMemo(() => {
     if (!template || !startDate) return [];
     if (matchedFormStudy?.steps?.length === template.steps.length) {
@@ -648,7 +609,7 @@ export default function Planning({ onScheduled }) {
     [result]
   );
 
-  // Haftalık takvim 7 gün (Pzt..Paz) hesaplaması
+
   const weekDays = useMemo(() => {
     const monday = toMondayISO(weekStart);
     return Array.from({ length: 7 }, (_, i) => {
@@ -730,10 +691,10 @@ export default function Planning({ onScheduled }) {
     return map;
   }, [filteredAllSteps]);
 
-  // Günlük saatlik akış (08:00 - 18:00)
+
   const dailySteps = useMemo(() => stepsByDay[dailyDate] || [], [stepsByDay, dailyDate]);
   const hourlySlots = useMemo(() => {
-    const hours = Array.from({ length: 11 }, (_, idx) => 8 + idx); // 08:00 .. 18:00
+    const hours = Array.from({ length: 11 }, (_, idx) => 8 + idx);
     return hours.map((h) => {
       const slotStart = new Date(`${dailyDate}T${String(h).padStart(2, '0')}:00:00`);
       const slotEnd = new Date(`${dailyDate}T${String(h + 1).padStart(2, '0')}:00:00`);
@@ -754,15 +715,11 @@ export default function Planning({ onScheduled }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-900">
-            Çoklu Çalışma Planlama & Kalıcı Master Operasyon Takvimi
+            Çalışma Planlama &amp; Takvim
           </h2>
-          <p className="text-sm text-slate-500">
-            Kayıtlı taslak ve onaylı çalışmaların takvimleri kalıcı olarak saklanır; çakışma çözümleri, haftalık/günlük
-            akış ve çalışma onayları tek ekrandan yönetilir.
-          </p>
         </div>
 
-        {/* Görünüm Sekmeleri ve Çakışmaları Yeniden Hesapla */}
+
         <div className="flex flex-wrap items-center gap-2">
           {!isReadOnly && (
             <button
@@ -816,7 +773,7 @@ export default function Planning({ onScheduled }) {
         </div>
       </div>
 
-      {/* FAZ 6.3 & 8.4: Kayıtlı & Taslak Çalışmalar Açılır/Kapanır (Collapsible) Seçim Paneli */}
+
       <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
         <button
           type="button"
@@ -849,7 +806,7 @@ export default function Planning({ onScheduled }) {
 
         {isStudiesListOpen && (
           <div className="border-t border-slate-200 p-4 space-y-3">
-            {/* Hızlı Arama ve Durum Filtreleri */}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative flex-1 min-w-[240px] max-w-md">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1357,12 +1314,10 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* =====================================================================
-          SEKME 1: SEÇİLİ ÇALIŞMA DETAY, ÇAKIŞMA ÇÖZÜM MERKEZİ, ONAY VE GANTT
-         ===================================================================== */}
+
       {viewMode === 'study' && result && (
         <>
-          {/* Seçili Çalışma Üst Aksiyon ve Onay Kartı */}
+
           <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -1484,7 +1439,7 @@ export default function Planning({ onScheduled }) {
             </div>
           )}
 
-          {/* Biyolojik Plan Revizyonu (SD Onayı) ve Kaynak Sapma İzleme Kartı */}
+
           {((result.source_deviations && result.source_deviations.length > 0) ||
             (result.revision_proposals && result.revision_proposals.length > 0) ||
             (result.ineligible_revision_steps && result.ineligible_revision_steps.length > 0) ||
@@ -1538,7 +1493,7 @@ export default function Planning({ onScheduled }) {
               </div>
 
               <div className="p-5 space-y-4 text-xs">
-                {/* Kaynak Biyolojik Referans Adımı ve Korunan Geçmiş Sapma */}
+
                 {(result.source_deviations || []).map((src) => (
                   <div
                     key={src.step_id || src.step_order}
@@ -1583,7 +1538,7 @@ export default function Planning({ onScheduled }) {
                   </div>
                 ))}
 
-                {/* Onaylanmış Biyolojik Revizyon Geçmişi */}
+
                 {result.biological_revisions?.length > 0 && (
                   <div
                     data-testid="bio-revision-history"
@@ -1636,7 +1591,7 @@ export default function Planning({ onScheduled }) {
                   </div>
                 )}
 
-                {/* Revizyon Önizleme Paneli */}
+
                 {bioRevisionPreview && (
                   <div
                     data-testid="bio-revision-preview-panel"
@@ -1662,7 +1617,7 @@ export default function Planning({ onScheduled }) {
                       )}
                     </div>
 
-                    {/* Etkilenen ve Uygun Olmayan Bağımlı Adımlar Tablosu */}
+
                     {bioRevisionPreview.all_dependent_steps?.length > 0 ? (
                       <div className="overflow-x-auto border border-slate-200 rounded-md">
                         <table className="w-full text-xs">
@@ -1730,7 +1685,7 @@ export default function Planning({ onScheduled }) {
                       <p className="text-slate-600 italic">Bu çalışmada bağımlı biyolojik gözlem adımı bulunamadı.</p>
                     )}
 
-                    {/* Yeni Saatlerde Oluşan / Devam Eden Engeller */}
+
                     {bioRevisionPreview.blocking_conflicts?.length > 0 ? (
                       <div
                         data-testid="bio-preview-blockers"
@@ -1764,7 +1719,7 @@ export default function Planning({ onScheduled }) {
                       </div>
                     )}
 
-                    {/* SD Revizyon Onay Formu */}
+
                     {!isReadOnly && (
                       <div className="border-t border-slate-200 pt-3.5 space-y-3">
                         <div>
@@ -1959,9 +1914,7 @@ export default function Planning({ onScheduled }) {
         </>
       )}
 
-      {/* =====================================================================
-          SEKME 2: HAFTALIK MASTER TAKVİM (PAZARTESİ - PAZAR GRİD)
-         ===================================================================== */}
+
       {viewMode === 'weekly' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-200 space-y-3">
@@ -2109,9 +2062,7 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* =====================================================================
-          SEKME 3: GÜNLÜK SAATLİK AKIŞ (08:00 - 18:00)
-         ===================================================================== */}
+
       {viewMode === 'daily' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-200 space-y-3">

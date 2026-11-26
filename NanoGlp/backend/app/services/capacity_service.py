@@ -1,14 +1,3 @@
-"""
-FAZ 8.1 — Kapasite, Kısıtlama ve Uzun Süreli Cihaz Motoru
-
-1) Test Kısıtlama Takvimi (Blackout): Gün 0 kısıtlama aralığındaysa `restricted_until + 1` (ilk iş günü) tarihine öteler.
-2) Kafes Kapasitesi: Sistem Planlama Kapasitesi = Fiziksel Kafes × (1 + Dr. Anoop Esneklik % / 100).
-     - Doluluk ≤ Fiziksel Kafes            → OK
-     - Fiziksel < Doluluk ≤ Planlama Kap.  → FLEX  (engellemez; yalnızca bilgi etiketi)
-     - Doluluk > Planlama Kapasitesi       → EXCEEDED (kapasite uyarısı + ilk boşalan tarihe yönlendirme)
-3) 24-72+ saatlik darboğaz cihazları (EQ-WB-001 su banyosu mevcut motorda; EQ-INC-001 CO2 inkübatör,
-   EQ-OVN-001 etüv/inkübatör burada) eşzamanlı çalışma kapasitesi denetimi. 15 dakikalık kısa cihazlar dahil değildir.
-"""
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,9 +34,6 @@ def _tpl_for(code: Optional[str]) -> Optional[StudyTemplate]:
     return TEMPLATES.get(resolve_template_code(code)) if code else None
 
 
-# ---------------------------------------------------------------------------
-# 1) TEST KISITLAMA TAKVİMİ
-# ---------------------------------------------------------------------------
 def _restriction_matches(r: TestRestriction, template_code: str, g0: date) -> bool:
     if not r.is_active:
         return False
@@ -128,7 +114,6 @@ def persist_auto_schedule_notice(study: Study, shift: Dict[str, Any]) -> None:
     else:
         existing = meta.get("auto_schedule_notice")
         if existing and existing.get("new_start_date") == shift["g0"].isoformat():
-            # Aynı (zaten ötelenmiş) Gün 0 ile yeniden planlama (çakışma çözümü vb.) → notu koru
             if existing.get("text") and existing["text"] not in lines:
                 lines.append(existing["text"])
         else:
@@ -141,9 +126,6 @@ def get_auto_schedule_notice(study: Study) -> Optional[Dict[str, Any]]:
     return (study.dossier_metadata or {}).get("auto_schedule_notice")
 
 
-# ---------------------------------------------------------------------------
-# 2) KAFES KAPASİTESİ
-# ---------------------------------------------------------------------------
 def _span_days(tpl: StudyTemplate, offset_days: int = 0) -> int:
     return max((ts.day for ts in tpl.steps), default=0) + max(0, offset_days)
 
@@ -220,9 +202,6 @@ def _cage_eval(
     }
 
 
-# ---------------------------------------------------------------------------
-# 3) 24-72+ SAATLİK UZUN SÜRELİ CİHAZLAR VE EŞZAMANLI TEPE KULLANIM (SWEEP-LINE)
-# ---------------------------------------------------------------------------
 def compute_peak_concurrent_details(
     window_start: datetime,
     window_end: datetime,
@@ -270,7 +249,6 @@ def compute_peak_concurrent_details(
 
         c_start = max(window_start, o_start)
         c_end = min(window_end, o_end)
-        # Yarı-açık [start, end) kesişim koşulu: max(start) < min(end)
         if c_start < c_end:
             clamped.append((c_start, c_end, item, key))
             if key not in seen_overlap_keys:
@@ -287,10 +265,6 @@ def compute_peak_concurrent_details(
             "peak_time": window_start,
         }
 
-    # Sweep-line aday noktaları: yarı-açık aralıklarda eşzamanlı maksimum küme her zaman
-    # aktif aralıklardan birinin sol uç noktasında (c_start) gerçekleşir.
-    # Aynı anda biten (-1) aralıklar `c_s <= t < c_e` koşulundaki `< c_e` sayesinde
-    # tam `t == c_e` anında otomatik olarak kapsam dışı kalır.
     candidate_times = sorted({window_start} | {c_s for c_s, _, _, _ in clamped})
     peak_other = 0
     peak_items: List[Any] = []
@@ -408,9 +382,6 @@ def _equipment_eval(
     return results
 
 
-# ---------------------------------------------------------------------------
-# BİRLEŞİK RAPOR VE ÇAKIŞMA ÜRETİMİ
-# ---------------------------------------------------------------------------
 def _cage_message(c: Dict[str, Any]) -> str:
     base = (
         f"{c['room_label']}: bu çalışma {c['required']} kafes gerektiriyor; en yoğun gün doluluğu "
@@ -486,10 +457,6 @@ def find_first_free_g0(
 def evaluate_capacity_conflicts(
     db: Session, study: Study, steps: List[Any], template: Optional[StudyTemplate] = None
 ) -> List[Tuple[Conflict, List[int]]]:
-    """
-    Çakışma motoruna eklenen FAZ 8.1 denetimleri. Kaydedilmemiş (db.add edilmemiş) Conflict nesneleri döner.
-    FLEX seviyesi çakışma ÜRETMEZ (yalnızca bilgi etiketi); EXCEEDED seviyesi CRITICAL kapasite uyarısı üretir.
-    """
     tpl = template or _tpl_for(study.template_code)
     if tpl is None or not steps:
         return []
@@ -564,9 +531,6 @@ def is_capacity_conflict(conflict: Conflict) -> bool:
     )
 
 
-# ---------------------------------------------------------------------------
-# AYARLAR EKRANI İÇİN ODA DOLULUK ÖZETİ
-# ---------------------------------------------------------------------------
 def room_capacity_overview(db: Session) -> List[Dict[str, Any]]:
     rooms = ensure_default_room_capacities(db)
     today = date.today()

@@ -18,7 +18,7 @@ import {
 import { conflictTypeLabel, fmtDateWeekday } from '../utils/format';
 import { usePreferences } from '../state/PreferencesContext';
 
-/** Çakışma tipi + önem derecesine göre net kategori rozeti metni */
+
 const categoryLabel = (type, severity) => {
   if (type === 'EQUIPMENT_OVERLAP') return 'CİHAZ KAPASİTE KİLİDİ';
   if (type === 'BIOLOGICAL_TIME_VIOLATION') {
@@ -29,7 +29,7 @@ const categoryLabel = (type, severity) => {
   return (conflictTypeLabel[type] || type || 'ÇAKIŞMA').toUpperCase();
 };
 
-/** Yumuşak renkli ikon dairesi için ikon seçimi */
+
 const iconFor = (type, severity) => {
   if (severity === 'WARNING') return CalendarClock;
   if (type === 'EQUIPMENT_OVERLAP') return Wrench;
@@ -47,11 +47,7 @@ const actionIconFor = (action) => {
   return Wrench;
 };
 
-/**
- * FAZ 7 — "Important Alerts Card" tasarım dili:
- * sol ikon dairesi · kategori + etkilenen adım rozetleri · açıklama · hiyerarşik tek tık çözüm butonları.
- * `steps` verilirse etkilenen adım rozeti (örn. "G9 • 08.08.2026 Cmt") gösterilir.
- */
+
 export default function ConflictAlert({
   conflicts = [],
   title,
@@ -88,7 +84,7 @@ export default function ConflictAlert({
         hasCritical ? 'border-red-300 dark:border-red-900' : 'border-amber-300 dark:border-amber-800'
       }`}
     >
-      {/* Başlık şeridi */}
+
       <div
         className={`px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-b ${
           hasCritical
@@ -125,7 +121,7 @@ export default function ConflictAlert({
         </div>
       </div>
 
-      {/* Uyarı kartları */}
+
       <ul className="p-3 space-y-3 bg-slate-50/50">
         {conflicts.map((c) => {
           const type = c.type || c.conflict_type;
@@ -155,7 +151,7 @@ export default function ConflictAlert({
               </span>
 
               <div className="flex-1 min-w-0 space-y-2.5">
-                {/* Rozetler */}
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   {c.study_code && (
                     <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-900 text-white">

@@ -1,9 +1,3 @@
-"""
-Study-scoped GLP Raw Data Form (FM.090, FM.091, FM.084, FM.219, FM.180, FM.177,
-FM.225, FM.083, Hayvan Orijin, FM.024, HADYEK) Vision OCR extraction and
-Draft Report section status tracking.
-"""
-
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -265,9 +259,6 @@ def _fmt_ddmmyyyy(val: Any) -> str:
     return s
 
 
-# ---------------------------------------------------------------------------
-# 1) FM.090 — Section 22.1 Mortality (Table 14)
-# ---------------------------------------------------------------------------
 FM090_SCHEMA = {
     "name": "fm090_mortality",
     "strict": True,
@@ -416,9 +407,6 @@ def extract_fm090(content: bytes, filename: str, study_code: str, animal_count: 
     return {"form_code": "FM090", "study_code": study_code, "sex": sex, "rows": rows, "summary": summary}
 
 
-# ---------------------------------------------------------------------------
-# 2) FM.091 — Section 22.2 (Table 15) & Section 22.3 (Table 16)
-# ---------------------------------------------------------------------------
 FM091_SCHEMA = {
     "name": "fm091_clinical_signs",
     "strict": True,
@@ -547,9 +535,6 @@ def extract_fm091(content: bytes, filename: str, study_code: str) -> dict[str, A
     return {"form_code": "FM091", "study_code": study_code, "sex": sex, "rows": rows, "summary": summary}
 
 
-# ---------------------------------------------------------------------------
-# 3) FM.219 — Section 22.5 (Table 18) & Section 10.5
-# ---------------------------------------------------------------------------
 FM219_SCHEMA = {
     "name": "fm219_administration",
     "strict": True,
@@ -640,9 +625,6 @@ def extract_fm219(content: bytes, filename: str, study_code: str) -> dict[str, A
     return {"form_code": "FM219", "study_code": study_code, "rows": rows, "summary": summary}
 
 
-# ---------------------------------------------------------------------------
-# 4) FM.180 — Section 22.6 (Tables 19, 21, 23, 25, 27, 29)
-# ---------------------------------------------------------------------------
 FM180_SCHEMA = {
     "name": "fm180_skin_reactions",
     "strict": True,
@@ -809,9 +791,6 @@ def extract_fm180(content: bytes, filename: str, study_code: str) -> dict[str, A
     return {"form_code": "FM180", "study_code": study_code, "rows": rows, "summary": {"row_count": len(rows)}}
 
 
-# ---------------------------------------------------------------------------
-# 5) FM.177 — Section 22.7 (Table 31) & Independent Polar / Non-Polar Evaluation
-# ---------------------------------------------------------------------------
 FM177_SCHEMA = {
     "name": "fm177_total_mean_score",
     "strict": True,
@@ -912,7 +891,6 @@ def compute_skin_scores_summary(
         if anim and tlbl:
             fm180_by_key[(anim, tlbl)] = r
 
-    # Compute from FM.180 per animal & per solvent if all 3 evaluation time points are complete
     calc_polar_anim: dict[str, tuple[str, str]] = {}
     calc_nonpolar_anim: dict[str, tuple[str, str]] = {}
     fm180_polar_complete = bool(fm180_rows)
@@ -920,7 +898,6 @@ def compute_skin_scores_summary(
 
     if fm180_rows:
         for anim in animals:
-            # Also check 30 min row for missing observations if present
             for t_check in ("Within 30 min*", *eval_times):
                 rec = fm180_by_key.get((anim, t_check))
                 if not rec:
@@ -980,7 +957,6 @@ def compute_skin_scores_summary(
             return (_norm_score_scalar(arr[offset]), _norm_score_scalar(arr[offset + 1]))
         return ("TBD", "TBD")
 
-    # Resolve Polar side
     polar_anim: dict[str, tuple[str, str]] = {}
     for idx_a, anim in enumerate(animals, 1):
         p177 = _get_177_pair(f"animal_0{idx_a}", 0)
@@ -1011,7 +987,6 @@ def compute_skin_scores_summary(
         fp = "TBD"
     polar_interp = _criterion_for_score(fp) if polar_complete else "TBD"
 
-    # Resolve Non-polar side
     nonpolar_anim: dict[str, tuple[str, str]] = {}
     for idx_a, anim in enumerate(animals, 1):
         np177 = _get_177_pair(f"animal_0{idx_a}", 2)
@@ -1129,9 +1104,6 @@ def extract_fm177(content: bytes, filename: str, study_code: str) -> dict[str, A
     return {"form_code": "FM177", "study_code": study_code, "rows": rows, "summary": summary}
 
 
-# ---------------------------------------------------------------------------
-# 6) FM.225 — Section 10.3 (Table 12 & duration/volume)
-# ---------------------------------------------------------------------------
 FM225_SCHEMA = {
     "name": "fm225_extraction",
     "strict": True,
@@ -1183,7 +1155,6 @@ def _translate_fm225_appearance_tr_to_en(tr_text: Any) -> str:
     raw = str(tr_text or "").strip()
     if not raw or raw.upper() == "TBD":
         return "TBD"
-    # If already English without unverified 'viscous' hallucination, normalize
     low = raw.casefold()
     if any(w in low for w in ("liquid", "solution")) and not any(w in low for w in ("sıvı", "sivi", "berrak", "şeffaf", "sarı")):
         return raw
@@ -1368,9 +1339,6 @@ def extract_fm225(content: bytes, filename: str, study_code: str) -> dict[str, A
     return {"form_code": "FM225", "study_code": study_code, "rows": rows, "summary": summary}
 
 
-# ---------------------------------------------------------------------------
-# 7) FM.083, Hayvan Orijin, FM.024, HADYEK (Sections 7.2, 7.3, 9)
-# ---------------------------------------------------------------------------
 FM083_SCHEMA = {
     "name": "fm083_animal_issuance",
     "strict": True,
@@ -1722,7 +1690,6 @@ def extract_study_plan_doc(content: bytes, filename: str, study_code: str) -> di
         t_u16 = content.decode("utf-16le", errors="ignore")
         full_text = t_u16 + "\r" + t_cp
 
-    # Reject Study Report disguised as Study Plan
     if "STUDY REPORT" in full_text[:1200].upper() and "STUDY PLAN" not in full_text[:1200].upper():
         raise ValueError("Yüklenen belge Çalışma Planı (Study Plan) değil, Çalışma Raporudur (Study Report).")
 
@@ -2091,7 +2058,6 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
             )
             missing_sources.append(f"[Bölüm {spec['section']}] {spec['section_title']} → Gereken kaynak: {req_msg}")
 
-    # Inspect study & dossier records
     code = study.study_code or ""
     raw_prefixes = tuple(f"{s['dossier_prefix']}:" for s in FORM_SPECS)
     raw_categories = {s["category"] for s in FORM_SPECS} | {"FM084_BODY_WEIGHT"}
@@ -2150,7 +2116,6 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
     skin_calc = compute_skin_scores_summary(fm180_rows, fm177_sum)
     fingerprints = compute_study_data_fingerprints(docs_map)
 
-    # Sponsor identity candidates & conflict detection
     sponsor_candidates: list[dict[str, str]] = []
     tiis_spon_name = _clean_val(dossier_fields.get("sponsor_name"), study.sponsor_name)
     tiis_spon_addr = _clean_val(dossier_fields.get("sponsor_address"))
@@ -2194,14 +2159,12 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         and (plan_spon_name != tiis_spon_name or plan_spon_addr != tiis_spon_addr)
     )
 
-    # Intended Use resolution (English from Plan or SD-approved English; raw Turkish kept on screen)
     raw_tr_use = _clean_val(dossier_fields.get("intended_use"))
     plan_en_use = _clean_val(plan_sum.get("intended_use_en"))
     sd_en_use = get_active_sd_field_value(study, "intended_use_en")
     active_intended_use_en = _clean_val(sd_en_use if sd_en_use != "TBD" else None, plan_en_use if plan_en_use != "TBD" else None)
     suggested_en_use = plan_en_use if plan_en_use != "TBD" else suggest_english_intended_use_from_tr(raw_tr_use)
 
-    # Clipping-to-dosing interval info (Section 10.5)
     clipping_records = [
         f"Hayvan {r.get('animal')}: {r.get('prep_date')} {r.get('prep_time')}"
         for r in fm219_rows
@@ -2228,10 +2191,8 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
             pass
     active_prep_hrs = get_active_sd_field_value(study, "prep_hours_before_dosing")
 
-    # Extract usage window info (Section 10.3 — "used within X of preparation")
     active_extract_usage = get_active_sd_field_value(study, "extract_usage_window")
 
-    # Study Initiation Date & Completion Date (strictly from Plan SD signature / Final Report SD signature or SD verified record)
     sd_init_date = get_active_sd_field_value(study, "study_initiation_date")
     plan_sig_init = _clean_val(plan_sum.get("plan_sd_signature_date"))
     plan_tent_init = _clean_val(plan_sum.get("plan_tentative_initiation_date"))
@@ -2255,7 +2216,6 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
     active_comp_date = get_active_sd_field_value(study, "study_completion_date")
     active_sd_sign_date = get_active_sd_field_value(study, "sd_signature_date")
 
-    # Appendices applicability
     water_app = get_active_sd_field_value(study, "water_analysis_applicable") in {"true", "True", "1", "EVET", "CONFIRMED"} or bool(dmeta.get("water_analysis_applicable"))
     feed_app = get_active_sd_field_value(study, "feed_analysis_applicable") in {"true", "True", "1", "EVET", "CONFIRMED"} or bool(dmeta.get("feed_analysis_applicable"))
     missing_appendices: list[str] = []
@@ -2519,7 +2479,6 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
             target_field="feed_analysis_applicable",
         )
 
-    # Build SD Workspace state with suggestions & fingerprint-checked history
     raw_ws = dmeta.get("sd_workspace") if isinstance(dmeta.get("sd_workspace"), dict) else {}
     raw_ws_fields = raw_ws.get("fields") if isinstance(raw_ws.get("fields"), dict) else {}
 

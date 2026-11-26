@@ -1,4 +1,3 @@
-"""Connection observations; a missing signal is never recorded as a logout."""
 from datetime import datetime
 
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
@@ -12,7 +11,6 @@ class UserActivitySession(Base):
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    # Nullable for a logout arriving before the first open request.
     opened_at = Column(DateTime, nullable=True)
     last_opened_at = Column(DateTime, nullable=True)
     last_seen_at = Column(DateTime, nullable=True, index=True)

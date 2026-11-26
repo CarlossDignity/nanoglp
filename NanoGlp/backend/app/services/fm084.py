@@ -1,5 +1,3 @@
-"""FM.084 extraction, human review and full Nanolab Intracutaneous Draft Report export."""
-
 import io
 import re
 from collections import Counter
@@ -108,7 +106,6 @@ def extract_fm084(content: bytes, filename: str, study_code: str) -> list[dict[s
     extracted = parser.extract_content(content, filename)
     all_images = list(extracted.page_images_b64 or [])
     total_pages = int(extracted.page_count or len(all_images) or 0)
-    # 7+ sayfalı PDF'ler için ortak ayrıştırıcının 6 sayfalık sınırını aşan tüm sayfaları görsel olarak çıkar
     if total_pages > len(all_images):
         all_images, total_pages, _ = parser.extract_all_pdf_page_images(
             content,
@@ -139,7 +136,6 @@ def extract_fm084(content: bytes, filename: str, study_code: str) -> list[dict[s
         raw = parser._call_openai(messages, response_schema=OCR_SCHEMA)
         return normalize_extraction(raw, study_code, total_pages)
 
-    # 7+ sayfa: 5'er sayfalık parçalar halinde işle ve mutlak PDF sayfa numarasını koru
     combined_rows: list[dict[str, Any]] = []
     chunk_size = parser.VISION_CHUNK_SIZE
     for start_idx in range(0, total_pages, chunk_size):
@@ -595,7 +591,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         smp = getattr(sample, sample_field, None) if sample and sample_field else None
         return _val(rec, smp, dmeta.get(doc_field), dossier_fields.get(doc_field))
 
-    # Load verified raw forms for this study
     raw_map = {}
     try:
         raw_map = raw_forms.get_study_raw_forms_map(db, study.id)
@@ -626,7 +621,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         from app.services.raw_data_verification import get_verified_fm084_rows_for_report, is_dual_entry_study
 
         if is_dual_entry_study(db, study):
-            # Aktif çift kayıt akışında eski PDF reviewed_rows ASLA sessizce kullanılmaz!
             verified_manual_rows, raw_verification_trace = get_verified_fm084_rows_for_report(db, study)
             rows = verified_manual_rows
     except Exception:
@@ -668,12 +662,10 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         tiis_spon_addr if not has_sponsor_conflict else None,
     )
 
-    # Study Director strictly from user profile or SD verified contact
     sd_name = _val(study.study_director.full_name if study.study_director else None)
     sd_phone = _val(sd_val("sd_phone"), study.study_director.phone if study.study_director else None)
     sd_email = _val(sd_val("sd_email"), study.study_director.email if study.study_director else None)
 
-    # Monitoring Scientist from SD verified record, linked Final Study Plan Section 23, or own role record
     mon_sci_name = _val(
         sd_val("monitoring_scientist_name"),
         plan_sum.get("monitoring_scientist_name"),
@@ -690,8 +682,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         dossier_fields.get("monitoring_scientist_phone"),
     )
 
-    # Study Initiation Date strictly from valid Plan SD signature record or SD selection;
-    # Study Completion Date strictly from Final Report SD signature record (never from planning or experiment dates)
     plan_sig_init = _val(plan_sum.get("plan_sd_signature_date"))
     plan_tent_init = _val(plan_sum.get("plan_tentative_initiation_date"))
     has_init_conflict = bool(plan_sig_init != "TBD" and plan_tent_init != "TBD" and plan_sig_init != plan_tent_init)
@@ -736,7 +726,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     lot_batch = value("test_item_batch", "lot_batch_no", "lot_no")
     mfg_date = _fmt_date_ddmmyyyy(value("manufacture_date", "manufacture_date", "manufacture_date"))
     exp_date = _fmt_date_ddmmyyyy(value("expiry_date", "expiry_date", "expiry_date"))
-    # Product storage condition kept separate from actual measured storage temp and animal room temp
     storage_cond = _translate_storage_en(
         _val(
             sd_val("test_item_storage_condition"),
@@ -748,7 +737,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     sterility = _translate_sterility_en(value("sterility", "sterility"))
     extraction_ratio = value("extraction_ratio", "extraction_ratio").replace("cm²/ml", "cm2/mL").replace("cm²/mL", "cm2/mL")
 
-    # Section 6.1 Intended Use: English expression from Final Study Plan or SD-approved English
     raw_intended_use = _val(dmeta.get("intended_use"), dossier_fields.get("intended_use"))
     is_raw_english = bool(
         raw_intended_use != "TBD"
@@ -796,7 +784,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         ", ".join(verified_personnel) if verified_personnel else None,
     )
 
-    # Body weights (FM.084)
     confirmed_rows = [r for r in rows if r.get("include") is not False and r.get("reviewed_weight_g") is not None]
     expected_animal_count = int(
         (fm083_sum.get("animal_count") if fm083_sum else None)
@@ -857,7 +844,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     doc = Document(str(DRAFT_REPORT_TEMPLATE_PATH))
     _clean_docx_revisions_and_comments(doc)
 
-    # 0) Footers — study code & strip template editor notes while preserving PAGE/NUMPAGES fields
     for section in doc.sections:
         for attr in ("footer", "first_page_footer", "even_page_footer"):
             part = getattr(section, attr)
@@ -874,7 +860,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 _replace_text_in_paragraph(p, "GLP2026-041", study_code, count=-1)
                 _replace_text_in_paragraph(p, "SR_PBS_231411", study_code, count=-1)
 
-    # 1) Tables 0..11 (Cover statements, Schedule, Personnel, Test Item, Test System, Housing)
     for idx in (0, 2, 4):
         if idx < len(doc.tables):
             _set_cell_val(doc.tables[idx].rows[0].cells[2], study_code)
@@ -1019,7 +1004,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                     note_txt = "Note: TBD"
                 _set_cell_val(row.cells[0], note_txt)
 
-    # 2) Section 10.3 — Table 12 (FM.225 — each of the 4 rows uses its own appearance)
     if len(doc.tables) > 12:
         t_ext = doc.tables[12]
         if fm225_sum:
@@ -1051,7 +1035,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 for c_offset, val in enumerate(vals, 2):
                     _set_cell_val(row.cells[c_offset], val)
 
-    # 3) Section 22.1 — Table 14 (FM.090 Mortality)
     if len(doc.tables) > 14:
         t14 = doc.tables[14]
         if fm090_sum:
@@ -1075,7 +1058,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _set_cell_val(t14.rows[4].cells[1], "TBD")
             _set_cell_val(t14.rows[4].cells[2], "TBD")
 
-    # 4) Section 22.2 (Table 15) & Section 22.3 (Table 16) — FM.091 Clinical Signs
     if len(doc.tables) > 15:
         t15 = doc.tables[15]
         if fm091_sum:
@@ -1130,7 +1112,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                     if c_idx < len(t16.rows[r_idx].cells):
                         _set_cell_val(t16.rows[r_idx].cells[c_idx], "TBD")
 
-    # 5) Section 22.4 — Table 17 (4x5 Body Weight (g) — FM.084, updated IN-PLACE!)
     if len(doc.tables) > 17:
         t17 = doc.tables[17]
         if rows:
@@ -1160,7 +1141,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                 _set_cell_val(t17.rows[r_idx].cells[3], "TBD")
                 _set_cell_val(t17.rows[r_idx].cells[4], "TBD")
 
-    # 6) Section 22.5 — Table 18 (FM.219 Administration Details)
     if len(doc.tables) > 18:
         t18 = doc.tables[18]
         vol_val = _val(fm219_sum.get("volume_per_injection_ml") if fm219_sum else None)
@@ -1169,7 +1149,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _set_cell_val(t18.rows[r_idx].cells[3], vol_val)
             _set_cell_val(t18.rows[r_idx].cells[4], inj_val)
 
-    # 7) Section 22.6 — Tables 19, 21, 23, 25, 27, 29 (FM.180 Individual Skin Reactions — preserves per-site differences)
     skin_table_specs = [
         (19, "01", "polar"),
         (21, "01", "nonpolar"),
@@ -1210,7 +1189,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
                     for c_idx in range(3, len(tbl.rows[r_idx].cells)):
                         _set_cell_val(tbl.rows[r_idx].cells[c_idx], "TBD")
 
-    # 8) Section 22.7 — Table 31 (FM.180 + FM.177 Independent Polar & Non-polar Evaluation)
     skin_calc = raw_forms.compute_skin_scores_summary(fm180_rows, fm177_sum)
     m_vals = skin_calc["overall_mean"]
     m_pe, m_pc, m_npe, m_npc = m_vals[0], m_vals[1], m_vals[2], m_vals[3]
@@ -1238,7 +1216,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         _set_cell_val(t31.rows[7].cells[3], nonpolar_interp)
         _set_cell_val(t31.rows[7].cells[4], "—")
 
-    # 9) Paragraphs — update ONLY variable spans in-place, preserving original text, headings, and layout!
     hadyek_no = _val(hadyek_sum.get("protocol_no") if hadyek_sum else None)
     hadyek_dt = _val(hadyek_sum.get("approval_date") if hadyek_sum else None)
     fm225_dur = _val(fm225_sum.get("actual_duration_en") if fm225_sum else None)
@@ -1260,7 +1237,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     pos_ctrl_score = _val(sd_val("positive_control_mean_score"), dossier_fields.get("positive_control_mean_score"))
     pos_ctrl_neg = _val(sd_val("positive_control_negative_score"), dossier_fields.get("positive_control_negative_score"), "0")
 
-    # Summary body weight transition string & objective direction (no "slight" adjective from template)
     bw_example_span = "TBD"
     bw_direction_phrase = "changes in body weight"
     if confirmed_rows:
@@ -1295,7 +1271,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         and fm091_sum.get("treatment_sign") == "Normal"
     )
 
-    # Dynamic, solvent-independent text builders for Summary, 13.4, 14, 15, and 22.7
     def _polar_mean_sentence(sec13: bool = False) -> str:
         if not polar_complete:
             return "TBD"
@@ -1596,7 +1571,6 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif txt == "Telephone: +90 532 515 14 00":
             _set_para_text(p, f"Telephone: {mon_sci_phone}")
 
-    # 10) Appendices 2 & 3 — keep drawings ONLY when applicability to this study is verified
     def _strip_drawings_from_paragraph(p) -> list[str]:
         removed_rids: list[str] = []
         for blip in list(p._p.iter(qn("a:blip"))):

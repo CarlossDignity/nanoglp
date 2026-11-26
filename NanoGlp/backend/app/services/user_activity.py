@@ -1,4 +1,3 @@
-"""Small, independent activity tracker. Callers own commit/rollback."""
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -28,7 +27,6 @@ def _owned_session(db, session_id, user):
 
 
 def _touch_active(db, row, now):
-    # Check at the write as well: an explicit logout may have won a concurrent race.
     seen = UserActivitySession.last_seen_at
     updated = db.query(UserActivitySession).filter(
         UserActivitySession.id == row.id,
@@ -88,7 +86,6 @@ def heartbeat_activity(db, user, session_id):
 def close_activity(db, user, session_id):
     row = _owned_session(db, session_id, user)
     if row is None:
-        # A delayed open/heartbeat cannot recreate a session after explicit logout.
         row = UserActivitySession(id=session_id, user_id=user.id)
         db.add(row)
         row.logged_out_at = activity_now()

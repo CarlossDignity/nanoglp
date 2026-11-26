@@ -14,12 +14,7 @@ const UI_PILL_STYLE = {
   Doğrulandı: 'bg-[#ECFDF3] text-[#027A48] border-[#ABEFC6]',
 };
 
-/**
- * Operatör ve yetkili kullanıcı için yalın, çok satırlı manuel veri giriş formu.
- * - Kâğıttaki satır sırasına yakın düzende birden çok satır aynı ekranda girilir ve tek Kaydet ile gönderilir.
- * - Normal girişte düzenlenebilir Ölçüm/Gözlem Tarihi alanı yoktur; sunucu tesis yerel saatinde Sisteme kayıt zamanını yazar.
- * - Kısmi kaydı destekler; kaydedilen, eksik bırakılan ve hatalı satırları açıkça gösterir.
- */
+
 export default function FormManualEntrySheet({
   studyId,
   studyCode,
@@ -48,7 +43,7 @@ export default function FormManualEntrySheet({
       init[k] = s.manual_entry?.value ?? '';
     }
     return init;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [slotsSignature]);
 
   const [values, setValues] = useState(initialValues);
@@ -85,7 +80,7 @@ export default function FormManualEntrySheet({
     };
   }, [onDirtyChange]);
 
-  // Satırları kâğıttaki sırasıyla grupla (her satırda 1 veya birden çok alan olabilir — örn. FM.090 / FM.180)
+
   const groupedRows = useMemo(() => {
     const order = [];
     const map = {};

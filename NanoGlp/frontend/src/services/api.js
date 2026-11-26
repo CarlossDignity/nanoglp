@@ -5,7 +5,7 @@ export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
 export const USER_STORAGE_KEY = 'nanolab_glp_user';
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '/api/v1', // dev: Vite proxy → 127.0.0.1:8000
+  baseURL: import.meta.env.VITE_API_URL || '/api/v1',
   headers: {
     'Content-Type': 'application/json',
   },
@@ -33,7 +33,7 @@ api.interceptors.response.use(
   }
 );
 
-// Kimlik Doğrulama (FAZ 5, 5.1 & FAZ 10 Auth & RBAC)
+
 export const loginApi = (username, password) =>
   api.post('/auth/login', { username, password });
 export const logoutApi = (sessionId) => api.post(
@@ -54,7 +54,7 @@ export const changePasswordApi = (currentPassword, newPassword) =>
     new_password: newPassword,
   });
 
-// Kullanıcı ve Rol Yönetimi (SYSADMIN ve TFM)
+
 export const getUsers = () => api.get('/users');
 export const createUser = (data) => api.post('/users', data);
 export const updateUser = (id, data) => api.put(`/users/${id}`, data);
@@ -64,7 +64,7 @@ export const createRole = (data) => api.post('/users/roles', data);
 export const updateRole = (roleCode, data) => api.put(`/users/roles/${roleCode}`, data);
 export const deleteRole = (roleCode) => api.delete(`/users/roles/${roleCode}`);
 
-// Temel Servisler
+
 export const getHealth = () => api.get('/health');
 export const getStudies = () => api.get('/studies/');
 export const createStudy = (data) => api.post('/studies/', data);
@@ -77,7 +77,7 @@ export const createPersonnel = (data) => api.post('/personnel/', data);
 export const getEquipment = () => api.get('/equipment');
 export const getRooms = () => api.get('/rooms');
 
-// Operasyonel Planlama & Çakışma Yönetimi Servisleri
+
 export const getSummary = () => api.get('/planning/summary');
 export const getTemplates = () => api.get('/planning/templates');
 export const getCalibration = () => api.get('/planning/calibration');
@@ -123,7 +123,7 @@ export const resolveConflict = (id, data) => api.post(`/planning/conflicts/${id}
 export const applyConflictResolution = (conflictId, data) =>
   api.post(`/planning/conflicts/${conflictId}/apply-resolution`, data);
 
-// FAZ 6.2: Otomatik Study Plan (.docx) Word Belgesi İndirme
+
 export const exportStudyPlanDocx = (studyId) =>
   api.get(`/studies/${studyId}/export-study-plan`, { responseType: 'blob' });
 
@@ -164,7 +164,7 @@ export const saveStudySdWorkspace = (studyId, entries) =>
 export const exportFm084Draft = (studyId, documentId, rows = null) =>
   api.post(`/studies/${studyId}/fm084/${documentId}/draft`, rows ? { rows } : undefined, { responseType: 'blob' });
 
-// NanoGLP Faz 1 Kapanış: Çok Formlu Manuel Ham Veri & Tarama Doğrulama + Rapor Serbest Bırakma
+
 export const getRawStudyOverview = (studyId, params = {}) =>
   api.get(`/studies/${studyId}/raw-verification/overview`, { params });
 
@@ -268,7 +268,7 @@ export const downloadStudyReportDocx = async (studyId, studyCode = '') => {
   setTimeout(() => window.URL.revokeObjectURL(url), 5000);
 };
 
-// FAZ 6, 6.1 & 6.2: Belge Yükleme, GPT-4o Vision OCR, Dosya Birleştirme & Çalışma Paketi İzolasyonu
+
 export const uploadDocument = (file, onUploadProgress, dossierKey, dossierLabel) => {
   const form = new FormData();
   form.append('file', file);
@@ -292,7 +292,7 @@ export const reparseAllDocuments = (params) =>
   api.post('/documents/reparse-all', {}, { params, timeout: 600000 });
 export const deleteDocument = (id) => api.delete(`/documents/${id}`);
 
-// FAZ 8.1: Test Kısıtlama Takvimi, Kafes Kapasitesi, Uzun Süreli Cihazlar
+
 export const getRestrictions = () => api.get('/restrictions');
 export const createRestriction = (data) => api.post('/restrictions', data);
 export const updateRestriction = (id, data) => api.put(`/restrictions/${id}`, data);
@@ -303,7 +303,7 @@ export const updateRoomCapacity = (code, data) => api.put(`/room-capacities/${co
 export const getLongEquipment = () => api.get('/long-equipment');
 export const updateLongEquipment = (code, data) => api.put(`/long-equipment/${code}`, data);
 
-// FAZ 8.1: Numune & Çalışma Takip
+
 export const getSamples = () => api.get('/samples');
 export const getNextSampleCode = () => api.get('/samples/next-code');
 export const getSample = (id) => api.get(`/samples/${id}`);
@@ -362,7 +362,7 @@ export const uploadSampleDocuments = (id, files, overwrite = false) => {
   });
 };
 
-/** Blob yanıtlı isteklerde FastAPI hata gövdesini (JSON) okunabilir metne çevirir. */
+
 export const extractBlobError = async (err, fallback = 'İşlem başarısız.') => {
   const data = err?.response?.data;
   if (data instanceof Blob) {
@@ -370,13 +370,13 @@ export const extractBlobError = async (err, fallback = 'İşlem başarısız.') 
       const parsed = JSON.parse(await data.text());
       if (typeof parsed?.detail === 'string') return parsed.detail;
     } catch {
-      /* yut */
+
     }
   }
   return err?.response?.data?.detail && typeof err.response.data.detail === 'string' ? err.response.data.detail : fallback;
 };
 
-/** FastAPI hata gövdesini okunabilir metne çevirir. */
+
 export const extractError = (err, fallback = 'Beklenmeyen bir hata oluştu.') => {
   const detail = err?.response?.data?.detail;
   if (!detail) return err?.message === 'Network Error' ? 'Backend servisine ulaşılamıyor (localhost:8000).' : fallback;

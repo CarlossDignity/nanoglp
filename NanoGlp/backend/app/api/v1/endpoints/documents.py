@@ -106,10 +106,6 @@ def upload_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    """
-    Dosyayı alır, değiştirmeden saklar (SHA-256), PyMuPDF ile sayfa görüntülerine çevirir ve
-    GPT-4o Vision ile belge kategorisini ve o belgede bulunan GLP alanlarını ayrıştırır.
-    """
     raw_filename = file.filename or ""
     content = _read_limited(file)
     filename, ext = validate_and_sanitize_upload(
@@ -198,13 +194,11 @@ def list_dossier_packages(
     labels: Dict[str, str] = {}
     for d in docs:
         key = d.dossier_key or DEFAULT_DOSSIER_KEY
+        if key == DEFAULT_DOSSIER_KEY:
+            continue
         buckets.setdefault(key, []).append(d)
         if d.dossier_label and key not in labels:
             labels[key] = d.dossier_label
-
-    if DEFAULT_DOSSIER_KEY not in buckets:
-        buckets[DEFAULT_DOSSIER_KEY] = []
-        labels[DEFAULT_DOSSIER_KEY] = DEFAULT_DOSSIER_LABEL
 
     packages = []
     for key, pkg_docs in buckets.items():

@@ -1,10 +1,3 @@
-"""Use forwarding headers only from an explicitly trusted immediate peer.
-
-Uvicorn must run with --no-proxy-headers so request.client is the socket peer.
-Configured proxies must strip/overwrite client-supplied CF/X-Real-IP headers
-and append/clean X-Forwarded-For. No implicit trust of loopback/private ranges.
-"""
-
 from ipaddress import ip_address, ip_network
 from app.config import settings
 
@@ -27,7 +20,7 @@ def client_ip(request):
         try:
             networks.append(ip_network(value.strip()))
         except ValueError:
-            pass  # invalid configuration grants no trust
+            pass
 
     def trusted(address):
         return address is not None and any(address in n for n in networks)
@@ -42,8 +35,6 @@ def client_ip(request):
     if raw:
         chain = [_address(part) for part in raw.split(",")]
         if all(a is not None for a in chain):
-            # Walk from the socket toward the client; stop at first untrusted hop.
-            # Never accept an arbitrary leftmost client-supplied prefix.
             for address in reversed(chain):
                 if not trusted(address):
                     return str(address)

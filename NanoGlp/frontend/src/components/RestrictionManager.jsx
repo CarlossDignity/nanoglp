@@ -16,11 +16,7 @@ const fmt = (iso) => {
   return `${d}.${m}.${y}`;
 };
 
-/**
- * FAZ 8.1 — Test Kısıtlama ve Uygunluk Takvimi (Blackout).
- * "XXX testini XXX sebebinden dolayı ŞU TARİHE KADAR yapamayız" kayıtlarını listeler / ekler / siler.
- * Takvim motoru, kısıtlı aralığa denk gelen Gün 0'ı otomatik olarak restricted_until + 1 (ilk iş günü) tarihine öteler.
- */
+
 export default function RestrictionManager({ canEdit = false, embedded = false }) {
   const { t, tr, lang } = usePreferences();
   const [rows, setRows] = useState([]);

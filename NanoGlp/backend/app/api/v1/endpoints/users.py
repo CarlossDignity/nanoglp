@@ -8,7 +8,10 @@ from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.role_permission import (
     ALL_MENU_KEYS,
+    VALID_ACCESS_LEVELS,
     RolePermission,
+    build_screen_permissions,
+    derive_menus_from_screen_permissions,
     ensure_default_role_permissions,
 )
 from app.models.study import Study
@@ -66,14 +69,21 @@ def create_role(
         raise HTTPException(status_code=400, detail="Rol görünen adı (Türkçe etiket) zorunludur.")
 
     clean_menus = [m for m in (role_in.allowed_menus or []) if m in VALID_MENU_KEYS]
-    if not clean_menus:
-        clean_menus = ["dashboard"]
+    if not clean_menus and not role_in.screen_permissions:
+        clean_menus = ["samples"]
+
+    sp = build_screen_permissions(role_in.screen_permissions, clean_menus, bool(role_in.is_read_only))
+    derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
+    if not derived_menus:
+        sp["samples"] = "READ" if role_in.is_read_only else "WRITE"
+        derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
 
     row = RolePermission(
         role_code=code,
         role_label=clean_label,
-        allowed_menus=clean_menus,
-        is_read_only=bool(role_in.is_read_only),
+        allowed_menus=derived_menus,
+        screen_permissions=sp,
+        is_read_only=derived_ro,
         is_system=False,
     )
     db.add(row)
@@ -90,6 +100,7 @@ def create_role(
                 "role_code": row.role_code,
                 "role_label": row.role_label,
                 "allowed_menus": row.allowed_menus,
+                "screen_permissions": row.screen_permissions,
                 "is_read_only": row.is_read_only,
             },
             reason=f"SYSADMIN ({current_user.username}) tarafından '{row.role_code}' ({row.role_label}) rolü oluşturuldu.",
@@ -119,22 +130,35 @@ def update_role(
     old_vals = {
         "role_label": row.role_label,
         "allowed_menus": list(row.allowed_menus or []),
+        "screen_permissions": dict(row.screen_permissions or {}),
         "is_read_only": bool(row.is_read_only),
     }
 
     if role_in.role_label is not None and role_in.role_label.strip():
         row.role_label = role_in.role_label.strip()
 
-    if role_in.allowed_menus is not None:
-        clean_menus = [m for m in role_in.allowed_menus if m in VALID_MENU_KEYS]
-        # SYSADMIN kendi users yetkisini kilitlemesin
-        if code == "SYSADMIN" and "users" not in clean_menus:
-            clean_menus.append("users")
-        row.allowed_menus = clean_menus
+    if role_in.screen_permissions is not None:
+        sp = build_screen_permissions(role_in.screen_permissions, row.allowed_menus, bool(row.is_read_only))
+        if code == "SYSADMIN":
+            sp["users"] = "WRITE"
+        derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
+        row.screen_permissions = sp
+        row.allowed_menus = derived_menus
+        row.is_read_only = False if code == "SYSADMIN" else derived_ro
+    else:
+        if role_in.allowed_menus is not None:
+            clean_menus = [m for m in role_in.allowed_menus if m in VALID_MENU_KEYS]
+            if code == "SYSADMIN" and "users" not in clean_menus:
+                clean_menus.append("users")
+            row.allowed_menus = clean_menus
 
-    if role_in.is_read_only is not None:
-        # SYSADMIN salt okunur yapılamaz
-        row.is_read_only = False if code == "SYSADMIN" else bool(role_in.is_read_only)
+        if role_in.is_read_only is not None:
+            row.is_read_only = False if code == "SYSADMIN" else bool(role_in.is_read_only)
+
+        sp = build_screen_permissions(None, row.allowed_menus, bool(row.is_read_only))
+        if code == "SYSADMIN":
+            sp["users"] = "WRITE"
+        row.screen_permissions = sp
 
     db.add(
         AuditLog(
@@ -146,6 +170,7 @@ def update_role(
             new_values={
                 "role_label": row.role_label,
                 "allowed_menus": row.allowed_menus,
+                "screen_permissions": row.screen_permissions,
                 "is_read_only": row.is_read_only,
             },
             reason=f"SYSADMIN ({current_user.username}) tarafından '{row.role_code}' ekran yetkileri güncellendi.",
@@ -225,6 +250,13 @@ def create_user(
             detail="Bu e-posta adresi ile kayıtlı bir kullanıcı zaten mevcut.",
         )
 
+    clean_custom_sp = {}
+    if isinstance(user_in.custom_screen_permissions, dict):
+        for k, v in user_in.custom_screen_permissions.items():
+            lvl = str(v or "").strip().upper()
+            if k in VALID_MENU_KEYS and lvl in VALID_ACCESS_LEVELS:
+                clean_custom_sp[k] = lvl
+
     raw_password = (user_in.password or "").strip() or DEFAULT_PASSWORD
     user = User(
         username=user_in.username,
@@ -235,6 +267,7 @@ def create_user(
         department=user_in.department,
         is_active=user_in.is_active,
         qualifications=user_in.qualifications or [],
+        custom_screen_permissions=clean_custom_sp,
         max_daily_hours=user_in.max_daily_hours,
         hashed_password=get_password_hash(raw_password),
     )
@@ -320,6 +353,14 @@ def update_user(
         user.is_active = user_in.is_active
     if user_in.qualifications is not None:
         user.qualifications = user_in.qualifications
+    if "custom_screen_permissions" in user_in.model_fields_set:
+        clean_custom_sp = {}
+        if isinstance(user_in.custom_screen_permissions, dict):
+            for k, v in user_in.custom_screen_permissions.items():
+                lvl = str(v or "").strip().upper()
+                if k in VALID_MENU_KEYS and lvl in VALID_ACCESS_LEVELS:
+                    clean_custom_sp[k] = lvl
+        user.custom_screen_permissions = clean_custom_sp
     if user_in.max_daily_hours is not None:
         user.max_daily_hours = user_in.max_daily_hours
     if user_in.password and user_in.password.strip():

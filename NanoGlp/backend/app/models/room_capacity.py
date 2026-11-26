@@ -4,7 +4,6 @@ from sqlalchemy import Column, DateTime, Float, Integer, String
 from sqlalchemy.orm import Session
 from app.database import Base
 
-# FAZ 8.1 — Hayvan Odaları Kafes Kapasite Tablosu (Dr. Anoop Esneklik Yüzdesi ile)
 DEFAULT_ROOM_CAPACITIES: List[Dict] = [
     {"room_code": "RABBIT_ROOM", "room_label": "Tavşan Odası", "species_label": "Tavşan (NZW)", "physical_cages": 100, "flexibility_pct": 100.0},
     {"room_code": "RAT_ROOM", "room_label": "Rat / Sıçan Odası", "species_label": "Rat / Sıçan", "physical_cages": 100, "flexibility_pct": 40.0},
@@ -12,7 +11,6 @@ DEFAULT_ROOM_CAPACITIES: List[Dict] = [
     {"room_code": "MOUSE_ROOM", "room_label": "Fare Odası", "species_label": "Fare", "physical_cages": 120, "flexibility_pct": 50.0},
 ]
 
-# FAZ 8.3 — Tesiste mevcut hayvanlar (Study Status last version (2).xlsx — GLP Medikal satır 3–5)
 FACILITY_AVAILABLE_ANIMALS: Dict[str, int] = {
     "GUINEA_PIG_ROOM": 152,
     "RABBIT_ROOM": 98,
@@ -40,7 +38,7 @@ class AnimalRoomCapacity(Base):
     room_label = Column(String(120), nullable=False)
     species_label = Column(String(120), nullable=True)
     physical_cages = Column(Integer, nullable=False, default=100)
-    flexibility_pct = Column(Float, nullable=False, default=0.0)  # Dr. Anoop esneklik oranı (%)
+    flexibility_pct = Column(Float, nullable=False, default=0.0)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     @property

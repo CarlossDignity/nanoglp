@@ -4,10 +4,6 @@ from app.database import Base
 
 
 class SystemCalibration(Base):
-    """
-    FAZ 6.4: Sistem Kalibrasyonu — Şablon adım süreleri, başlangıç saatleri ve biyolojik tolerans pencereleri.
-    Settings.jsx ekranından güncellenir, AuditLog üretir ve scheduling_engine.py doğrudan bu değerleri kullanır.
-    """
     __tablename__ = "system_calibrations"
 
     id = Column(Integer, primary_key=True, index=True)

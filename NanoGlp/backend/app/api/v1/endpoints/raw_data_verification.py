@@ -1,6 +1,3 @@
-"""NanoGLP Faz 1 Kapanış — Çok formlu manuel ham veri girişi, sayfa bazlı tarama eşleştirme,
-inceleme kuyruğu, ortak kaynak bağlantısı ve çalışma düzeyinde rapor serbest bırakma uç noktaları."""
-
 from datetime import date, datetime
 from pathlib import Path
 import re
@@ -84,7 +81,7 @@ class ReviewDecisionInput(BaseModel):
 
 class SharedSourceLinkInput(BaseModel):
     form_code: str = Field(..., max_length=40)
-    source_scope: str = Field(..., max_length=40)  # ROOM | EQUIPMENT | ACCEPTANCE
+    source_scope: str = Field(..., max_length=40)
     source_reference: str = Field(..., min_length=2, max_length=160)
     source_study_id: Optional[int] = None
     source_document_id: Optional[int] = None

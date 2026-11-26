@@ -1,92 +1,209 @@
+/*! Developer & Designer: Vioniqa */
 @tailwind base;
 @tailwind components;
 
-/* FAZ 7 — Kurumsal tasarım standartları (tüm ekranlarda ortak) */
+
 @layer components {
   .nl-card {
-    @apply bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xs;
+    @apply bg-white dark:bg-[#161B26] rounded-xl border border-[#EAECF0] dark:border-[#1F242F];
+    box-shadow: 0px 1px 3px rgba(16, 24, 40, 0.06), 0px 1px 2px rgba(16, 24, 40, 0.04);
   }
   .nl-th {
-    @apply text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400;
+    @apply text-xs font-medium text-[#475467] dark:text-[#94969C];
   }
   .nl-badge {
-    @apply inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border;
+    @apply inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border;
   }
   .nl-badge-draft {
-    @apply bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60;
+    @apply bg-[#FFFAEB] text-[#B54708] border-[#FEDF89] dark:bg-[#4E1D09] dark:text-[#FEC84B] dark:border-[#93370D];
   }
   .nl-badge-approved {
-    @apply bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60;
+    @apply bg-[#ECFDF3] text-[#067647] border-[#ABEFC6] dark:bg-[#053321] dark:text-[#75E0A7] dark:border-[#085D3A];
   }
 }
 
 @tailwind utilities;
 
+:root {
+  --uui-brand-50: #F9F5FF;
+  --uui-brand-100: #F4EBFF;
+  --uui-brand-200: #E9D7FE;
+  --uui-brand-400: #B692F6;
+  --uui-brand-500: #9E77ED;
+  --uui-brand-600: #7F56D9;
+  --uui-brand-700: #6941C6;
+  --uui-gray-25: #FCFCFD;
+  --uui-gray-50: #F9FAFB;
+  --uui-gray-100: #F2F4F7;
+  --uui-gray-200: #EAECF0;
+  --uui-gray-300: #D0D5DD;
+  --uui-gray-500: #667085;
+  --uui-gray-600: #475467;
+  --uui-gray-700: #344054;
+  --uui-gray-900: #101828;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
-  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.006em;
 }
 
-/* ==========================================================================
-   AÇIK MOD (html:not(.dark)) — KESİN ZEMİN, METİN, INPUT VE ROZET KURALLARI
-   ========================================================================== */
+h1, h2, h3, h4 {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(152, 162, 179, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(152, 162, 179, 0.55);
+}
+
+
+main .rounded-lg {
+  border-radius: 12px;
+}
+main .rounded-md {
+  border-radius: 8px;
+}
+
+button {
+  transition: all 0.16s cubic-bezier(0.25, 1, 0.5, 1);
+}
+button:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+
 html:not(.dark),
 html:not(.dark) body,
 html:not(.dark) #root {
-  background-color: #f8fafc !important;
-  color: #0f172a !important;
+  background-color: #F9FAFB !important;
+  color: #101828 !important;
   color-scheme: light !important;
+}
+
+html:not(.dark) main .bg-white {
+  background-color: #FFFFFF !important;
+  border-color: #EAECF0 !important;
+  box-shadow: 0px 1px 3px rgba(16, 24, 40, 0.06), 0px 1px 2px rgba(16, 24, 40, 0.04);
 }
 
 html:not(.dark) input,
 html:not(.dark) select,
 html:not(.dark) textarea {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
-  border-color: #cbd5e1 !important;
+  background-color: #FFFFFF !important;
+  color: #101828 !important;
+  border-color: #D0D5DD !important;
+  border-radius: 8px;
   color-scheme: light !important;
   font-weight: 500;
+  box-shadow: 0px 1px 2px rgba(16, 24, 40, 0.05);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+html:not(.dark) input:focus,
+html:not(.dark) select:focus,
+html:not(.dark) textarea:focus {
+  border-color: #9E77ED !important;
+  box-shadow: 0px 1px 2px rgba(16, 24, 40, 0.05), 0px 0px 0px 4px rgba(158, 119, 237, 0.22) !important;
+  outline: none !important;
 }
 
 html:not(.dark) input::placeholder,
 html:not(.dark) textarea::placeholder {
-  color: #64748b !important;
+  color: #667085 !important;
 }
 
 html:not(.dark) input:disabled,
 html:not(.dark) select:disabled,
 html:not(.dark) textarea:disabled {
-  background-color: #f1f5f9 !important;
-  color: #475569 !important;
+  background-color: #F9FAFB !important;
+  color: #667085 !important;
 }
 
-/* Açık Mod Kırmızı Uyarı Kutuları (bg-red-50, bg-rose-50, ConflictAlert) */
+
+button.bg-slate-900,
+a.bg-slate-900,
+span.bg-slate-900 {
+  background: #7F56D9 !important;
+  border-color: #7F56D9 !important;
+  color: #FFFFFF !important;
+  border-radius: 8px;
+  box-shadow: 0px 1px 2px rgba(16, 24, 40, 0.05), inset 0px 1px 0px rgba(255, 255, 255, 0.16) !important;
+}
+button.bg-slate-900:hover:not(:disabled),
+a.bg-slate-900:hover {
+  background: #6941C6 !important;
+  border-color: #6941C6 !important;
+}
+
+
+html:not(.dark) .nl-blue-btn,
+html:not(.dark) button.bg-blue-50,
+html:not(.dark) button.bg-blue-50\/70,
+html:not(.dark) button.bg-blue-100,
+html:not(.dark) button.bg-indigo-50 {
+  background-color: #F9F5FF !important;
+  color: #6941C6 !important;
+  border-color: #E9D7FE !important;
+  border-radius: 8px;
+  font-weight: 600 !important;
+  box-shadow: 0px 1px 2px rgba(16, 24, 40, 0.05);
+}
+html:not(.dark) .nl-blue-btn:hover,
+html:not(.dark) button.bg-blue-50:hover,
+html:not(.dark) button.bg-indigo-50:hover {
+  background-color: #F4EBFF !important;
+}
+html:not(.dark) .nl-code-box {
+  background-color: #F9FAFB !important;
+  color: #344054 !important;
+}
+
+
 html:not(.dark) .nl-conflict-banner,
 html:not(.dark) .bg-red-50,
 html:not(.dark) .bg-red-50\/70,
 html:not(.dark) .bg-red-50\/60,
 html:not(.dark) .bg-rose-50 {
-  background-color: #fef2f2 !important;
-  border-color: #fecaca !important;
+  background-color: #FEF3F2 !important;
+  border-color: #FECDCA !important;
 }
 html:not(.dark) .nl-conflict-title {
-  color: #991b1b !important;
+  color: #B42318 !important;
   font-weight: 600 !important;
 }
 html:not(.dark) .nl-conflict-subtitle {
-  color: #7f1d1d !important;
+  color: #912018 !important;
 }
 
-/* Açık Mod Yeşil Rozet ve Kutular (bg-emerald-50, bg-emerald-100, bg-green-50, bg-green-100) */
 html:not(.dark) .bg-emerald-50,
 html:not(.dark) .bg-emerald-50\/60,
 html:not(.dark) .bg-emerald-100,
 html:not(.dark) .bg-green-50,
 html:not(.dark) .bg-green-100 {
-  background-color: #ecfdf5 !important;
-  color: #065f46 !important;
-  border-color: #6ee7b7 !important;
+  background-color: #ECFDF3 !important;
+  color: #067647 !important;
+  border-color: #ABEFC6 !important;
 }
 html:not(.dark) .text-emerald-950,
 html:not(.dark) .text-emerald-900,
@@ -95,59 +212,54 @@ html:not(.dark) .text-emerald-700,
 html:not(.dark) .text-emerald-600,
 html:not(.dark) .text-green-800,
 html:not(.dark) .text-green-700 {
-  color: #065f46 !important;
+  color: #067647 !important;
 }
 
-/* Açık Mod Mavi Butonlar (bg-blue-50, bg-blue-100) ve Aktif Kod Kutusu */
-html:not(.dark) .nl-blue-btn,
-html:not(.dark) button.bg-blue-50,
-html:not(.dark) button.bg-blue-50\/70,
-html:not(.dark) button.bg-blue-100,
-html:not(.dark) button.bg-indigo-50 {
-  background-color: #eff6ff !important;
-  color: #1d4ed8 !important;
-  border-color: #bfdbfe !important;
-  font-weight: 600 !important;
+
+html:not(.dark) table thead {
+  background-color: #F9FAFB !important;
+  border-bottom: 1px solid #EAECF0 !important;
 }
-html:not(.dark) .nl-code-box {
-  background-color: #f1f5f9 !important;
-  color: #334155 !important;
+html:not(.dark) table thead th {
+  color: #475467 !important;
+  font-weight: 500 !important;
+}
+html:not(.dark) table tbody tr:hover {
+  background-color: #F9FAFB !important;
 }
 
-/* ==========================================================================
-   KOYU MOD (html.dark) — KESİN ZEMİN, METİN, INPUT VE ROZET KURALLARI
-   ========================================================================== */
+
 html.dark,
 html.dark body,
 html.dark #root {
-  background-color: #090d16 !important;
-  color: #f8fafc !important;
+  background-color: #0C111D !important;
+  color: #F5F5F6 !important;
   color-scheme: dark !important;
 }
 
 html.dark .bg-white,
 html.dark .bg-white\/90,
 html.dark .bg-white\/80 {
-  background-color: #0f172a !important;
+  background-color: #161B26 !important;
 }
 
 html.dark .bg-slate-50,
-html.dark .bg-slate-50\/70,
 html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/70,
 html.dark .bg-slate-50\/60,
 html.dark .bg-slate-50\/50,
 html.dark .bg-slate-50\/40,
 html.dark .bg-gray-50 {
-  background-color: #0b1120 !important;
+  background-color: #0C111D !important;
 }
 
 html.dark .bg-slate-100,
 html.dark .bg-gray-100 {
-  background-color: #1e293b !important;
+  background-color: #1F242F !important;
 }
 
 html.dark .bg-slate-200 {
-  background-color: #334155 !important;
+  background-color: #333741 !important;
 }
 
 html.dark .hover\:bg-slate-50:hover,
@@ -155,7 +267,7 @@ html.dark .hover\:bg-slate-50\/80:hover,
 html.dark .hover\:bg-slate-50\/70:hover,
 html.dark .hover\:bg-slate-100:hover,
 html.dark .hover\:bg-white:hover {
-  background-color: #1e293b !important;
+  background-color: #1F242F !important;
 }
 
 html.dark .text-slate-950,
@@ -165,22 +277,22 @@ html.dark .text-gray-900,
 html.dark h1,
 html.dark h2,
 html.dark h3 {
-  color: #f8fafc !important;
+  color: #F5F5F6 !important;
 }
 
 html.dark .text-slate-700,
 html.dark .text-slate-600,
 html.dark .text-gray-700 {
-  color: #cbd5e1 !important;
+  color: #CECFD2 !important;
 }
 
 html.dark .text-slate-500,
 html.dark .text-slate-400 {
-  color: #94a3b8 !important;
+  color: #94969C !important;
 }
 
 html.dark .text-slate-300 {
-  color: #64748b !important;
+  color: #61646C !important;
 }
 
 html.dark .border-slate-100,
@@ -189,45 +301,40 @@ html.dark .border-slate-300,
 html.dark .border-gray-200,
 html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
 html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #1e293b !important;
+  border-color: #1F242F !important;
 }
 
 html.dark input,
 html.dark select,
 html.dark textarea {
-  background-color: #0f172a !important;
-  color: #f8fafc !important;
-  border-color: #334155 !important;
+  background-color: #161B26 !important;
+  color: #F5F5F6 !important;
+  border-color: #333741 !important;
+  border-radius: 8px;
   color-scheme: dark !important;
+}
+
+html.dark input:focus,
+html.dark select:focus,
+html.dark textarea:focus {
+  border-color: #9E77ED !important;
+  box-shadow: 0px 0px 0px 4px rgba(158, 119, 237, 0.25) !important;
+  outline: none !important;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #64748b !important;
+  color: #85888E !important;
 }
 
 html.dark input:disabled,
 html.dark select:disabled,
 html.dark textarea:disabled {
-  background-color: #111827 !important;
-  color: #64748b !important;
+  background-color: #0C111D !important;
+  color: #61646C !important;
 }
 
-/* Birincil koyu butonlar ve seçili sekme/filtre hapları */
-html.dark button.bg-slate-900,
-html.dark a.bg-slate-900,
-html.dark span.bg-slate-900 {
-  background-color: #2563eb !important;
-  border-color: #3b82f6 !important;
-  color: #ffffff !important;
-}
 
-html.dark button.bg-slate-900:hover,
-html.dark a.bg-slate-900:hover {
-  background-color: #1d4ed8 !important;
-}
-
-/* Koyu Mod Kırmızı Uyarı Kutuları (bg-red-50, bg-rose-50, ConflictAlert) */
 html.dark .nl-conflict-banner,
 html.dark .bg-red-50,
 html.dark .bg-red-50\/70,
@@ -236,14 +343,14 @@ html.dark .bg-red-50\/40,
 html.dark .bg-red-50\/30,
 html.dark .bg-red-100,
 html.dark .bg-rose-50 {
-  background-color: #2a1215 !important;
-  border-color: #7f1d1d !important;
-  color: #fecaca !important;
+  background-color: rgba(85, 22, 12, 0.65) !important;
+  border-color: #912018 !important;
+  color: #FDA29B !important;
 }
 html.dark .border-red-100,
 html.dark .border-red-200,
 html.dark .border-red-300 {
-  border-color: #7f1d1d !important;
+  border-color: #912018 !important;
 }
 html.dark .nl-conflict-title,
 html.dark .text-red-950,
@@ -251,27 +358,27 @@ html.dark .text-red-900,
 html.dark .text-red-800,
 html.dark .text-red-700,
 html.dark .text-red-600 {
-  color: #fecaca !important;
+  color: #FDA29B !important;
 }
 html.dark .nl-conflict-subtitle {
-  color: #fca5a5 !important;
+  color: #FECDCA !important;
 }
 
-/* Koyu Mod Yeşil Rozet ve Kutular (bg-emerald-50, bg-emerald-100, bg-green-50, bg-green-100) */
+
 html.dark .bg-emerald-50,
 html.dark .bg-emerald-50\/60,
 html.dark .bg-emerald-100,
 html.dark .bg-green-50,
 html.dark .bg-green-100 {
-  background-color: #062e22 !important;
-  color: #a7f3d0 !important;
-  border-color: rgba(16, 185, 129, 0.45) !important;
+  background-color: rgba(5, 51, 33, 0.7) !important;
+  color: #75E0A7 !important;
+  border-color: #085D3A !important;
 }
 html.dark .border-emerald-200,
 html.dark .border-emerald-300,
 html.dark .border-green-200,
 html.dark .border-green-300 {
-  border-color: rgba(16, 185, 129, 0.45) !important;
+  border-color: #085D3A !important;
 }
 html.dark .text-emerald-950,
 html.dark .text-emerald-900,
@@ -280,10 +387,10 @@ html.dark .text-emerald-700,
 html.dark .text-emerald-600,
 html.dark .text-green-800,
 html.dark .text-green-700 {
-  color: #a7f3d0 !important;
+  color: #75E0A7 !important;
 }
 
-/* Koyu Mod Mavi Butonlar (bg-blue-50, bg-blue-100) ve Aktif Kod Kutusu */
+
 html.dark .nl-blue-btn,
 html.dark .bg-blue-50,
 html.dark .bg-blue-50\/70,
@@ -291,15 +398,15 @@ html.dark .bg-blue-50\/60,
 html.dark .bg-blue-100,
 html.dark .bg-indigo-50,
 html.dark .bg-indigo-100 {
-  background-color: #1e3a8a !important;
-  color: #dbeafe !important;
-  border-color: #3b82f6 !important;
+  background-color: rgba(127, 86, 217, 0.16) !important;
+  color: #D6BBFB !important;
+  border-color: rgba(158, 119, 237, 0.35) !important;
 }
 html.dark .border-blue-200,
 html.dark .border-blue-300,
 html.dark .border-indigo-200,
 html.dark .border-indigo-300 {
-  border-color: #3b82f6 !important;
+  border-color: rgba(158, 119, 237, 0.35) !important;
 }
 html.dark .text-blue-950,
 html.dark .text-blue-900,
@@ -309,37 +416,37 @@ html.dark .text-indigo-950,
 html.dark .text-indigo-900,
 html.dark .text-indigo-800,
 html.dark .text-indigo-700 {
-  color: #dbeafe !important;
+  color: #D6BBFB !important;
 }
 html.dark .nl-code-box {
-  background-color: #1e293b !important;
-  color: #e2e8f0 !important;
-  border-color: #334155 !important;
+  background-color: #1F242F !important;
+  color: #F5F5F6 !important;
+  border-color: #333741 !important;
 }
 
-/* Koyu Mod Kehribar / Amber Uyarı Yüzeyleri */
+
 html.dark .bg-amber-50,
 html.dark .bg-amber-50\/90,
 html.dark .bg-amber-50\/60,
 html.dark .bg-amber-50\/50,
 html.dark .bg-amber-50\/40,
 html.dark .bg-amber-100 {
-  background-color: rgba(120, 53, 15, 0.35) !important;
-  border-color: rgba(217, 119, 6, 0.5) !important;
+  background-color: rgba(78, 29, 9, 0.65) !important;
+  border-color: #93370D !important;
 }
 html.dark .text-amber-950,
 html.dark .text-amber-900,
 html.dark .text-amber-800,
 html.dark .text-amber-700 {
-  color: #fde68a !important;
+  color: #FEC84B !important;
 }
 
 html.dark .bg-purple-50,
 html.dark .bg-purple-100 {
-  background-color: rgba(88, 28, 135, 0.35) !important;
+  background-color: rgba(127, 86, 217, 0.20) !important;
 }
 html.dark .text-purple-900,
 html.dark .text-purple-800,
 html.dark .text-purple-700 {
-  color: #e9d5ff !important;
+  color: #D6BBFB !important;
 }

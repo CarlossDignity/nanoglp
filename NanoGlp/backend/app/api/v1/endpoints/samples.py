@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -79,8 +79,8 @@ class PlanIn(BaseModel):
 
 
 class WorkflowActionIn(BaseModel):
-    action: str                      # complete | undo | sign | revoke
-    approver: Optional[str] = None   # CY | KG | TBY (adım 6 ve 11)
+    action: str
+    approver: Optional[str] = None
     order_date: Optional[date] = None
     estimated_delivery_days: Optional[int] = Field(None, ge=0)
     received_date: Optional[date] = None
@@ -116,7 +116,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
     )
     today = ss.facility_today()
     items = [ss.serialize_sample(db, s, perms, all_samples=samples, detailed=False, today=today) for s in samples]
-    db.commit()  # sync_dates_from_study ile eşitlenen tarihleri kalıcılaştır
+    db.commit()
     sds = (
         db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
@@ -205,7 +205,6 @@ async def import_excel(
         except ValueError as ve:
             raise HTTPException(status_code=422, detail=str(ve))
         except Exception:
-            # Do not expose SQL statements, customer data or bound parameters to the UI.
             raise HTTPException(
                 status_code=422,
                 detail="Study Status Excel aktarımı tamamlanamadı. Dosya biçimini ve çalışma kodlarını kontrol edin.",
@@ -216,7 +215,7 @@ async def import_excel(
         records = ss.read_tabular_file(clean_filename, content)
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=str(ve))
-    except Exception as exc:  # bozuk dosya
+    except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Dosya okunamadı: {exc}")
     result = ss.import_rows(db, records, current_user)
     result["data"] = _list_payload(db, perms)
@@ -298,7 +297,6 @@ def update_sample(
                 )
             )
         db.flush()
-        # A factual edit must not silently rewrite dates omitted from the PUT.
         out = ss.serialize_sample(db, sample, perms, sync_schedule_dates=False)
         out["propagated_to"] = propagated
         db.commit()
@@ -311,22 +309,43 @@ def update_sample(
         raise
 
 
-@router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil")
-def delete_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
-    perms = ss.sample_permissions(current_user)
-    if not perms["can_delete"]:
-        raise HTTPException(status_code=403, detail="Numune kaydı silme yetkiniz yok.")
+@router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil (Sadece Yiğit Kadir)")
+def delete_sample(
+    sample_id: int,
+    cascade_study: bool = Query(True, description="True ise bağlı GLP çalışmasını, planını, ham verilerini ve belgelerini de siler"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    from app.utils.security import is_yigit_kadir
+    from app.api.v1.endpoints.studies import purge_study_cascade
+
+    if not is_yigit_kadir(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Numune ve çalışma kaydı silme yetkisi yalnızca Sistem Proje Yöneticisi (Yiğit Kadir) hesabına tanımlıdır.",
+        )
     sample = _get_or_404(db, sample_id)
     code = sample.study_code
+    deleted_study = False
+    if cascade_study and code:
+        linked_study = ss.find_study(db, code)
+        if linked_study is not None:
+            purge_study_cascade(db, linked_study, delete_linked_sample=False)
+            deleted_study = True
     db.delete(sample)
     db.add(
         AuditLog(
-            user_id=current_user.id, entity_name="SampleRecord", entity_id=sample_id, action="DELETE_SAMPLE",
-            old_values={"study_code": code}, reason=f"{current_user.username}: '{code}' numune kaydı silindi.",
+            user_id=current_user.id,
+            user_email=current_user.email,
+            entity_name="SampleRecord",
+            entity_id=sample_id,
+            action="DELETE_SAMPLE",
+            old_values={"study_code": code, "deleted_linked_study": deleted_study},
+            reason=f"{current_user.username}: '{code}' numune kaydı silindi.",
         )
     )
     db.commit()
-    return {"status": "success", "deleted_id": sample_id}
+    return {"status": "success", "deleted_id": sample_id, "deleted_linked_study": deleted_study}
 
 
 @router.post("/{sample_id}/plan", summary="Numuneden Otomatik Taslak Takvim Oluştur / Yeniden Planla")
@@ -465,11 +484,6 @@ def upload_sample_documents(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
-    """
-    Dosyalar çalışmanın klasörüne (dossier_key = study_code) yüklenir, mevcut PyMuPDF + GPT-4o Vision ayrıştırıcıyla okunur;
-    Lot / SKT / Üretim Tarihi / Saklama Koşulu / Sponsor / Test Maddesi / Polar-Apolar çözücüler SampleRecord'a ve bağlı
-    Study (dossier_metadata) kaydına yazılır.
-    """
     perms = ss.sample_permissions(current_user)
     if not perms["can_upload_documents"]:
         raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok (Satış / TRM Kabul / SD / PK / TFM).")
@@ -504,7 +518,7 @@ def upload_sample_documents(
             raise
         except ValueError as ve:
             row["error"] = str(ve)
-        except Exception as exc:  # beklenmeyen ayrıştırma hatası tek dosyayı düşürsün
+        except Exception as exc:
             db.rollback()
             row["error"] = f"Beklenmeyen hata: {exc}"
         results.append(row)
@@ -541,8 +555,6 @@ def download_study_plan(
     sample = _get_or_404(db, sample_id)
     perms = ss.sample_permissions(current_user)
     study = ss.find_study(db, sample.study_code)
-    # An existing study can be exported with TBD dates. Downloading its DOCX
-    # must not create/rebuild a schedule merely because planned dates are absent.
     has_ready_study = study is not None
     if not has_ready_study:
         raise HTTPException(

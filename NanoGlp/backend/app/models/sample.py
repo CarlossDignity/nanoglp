@@ -2,7 +2,6 @@ from datetime import datetime
 from sqlalchemy import Boolean, Column, Date, DateTime, Integer, JSON, String, Text
 from app.database import Base
 
-# 11 adımlı numune iş akışı tanımı (sıra, başlık, sorumlu rol etiketi, tür)
 WORKFLOW_STEPS = [
     {"no": 1, "title": "Sponsor sözleşmesinin imzalanması", "owner": "Satış", "kind": "manual", "roles": ["SALES"]},
     {"no": 2, "title": "Etik kurul başvurusu", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
@@ -25,27 +24,24 @@ APPROVAL_ROLES = {
 
 
 class SampleRecord(Base):
-    """FAZ 8.1 — Numune ve Çalışma Takip kaydı (1 satır = 1 GLP çalışması / numune talebi)."""
 
     __tablename__ = "sample_records"
 
     id = Column(Integer, primary_key=True, index=True)
-    study_code = Column(String(100), unique=True, index=True, nullable=False)   # GLP2026-072
+    study_code = Column(String(100), unique=True, index=True, nullable=False)
     template_code = Column(String(60), nullable=True)
 
-    # a) Satış bilgileri
     requested_analysis = Column(String(255), nullable=True)
     test_item_name = Column(String(255), nullable=True)
     billing_company = Column(String(255), nullable=True)
     sponsor_name = Column(String(255), nullable=True)
-    contacts = Column(JSON, nullable=True)            # [{"name": "...", "email": "..."}]
+    contacts = Column(JSON, nullable=True)
     quote_no = Column(String(100), nullable=True)
     sales_manager = Column(String(255), nullable=True)
     expected_arrival_date = Column(Date, nullable=True)
 
-    # b) Numune kabul (TRM)
-    sample_status = Column(String(30), nullable=True)  # Kabul edildi / Bekleniyor
-    test_item_code = Column(String(60), index=True, nullable=True)   # TI-2026-0016
+    sample_status = Column(String(30), nullable=True)
+    test_item_code = Column(String(60), index=True, nullable=True)
     istanbul_arrival_date = Column(Date, nullable=True)
     lab_arrival_date = Column(Date, nullable=True)
     received_quantity = Column(String(100), nullable=True)
@@ -53,36 +49,32 @@ class SampleRecord(Base):
     expiry_date = Column(String(50), nullable=True)
     storage_condition = Column(String(150), nullable=True)
     sample_note = Column(Text, nullable=True)
-    # FAZ 8.2: TIIS / CoA / FM.083 belgelerinden otomatik doldurulabilen ek alanlar
     manufacture_date = Column(String(50), nullable=True)
     extraction_polar_solvent = Column(String(255), nullable=True)
     extraction_non_polar_solvent = Column(String(255), nullable=True)
     extraction_polar = Column(Boolean, nullable=True)
     extraction_non_polar = Column(Boolean, nullable=True)
-    document_autofill = Column(JSON, nullable=True)   # son otomatik doldurma özeti (kaynak belgeler, alanlar)
+    document_autofill = Column(JSON, nullable=True)
 
-    # Çalışma atamaları ve takvim
     study_director_name = Column(String(255), nullable=True)
-    stored_status = Column(String(20), nullable=True)  # EXPECTED / PLANNED / ONGOING / COMPLETED / CANCELLED
+    stored_status = Column(String(20), nullable=True)
     planned_start = Column(Date, nullable=True)
     planned_end = Column(Date, nullable=True)
     auto_schedule_notice = Column(Text, nullable=True)
 
-    # FAZ 8.3: Study Status last version (2).xlsx ek alanları (Sıra No, GLP/NON-GLP, Lab, Hayvan/Sarf, Rapor ve Ödeme)
     serial_no = Column(Integer, index=True, nullable=True)
-    glp_type = Column(String(20), nullable=True, default="GLP")          # GLP / NON-GLP
-    test_laboratory = Column(String(120), nullable=True)                 # Biyouyumluluk / Kimyasal
-    animal_consumable_status = Column(String(255), nullable=True)        # Hayvan/sarf malzeme temin durumu
-    animal_procurement_date = Column(Date, nullable=True)                # Hayvan / Sarf Malzeme Temin tarihi
-    experiment_start_date = Column(Date, nullable=True)                  # Fiili / Excel Çalışma Başlangıç Tarihi
-    experiment_end_date = Column(Date, nullable=True)                    # Fiili / Excel Test Bitiş Tarihi
-    draft_report_date = Column(Date, nullable=True)                      # Taslak Rapor Teslim Tarihi
-    payment_status = Column(String(120), nullable=True)                  # Ödeme durumu (Yapıldı / Yapılmadı / ...)
-    final_report_date = Column(Date, nullable=True)                      # Final Rapor Gönderim Tarihi
-    raw_status_text = Column(String(120), nullable=True)                 # Excel "Çalışmanın son durumu" ham metin
-    study_agreement_date = Column(Date, nullable=True)                   # Sponsor sözleşme tarihi
+    glp_type = Column(String(20), nullable=True, default="GLP")
+    test_laboratory = Column(String(120), nullable=True)
+    animal_consumable_status = Column(String(255), nullable=True)
+    animal_procurement_date = Column(Date, nullable=True)
+    experiment_start_date = Column(Date, nullable=True)
+    experiment_end_date = Column(Date, nullable=True)
+    draft_report_date = Column(Date, nullable=True)
+    payment_status = Column(String(120), nullable=True)
+    final_report_date = Column(Date, nullable=True)
+    raw_status_text = Column(String(120), nullable=True)
+    study_agreement_date = Column(Date, nullable=True)
 
-    # 11 adımlı iş akışı durumu: {"1": {"done": true, "done_at": "...", "done_by": "..."}, "6": {"approvals": {...}}}
     workflow = Column(JSON, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

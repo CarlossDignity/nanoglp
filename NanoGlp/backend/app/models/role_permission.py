@@ -1,14 +1,13 @@
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, JSON
 from sqlalchemy.orm import Session
 from app.database import Base
 
-# Sol menüdeki 9 ekranın kanonik anahtarları ve Türkçe etiketleri
 ALL_MENU_KEYS: List[Dict[str, str]] = [
     {"key": "dashboard", "label": "Yönetici Paneli"},
     {"key": "samples", "label": "Numune & Çalışma Takip"},
-    {"key": "upload", "label": "Belge Yükleme"},
+    {"key": "upload", "label": "Çalışma & Belge Kaydı"},
     {"key": "planning", "label": "Çoklu Çalışma Planlama"},
     {"key": "personnel", "label": "Personel İş Yükü"},
     {"key": "studies", "label": "GLP Çalışmaları"},
@@ -17,6 +16,49 @@ ALL_MENU_KEYS: List[Dict[str, str]] = [
     {"key": "users", "label": "Kullanıcı Yönetimi"},
     {"key": "settings", "label": "Sistem Ayarları"},
 ]
+
+VALID_ACCESS_LEVELS = ("NONE", "READ", "WRITE")
+
+
+def build_screen_permissions(
+    screen_perms: Optional[Dict[str, Any]],
+    allowed_menus: Optional[List[str]],
+    is_read_only: bool = False,
+) -> Dict[str, str]:
+    """Ekran bazlı yetki sözlüğünü (NONE | READ | WRITE) normalize eder; eksik anahtarları allowed_menus + is_read_only'den türetir."""
+    allowed_set = set(allowed_menus or [])
+    raw_map = screen_perms if isinstance(screen_perms, dict) else {}
+    result: Dict[str, str] = {}
+    for item in ALL_MENU_KEYS:
+        k = item["key"]
+        val = str(raw_map.get(k, "")).strip().upper()
+        if val in VALID_ACCESS_LEVELS:
+            result[k] = val
+        elif k in allowed_set:
+            result[k] = "READ" if is_read_only else "WRITE"
+        else:
+            result[k] = "NONE"
+    return result
+
+
+def derive_menus_from_screen_permissions(
+    screen_perms: Dict[str, str],
+) -> Tuple[List[str], List[str], List[str], bool]:
+    """screen_permissions sözlüğünden (allowed_menus, read_only_menus, write_menus, is_read_only) hesaplar."""
+    allowed_menus: List[str] = []
+    read_only_menus: List[str] = []
+    write_menus: List[str] = []
+    for item in ALL_MENU_KEYS:
+        k = item["key"]
+        lvl = str(screen_perms.get(k, "NONE")).strip().upper()
+        if lvl in ("READ", "WRITE"):
+            allowed_menus.append(k)
+            if lvl == "READ":
+                read_only_menus.append(k)
+            else:
+                write_menus.append(k)
+    is_ro = len(allowed_menus) > 0 and len(write_menus) == 0
+    return allowed_menus, read_only_menus, write_menus, is_ro
 
 DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
     {
@@ -168,22 +210,45 @@ class RolePermission(Base):
     role_code = Column(String(64), unique=True, index=True, nullable=False)
     role_label = Column(String(255), nullable=False)
     allowed_menus = Column(JSON, default=list, nullable=False)
+    screen_permissions = Column(JSON, default=dict, nullable=True)
     is_read_only = Column(Boolean, default=False, nullable=False)
     is_system = Column(Boolean, default=False, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+def _ensure_role_permission_column(db: Session) -> None:
+    from sqlalchemy import inspect, text
+    try:
+        bind = db.get_bind()
+        insp = inspect(bind)
+        if insp.has_table("role_permissions"):
+            cols = {c["name"] for c in insp.get_columns("role_permissions")}
+            if "screen_permissions" not in cols:
+                with bind.begin() as conn:
+                    conn.execute(text("ALTER TABLE role_permissions ADD COLUMN screen_permissions JSON"))
+        if insp.has_table("users"):
+            ucols = {c["name"] for c in insp.get_columns("users")}
+            if "custom_screen_permissions" not in ucols:
+                with bind.begin() as conn:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN custom_screen_permissions JSON"))
+    except Exception:
+        pass
+
+
 def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
     """Varsayılan rol ve ekran yetkilerini (EXECUTIVE dahil) veritabanında oluşturur."""
     Base.metadata.create_all(bind=db.get_bind(), tables=[RolePermission.__table__])
+    _ensure_role_permission_column(db)
     existing = {r.role_code: r for r in db.query(RolePermission).all()}
     added = False
     for item in DEFAULT_ROLE_PERMISSIONS:
         if item["role_code"] not in existing:
+            sp = build_screen_permissions(None, item["allowed_menus"], bool(item["is_read_only"]))
             row = RolePermission(
                 role_code=item["role_code"],
                 role_label=item["role_label"],
                 allowed_menus=list(item["allowed_menus"]),
+                screen_permissions=sp,
                 is_read_only=bool(item["is_read_only"]),
                 is_system=bool(item.get("is_system", False)),
             )
@@ -194,11 +259,19 @@ def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
     _migrate_add_samples_menu(db)
     _migrate_faz83_role_menus(db)
     _migrate_faz84_dashboard_menus(db)
-    return db.query(RolePermission).order_by(RolePermission.id.asc()).all()
+    rows = db.query(RolePermission).order_by(RolePermission.id.asc()).all()
+    dirty = False
+    for r in rows:
+        sp = build_screen_permissions(r.screen_permissions, r.allowed_menus, bool(r.is_read_only))
+        if not isinstance(r.screen_permissions, dict) or r.screen_permissions != sp:
+            r.screen_permissions = sp
+            dirty = True
+    if dirty:
+        db.commit()
+    return rows
 
 
 def _migrate_add_samples_menu(db: Session) -> None:
-    """FAZ 8.1: 'Numune & Çalışma Takip' menüsünü mevcut sistem rollerine BİR KEZ ekler (denetim izi işaretli)."""
     from app.models.audit_log import AuditLog
 
     marker = (
@@ -228,7 +301,6 @@ def _migrate_add_samples_menu(db: Session) -> None:
 
 
 def _migrate_faz83_role_menus(db: Session) -> None:
-    """FAZ 8.3: SALES rolüne ['samples', 'dashboard'] ve TRM_KABUL/TRM_ACCEPTANCE rollerine ['samples', 'upload'] yetkilerini BİR KEZ ekler."""
     from app.models.audit_log import AuditLog
 
     marker = (
@@ -267,7 +339,6 @@ def _migrate_faz83_role_menus(db: Session) -> None:
 
 
 def _migrate_faz84_dashboard_menus(db: Session) -> None:
-    """FAZ 8.4: 'dashboard' (Yönetici Paneli) yetkisini varsayılan olarak sadece SYSADMIN, EXECUTIVE ve TFM rollerinde bırakır."""
     from app.models.audit_log import AuditLog
 
     marker = (

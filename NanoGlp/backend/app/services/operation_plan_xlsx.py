@@ -1,5 +1,3 @@
-"""Read-only export of calendar tasks, clipped to facility-local calendar days."""
-
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
@@ -88,9 +86,6 @@ def export_operation_plan(
     period_start, period_end = datetime.combine(start, time.min), datetime.combine(
         end, time.min
     )
-    # Same scope as /planning/calendar: include drafts, reporting and completed;
-    # exclude cancelled studies/steps. No new historical visibility cutoff.
-    # Query tasks, not personnel, so unassigned and multi-person tasks occur once.
     query = (
         db.query(StudyStep)
         .join(StudyStep.study)
@@ -202,7 +197,6 @@ def export_operation_plan(
     for row in ws:
         for cell in row:
             if isinstance(cell.value, str):
-                # Treat user-provided codes/names as text, never Excel formulas.
                 cell.data_type = "s"
             cell.alignment = Alignment(vertical="top", wrap_text=True)
     ws["A1"].font = Font(size=16, bold=True, color="17365D")

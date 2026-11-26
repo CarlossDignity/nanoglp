@@ -1,3 +1,4 @@
+# Developer & Designer: Vioniqa
 import os
 from pathlib import Path
 from typing import List, Optional
@@ -5,7 +6,7 @@ from typing import List, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-BASE_DIR = Path(__file__).resolve().parent.parent  # .../backend
+BASE_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BASE_DIR.parent
 DEFAULT_SQLITE_PATH = f"sqlite:///{BASE_DIR / 'nanolab_glp.db'}"
 
@@ -20,19 +21,16 @@ class Settings(BaseSettings):
     TRUSTED_PROXY_CIDRS: str = ""
     SECRET_KEY: str = "glp_nanolab_secret_key_2026_edirne"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 720  # 12 saat (1 vardiya)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
     ALLOWED_ORIGINS: str = "*"
 
-    # OpenAI & LLM Configuration (değerler backend/.env dosyasından veya ortam değişkenlerinden okunur)
     OPENAI_API_KEY: Optional[str] = None
     OPENAI_BASE_URL: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o"
     OPENAI_TIMEOUT_SECONDS: float = 60.0
 
-    # FAZ 6: Belge yükleme (Document Ingestion)
     UPLOAD_DIR: str = str(BASE_DIR / "uploads")
     MAX_UPLOAD_MB: int = 25
-    # LLM'e gönderilecek azami metin uzunluğu (karakter); uzun belgeler kırpılır
     MAX_PARSE_CHARS: int = 60000
 
     @property
@@ -57,7 +55,6 @@ class Settings(BaseSettings):
         v = v.strip().strip('"').strip("'").strip()
         return v or None
 
-    # .env her zaman backend/ altından okunur (çalışma dizininden bağımsız)
     model_config = SettingsConfigDict(env_file=str(BASE_DIR / ".env"), extra="ignore")
 
     @field_validator("DATABASE_URL")

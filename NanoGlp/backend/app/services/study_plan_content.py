@@ -1,17 +1,5 @@
-"""
-FAZ 8.2 — Study Plan (.docx) şablona özgü GLP metin kütüphanesi.
-
-`nanolab_ic_study_plan_template.docx` ana şablonu ISO 10993-23 (İntrakütanöz Reaktivite) metni taşır.
-ISO_10993_23_IC dışındaki şablonlar için Bölüm 1 (Objective), 5 (Materials & Methods), 6 (Test System),
-7 (Animal Welfare), 8 (HADYEK), 9 (Experimental Design), 10 (Observations), 11 (Pathology), istatistik,
-veri derleme ve rapor satırları bu kütüphanedeki İngilizce GLP metinleriyle değiştirilir.
-
-Metin içi yer tutucular: {TEST_ITEM} {POLAR} {NONPOLAR} {RATIO} {TEMP} {HOURS} {N_ANIMALS} {CAGES} {STANDARD}
-Metinler Study Director tarafından gözden geçirilmelidir (belgede açıkça belirtilir).
-"""
 from typing import Any, Dict
 
-# Orijinal (ISO 10993-23 şablonu) H2 başlıkları — kütüphane bu başlıklara göre anahtarlanır
 H_EXTRACT = "Preparation of Test Item Extract"
 H_SITE = "Preparation of Test Site"
 H_ROUTE = "Route of Administration and Justification for Selection"
@@ -37,7 +25,6 @@ _EXTRACT_ANIMAL = (
 )
 
 TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
-    # ------------------------------------------------------------------ ISO 10993-6
     "ISO_10993_6_IMP": {
         "part_phrase": "Part 6 Tests for Local Effects after Implantation",
         "reference": (
@@ -174,7 +161,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
             "Grading of Intracutaneous reaction.": "Macroscopic and histopathological evaluation of tissue reaction at the implant sites.",
         },
     },
-    # ------------------------------------------------------------------ ISO 10993-5
     "ISO_10993_5_CYTO": {
         "part_phrase": "Part 5 Tests for In Vitro Cytotoxicity",
         "reference": (
@@ -349,7 +335,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
             "Individual weights of animals on the day of test item application, at the end of the experiment.": "Individual well absorbance values.",
         },
     },
-    # ------------------------------------------------------------------ ISO 10993-10
     "ISO_10993_10_SENS": {
         "part_phrase": "Part 10 Tests for Skin Sensitization",
         "reference": (
@@ -489,7 +474,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
             "Grading of Intracutaneous reaction.": "Grading of skin reactions at 24 and 48 hours after patch removal.",
         },
     },
-    # ------------------------------------------------------------------ ISO 10993-11
     "ISO_10993_11_ACUTE": {
         "part_phrase": "Part 11 Tests for Systemic Toxicity",
         "reference": (
@@ -622,7 +606,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
             "Grading of Intracutaneous reaction.": "Clinical observations at 4, 24, 48 and 72 hours.",
         },
     },
-    # ------------------------------------------------------------------ ISO 10993-11 / USP 151 Pyrogenicity
     "ISO_10993_11_PYRO": {
         "part_phrase": "Part 11 Tests for Systemic Toxicity — Material-Mediated Pyrogenicity (USP <151>)",
         "reference": "International Standard ISO 10993-11:2017 & United States Pharmacopeia USP <151> Pyrogen Test",
@@ -653,7 +636,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
         },
         "housing": _RABBIT_HOUSING,
     },
-    # ------------------------------------------------------------------ ISO 10993-4 Hemolysis
     "ISO_10993_4_HEMO": {
         "part_phrase": "Part 4 Selection of Tests for Interactions with Blood (Hemolysis)",
         "reference": "International Standard ISO 10993-4:2017 & ASTM F756 Standard Practice for Assessment of Hemolytic Properties of Materials",
@@ -677,7 +659,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
         },
         "housing": _RABBIT_HOUSING,
     },
-    # ------------------------------------------------------------------ PHYS_CHEM_MONO
     "PHYS_CHEM_MONO": {
         "part_phrase": "Pharmacopoeial Physical-Chemical Monograph Analysis (Non-GLP)",
         "reference": "European Pharmacopoeia (EP) / United States Pharmacopeia (USP) Relevant Monograph",
@@ -697,7 +678,6 @@ TEMPLATE_CONTENT: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Türev şablonlar ana şablon metinlerini miras alır
 TEMPLATE_CONTENT["ISO_10993_11_SUBACUTE"] = dict(
     TEMPLATE_CONTENT["ISO_10993_11_ACUTE"],
     objective=(

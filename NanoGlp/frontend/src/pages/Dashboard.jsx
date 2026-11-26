@@ -17,7 +17,7 @@ import { usePreferences } from '../state/PreferencesContext';
 
 const WATER_BATH_CODE = 'EQ-WB-001';
 
-/** Backend'in doğruladığı rezervasyonlardan [start, end) zirve eşzamanlı çalışma sayısı. */
+
 export function computeWaterBathLoad(studies = []) {
   const windows = [];
   studies.forEach((study) => {

@@ -1,10 +1,7 @@
 import React from 'react';
 import { usePreferences } from '../state/PreferencesContext';
 
-/**
- * FAZ 8.2 — Kurumsal KPI kartı (Linear / shadcn stili):
- * ikon kutusu yok; küçük gri ikon başlıkla aynı satırda, değer mono rakamlarla.
- */
+
 export default function StatCard({ title, value, subtitle, icon: Icon, alert = false, loading }) {
   const { t } = usePreferences();
   return (

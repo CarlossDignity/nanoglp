@@ -12,9 +12,12 @@ import {
   ExternalLink,
   AlertTriangle,
   Clock,
+  Trash2,
 } from 'lucide-react';
 import {
   createStudy,
+  deleteStudy,
+  resetAllOperationalData,
   downloadStudyPlanDocx,
   downloadStudyReportDocx,
   downloadOperationPlanExcel,
@@ -44,11 +47,19 @@ function fmtDateTR(iso) {
 }
 
 export default function Studies({ studies = [], personnel = [], onRefresh }) {
-  const { isReadOnly } = useAuth();
+  const { user, isReadOnly } = useAuth();
+  const isYigit =
+    ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
+    String(user?.role || '').trim().toUpperCase() === 'SYSADMIN';
   const { formatStatusBadge } = usePreferences();
   const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [deletingStudy, setDeletingStudy] = useState(null);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState('');
+  const [actionError, setActionError] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
   const [downloadingReportId, setDownloadingReportId] = useState(null);
   const [fm084Study, setFm084Study] = useState(null);
@@ -133,6 +144,42 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
     setScheduleError(null);
   };
 
+  const handleConfirmDeleteStudy = async () => {
+    if (!deletingStudy || deleteBusy) return;
+    setDeleteBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      await deleteStudy(deletingStudy.id, true);
+      setActionNotice(`'${deletingStudy.study_code}' GLP çalışması ve bağlı tüm verileri silindi.`);
+      setDeletingStudy(null);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setActionError(extractError(err, 'Çalışma silinemedi.'));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleConfirmResetAll = async () => {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      const { data } = await resetAllOperationalData();
+      setActionNotice(
+        `Tüm veriler sıfırlandı (${data.studies_deleted} çalışma, ${data.samples_deleted} numune kaydı, ${data.documents_deleted} belge silindi).`
+      );
+      setResetConfirmOpen(false);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      setActionError(extractError(err, 'Veriler sıfırlanamadı.'));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   const filteredStudies = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
     if (!q) return studies;
@@ -181,6 +228,17 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               </button>
             )}
           </div>
+          {isYigit && (
+            <button
+              type="button"
+              data-testid="studies-reset-all-btn"
+              onClick={() => setResetConfirmOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs font-semibold text-[#B42318] hover:bg-[#FEE4E2] transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Tüm Verileri Sıfırla</span>
+            </button>
+          )}
           {!isReadOnly && (
             <button
               onClick={() => setShowModal(true)}
@@ -192,6 +250,17 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
           )}
         </div>
       </div>
+
+      {actionError && (
+        <div className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2.5 text-xs font-medium text-[#B42318]">
+          {actionError}
+        </div>
+      )}
+      {actionNotice && (
+        <div className="rounded-lg border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-medium text-[#027A48]">
+          {actionNotice}
+        </div>
+      )}
 
       {filteredStudies.length === 0 ? (
         <div className="rounded-xl border border-[#EAECF0] dark:border-[#1F242F] bg-white dark:bg-[#0C111D] p-10 text-center space-y-2">
@@ -308,7 +377,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                       study_code: study.study_code,
                     });
                   } catch {
-                    /* ignore */
+
                   }
                 }}
                 className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg px-3 py-2 transition"
@@ -362,10 +431,95 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 )}
                 <span>Study Report İndir (.docx)</span>
               </button>
+              {isYigit && (
+                <button
+                  type="button"
+                  data-testid={`delete-study-btn-${study.id}`}
+                  onClick={() => setDeletingStudy(study)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-1.5 text-xs font-semibold text-[#B42318] hover:bg-[#FEE4E2] transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Çalışmayı Sil</span>
+                </button>
+              )}
             </div>
           </div>
         ))}
       </div>
+      )}
+
+      {deletingStudy && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FECDCA] bg-[#FEF3F2] text-[#D92D20]">
+                <Trash2 className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-[#101828]">
+                  Çalışmayı Sil — {deletingStudy.study_code}
+                </h4>
+                <p className="mt-1 text-xs text-[#475467]">
+                  Bu GLP çalışması, bağlı Numune Takip kaydı, takvim adımları, çakışmalar, manuel ham veriler, taramalar ve belgeler kalıcı olarak silinecek. Devam etmek istiyor musunuz?
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeletingStudy(null)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs font-semibold text-[#344054]"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={handleConfirmDeleteStudy}
+                className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+              >
+                {deleteBusy ? 'Siliniyor…' : 'Kalıcı Olarak Sil'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resetConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FECDCA] bg-[#FEF3F2] text-[#D92D20]">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-[#101828]">Tüm Çalışma ve Numune Verilerini Sıfırla</h4>
+                <p className="mt-1 text-xs text-[#475467]">
+                  Sistemdeki <strong>tüm GLP çalışmaları, Numune Takip kayıtları, takvim adımları, çakışmalar, ham veriler, taramalar ve yüklenen belgeler</strong> kalıcı olarak silinecektir. Kullanıcılar, roller, cihazlar, odalar ve ayarlar korunur.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setResetConfirmOpen(false)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs font-semibold text-[#344054]"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={handleConfirmResetAll}
+                className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+              >
+                {deleteBusy ? 'Sıfırlanıyor…' : 'Evet, Tüm Verileri Sıfırla'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {fm084Study && (
         <StudyRawDataModal
@@ -480,7 +634,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
         </div>
       )}
 
-      {/* FAZ 8.4: Sayfa Değiştirmeden Açılan Tekil Çalışma Takvimi & Biyolojik Adımlar Modalı */}
+
       {scheduleModalStudy && (
         <div
           className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4"
@@ -490,7 +644,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
             className="bg-white rounded-lg shadow-xl border border-slate-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Üst Başlık Bandı */}
+
             <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
               <div className="flex flex-wrap items-center gap-2">
                 <Calendar className="w-4 h-4 text-slate-600" />
@@ -530,9 +684,9 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               </div>
             </div>
 
-            {/* İçerik Gövdesi */}
+
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
-              {/* Çalışma Özet Kartları */}
+
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                 <div className="border border-slate-200 rounded-md p-2.5 bg-slate-50/50">
                   <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -588,7 +742,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 </div>
               </div>
 
-              {/* Varsa Test Kısıtlaması Otomatik Öteleme Bildirimi */}
+
               {scheduleDetail?.auto_schedule_notice?.text && (
                 <div className="rounded-md border border-slate-200 border-l-4 border-l-amber-500 bg-amber-50/50 px-3.5 py-2.5 text-xs text-slate-800 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -602,7 +756,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 </div>
               )}
 
-              {/* Biyolojik Takvim Tablosu */}
+
               {loadingSchedule ? (
                 <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
                   <Loader2 className="w-4 h-4 animate-spin text-slate-600" />
@@ -699,7 +853,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               )}
             </div>
 
-            {/* Alt Aksiyon Çubuğu */}
+
             <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"

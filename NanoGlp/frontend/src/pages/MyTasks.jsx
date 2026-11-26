@@ -28,7 +28,7 @@ const STATUS_BADGE = {
   DELAYED: { label: 'Gecikti', cls: 'bg-red-50 text-red-700 border-red-200' },
 };
 
-// Missing/unknown study statuses are previews too: only explicit approval permits execution.
+
 function canExecuteTask(task) {
   return task?.study_status === 'APPROVED' || task?.study_status === 'IN_PROGRESS';
 }
@@ -60,7 +60,7 @@ export default function MyTasks() {
   const [taskGuidance, setTaskGuidance] = useState({});
   const [noteInputs, setNoteInputs] = useState({});
   const [savedNoticeId, setSavedNoticeId] = useState(null);
-  const [activeEntrySheet, setActiveEntrySheet] = useState(null); // { task, formInstance }
+  const [activeEntrySheet, setActiveEntrySheet] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -293,7 +293,7 @@ export default function MyTasks() {
   const limit = workload.limit_minutes || 540;
   const barPct = Math.min((workload.total_minutes / limit) * 100, 100);
 
-  // Atanmış görevlerin bulunduğu benzersiz tarihler (hızlı geçiş için)
+
   const scheduledDates = useMemo(() => {
     const set = new Set(allAssignedTasks.map((t) => t.planned_start.slice(0, 10)));
     return Array.from(set).sort();
@@ -577,7 +577,7 @@ export default function MyTasks() {
         </div>
       )}
 
-      {/* Özet Kartları */}
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs flex items-start justify-between">
           <div>
@@ -636,7 +636,7 @@ export default function MyTasks() {
         </div>
       </div>
 
-      {/* Hızlı Tarih Geçiş Çubuğu (görev olan günler) */}
+
       {scheduledDates.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-500 font-medium flex items-center gap-1.5 mr-1">
@@ -660,7 +660,7 @@ export default function MyTasks() {
         </div>
       )}
 
-      {/* Seçilen Günün Görevleri */}
+
       <section className="bg-white border border-slate-200 rounded-lg shadow-xs">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -783,7 +783,7 @@ export default function MyTasks() {
         )}
       </section>
 
-      {/* Atanmış Tüm Çalışma Adımları */}
+
       <section className="bg-white border border-slate-200 rounded-lg shadow-xs">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">

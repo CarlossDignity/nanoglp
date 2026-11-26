@@ -1,10 +1,3 @@
-"""
-Gerçek Nanolab personel kayıtları ve veritabanı sıfırlama yardımcıları.
-
-FAZ 5.1: Kurumsal kullanıcı adları (username) ile ekranda görünen tam adlar (full_name)
-ayrılmıştır. Tüm varsayılan hesaplar 'Nanolab2026!' parolası (bcrypt ile hashlenmiş)
-ile oluşturulur.
-"""
 from typing import List
 
 from sqlalchemy.orm import Session
@@ -31,7 +24,6 @@ MAX_DAILY_HOURS = 9
 
 
 def seed_default_equipment(db: Session, commit: bool = True) -> Equipment:
-    """Varsayılan kritik cihaz olan Çalkalamalı Su Banyosu 1 (EQ-WB-001) kaydını oluşturur."""
     read_only = (not commit) or db.in_nested_transaction()
     eq = db.query(Equipment).filter(Equipment.code == "EQ-WB-001").first()
     if eq is None:
@@ -65,8 +57,6 @@ def seed_default_equipment(db: Session, commit: bool = True) -> Equipment:
     return eq
 
 
-# FAZ 8.1: Yalnızca 24-72+ saatlik uzun süreli darboğaz cihazları kapasite denetimine alınır
-# (15 dakikalık kısa cihazlar dahil değildir). Eşzamanlı çalışma kapasiteleri Ayarlar ekranından düzenlenebilir.
 LONG_DURATION_EQUIPMENT = (
     ("EQ-INC-001", "CO2 İnkübatörü", "Hücre Kültürü / İnkübasyon (24-72 saat)", 4,
      "24-72 saatlik hücre maruziyeti; eşzamanlı çalışma kapasitesi Ayarlar'dan düzenlenebilir."),

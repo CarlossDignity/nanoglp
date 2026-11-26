@@ -1,13 +1,4 @@
-"""NanoGLP Faz 1 Kapanış — Çok formlu manuel ham veri girişi, sayfa bazlı biriken PDF tarama eşleştirme,
-bağımsız ikinci kişi inceleme, ortak kaynak bağlantısı, FM.177 mutabakatı ve çalışma düzeyinde rapor onay servisi.
-
-Kaynak hiyerarşisi:
-- Kontrollü kâğıt form: İlk kayıt (fiziksel orijinal laboratuvar arşiv sürecine göre saklanır).
-- Taranmış PDF: Sayfa bazında biriken inceleme kopyası (SHA-256 idempotent, yeni P2 yüklemesi P1'i bozmaz).
-- Manuel giriş: Rapor için kullanılacak yapılandırılmış aktarım kaydı (gerekçeli sürümlü düzeltme).
-- OCR çıktısı: Yalnızca karşılaştırma girdisidir; güven skoru bilinmiyorsa None tutulur; manuel alanı asla güncellemez.
-"""
-
+# Developer & Designer: Vioniqa
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -42,7 +33,6 @@ from app.models.user import User
 from app.utils.facility_time import FACILITY_TZ, facility_now, facility_today
 
 
-# Karşılaştırma durumları (dahili)
 COMP_MATCHED = "MATCHED"
 COMP_MISMATCHED = "MISMATCHED"
 COMP_UNREADABLE = "UNREADABLE"
@@ -52,7 +42,6 @@ COMP_BOTH_MISSING = "BOTH_MISSING"
 COMP_SOURCE_UNMATCHED = "SOURCE_UNMATCHED"
 COMP_OCR_ERROR = "OCR_ERROR"
 
-# İnsan doğrulama durumları (dahili)
 VERIF_PENDING_SCAN = "PENDING_SCAN"
 VERIF_PENDING_REVIEW = "PENDING_REVIEW"
 VERIF_VERIFIED = "VERIFIED_BY_REVIEWER"
@@ -62,7 +51,6 @@ VERIF_PAPER_CORRECTION = "PAPER_CORRECTION_REQUIRED"
 VERIF_STALE = "STALE_REQUIRES_REVIEW"
 VERIF_MISSING_DATA = "MISSING_DATA"
 
-# Kullanıcı dostu Türkçe durum etiketleri (operatör / genel ekranlar için)
 UI_STATUS_PLANNED = "Planlandı"
 UI_STATUS_ENTRY_PENDING = "Giriş Bekliyor"
 UI_STATUS_OVERDUE = "Gecikti"
@@ -86,7 +74,6 @@ NON_OPERATOR_ROLES = {"QA", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
 
 OCR_LOW_CONFIDENCE_THRESHOLD = 0.85
 
-# Sayfa eşleşme durumları
 PAGE_MATCHED_UNIQUE = "MATCHED_UNIQUE"
 PAGE_WRONG_STUDY = "WRONG_STUDY"
 PAGE_STUDY_CODE_UNREADABLE = "STUDY_CODE_UNREADABLE"
@@ -106,10 +93,6 @@ class VerificationServiceError(Exception):
         self.detail_payload = detail_payload
 
 
-# ---------------------------------------------------------------------------
-# Sunucu Saati (Kullanıcı cihaz saati veya HTTP isteğiyle asla değiştirilemez!)
-# Testler yalnızca bu dahili fonksiyonları unittest.mock.patch ile dondurabilir.
-# ---------------------------------------------------------------------------
 def _server_utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -122,9 +105,6 @@ def _server_facility_today() -> date:
     return _server_facility_now().date()
 
 
-# ---------------------------------------------------------------------------
-# 12 Kaynak Envanteri ve Protokol Bazlı Form Şablon Kaydı
-# ---------------------------------------------------------------------------
 FORM_TEMPLATES: dict[str, dict[str, Any]] = {
     "FM084": {
         "form_code": "FM084",
@@ -403,7 +383,6 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
     },
 }
 
-# Çalışma protokolüne göre uygulanabilir form setleri (tüm formlar her çalışmaya zorla yüklenmez!)
 PROTOCOL_FORM_PROFILES: dict[str, dict[str, list[str]]] = {
     "ISO_10993_23_IC": {
         "manual_forms": ["FM084", "FM090", "FM091", "FM219", "FM180", "FM225"],
@@ -471,7 +450,6 @@ def get_study_form_profile(study: Study) -> dict[str, list[str]]:
             "supporting_docs": list(custom_profile.get("supporting_docs", [])),
         }
 
-    # Sentetik testler yalnızca custom raw_form_templates tanımladıysa, tanımlı formları esas al
     raw_tpls = dmeta.get("raw_form_templates")
     if isinstance(raw_tpls, dict) and raw_tpls and dmeta.get("use_only_custom_forms", True):
         defined_codes = [normalize_form_code(c) for c in raw_tpls.keys() if normalize_form_code(c) in FORM_TEMPLATES]
@@ -524,22 +502,18 @@ def is_dual_entry_study(db: Session, study: Study) -> bool:
     return has_shared
 
 
-# ---------------------------------------------------------------------------
-# Çalışma ve Görev Düzeyinde Yetki Denetimi (Kod Bulgusu #6)
-# ---------------------------------------------------------------------------
 def authorize_study_access(
     db: Session,
     study: Study,
     user: User,
     *,
-    action: str,  # READ | MANUAL_ENTRY | SCAN_UPLOAD | REVIEW | REPORT_RELEASE | LINK_SHARED | DATE_AMEND
+    action: str,
     step_id: int | None = None,
 ) -> None:
     """Rolün yanında kullanıcının ilgili çalışma ve göreve yetkisini sunucuda doğrular."""
     role = _role_str(user)
     is_mgmt = role in MANAGEMENT_WIDE_ROLES
 
-    # Çalışmaya atanmış adımlar
     user_assigned_steps = (
         db.query(StudyStep)
         .join(StudyStep.assignees)
@@ -605,9 +579,6 @@ def authorize_study_access(
         return
 
 
-# ---------------------------------------------------------------------------
-# Beklenen Slot Çözümleme (Form / Sayfa / Satır / Alan + Görev Bağlamı)
-# ---------------------------------------------------------------------------
 def resolve_expected_slots(
     db: Session,
     study: Study,
@@ -735,9 +706,6 @@ def resolve_expected_slots(
     return slots
 
 
-# ---------------------------------------------------------------------------
-# Katı Değer Ayrıştırma ve Karşılaştırma Kuralları (Tüm Alan Tipleri)
-# ---------------------------------------------------------------------------
 _AMBIGUOUS_GROUPING_RE = re.compile(r"^[+-]?\d{1,3}[.,]\d{3}$")
 _STRICT_DECIMAL_DOT_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 _STRICT_DECIMAL_COMMA_RE = re.compile(r"^[+-]?\d+,\d{1,2}$")
@@ -804,7 +772,6 @@ def parse_strict_value(
             return ParsedValue(False, True, None, None, norm_unit, f"Negatif tam sayı girilemez: '{text}'")
         return ParsedValue(True, False, dec, None, norm_unit)
 
-    # Sayısal alan (number): harf veya belirsiz karakter içeren metinler asla sessizce düzeltilmez
     if re.search(r"[A-Za-z?~/\\]", text):
         return ParsedValue(False, True, None, None, norm_unit, f"Sayısal alanda geçersiz veya belirsiz karakter var: '{text}'")
     if ("," in text and "." in text) or text.count(",") > 1 or text.count(".") > 1 or " " in text:
@@ -839,7 +806,6 @@ def compare_field_values(
     """Manuel giriş ile sayfa bazlı aktif OCR çıktısını karşılaştırır."""
     has_manual = manual_entry is not None and bool(str(manual_entry.current_value or "").strip())
 
-    # Aktif geçerli bir sayfa yoksa ve son yükleme OCR hatası verdiyse bunu açıkça bildir
     if scan_page is None and latest_batch_ocr_error:
         return (COMP_OCR_ERROR, latest_batch_ocr_error)
 
@@ -909,7 +875,6 @@ def compare_field_values(
         raw_hint = f" (ham OCR: '{scan_reading.ocr_raw_text}')" if scan_reading.ocr_raw_text else ""
         return (COMP_UNREADABLE, f"OCR değer biçimi belirsiz{raw_hint}: {o_parsed.reason}")
 
-    # Üstü çizilip düzeltilmiş (corrected) kâğıt kaydı her durumda insan incelemesine çıkar!
     is_corrected_handwriting = scan_reading.ocr_state == "corrected"
     raw_hint = f" (ham OCR: '{scan_reading.ocr_raw_text}')" if scan_reading.ocr_raw_text else ""
 
@@ -953,9 +918,6 @@ def compare_field_values(
     )
 
 
-# ---------------------------------------------------------------------------
-# Manuel Veri Girişi, Toplu (Kısmi) Kaydetme, Düzeltme ve Tarih Kanıtı
-# ---------------------------------------------------------------------------
 def _invalidate_active_verifications(
     db: Session,
     study_id: int,
@@ -1068,8 +1030,6 @@ def _create_single_manual_entry_tx(
             status_code=409,
         )
 
-    # Göreve bağlı gerçekleşme kaydı (actual_reference_time) yoksa ölçüm tarihi BOŞ tutulur!
-    # Tek bir görev tamamlama saatini her satırın ölçüm saati olarak yaymıyoruz.
     exp_date: date | None = matched_slot.get("expected_date")
     delay_days = max(0, (local_today - exp_date).days) if exp_date else 0
     is_late = delay_days > 0
@@ -1231,12 +1191,10 @@ def batch_save_manual_entries(
     slots = resolve_expected_slots(db, study, norm_code)
     slot_map = {(s["page_key"], s["row_key"], s["field_key"]): s for s in slots}
 
-    # Yetki kontrolü
     authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=step_id)
 
     local_today = _server_facility_today()
 
-    # Çalışma planı onayı veya sayfa görev tarihi toplu girişe engelse aynı hatayı satır başına tekrarlama!
     scoped_target_slots = [
         s
         for s in slots
@@ -1278,7 +1236,6 @@ def batch_save_manual_entries(
             )
             continue
 
-        # Görev düzeyi yetki
         try:
             authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=matched_slot.get("step_id"))
         except VerificationServiceError as exc:
@@ -1286,7 +1243,6 @@ def batch_save_manual_entries(
             continue
 
         if not raw_val:
-            # Boş bırakılan alan kısmi kayıtta atlanır; zorunluysa missing_required listesinde gösterilir
             continue
 
         submitted_non_empty_keys.add((pk, rk, fk))
@@ -1330,7 +1286,6 @@ def batch_save_manual_entries(
                     }
                 )
             else:
-                # Değer değişmemişse ve iade yoksa tekrar sürüm üretme
                 if existing.current_value == raw_val and existing.entry_status != "RETURNED":
                     continue
                 exp_v = int(expected_version) if expected_version is not None else existing.current_version
@@ -1370,7 +1325,6 @@ def batch_save_manual_entries(
                 }
             )
 
-    # İlgili sayfa/görevdeki boş bırakılmış zorunlu alanları bul
     scoped_slots = [
         s
         for s in slots
@@ -1384,7 +1338,6 @@ def batch_save_manual_entries(
         .filter(RawManualEntry.study_id == study.id, RawManualEntry.form_code == norm_code)
         .all()
     }
-    # YALNIZCA gerçekten boş bırakılmış zorunlu alanları raporla (kullanıcının değer girdiği ama hata veren satırları "boş" sayma!)
     missing_required = [
         {
             "page_key": s["page_key"],
@@ -1466,7 +1419,6 @@ def correct_manual_entry(
     utc_now = _server_utc_now()
     local_today = _server_facility_today()
 
-    # Normal değer düzeltmesi ilk giriş zamanını, gecikme bilgisini ve önceki ölçüm tarihini KORUR
     entry.current_version = next_version
     entry.current_value = val
     entry.current_unit = resolved_unit
@@ -1566,7 +1518,6 @@ def amend_entry_date_evidence(
     entry.observed_at = observed_at
     entry.observed_date_source = "AUTHORIZED_AMENDMENT"
     entry.observed_date_reason = cleaned_reason
-    # Gecikme ilk dijital kayıt günü ile doğrulanmış ölçüm tarihi arasında yeniden hesaplanır (kayıt zamanı korunur)
     if entry.facility_recorded_date:
         delay = max(0, (entry.facility_recorded_date - observed_date).days)
         entry.delay_days = max(entry.delay_days, delay)
@@ -1594,9 +1545,6 @@ def amend_entry_date_evidence(
     return entry
 
 
-# ---------------------------------------------------------------------------
-# Çok Sayfalı (7+ Sayfa Destekli) PDF OCR Çıkarımı & Sayfa Bazlı Biriktirme
-# ---------------------------------------------------------------------------
 def extract_scan_pages(
     pdf_bytes: bytes,
     filename: str,
@@ -1631,7 +1579,6 @@ def extract_scan_pages(
     valid_row_keys = sorted({s["row_key"] for s in expected_slots})
     valid_field_keys = sorted({s["field_key"] for s in expected_slots})
 
-    # Sayfa kimliklerinin gün / faz karşılıklarını açıkça derle (beklenen çalışma kodunu ASLA prompt'a koyma!)
     page_legend_map: dict[str, tuple[str, Any]] = {}
     day_to_page_key: dict[int, str] = {}
     for s in expected_slots:
@@ -1716,7 +1663,7 @@ def extract_scan_pages(
     }
 
     all_pages_out: list[dict[str, Any]] = []
-    chunk_size = parser.VISION_CHUNK_SIZE  # 5 sayfa / çağrı -> 7+ sayfa kesilmeden işlenir
+    chunk_size = parser.VISION_CHUNK_SIZE
 
     fm084_extra = ""
     if norm_code == "FM084":
@@ -1794,7 +1741,6 @@ def extract_scan_pages(
                         "ocr_raw_text": rd.get("ocr_raw_text"),
                         "ocr_value": rd.get("ocr_value"),
                         "ocr_unit": rd.get("ocr_unit"),
-                        # Sağlayıcı sayısal alan güven skoru dönmüyorsa None (bilinmiyor) tutulur!
                         "confidence": None,
                         "ocr_state": str(rd.get("ocr_state") or "readable"),
                         "bbox": rd.get("bbox"),
@@ -1924,7 +1870,6 @@ def _persist_scan_batch_pages(
 
     target_study_norm = normalize_study_code(study.study_code)
 
-    # 1. Geçiş: Geçerli sayfa ve hücre/gün sütunları üzerinden page_key tekrar sayımı
     page_resolved_keys: list[tuple[list[str], bool]] = []
     page_key_counts: dict[str, int] = {}
     for rp in raw_pages:
@@ -2010,7 +1955,6 @@ def _persist_scan_batch_pages(
 
         stored_det_pk = resolved_keys[0] if (m_status == PAGE_MATCHED_UNIQUE and resolved_keys) else det_pk
         stored_candidates = resolved_keys if (m_status == PAGE_MATCHED_UNIQUE and len(resolved_keys) > 1) else (candidates or None)
-        # Birden fazla gün sütunu olan sayfada tek bir gözlem tarihini tüm sütunlara yayma
         stored_obs_date = None if (m_status == PAGE_MATCHED_UNIQUE and len(resolved_keys) > 1) else _parse_optional_iso_date(rp.get("detected_observed_date"))
 
         scan_page = RawScanPage(
@@ -2028,7 +1972,6 @@ def _persist_scan_batch_pages(
         db.add(scan_page)
         db.flush()
 
-        # Çalışma kodu uyuşmuyorsa veya okunamadıysa değerler karşılaştırmaya ASLA bağlanmaz!
         bind_readings = m_status == PAGE_MATCHED_UNIQUE
         for rd in rp.get("readings") or []:
             if bind_readings:
@@ -2083,7 +2026,6 @@ def ingest_scan_batch(
 
     sha256 = hashlib.sha256(pdf_bytes).hexdigest()
 
-    # İdempotent kontrol
     existing = (
         db.query(RawScanBatch)
         .options(selectinload(RawScanBatch.pages), selectinload(RawScanBatch.readings))
@@ -2097,7 +2039,6 @@ def ingest_scan_batch(
     if existing is not None:
         return existing, True
 
-    # Dosyayı kalıcı depolamaya yaz
     scan_dir = Path(settings.UPLOAD_DIR) / "raw_scans" / str(study.id)
     scan_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(filename or "scan.pdf").name) or "scan.pdf"
@@ -2175,9 +2116,6 @@ def ingest_scan_batch(
         expected_slots,
     )
 
-    # KRİTİK DÜZELTME (Kod Bulgusu #1):
-    # YALNIZCA bu partide yeni geçerli MATCHED_UNIQUE sürüm gelen `page_key` için önceki doğrulamalar yeniden açılır!
-    # P2 yüklendiğinde P1 korunur; yanlış çalışma / başarısız yükleme önceki geçerli sayfayı ASLA devre dışı bırakmaz!
     invalidated_count = 0
     for pk in sorted(matched_page_keys_in_this_batch):
         invalidated_count += _invalidate_active_verifications(
@@ -2275,7 +2213,6 @@ def retry_scan_batch_ocr(
     raw_pages = list(extracted.get("pages") or [])
     new_page_count = int(extracted.get("page_count") or batch.page_count or max(1, len(raw_pages)))
 
-    # Bu sürümün eski sayfa/okuma kayıtlarını FK bütünlüğünü koruyarak temizle
     old_page_ids = [pg.id for pg in batch.pages]
     old_reading_ids = [rd.id for rd in batch.readings]
     if old_page_ids or old_reading_ids:
@@ -2359,9 +2296,6 @@ def retry_scan_batch_ocr(
     return batch
 
 
-# ---------------------------------------------------------------------------
-# Sayfa Bazlı Biriken Kaynak Çözümleme (Kod Bulgusu #1)
-# ---------------------------------------------------------------------------
 def _resolve_accumulated_scan_sources(
     batches: list[RawScanBatch],
 ) -> tuple[
@@ -2387,7 +2321,6 @@ def _resolve_accumulated_scan_sources(
     if batches and batches[0].ocr_status == "OCR_ERROR":
         latest_ocr_error = batches[0].ocr_error_message or "OCR servisi hatası."
 
-    # 1. Geçiş: Her page_key için en yeni MATCHED_UNIQUE sayfayı biriktir (çok sütunlu FM.084 sayfaları dahil!)
     for batch in batches:
         for pg in batch.pages:
             if pg.match_status == PAGE_MATCHED_UNIQUE:
@@ -2411,17 +2344,14 @@ def _resolve_accumulated_scan_sources(
                                 if eff_pk == pk:
                                     reading_by_key[(pk, rd.row_key, rd.field_key)] = (batch, pg, rd)
             elif pg.match_status not in (PAGE_WRONG_STUDY, PAGE_STUDY_CODE_UNREADABLE):
-                # Yanlış çalışma veya çalışma kodu okunamayan sayfalar asla manuel slotlara bağlanmaz!
                 if pg.detected_page_key and pg.detected_page_key not in issue_page_by_key:
                     issue_page_by_key[pg.detected_page_key] = (batch, pg)
 
-    # 2. Geçiş: İnceleme gerektiren sorunlu sayfaları topla (yalnızca geçerli bir yeni sürümle çözülmemiş olanlar)
     for batch in batches:
         for pg in batch.pages:
             if pg.match_status == PAGE_MATCHED_UNIQUE:
                 continue
             warn_lbl = _page_warning_label(pg.match_status, pg.detected_study_code)
-            # Eğer bu sorunlu sayfa, ilgili page_key'in DAHA YENİ geçerli bir sürümüyle çözüldüyse artık engel değildir
             if pg.detected_page_key and pg.detected_page_key in valid_page_by_key:
                 v_batch, _ = valid_page_by_key[pg.detected_page_key]
                 if v_batch.scan_version > batch.scan_version:
@@ -2467,9 +2397,6 @@ def _resolve_accumulated_scan_sources(
     return valid_page_by_key, reading_by_key, issue_page_by_key, unmatched_pages, latest_ocr_error
 
 
-# ---------------------------------------------------------------------------
-# Workspace & Kullanıcı Dostu Durum Hesaplama
-# ---------------------------------------------------------------------------
 def _compute_ui_status_label(
     *,
     expected_date: date | None,
@@ -2509,7 +2436,6 @@ def _compute_slot_view(
     verifications: list[RawFieldVerification],
     today_local: date,
 ) -> dict[str, Any]:
-    # Geçerli eşleşmiş sayfa her zaman önceliklidir; başarısız yükleme geçerli sayfayı gölgelemez!
     active_batch: RawScanBatch | None = None
     active_page: RawScanPage | None = None
     active_reading: RawScanFieldReading | None = None
@@ -2598,7 +2524,6 @@ def _compute_slot_view(
         verif_status=verif_status,
     )
 
-    # Tesis yerel saatinde 'Sisteme kayıt' formatı
     recorded_local_iso: str | None = None
     if manual_entry is not None:
         if getattr(manual_entry, "facility_recorded_at_local", None):
@@ -2834,7 +2759,6 @@ def build_verification_workspace(
             )
         )
 
-    # Ortak kaynak bağlıysa (FM024 / FM083) form hazır sayılır
     blocking_reasons: list[str] = []
     if shared_link is not None:
         form_ready = True
@@ -2875,7 +2799,6 @@ def build_verification_workspace(
                     blocking_reasons.append(f"{loc}: Bağımsız doğrulama tamamlanmadı ({rv['comparison_status']}).")
         form_ready = len(blocking_reasons) == 0
 
-    # Aktif birikmiş tarama sayfaları özeti (önceki günlerde yüklenen P1 + bugün yüklenen P2 ekranda kalır!)
     accumulated_pages = [
         {
             "page_key": pk,
@@ -2914,7 +2837,6 @@ def build_verification_workspace(
         ),
     }
 
-    # Form düzeyi kullanıcı dostu durum etiketi
     if shared_link is not None or (counts["required_total"] > 0 and counts["verified"] >= counts["required_total"] and form_ready):
         form_ui_status = UI_STATUS_VERIFIED
     elif counts["returned"] > 0:
@@ -3001,9 +2923,6 @@ def build_verification_workspace(
     }
 
 
-# ---------------------------------------------------------------------------
-# İkinci Kişi İnceleme Kararı (Sürüm Kilidi + Tarihçe Dahil Bağımsızlık)
-# ---------------------------------------------------------------------------
 def submit_verification_decision(
     db: Session,
     study: Study,
@@ -3074,7 +2993,6 @@ def submit_verification_decision(
     matched_page = valid_src[1] if valid_src else None
     matched_reading = reading_by_key.get((page_key, row_key, field_key))[2] if (page_key, row_key, field_key) in reading_by_key else None
 
-    # Ekranda görülen manuel sürüm / tarama sürümü arada değiştiyse 409 Conflict ile reddet!
     if expected_manual_version_id is not None:
         if latest_version is None or int(expected_manual_version_id) != int(latest_version.id):
             raise VerificationServiceError(
@@ -3111,7 +3029,6 @@ def submit_verification_decision(
                 "Benzersiz eşleşmiş kaynak tarama sayfası olmadan doğrulama yapılamaz.",
                 status_code=422,
             )
-        # Bağımsız ikinci kişi kuralı (güncel sürüm + aynı değeri ilk giren tarihçe kontrolü!)
         if int(user.id) == int(latest_version.entered_by_id):
             raise VerificationServiceError(
                 "Bağımsız doğrulama ihlali: Kendi girdiğiniz veya düzelttiğiniz kaydı kendiniz doğrulayamazsınız.",
@@ -3171,7 +3088,6 @@ def submit_verification_decision(
         if dec_upper == "RETURN_TO_OPERATOR":
             manual_entry.entry_status = "RETURNED"
         elif dec_upper == "VERIFY" and matched_page is not None and matched_page.detected_observed_date is not None:
-            # Kâğıt kaynak doğrulandığında ölçüm tarihi kâğıt kaynaktan ilişkilendirilir (kayıt zamanı değişmez!)
             if manual_entry.observed_date is None:
                 manual_entry.observed_date = matched_page.detected_observed_date
                 manual_entry.observed_date_source = "VERIFIED_SCAN"
@@ -3212,9 +3128,6 @@ def submit_verification_decision(
     return verif
 
 
-# ---------------------------------------------------------------------------
-# Ortak Kaynak Bağlama (FM.024 / FM.083) & FM.177 Mutabakatı
-# ---------------------------------------------------------------------------
 def link_shared_source(
     db: Session,
     study: Study,
@@ -3297,7 +3210,6 @@ def build_fm177_reconciliation(db: Session, study: Study) -> dict[str, Any]:
     from app.services import raw_forms
 
     ws180 = build_verification_workspace(db, study, "FM180")
-    # Doğrulanmış FM180 satırlarını raw_forms.compute_skin_scores_from_fm180 biçimine dönüştür
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for row in ws180["rows"]:
         if not row["is_verified"] or not row["manual_entry"]:
@@ -3312,7 +3224,6 @@ def build_fm177_reconciliation(db: Session, study: Study) -> dict[str, Any]:
         )
         rec[row["field_key"]] = int(Decimal(row["manual_entry"]["value"]))
 
-    # Polar & Non-polar satırlarını oluştur
     fm180_rows_for_calc: list[dict[str, Any]] = []
     for (animal, _), rec in sorted(grouped.items()):
         for system_key, prefix in (("polar", "polar"), ("non_polar", "nonpolar")):
@@ -3367,9 +3278,6 @@ def build_fm177_reconciliation(db: Session, study: Study) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# İnceleme Kuyruğu (Uyuşmazlıklar Önce, Form/Sayfa Gruplu)
-# ---------------------------------------------------------------------------
 def build_reviewer_queue(db: Session, study: Study) -> dict[str, Any]:
     """Çalışmadaki tüm uygulanabilir formlar için inceleme bekleyenleri form/sayfa gruplu ve uyuşmazlık öncelikli döner."""
     prof = get_study_form_profile(study)
@@ -3418,9 +3326,6 @@ def build_reviewer_queue(db: Session, study: Study) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Çalışma Düzeyinde Ham Veriler Özeti, Rapor Hazırlığı, Müşteri Taslak Onayı ve Nihai Serbest Bırakma
-# ---------------------------------------------------------------------------
 def build_study_report_readiness(
     db: Session,
     study: Study,
@@ -3531,7 +3436,6 @@ def build_study_report_readiness(
                 }
             )
 
-    # Destek belgeleri ve SD alanları kontrolü (gerekli destek belgeleri tanımlıysa)
     supporting_status: list[dict[str, Any]] = []
     if prof["supporting_docs"]:
         from app.services import raw_forms
@@ -3593,7 +3497,7 @@ def build_study_report_readiness(
         "internal_verification_ready": internal_verification_ready,
         "customer_approval_valid": customer_approval_valid_for_current_draft,
         "can_release_final_report": internal_verification_ready and customer_approval_valid_for_current_draft,
-        "can_approve_final_report": internal_verification_ready,  # Geriye dönük uyumluluk alanı
+        "can_approve_final_report": internal_verification_ready,
         "is_early_preview": not internal_verification_ready,
         "blocking_items": blocking_items,
         "blocking_reasons": blocking_reasons,
@@ -3854,9 +3758,6 @@ def get_verified_fm084_rows_for_report(
     return rows, readiness
 
 
-# ---------------------------------------------------------------------------
-# Görev Ekranı (MyTasks) İçin Yalın Görev / Form Kartları
-# ---------------------------------------------------------------------------
 def build_task_raw_data_summary(
     db: Session,
     steps: list[StudyStep],
@@ -3885,7 +3786,6 @@ def build_task_raw_data_summary(
 
         for code in prof["manual_forms"]:
             ws = ws_cache[(study.id, code)]
-            # YALNIZ bu göreve bağlı satırları al (FM.084'te tüm 9 satırı değil, yalnız bu görevin 3 satırını!)
             step_slots = [r for r in ws["rows"] if r["step_id"] == st.id]
             if not step_slots:
                 continue

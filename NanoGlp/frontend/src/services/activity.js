@@ -1,4 +1,3 @@
-// Observation only: stopping a timer never logs out or revokes authentication.
 export const ACTIVITY_STORAGE_KEY = 'nanolab_glp_activity_session';
 export const HEARTBEAT_MS = 60_000;
 
@@ -68,7 +67,7 @@ export function startActivityTracker({
         if (currentOpeningId === requestOpening) registered = true;
       })
       .catch(error => {
-        // A closed/foreign session stays closed. Network failures retry later.
+
         if ([403, 409].includes(error?.response?.status)) stop();
       })
       .finally(() => {
@@ -81,7 +80,7 @@ export function startActivityTracker({
   function wake() { pulse(); }
   function show(event) {
     if (event.persisted) {
-      // Returning from back/forward cache is another observed app opening.
+
       currentOpeningId = makeId();
       registered = false;
     }

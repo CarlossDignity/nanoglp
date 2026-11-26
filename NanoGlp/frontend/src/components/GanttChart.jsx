@@ -6,11 +6,7 @@ const DAY_MS = 86400000;
 const STRIPES_RED = 'repeating-linear-gradient(45deg, #dc2626 0 6px, #991b1b 6px 12px)';
 const STRIPES_BAND = 'repeating-linear-gradient(135deg, rgba(255,255,255,0.12) 0 10px, transparent 10px 20px)';
 
-/**
- * Bağımlılıksız Gantt.
- *  - mode="conflict": kırmızı "ÇAKIŞMA VAR" bandı + diyagonal filigran; çakışan adımlar kırmızı çizgili.
- *  - mode="draft":    gri "TASLAK / DRAFT" bandı + soluk filigran.
- */
+
 export default function GanttChart({ steps = [], conflictStepIds = new Set(), mode = null, conflictCount = 0 }) {
   if (!steps.length) return null;
 
@@ -58,7 +54,7 @@ export default function GanttChart({ steps = [], conflictStepIds = new Set(), mo
             </div>
           )}
 
-          {/* Gün başlıkları: tarih + çalışma günü */}
+
           <div className="flex ml-72 border-b border-slate-200 text-[10px] text-slate-500">
             {Array.from({ length: dayCount }).map((_, i) => {
               const d = new Date(rangeStart.getTime() + i * DAY_MS);

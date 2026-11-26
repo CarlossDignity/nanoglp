@@ -7,6 +7,8 @@ import {
   getSample,
   createSample,
   updateSample,
+  deleteSample,
+  resetAllOperationalData,
   planSample,
   importSamplesExcel,
   exportSamplesExcel,
@@ -20,9 +22,7 @@ import {
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 
-/* ------------------------------------------------------------------ */
-/* Yardımcılar                                                         */
-/* ------------------------------------------------------------------ */
+
 const fmtD = (iso) => {
   if (!iso) return '—';
   const [y, m, d] = String(iso).slice(0, 10).split('-');
@@ -38,7 +38,7 @@ const STATUS_META = {
 };
 const STATUS_ORDER = ['ONGOING', 'PLANNED', 'EXPECTED', 'COMPLETED', 'CANCELLED'];
 
-// Operational Study status is independent of sample status and document signatures.
+
 const OPERATIONAL_STATUS_LABELS = new Map([
   ['DRAFT', 'Taslak — plan onayı bekleniyor'],
   ['APPROVED', 'Onaylı'],
@@ -71,13 +71,10 @@ const inputCls =
 
 const blankToNull = (v) => (v === '' || v === undefined ? null : v);
 
-/* ------------------------------------------------------------------ */
-/* Çekmece bileşenleri                                                  */
-/* ------------------------------------------------------------------ */
 
 const DOC_ACCEPT = ['pdf', 'png', 'jpg', 'jpeg', 'xlsx', 'txt', 'csv'];
 
-/** FAZ 8.2 — Çekmeceden TIIS / CoA / FM.083 PDF yükleme ve otomatik doldurma alanı. */
+
 function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff, onApplyDiff }) {
   const inputRef = useRef(null);
   const [drag, setDrag] = useState(false);
@@ -260,9 +257,14 @@ const LinkBtn = ({ onClick, children, disabled, strong }) => {
 export default function SampleTracking() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { allowedMenus } = useAuth();
+  const { user, allowedMenus, isReadOnly } = useAuth();
   const { t } = usePreferences();
   const canOpenPlanning = allowedMenus.includes('planning');
+  const isYigit =
+    ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
+    String(user?.role || '').trim().toUpperCase() === 'SYSADMIN';
+  const [deletingRow, setDeletingRow] = useState(null);
+  const [resetAllOpen, setResetAllOpen] = useState(false);
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -665,6 +667,43 @@ export default function SampleTracking() {
     }
   };
 
+  const handleConfirmDeleteRow = async () => {
+    if (!deletingRow) return;
+    setError(null);
+    setNotice(null);
+    setBusyKey(`del-${deletingRow.id}`, true);
+    try {
+      await deleteSample(deletingRow.id, true);
+      if (drawerId === deletingRow.id) closeDrawer();
+      setNotice(`'${deletingRow.study_code}' numune kaydı ve bağlı GLP çalışması silindi.`);
+      setDeletingRow(null);
+      await load();
+    } catch (err) {
+      setError(extractError(err, 'Kayıt silinemedi.'));
+    } finally {
+      setBusyKey(`del-${deletingRow.id}`, false);
+    }
+  };
+
+  const handleConfirmResetAll = async () => {
+    setError(null);
+    setNotice(null);
+    setBusyKey('reset-all', true);
+    try {
+      const { data: resData } = await resetAllOperationalData();
+      closeDrawer();
+      setResetAllOpen(false);
+      setNotice(
+        `Tüm veriler sıfırlandı (${resData.studies_deleted} GLP çalışması, ${resData.samples_deleted} numune kaydı, ${resData.documents_deleted} belge silindi).`
+      );
+      await load();
+    } catch (err) {
+      setError(extractError(err, 'Veriler sıfırlanamadı.'));
+    } finally {
+      setBusyKey('reset-all', false);
+    }
+  };
+
   const handleExportExcel = async () => {
     setError(null);
     setBusyKey('export', true);
@@ -698,22 +737,34 @@ export default function SampleTracking() {
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-slate-900">Numune &amp; Çalışma Takip</h2>
           <p className="text-sm text-slate-500">
-            Numune kabulünden final rapora kadar tüm GLP çalışmaları — tek satırda durum, takvim ve 11 adımlı iş akışı.
+            Tüm çalışmalar
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={handleImport} />
-          <button type="button" className={ghostBtn} disabled={busy.export} onClick={handleExportExcel}>
-            {busy.export ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3.5 h-3.5 text-emerald-600" />}
-            📥 Excel (.xlsx) İndir
-          </button>
-          {perms.can_import && (
+          {isYigit && (
+            <button type="button" className={ghostBtn} disabled={busy.export} onClick={handleExportExcel}>
+              {busy.export && <Loader2 className="w-3 h-3 animate-spin" />}
+              Excel (.xlsx) İndir
+            </button>
+          )}
+          {isYigit && perms.can_import && !isReadOnly && (
             <button type="button" className={ghostBtn} disabled={busy.import} onClick={() => fileRef.current?.click()}>
               {busy.import && <Loader2 className="w-3 h-3 animate-spin" />}
               Excel (.xlsx / .csv) İçe Aktar
             </button>
           )}
-          {perms.can_import && (
+          {isYigit && (
+            <button
+              type="button"
+              data-testid="samples-reset-all-btn"
+              onClick={() => setResetAllOpen(true)}
+              className="inline-flex items-center gap-1.5 border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] rounded px-2.5 py-1.5 text-xs font-semibold text-[#B42318] whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Tüm Verileri Sıfırla
+            </button>
+          )}
+          {perms.can_import && !isReadOnly && (
             <button type="button" className={ghostBtn} onClick={() => openDrawer('new')}>
               <Plus className="w-3 h-3" /> Yeni Kayıt
             </button>
@@ -1147,6 +1198,18 @@ export default function SampleTracking() {
                           {busy[`docx-${r.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
                           Study Plan İndir (.docx)
                         </button>
+                        {isYigit && (
+                          <button
+                            type="button"
+                            data-testid={`delete-sample-btn-${r.id}`}
+                            onClick={() => setDeletingRow(r)}
+                            disabled={busy[`del-${r.id}`]}
+                            className="inline-flex items-center gap-1 border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] disabled:opacity-40 rounded px-2 py-1.5 text-xs font-semibold text-[#B42318]"
+                            title="Kaydı ve bağlı çalışmayı sil"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Sil
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1874,6 +1937,80 @@ export default function SampleTracking() {
             </div>
           </aside>
         </>
+      )}
+
+      {deletingRow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FECDCA] bg-[#FEF3F2] text-[#D92D20]">
+                <Trash2 className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-[#101828]">
+                  Kaydı Sil — {deletingRow.study_code}
+                </h4>
+                <p className="mt-1 text-xs text-[#475467]">
+                  Bu Numune Takip kaydı ve bağlı GLP çalışması (takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy[`del-${deletingRow.id}`]}
+                onClick={() => setDeletingRow(null)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs font-semibold text-[#344054]"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={busy[`del-${deletingRow.id}`]}
+                onClick={handleConfirmDeleteRow}
+                className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+              >
+                {busy[`del-${deletingRow.id}`] ? 'Siliniyor…' : 'Kalıcı Olarak Sil'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resetAllOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FECDCA] bg-[#FEF3F2] text-[#D92D20]">
+                <Trash2 className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-[#101828]">Tüm Çalışma ve Numune Verilerini Sıfırla</h4>
+                <p className="mt-1 text-xs text-[#475467]">
+                  Sistemdeki <strong>tüm GLP çalışmaları, Numune Takip kayıtları, takvim adımları, çakışmalar, ham veriler, taramalar ve yüklenen belgeler</strong> kalıcı olarak silinecektir. Kullanıcılar, roller, cihazlar, odalar ve ayarlar korunur.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy['reset-all']}
+                onClick={() => setResetAllOpen(false)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs font-semibold text-[#344054]"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={busy['reset-all']}
+                onClick={handleConfirmResetAll}
+                className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+              >
+                {busy['reset-all'] ? 'Sıfırlanıyor…' : 'Evet, Tüm Verileri Sıfırla'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

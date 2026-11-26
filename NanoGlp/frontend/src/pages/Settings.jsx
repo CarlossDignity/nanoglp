@@ -36,9 +36,9 @@ export default function Settings() {
   const [reason, setReason] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('ISO_10993_23_IC');
 
-  // Satır içi düzenleme state'i: { [stepId]: { duration_minutes, tolerance_minutes, start_time } }
+
   const [stepEdits, setStepEdits] = useState({});
-  // Su banyosu kapasite düzenleme state'i
+
   const [polarCap, setPolarCap] = useState(3);
   const [apolarCap, setApolarCap] = useState(1);
 
@@ -202,7 +202,7 @@ export default function Settings() {
         </div>
       )}
 
-      {/* Oturum Açmış Yönetici + Gerekçe (JWT Doğrulamalı GLP Denetim İzi) */}
+
       <section className="bg-white border border-slate-200 rounded-lg shadow-xs p-5">
         <div className="flex items-center gap-2 mb-3">
           <UserCheck className="w-4 h-4 text-slate-500" />
@@ -242,7 +242,7 @@ export default function Settings() {
       </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1.6fr_1fr] gap-6 items-start">
-        {/* 1) Görev Süreleri, Saatleri ve Biyolojik Toleranslar */}
+
         <section className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -372,7 +372,7 @@ export default function Settings() {
           )}
         </section>
 
-        {/* 2) Çalkalamalı Su Banyosu 1 (EQ-WB-001) Polar / Apolar Kapasiteleri */}
+
         <section className="bg-white border border-slate-200 rounded-lg shadow-xs p-5 space-y-4">
           <div className="flex items-start gap-2.5">
             <Boxes className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
@@ -451,13 +451,13 @@ export default function Settings() {
         </section>
       </div>
 
-      {/* 3) FAZ 8.1 & 8.4 — Test Kısıtlama ve Uygunluk Takvimi (Sadece SYSADMIN) */}
+
       {isSysAdmin && <RestrictionManager canEdit={isSysAdmin} />}
 
-      {/* 4) FAZ 8.1 — Hayvan Odaları Kafes Kapasitesi (Dr. Anoop esneklik %) ve 24-72s darboğaz cihazlar */}
+
       <CapacitySettings canEdit={Boolean(canWriteManagement && !isReadOnly)} />
 
-      {/* 5) Gerçek Veritabanı AuditLog Geçmişi */}
+
       <section className="bg-white border border-slate-200 rounded-lg shadow-xs">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
           <History className="w-4 h-4 text-slate-500" />

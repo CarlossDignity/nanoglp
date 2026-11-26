@@ -5,12 +5,6 @@ from app.database import Base
 
 
 class Document(Base):
-    """
-    FAZ 6 & 6.1: Yüklenen GLP belgesi (Sponsor Sözleşmesi, TIIS, CoA, Hayvan Menşei, FM.083 vb.)
-    ve GPT-4o Vision OCR + Yapılandırılmış Veri Çıkarım sonucu.
-
-    GLP: Orijinal dosya değiştirilmeden saklanır (SHA-256 ile bütünlük doğrulanabilir).
-    """
     __tablename__ = "documents"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -20,19 +14,16 @@ class Document(Base):
     size_bytes = Column(Integer, nullable=False)
     sha256 = Column(String(64), nullable=False, index=True)
 
-    # FAZ 6.2: Çalışma Paketi (Dossier) İzolasyonu
     dossier_key = Column(String(100), nullable=True, index=True, default="DOSSIER-DEFAULT")
     dossier_label = Column(String(255), nullable=True, default="Varsayılan Çalışma Klasörü")
 
-    # Belge kategorisi: CONTRACT_ORDER | TIIS_FORM | COA_CERTIFICATE | ANIMAL_ORIGIN_CERT | FM083_ACCLIMATIZATION | SD_ASSIGNMENT | OTHER
     doc_category = Column(String(60), nullable=True, index=True)
     doc_category_label = Column(String(120), nullable=True)
     primary_study_code = Column(String(100), nullable=True, index=True)
     study_codes = Column(JSON, nullable=True)
 
-    # PARSED | NEEDS_REVIEW | FAILED
     status = Column(String(30), nullable=False, default="PARSED")
-    extraction_method = Column(String(30), nullable=True)   # PDF_VISION | XLSX | TEXT
+    extraction_method = Column(String(30), nullable=True)
     ai_model = Column(String(100), nullable=True)
     extracted_data = Column(JSON, nullable=True)
     error_message = Column(Text, nullable=True)

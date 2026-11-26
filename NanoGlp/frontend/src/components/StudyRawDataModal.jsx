@@ -61,7 +61,7 @@ const COMP_LABEL = {
 
 export default function StudyRawDataModal({ study, initialView = 'ham_veriler', onClose }) {
   const { user, isReadOnly } = useAuth();
-  const [activeView, setActiveView] = useState(initialView); // 'ham_veriler' | 'inceleme' | 'rapor'
+  const [activeView, setActiveView] = useState(initialView);
   const [overview, setOverview] = useState(null);
   const [queue, setQueue] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -69,26 +69,26 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Form içi veri girişi seçimi
+
   const [entryFormWs, setEntryFormWs] = useState(null);
   const [selectedPageKey, setSelectedPageKey] = useState('');
   const [entrySheetDirty, setEntrySheetDirty] = useState(false);
 
-  // Kaydedilmemiş veri varken çıkış onayı
+
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
-  // Ortak kaynak (FM.024 / FM.083) bağlama
+
   const [sharedModalForm, setSharedModalForm] = useState(null);
   const [sharedRef, setSharedRef] = useState('');
 
-  // İnceleme ekranı: yan yana PDF sayfa görüntüsü + karar gerekçesi + detay açılırı
+
   const [selectedReviewItem, setSelectedReviewItem] = useState(null);
   const [selectedUnmatchedPage, setSelectedUnmatchedPage] = useState(null);
   const [reviewReason, setReviewReason] = useState('');
   const [previewImg, setPreviewImg] = useState({ key: '', url: '', loading: false, error: '' });
   const [expandedDetailKey, setExpandedDetailKey] = useState('');
 
-  // Rapor ekranı: Müşteri Taslak Onayı & SD Çalışma Alanı erişimi
+
   const [custApprover, setCustApprover] = useState('');
   const [custRef, setCustRef] = useState('');
   const [custNotes, setCustNotes] = useState('');
@@ -175,7 +175,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     };
   }, [previewImg.url]);
 
-  // Seçili inceleme kaydının veya eşleştirilemeyen tarama sayfasının PDF görüntüsünü otomatik yan yana yükle
+
   useEffect(() => {
     const batchId = selectedUnmatchedPage
       ? selectedUnmatchedPage.batch_id
@@ -450,7 +450,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-3 sm:p-5 font-['Inter',sans-serif]">
       <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[#EAECF0] bg-[#F9FAFB] shadow-2xl">
-        {/* Üst Başlık ve Yalın 3 Görünüm */}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAECF0] bg-white px-5 py-4">
           <div>
             <div className="flex items-center gap-2">
@@ -526,13 +526,13 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           </div>
         </div>
 
-        {/* Gövde */}
+
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {busy && <div className="rounded-lg border border-[#D6BBFB] bg-[#F9F5FF] px-3.5 py-2 text-xs font-medium text-[#6941C6]">{busy}</div>}
           {error && <div className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2.5 text-xs font-medium text-[#B42318]">{error}</div>}
           {notice && <div className="rounded-lg border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-medium text-[#027A48]">{notice}</div>}
 
-          {/* 1) HAM VERİLER GÖRÜNÜMÜ */}
+
           {activeView === 'ham_veriler' && (
             entryFormWs ? (
               <div className="space-y-3">
@@ -601,7 +601,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                           </span>
                         </div>
 
-                        {/* Kayıtlı tarama PDF'leri (başarısız OCR ve eşleşmeyen sayfalar dahil görünür) */}
+
                         {f.scan_batches?.length > 0 && (
                           <div className="space-y-1.5">
                             {f.scan_batches.map((b) => {
@@ -739,7 +739,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                           </div>
                         )}
 
-                        {/* Önceki günlerde ve bugün yüklenen tüm geçerli sayfalar ekranda kalır */}
+
                         {f.accumulated_pages?.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
                             {f.accumulated_pages.map((pg) => (
@@ -814,7 +814,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                   })}
                 </div>
 
-                {/* FM.177 Türetilmiş Özet Mutabakat Kartı */}
+
                 {overview?.fm177 && (
                   <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -835,7 +835,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             )
           )}
 
-          {/* 2) İNCELEME BEKLEYENLER (Eşleştirilemeyen Sayfalar + Uyuşmazlıklar Önce, Yan Yana PDF) */}
+
           {activeView === 'inceleme' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-5 space-y-2 max-h-[68vh] overflow-y-auto pr-1">
@@ -1021,7 +1021,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       </button>
                     </div>
 
-                    {/* Manuel Değer vs OCR Değeri */}
+
                     <div className="grid grid-cols-2 gap-3">
                       <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
                         <div className="text-[11px] text-[#667085]">Manuel Değer</div>
@@ -1065,7 +1065,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                         </div>
                       )}
 
-                    {/* İnceleme Karar Alanı (Kaynak sayfa yoksa Doğrula sunulmaz!) */}
+
                     <div className="space-y-2.5 rounded-lg border border-[#EAECF0] bg-[#FCFCFD] p-3.5">
                       <label className="block text-xs font-medium text-[#344054]">
                         İnceleme Gerekçesi (Zorunlu)
@@ -1121,7 +1121,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       </div>
                     </div>
 
-                    {/* PDF Kaynak Görüntüsü */}
+
                     <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
                       <div className="text-xs font-semibold text-[#344054] mb-2">Kaynak PDF Sayfası</div>
                       {previewImg.loading && <div className="py-8 text-center text-xs text-[#667085]">Kaynak sayfa yükleniyor…</div>}
@@ -1138,7 +1138,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       )}
                     </div>
 
-                    {/* Açılır Denetim Detayları (SHA-256, sürümler, geçmiş, varsa OCR skoru) */}
+
                     {expandedDetailKey && (
                       <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3 text-xs space-y-1.5 text-[#475467]">
                         <div>
@@ -1169,7 +1169,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             </div>
           )}
 
-          {/* 3) RAPOR GÖRÜNÜMÜ */}
+
           {activeView === 'rapor' && overview && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1211,7 +1211,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                 </div>
               </div>
 
-              {/* Kalan Engeller (İlgili Forma Bağlı) */}
+
               {overview.blocking_items?.length > 0 && (
                 <div className="rounded-xl border border-[#FEDF89] bg-[#FFFAEB] p-4 space-y-2">
                   <div className="text-xs font-semibold text-[#B54708]">
@@ -1239,7 +1239,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                 </div>
               )}
 
-              {/* Destek Belgeleri (HADYEK, Study Plan, Hayvan Orijin) */}
+
               {overview.supporting_docs?.length > 0 && (
                 <div className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-2.5">
                   <h4 className="text-xs font-semibold text-[#101828]">Destek Belgeleri</h4>
@@ -1279,7 +1279,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                 </div>
               )}
 
-              {/* Müşteri Taslak Onayı (İç Doğrulamadan Ayrı Kayıt) */}
+
               <form onSubmit={handleRecordCustomerApproval} className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold text-[#101828]">Müşteri / Sponsor Taslak Onayı</h4>
@@ -1322,7 +1322,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
         </div>
       </div>
 
-      {/* Ortak Kaynak Bağlama Modalı (FM.024 / FM.083) */}
+
       {sharedModalForm && (
         <div className="fixed inset-0 z-60 flex items-center justify-center bg-[#101828]/50 p-4">
           <form onSubmit={handleLinkShared} className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-3">
@@ -1352,7 +1352,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
         </div>
       )}
 
-      {/* Kaydedilmemiş Veri Çıkış Onayı */}
+
       {confirmCloseOpen && (
         <div
           data-testid="unsaved-exit-confirm-modal"
@@ -1395,7 +1395,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
         </div>
       )}
 
-      {/* Yetkili SD Alanları ve Ekler Drawer'ı (yalnızca Rapor ekranından erişilir) */}
+
       {showSdModal && (
         <Fm084Review
           study={study}

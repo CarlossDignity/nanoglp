@@ -1,5 +1,3 @@
-"""Study-scoped FM.084 and GLP Raw Form routes."""
-
 from datetime import datetime, timezone
 import hashlib
 import re
@@ -378,7 +376,6 @@ def export_study_draft_report(
     from app.services import raw_data_verification as raw_verif
 
     if raw_verif.is_dual_entry_study(db, study):
-        # Aktif çift kayıt akışında eski PDF reviewed_rows ASLA sessizce kullanılmaz!
         rows = None
         fname = ""
     else:
@@ -580,7 +577,6 @@ def export_fm084(
     if not source:
         raise HTTPException(404, "Bu çalışmaya ait FM.084 kaynağı bulunamadı.")
     if raw_verif.is_dual_entry_study(db, study):
-        # Çift kayıt akışındaki çalışmalarda tüm görünür taslak yolları aynı doğrulanmış kaynağı kullanır
         rows = None
     elif review is not None:
         try:

@@ -1,13 +1,3 @@
-"""
-FAZ 6.5 — ORİJİNAL NANOLAB GLP STUDY PLAN ŞABLONU (.DOCX) ÜRETİCİ
-
-`backend/app/templates/nanolab_ic_study_plan_template.docx` resmi Nanolab şablonunu açar;
-Nanolab logosunu, Figure-1 görselini, yazı tiplerini ve sayfa yapısını %100 koruyarak
-paragraflardaki, tablo hücrelerindeki ve altbilgilerdeki (footer) tüm `XX...` / `GLP20XX-XXX`
-yer tutucularını çalışmanın gerçek verileriyle (Dossier + Study + Schedule) doldurur.
-Ayrıca Bölüm 4 (STUDY SCHEDULE - TENTATIVE) tablosunun hemen altına çalışmanın planlanan
-adımlarının Gün Kodu, Tarih, Saat ve Sorumlu Personelini gösteren Operasyonel Takvim Tablosunu ekler.
-"""
 import io
 import re
 from datetime import date
@@ -52,8 +42,6 @@ def _replace_span_in_paragraph(paragraph, start_idx: int, end_idx: int, replacem
     Paragrafın run'ları üzerindeki [start_idx, end_idx) karakter aralığını,
     ilk eşleşen run'ın yazı tipi / stil (rPr) özelliklerini bozmadan `replacement` ile değiştirir.
     """
-    # Mutate text nodes, not Run.text: assigning Run.text removes drawings,
-    # field codes and other non-text children that may share the same run.
     pos = 0
     inserted = False
     for run in paragraph.runs:
@@ -119,7 +107,6 @@ class _TemplateSlots:
         for paragraph in _story_paragraphs(doc):
             _replace_text_in_paragraph(paragraph, "Original X of X", "Original 1 of 2", count=-1)
             _replace_text_in_paragraph(paragraph, "GLP20XX-XXX", self.code, count=-1)
-            # Positions belong to the pristine template, not to replacements.
             for match in reversed(list(re.finditer(r"(?<!\w)X{2,}(?!\w)", paragraph.text))):
                 _replace_span_in_paragraph(paragraph, match.start(), match.end(),
                                            self.prefix + match.group() + "\ue001")
@@ -137,7 +124,6 @@ class _TemplateSlots:
 
     def finish(self, doc, study_code):
         for paragraph in _story_paragraphs(doc):
-            # Only the marked template slots are eligible for fallback.
             self.fill(paragraph, ["TBD"] * len(self.pattern.findall(paragraph.text)))
             _replace_text_in_paragraph(paragraph, self.code, study_code, count=-1)
 
@@ -232,14 +218,10 @@ def _insert_operational_schedule_table(
             r.font.name = "Arial"
             r.font.size = Pt(8.5)
 
-    # Tabloyu ve başlığını Bölüm 4 tablosunun (anchor_table) hemen altına taşı
     anchor_table._tbl.addnext(sched_table._tbl)
     anchor_table._tbl.addnext(caption_p._p)
 
 
-# ---------------------------------------------------------------------------
-# FAZ 8.2 — ISO 10993-23 dışı şablonlar için Bölüm 1, 5–11, istatistik, veri derleme ve rapor metinleri
-# ---------------------------------------------------------------------------
 def _set_paragraph_text(p, text: str) -> None:
     """Paragrafın ilk run biçimini koruyarak tüm metni `text` ile değiştirir."""
     runs = p.runs
@@ -320,12 +302,6 @@ def _doc_blocks(doc: DocxDocument):
 def _adapt_for_template(
     db: Session, doc: DocxDocument, study: Study, test_item_name: str, extraction_ratio: str,
 ) -> None:
-    """
-    FAZ 8.1 + 8.2 — ISO 10993-23 dışındaki şablonlar (ISO 10993-6 İmplantasyon, -5 Sitotoksisite, -10 Sensitizasyon,
-    -11 Akut Sistemik) için kapak/onay başlığı, standart adı ve ilgili tüm bölümlerin (Objective, Materials & Methods,
-    Test System, Animal Welfare, HADYEK, Experimental Design, Observations, Pathology, Statistics, Data Compilation,
-    Report, References) metinlerini şablon koduna göre dinamik olarak değiştirir; Annex A ekler.
-    """
     from app.models.room_capacity import AnimalRoomCapacity
     from app.services.study_plan_content import TEMPLATE_CONTENT
     from app.services.templates import TEMPLATES, resolve_template_code
@@ -359,7 +335,6 @@ def _adapt_for_template(
     handled_ctx = set()
     blocks = _doc_blocks(doc)
 
-    # 1) Bölüm bazlı içerik değişimi (orijinal H1/H2 bağlamına göre)
     for kind, obj, h1, h2, style, txt in blocks:
         H1 = h1.upper()
         try:
@@ -418,12 +393,10 @@ def _adapt_for_template(
                     new_tbl._tbl.addnext(foot._p)
                     obj._tbl.getparent().remove(obj._tbl)
                 elif H1.startswith("EXPERIMENTAL DESIGN") and first == "":
-                    # Master şablonun referans şekli ve özgün kaynak açıklaması korunur.
-                    pass  # Retain the original reference figure and image relationships.
+                    pass
         except Exception:
             continue
 
-    # 2) Genel metin değişimleri (başlık, standart adı, kılavuz başlığı)
     part_phrase = content.get("part_phrase")
     for p in doc.paragraphs:
         txt = p.text
@@ -435,7 +408,6 @@ def _adapt_for_template(
         if "ISO 10993-23" in p.text:
             _replace_text_in_paragraph(p, "ISO 10993-23", tpl.standard, count=-1)
 
-    # 3) Annex A — şablona özgü test tasarımı özeti
     room_txt = "None (in vitro study — no animal room required)"
     if tpl.animal_room:
         room = db.query(AnimalRoomCapacity).filter(AnimalRoomCapacity.room_code == tpl.animal_room).first()
@@ -509,8 +481,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     resmi Nanolab GLP Study Plan (.docx) belgesini oluşturur ve byte olarak döner.
     """
     code = study.study_code
-    # A JSON substring match is only a candidate filter; exact membership below
-    # prevents DOCX-A from consuming DOCX-AB. Sponsor/TI are never join keys.
     candidates = db.query(DbDocument).filter(
         or_(DbDocument.dossier_key == code, DbDocument.primary_study_code == code,
             DbDocument.study_codes.cast(String).contains(code, autoescape=True)),
@@ -528,8 +498,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                     ed_copy[k] = v
         doc_data_by_id[d.id] = ed_copy
     dossier_fields = {}
-    # Reuse category precedence without the aggregate dossier's demo bonuses,
-    # inferred study mappings, or default personnel resolution.
     keys = {k for ed in doc_data_by_id.values() for k in ed}
     for key in keys:
         eligible = [d for d in own_docs if doc_data_by_id.get(d.id, {}).get(key) not in (None, "", [])]
@@ -612,12 +580,9 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     exp_end_date = study.target_end_date or (max(st.planned_end for st in steps).date() if steps else None)
     def date_text(value):
         return value.strftime("%d.%m.%Y") if value else "TBD"
-    # The manually chosen experiment start is not the formal Study Initiation.
-    # No independent initiation date is persisted yet; keep it unknown.
     init_date_str = "TBD"
     exp_start_str = date_text(g0_date)
     exp_end_str = date_text(exp_end_date)
-    # There is no persisted study-completion plan field; do not invent end + 14d.
     study_comp_str = "TBD"
     assigned = {u.id: u for st in steps for u in st.assignees}
     personnel = [u for u in assigned.values() if u.id != study.study_director_id]
@@ -629,8 +594,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     doc = DocxDocument(str(TEMPLATE_PATH))
     _fm084_svc._clean_docx_revisions_and_comments(doc)
 
-    # Convert example names only in their original approval-role fields, before
-    # any real data is inserted. Identical names elsewhere are literal content.
     approval_role = ""
     in_approvals = False
     examples = {
@@ -649,28 +612,23 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             _replace_text_in_paragraph(paragraph, text, "Name: XXXXX")
     slots = _TemplateSlots(doc)
 
-    # 2. Paragraflardaki Yer Tutucuların Doldurulması
     for p in doc.paragraphs:
         txt = p.text
         if not txt:
             continue
 
-        # Pozitif kontrol için kayıtlı çalışma numarası yoksa örnek numara üretme.
         if "Sodium Lauryl Sulphate" in txt and slots.code in txt:
             _replace_text_in_paragraph(p, slots.code, "TBD")
             continue
 
-        # Kapak STUDY NUMBER: GLP20XX-XXX -> study_code
         if slots.code in txt:
             _replace_text_in_paragraph(p, slots.code, study_code)
             continue
 
-        # Kapak Başlığı & Bölüm 25 Onay Başlığı: Intracutaneous Reactivity Test of XXXXXXX Extract in New Zealand White Rabbits
         if "Intracutaneous Reactivity Test of" in txt and "Extract in New Zealand White Rabbits" in txt:
             slots.fill(p, [test_item_name])
             continue
 
-        # Bölüm 1 (STUDY OBJECTIVE): intracutaneous injection of ... extracts of the test item
         if "intracutaneous injection of" in txt and "extracts of the test item" in txt:
             if len(slots.pattern.findall(txt)) == 1:
                 slots.fill(p, [test_item_name])
@@ -678,12 +636,10 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                 slots.fill(p, [polar_label, non_polar_label, test_item_name])
             continue
 
-        # Bölüm 5.2 (Selection of Vehicle): the XXXX solvent as cottonseed oil and XXXXX solvent as normal saline
         if "solvent as cottonseed oil" in txt and "solvent as normal saline" in txt:
             slots.fill(p, ["non-polar", polar_label])
             continue
 
-        # Bölüm 9.1 (Preparation of Test Item Extract)
         if "Preparation of test item to Intracutaneous Reactivity Test of" in txt:
             slots.fill(p, [test_item_name, extraction_ratio_label, test_item_name])
             continue
@@ -701,17 +657,14 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             )
             continue
 
-        # Bölüm 9.3 (Route of Administration)
         if "will be administered intracutaneously; similarly, the" in txt:
             slots.fill(p, [polar_label, "polar", non_polar_label, "non-polar"])
             continue
 
-        # Bölüm 9.5 (Administration of Test Item - Anterior / Posterior)
         if "anterior part of the left trunk" in txt and "posterior part of the right trunk" in txt:
             slots.fill(p, ["polar", "polar", "non-polar", "non-polar"])
             continue
 
-        # Bölüm 23 (Sponsor Representative): E-mail & Telephone
         if txt.strip().startswith("E-mail:") and slots.pattern.search(txt):
             slots.fill(p, [sponsor_email])
             continue
@@ -719,7 +672,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             slots.fill(p, [sponsor_phone])
             continue
 
-    # İsim ve Sponsor satırlarını bağlamına (önceki başlığa) göre doldur
     last_heading = ""
     last_signature_label = ""
     sponsor_lines_filled = 0
@@ -767,8 +719,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                 elif "Sponsor" in last_signature_label and txt.startswith(slots.prefix):
                     slots.fill(p, [sponsor_name])
 
-    # 3. Tablolardaki Yer Tutucuların Doldurulması
-    # Table[1]: Section 4 — STUDY SCHEDULE (TENTATIVE)
     if len(doc.tables) > 1:
         t_sched = doc.tables[1]
         sched_map = {
@@ -782,7 +732,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
             if label in sched_map:
                 slots.fill_cell(row.cells[2], sched_map[label])
 
-    # Table[2]: Section 5.1 — Test item details
     for t in doc.tables:
         first_cell = t.rows[0].cells[0].text.strip() if t.rows else ""
         if first_cell == "Name of the test item":
@@ -801,7 +750,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                 if lbl in item_map:
                     slots.fill_cell(row.cells[2], item_map[lbl])
 
-        # Section 6.2 — Test System Details/Characterization
         elif first_cell == "Species":
             for row in t.rows:
                 lbl = row.cells[0].text.strip()
@@ -812,7 +760,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                         if "3 animals" in p.text:
                             _replace_text_in_paragraph(p, "3 animals", animal_count_str)
 
-        # Section 6.3 — Housing (Diet and water)
         elif first_cell == "Location":
             for row in t.rows:
                 lbl = row.cells[0].text.strip()
@@ -820,7 +767,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                     for p in row.cells[2].paragraphs:
                         slots.fill(p, [diet_str])
 
-        # Section 22 — LIST OF STUDY PERSONNEL (RESPONSIBILITIES)
         elif first_cell == "Personnel":
             for row in t.rows:
                 role_lbl = row.cells[0].text.strip()
@@ -843,7 +789,6 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                         elif ptxt.startswith("Email:"):
                             slots.fill(p, [personnel_email])
 
-    # FAZ 8.1: ISO 10993-23 dışı şablonlar için başlık / standart / Annex A uyarlaması
     try:
         _adapt_for_template(db, doc, study, test_item_name, extraction_ratio_label)
     except Exception:

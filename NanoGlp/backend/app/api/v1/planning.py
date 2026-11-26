@@ -68,7 +68,6 @@ class ScheduleStudyRequest(BaseModel):
     extraction_start_offset_days: Optional[int] = None
     align_extraction_to_friday: bool = False
 
-    # FAZ 6 & 6.1: Birleştirilmiş çalışma dosyasından (Master Study Profile) gelen zengin GLP verileri
     title: Optional[str] = None
     test_type: Optional[str] = None
     guideline: Optional[str] = None
@@ -298,7 +297,6 @@ def _apply_dossier_fields_to_study(study: Study, payload: ScheduleStudyRequest) 
 
 
 def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -> Study:
-    # FAZ 6.4 (Madde 1): GLP2026-024, 031, 034 kodlarının yanlışlıkla ISO_10993_23_IC ile planlanmasını engelle
     code_hint = (payload.study_code or "").strip().upper()
     if not code_hint and payload.study_id is not None:
         existing_st = db.query(Study).filter(Study.id == payload.study_id).first()
@@ -332,7 +330,6 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
         study = db.query(Study).filter(Study.id == payload.study_id).first()
         if not study:
             raise HTTPException(status_code=404, detail="GLP çalışması bulunamadı.")
-        # Check before dossier changes and their early commit, for both ID/code lookup.
         ensure_no_execution_for_full_replan(db, study)
         if study.status == StudyStatus.DRAFT:
             _apply_dossier_fields_to_study(study, payload)
@@ -343,7 +340,6 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     code = payload.study_code.strip()
     study = db.query(Study).filter(Study.study_code == code).first()
     if study:
-        # Check before dossier changes and their early commit, for both ID/code lookup.
         ensure_no_execution_for_full_replan(db, study)
         if study.status == StudyStatus.DRAFT:
             if not payload.title:
@@ -353,7 +349,6 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
             db.refresh(study)
         return study
 
-    # New studies require the director identified from the assignment/review.
     director_id = payload.study_director_id
     if director_id is None:
         raise HTTPException(status_code=422, detail="Atama yazısındaki Çalışma Yöneticisini seçin; otomatik kişi atanmaz.")
@@ -797,7 +792,6 @@ def api_approve_biological_revision(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(re))
 
 
-
 @router.post("/studies/{study_id}/approve", summary="Taslak Çalışma Planını Onayla ve Aktif Çalışmalara Al (FAZ 6.3)")
 def api_approve_study_plan(
     study_id: int,
@@ -861,7 +855,6 @@ def api_approve_study_plan(
         )
 
     now = datetime.utcnow()
-    # Varsa kalan WARNING uyarılarını da plan onayıyla kapat
     open_warnings = (
         db.query(Conflict)
         .filter(
@@ -1236,7 +1229,6 @@ def api_get_my_tasks(
 
     workload = calculate_personnel_workload(db, current_user.id, target_date)
 
-    # NanoGLP Faz 1 Kapanış: Görev gerçekleşme durumundan BAĞIMSIZ, sunucu tesis saatine bağlı manuel veri özeti
     from app.services.raw_data_verification import build_task_raw_data_summary
 
     raw_summaries = build_task_raw_data_summary(db, all_steps)
@@ -1311,8 +1303,6 @@ def api_update_step_status(
             detail="Yalnızca kendinize atanmış görevlerin durumunu güncelleyebilirsiniz.",
         )
 
-    # Gate every payload (including reference-only/late entries) before parsing,
-    # mutation, conflict revalidation or audit writes. Keep role/assignment checks above.
     if step.study is None or step.study.status not in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1338,7 +1328,6 @@ def api_update_step_status(
 
     target_status = payload.status if payload.status is not None else step.status
 
-    # Durum ve zaman alanları arasında tutarlılık doğrulaması (422)
     if payload.status == StepStatus.PENDING and (
         parsed_start is not None or parsed_end is not None or parsed_ref is not None
     ):
@@ -1385,7 +1374,6 @@ def api_update_step_status(
             if check_end is None and not skip_auto_end:
                 check_end = local_now
 
-    # Otomatik değerler dahil kaydedilecek nihai durumun zaman tutarlılığını veritabanına yazmadan önce doğrula
     if check_start is not None and check_end is not None and check_end < check_start:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1620,10 +1608,6 @@ def api_recompute_all_conflicts(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    """
-    FAZ 9.2: Geçmiş/tamamlanmış görevleri kapatır, aktif çalışmaları yeniden denetler ve
-    açık çakışmaları `CONFIRMED_CONFLICT` (Gerçek Çakışma) ile `MISSING_INFO` (Eksik Bilgi) olarak sınıflandırır.
-    """
     return recompute_all_conflicts(db=db, user=current_user)
 
 

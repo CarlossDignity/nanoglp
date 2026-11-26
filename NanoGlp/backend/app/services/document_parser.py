@@ -1,17 +1,3 @@
-"""
-NANOLAB GLP AI — GÖRSEL BELGE OKUMA (PYMUPDF + GPT-4O VISION) VE ÇOKLU BELGE DOSYA BİRLEŞTİRME SERVİSİ
-(FAZ 6.1: Multi-Document Dossier Aggregation & Vision OCR)
-
-Mimari:
-  1. PyMuPDF (fitz) ile PDF sayfaları 175 DPI PNG görüntüsüne dönüştürülür ve base64 olarak
-     GPT-4o Vision modeline gönderilir (işaretli kutucuklar [X] Polar / [X] Non-Polar, tablolar,
-     kaşeler ve el yazısı notlar dahil okunur).
-  2. Her belge kendi kategorisine (CONTRACT_ORDER, TIIS_FORM, COA_CERTIFICATE, ANIMAL_ORIGIN_CERT,
-     FM083_ACCLIMATIZATION, SD_ASSIGNMENT, OTHER) göre değerlendirilir; yalnızca o belgede bulunan
-     alanlar çıkarılır, bulunmayan alanlar için sahte hata üretilmez.
-  3. Yüklenen tüm belgeler `aggregate_dossier` ile "Birleştirilmiş Çalışma Dosyası Özeti (Master Study Profile)"
-     altında kaynak PDF rozetleriyle birleştirilir ve Hayvan Menşei <-> FM.083 çapraz kontrolü yapılır.
-"""
 from __future__ import annotations
 
 import base64
@@ -83,7 +69,7 @@ class DocumentParsingError(Exception):
 
 @dataclass
 class ExtractedContent:
-    method: str                                # PDF_VISION | IMAGE_VISION | XLSX | TEXT
+    method: str
     text: str = ""
     page_images_b64: List[str] = field(default_factory=list)
     truncated: bool = False
@@ -91,9 +77,6 @@ class ExtractedContent:
     warnings: List[str] = field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# 1) GÖRSEL VE METİN ÇIKARIMI (PYMUPDF + OPENPYXL)
-# ---------------------------------------------------------------------------
 import os
 import sys
 from pathlib import Path as _Path
@@ -112,13 +95,8 @@ def _ext(filename: str) -> str:
 
 
 def _extract_pdf_vision(content: bytes) -> ExtractedContent:
-    """
-    PyMuPDF (fitz) ile PDF sayfalarını PNG görüntüsüne (175 DPI) çevirir ve varsa gömülü metni de alır.
-    Böylece taranmış IMG_*.pdf belgeleri, işaretli kutucuklar ([X] Polar / Non-Polar) ve tablolar
-    GPT-4o Vision tarafından doğrudan okunur.
-    """
     try:
-        import fitz  # PyMuPDF
+        import fitz
 
         doc = fitz.open(stream=content, filetype="pdf")
         if doc.is_encrypted:
@@ -181,7 +159,7 @@ def extract_all_pdf_page_images(
     Üst sınırı aşan PDF'leri sessizce kesmek yerine açık hata (DocumentParsingError) fırlatır.
     """
     try:
-        import fitz  # PyMuPDF
+        import fitz
 
         doc = fitz.open(stream=content, filetype="pdf")
         if doc.is_encrypted:
@@ -277,9 +255,6 @@ def extract_content(content: bytes, filename: str) -> ExtractedContent:
     return _extract_plain(content)
 
 
-# ---------------------------------------------------------------------------
-# 2) OPENAI GPT-4O VISION — KAPSAMLI GLP ŞEMASI (EXTENDED SCHEMA)
-# ---------------------------------------------------------------------------
 SYSTEM_PROMPT = """Sen Nanolab Edirne GLP Test Tesisi için çalışan uzman bir GLP Belge ve Vision OCR Analistisin.
 Kullanıcı bir çalışmaya ait çok sayfalı/çok belgeli bir dosya (Dossier) yüklüyor:
 - Sözleşme / Hizmet Siparişi (CONTRACT_ORDER)
@@ -443,7 +418,6 @@ _INITIAL_SETTINGS_OPENAI_KEY = settings.OPENAI_API_KEY
 
 def _resolve_openai_api_key() -> Optional[str]:
     """Güncel OpenAI API anahtarını okur; backend/.env güncellendiğinde yeniden başlatmadan taze değeri alır."""
-    # Testlerde settings.OPENAI_API_KEY monkeypatch edildiyse doğrudan onu kullan
     if settings.OPENAI_API_KEY != _INITIAL_SETTINGS_OPENAI_KEY:
         return settings.OPENAI_API_KEY
 
@@ -472,7 +446,6 @@ def _resolve_openai_api_key() -> Optional[str]:
 
 
 def _call_openai(messages: List[Dict[str, Any]], *, response_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """OpenAI Chat Completions (GPT-4o Vision + Structured Outputs)."""
     api_key = _resolve_openai_api_key()
     if not api_key:
         raise DocumentParsingError(
@@ -525,14 +498,10 @@ def _call_openai(messages: List[Dict[str, Any]], *, response_schema: Optional[Di
         raise DocumentParsingError("Model geçerli JSON döndürmedi.", 502)
 
 
-# Testlerde monkeypatch edilebilir LLM çağrısı
 LLMCall = Callable[[List[Dict[str, Any]]], Dict[str, Any]]
 _llm_call: LLMCall = _call_openai
 
 
-# ---------------------------------------------------------------------------
-# 3) NORMALİZASYON VE TEKİL BELGE SONUCU
-# ---------------------------------------------------------------------------
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).casefold()
     return re.sub(r"[\s\-_./:]+", "", s)
@@ -627,9 +596,6 @@ def _clean_int(val: Any) -> Optional[int]:
 
 
 def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Hem yeni FAZ 6.1 geniş şemasını hem de eski 3 alanlı test mock yanıtlarını normalize eder.
-    """
     doc_category = raw.get("doc_category") or "OTHER"
     if doc_category not in DOC_CATEGORY_LABELS:
         doc_category = "OTHER"
@@ -684,7 +650,6 @@ def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
         "study_director": _clean_str(raw.get("study_director")),
     }
 
-    # Bu belgede bulunan anlamlı alanların özeti (kartlarda pozitif gösterim için)
     populated_fields: List[Dict[str, Any]] = []
     for key, label in FIELD_LABELS.items():
         val = fields.get(key)
@@ -706,7 +671,6 @@ def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
         "doc_summary": doc_summary,
         **fields,
         "field_pages": raw.get("field_pages") if isinstance(raw.get("field_pages"), dict) else {},
-        # Geriye dönük uyumluluk alanları:
         "study_code": primary_code,
         "requested_start_date": acclim_date,
         "evidence": raw.get("evidence") or {},
@@ -859,10 +823,6 @@ def supplement_tiis_fields_from_stored_doc(doc: Any) -> Dict[str, str]:
 
 
 def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
-    """
-    Belgeyi PyMuPDF Vision / metin olarak işler, GPT-4o ile kapsamlı GLP şemasına ayrıştırır.
-    Belgede çalışma kodu veya tarih olmaması HATA DEĞİLDİR (her belgenin rolü farklıdır).
-    """
     extracted = extract_content(content, filename)
     raw = _llm_call(_build_messages(extracted, filename))
     if (raw.get("doc_category") == "TIIS_FORM" or "Test Maddesi Bilgi Formu" in (extracted.text or "")):
@@ -877,11 +837,9 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     warnings.extend(w for w in (raw.get("warnings") or []) if isinstance(w, str) and w.strip())
 
     needs_review = False
-    # Sadece model kendi içinde açık bir çelişki bildirdiyse veya hiç alan çıkmadıysa (OTHER hariç)
     if not normalized["populated_fields"] and normalized["doc_category"] != "OTHER":
         needs_review = True
         warnings.append("Belgeden yapılandırılmış alan çıkarılamadı; görsel kalitesini kontrol edin.")
-    # Metin tabanlı belgelerde halüsinasyon kontrolü: çalışma kodu metinde gerçekten geçiyor mu?
     if not extracted.page_images_b64 and extracted.text.strip() and normalized.get("primary_study_code"):
         if _norm(normalized["primary_study_code"]) not in _norm(extracted.text):
             needs_review = True
@@ -907,9 +865,6 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# 4) BİRLEŞTİRİLMİŞ ÇALIŞMA DOSYASI (DOSSIER AGGREGATION & CROSS-CHECK)
-# ---------------------------------------------------------------------------
 MERGEABLE_FIELDS = (
     "test_type",
     "guideline",
@@ -938,7 +893,6 @@ MERGEABLE_FIELDS = (
     "study_director",
 )
 
-# Hangi alan için hangi belge kategorisi önceliklidir (Master kaynak önceliği)
 FIELD_CATEGORY_PRIORITY: Dict[str, Tuple[str, ...]] = {
     "sponsor_name": ("CONTRACT_ORDER", "TIIS_FORM", "COA_CERTIFICATE"),
     "sponsor_address": ("TIIS_FORM", "CONTRACT_ORDER"),
@@ -1016,15 +970,6 @@ def resolve_study_director(
     *,
     sources: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """
-    FAZ 6.2 — Çalışma Direktörü (SD) Eşleştirme ve Devir Mantığı:
-    Belgeden okunan `study_director` adaylarını veritabanındaki AKTİF (`is_active == True`) `STUDY_DIRECTOR`
-    kullanıcılarıyla karşılaştırır.
-    - Tek bir aday varsa ve aktif SD ile eşleşirse doğrudan o kişiyi atar (`requires_handover = False`).
-    - Birden fazla farklı direktör adayı varsa erken tekil seçim yapmaz (`status = 'MULTIPLE_CANDIDATES'`,
-      `matched_sd_id = None`); tüm adayları belge kaynaklarıyla döndürür ve Planlama ekranında açık seçim ister.
-    - Eşleşmezse (`HANDOVER_REQUIRED`), otomatik kişi seçmeden devir seçim kutusu açtırır.
-    """
     active_list = list(active_sds or [])
     active_serialized = [
         {"id": u.id, "username": u.username, "full_name": u.full_name}
@@ -1214,7 +1159,6 @@ def aggregate_dossier(
             default_study_code = sc
             break
 
-    # Alan bazında tüm kaynakları topla ve önceliğe göre birincil değeri seç
     merged_fields: Dict[str, Any] = {}
     for field_key in MERGEABLE_FIELDS:
         candidates: List[Dict[str, Any]] = []
@@ -1277,7 +1221,6 @@ def aggregate_dossier(
             "all_sources": candidates_sorted,
         }
 
-    # ÇİFT KAYNAK KONTROLÜ: Hayvan Menşei Sertifikası (ANIMAL_ORIGIN_CERT) vs FM.083 (FM083_ACCLIMATIZATION)
     origin_docs = [
         d for d in valid_docs if (d.extracted_data or {}).get("doc_category") == "ANIMAL_ORIGIN_CERT"
     ]
@@ -1342,7 +1285,6 @@ def aggregate_dossier(
                 }
             )
 
-    # Belge kategorisi dağılım özeti
     category_counts: Dict[str, int] = {}
     for doc in valid_docs:
         cat = (doc.extracted_data or {}).get("doc_category") or "OTHER"

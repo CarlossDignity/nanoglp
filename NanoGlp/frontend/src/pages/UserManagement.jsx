@@ -12,9 +12,9 @@ import {
   Plus,
   Save,
   Eye,
+  EyeOff,
   KeyRound,
   SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import {
   getUsers,
@@ -28,13 +28,12 @@ import {
   extractError,
 } from '../services/api';
 import { useAuth } from '../state/AuthContext';
-import { usePreferences } from '../state/PreferencesContext';
 import { ROLE_LABEL, ROLE_SHORT } from '../utils/format';
 
 export const MENU_DEFINITIONS = [
   { key: 'dashboard', label: 'Yönetici Paneli' },
   { key: 'samples', label: 'Numune & Çalışma Takip' },
-  { key: 'upload', label: 'Belge Yükleme' },
+  { key: 'upload', label: 'Çalışma & Belge Kaydı' },
   { key: 'planning', label: 'Çoklu Çalışma Planlama' },
   { key: 'personnel', label: 'Personel İş Yükü' },
   { key: 'studies', label: 'GLP Çalışmaları' },
@@ -57,18 +56,48 @@ const DEFAULT_ROLE_OPTIONS = [
   { role_code: 'TRM_KABUL', role_label: 'TRM Kabul (Test ve Referans Madde Kabul)' },
 ];
 
-const ROLE_BADGE = {
-  EXECUTIVE: 'bg-slate-50 text-slate-700 border-slate-200',
-  SALES: 'bg-slate-50 text-slate-700 border-slate-200',
-  TRM_KABUL: 'bg-slate-50 text-slate-700 border-slate-200',
-  SYSADMIN: 'bg-slate-50 text-slate-700 border-slate-200',
-  TFM: 'bg-slate-50 text-slate-700 border-slate-200',
-  STUDY_DIRECTOR: 'bg-slate-50 text-slate-700 border-slate-200',
-  PLANNING_COORDINATOR: 'bg-slate-50 text-slate-700 border-slate-200',
-  QA: 'bg-slate-50 text-slate-700 border-slate-200',
-  TECHNICIAN: 'bg-slate-50 text-slate-700 border-slate-200',
-  ANALYST: 'bg-slate-50 text-slate-700 border-slate-200',
+const ACCESS_CYCLE = ['NONE', 'READ', 'WRITE'];
+
+const ACCESS_META = {
+  NONE: {
+    label: 'Gizli',
+    fullLabel: 'Gizli (Görmesin)',
+    cls: 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/70',
+    Icon: EyeOff,
+  },
+  READ: {
+    label: 'Salt Okunur',
+    fullLabel: 'Salt Okunur (Sadece Görsün)',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100',
+    Icon: Eye,
+  },
+  WRITE: {
+    label: 'Tam Yetki',
+    fullLabel: 'Tam Yetki (Düzenlesin)',
+    cls: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
+    Icon: Pencil,
+  },
 };
+
+function buildRoleScreenMap(roleObj) {
+  const raw = roleObj?.screen_permissions && typeof roleObj.screen_permissions === 'object'
+    ? roleObj.screen_permissions
+    : {};
+  const allowed = Array.isArray(roleObj?.allowed_menus) ? roleObj.allowed_menus : [];
+  const isRo = Boolean(roleObj?.is_read_only);
+  const map = {};
+  MENU_DEFINITIONS.forEach((m) => {
+    const val = String(raw[m.key] || '').toUpperCase();
+    if (val === 'NONE' || val === 'READ' || val === 'WRITE') {
+      map[m.key] = val;
+    } else if (allowed.includes(m.key)) {
+      map[m.key] = isRo ? 'READ' : 'WRITE';
+    } else {
+      map[m.key] = 'NONE';
+    }
+  });
+  return map;
+}
 
 const EMPTY_FORM = {
   username: '',
@@ -79,13 +108,23 @@ const EMPTY_FORM = {
   password: '',
   max_daily_hours: 9,
   is_active: true,
+  custom_screen_permissions: {},
 };
+
+function createDefaultNewRoleScreenMap() {
+  const map = {};
+  MENU_DEFINITIONS.forEach((m) => {
+    map[m.key] = ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'].includes(m.key)
+      ? 'READ'
+      : 'NONE';
+  });
+  return map;
+}
 
 const EMPTY_ROLE_FORM = {
   role_code: '',
   role_label: '',
-  allowed_menus: ['dashboard', 'planning', 'personnel', 'studies', 'conflicts'],
-  is_read_only: true,
+  screen_permissions: createDefaultNewRoleScreenMap(),
 };
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_.-]+$/;
@@ -93,8 +132,7 @@ const ROLE_CODE_REGEX = /^[A-Z0-9_]{2,40}$/;
 
 export default function UserManagement({ onChanged }) {
   const { user: currentUser, isSysAdmin, refreshUser } = useAuth();
-  const { t, tr, lang } = usePreferences();
-  const [activeTab, setActiveTab] = useState('users'); // 'users' | 'roles'
+  const [activeTab, setActiveTab] = useState('users');
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
   const [roleDrafts, setRoleDrafts] = useState({});
@@ -102,14 +140,14 @@ export default function UserManagement({ onChanged }) {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  // Kullanıcı modalı state
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  // Yeni Rol modalı state (SYSADMIN)
+
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [newRoleForm, setNewRoleForm] = useState(EMPTY_ROLE_FORM);
   const [roleFormError, setRoleFormError] = useState(null);
@@ -130,8 +168,7 @@ export default function UserManagement({ onChanged }) {
       roleList.forEach((r) => {
         drafts[r.role_code] = {
           role_label: r.role_label,
-          allowed_menus: Array.isArray(r.allowed_menus) ? [...r.allowed_menus] : ['dashboard'],
-          is_read_only: Boolean(r.is_read_only),
+          screen_permissions: buildRoleScreenMap(r),
         };
       });
       setRoleDrafts(drafts);
@@ -146,15 +183,19 @@ export default function UserManagement({ onChanged }) {
     load();
   }, [load]);
 
-  const openCreateModal = (preset = null) => {
+  const openCreateModal = () => {
     setEditingUser(null);
-    setForm(preset ? { ...EMPTY_FORM, ...preset } : EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, custom_screen_permissions: {} });
     setFormError(null);
     setModalOpen(true);
   };
 
   const openEditModal = (u) => {
     setEditingUser(u);
+    const customMap =
+      u.custom_screen_permissions && typeof u.custom_screen_permissions === 'object'
+        ? { ...u.custom_screen_permissions }
+        : {};
     setForm({
       username: u.username,
       full_name: u.full_name,
@@ -164,6 +205,7 @@ export default function UserManagement({ onChanged }) {
       password: '',
       max_daily_hours: u.max_daily_hours ?? 9,
       is_active: u.is_active !== false,
+      custom_screen_permissions: customMap,
     });
     setFormError(null);
     setModalOpen(true);
@@ -187,6 +229,14 @@ export default function UserManagement({ onChanged }) {
       return;
     }
 
+    const cleanCustomPerms = {};
+    Object.entries(form.custom_screen_permissions || {}).forEach(([k, v]) => {
+      const lvl = String(v || '').toUpperCase();
+      if (lvl === 'NONE' || lvl === 'READ' || lvl === 'WRITE') {
+        cleanCustomPerms[k] = lvl;
+      }
+    });
+
     setSaving(true);
     setFormError(null);
     setNotice(null);
@@ -199,6 +249,7 @@ export default function UserManagement({ onChanged }) {
         role: form.role,
         max_daily_hours: Number(form.max_daily_hours) || 9,
         is_active: Boolean(form.is_active),
+        custom_screen_permissions: cleanCustomPerms,
       };
       if (form.password.trim()) {
         payload.password = form.password.trim();
@@ -206,7 +257,7 @@ export default function UserManagement({ onChanged }) {
 
       if (editingUser) {
         await updateUser(editingUser.id, payload);
-        setNotice(`'${cleanUsername}' kullanıcısı güncellendi.`);
+        setNotice(`'${cleanUsername}' kullanıcısı ve ekran yetkileri güncellendi.`);
       } else {
         await createUser(payload);
         setNotice(`'${cleanUsername}' (${cleanFullName}) kullanıcısı oluşturuldu.`);
@@ -240,33 +291,60 @@ export default function UserManagement({ onChanged }) {
     }
   };
 
-  // --- ROL VE EKRAN YETKİ MATRİSİ İŞLEMLERİ (SYSADMIN) ---
-  const toggleRoleMenu = (roleCode, menuKey) => {
+
+  const cycleRoleScreenPermission = (roleCode, menuKey) => {
+    if (roleCode === 'SYSADMIN' && menuKey === 'users') return;
     setRoleDrafts((prev) => {
-      const curr = prev[roleCode] || { allowed_menus: [], is_read_only: false, role_label: roleCode };
-      const exists = curr.allowed_menus.includes(menuKey);
-      const nextMenus = exists
-        ? curr.allowed_menus.filter((m) => m !== menuKey)
-        : [...curr.allowed_menus, menuKey];
+      const curr = prev[roleCode] || { role_label: roleCode, screen_permissions: {} };
+      const currLvl = curr.screen_permissions?.[menuKey] || 'NONE';
+      const nextIdx = (ACCESS_CYCLE.indexOf(currLvl) + 1) % ACCESS_CYCLE.length;
+      const nextLvl = ACCESS_CYCLE[nextIdx];
       return {
         ...prev,
         [roleCode]: {
           ...curr,
-          allowed_menus: nextMenus,
+          screen_permissions: {
+            ...curr.screen_permissions,
+            [menuKey]: nextLvl,
+          },
         },
       };
     });
   };
 
-  const toggleRoleReadOnly = (roleCode) => {
-    if (roleCode === 'SYSADMIN') return;
+  const setRoleScreenPermission = (roleCode, menuKey, level) => {
+    if (roleCode === 'SYSADMIN' && menuKey === 'users') return;
     setRoleDrafts((prev) => {
-      const curr = prev[roleCode] || { allowed_menus: [], is_read_only: false, role_label: roleCode };
+      const curr = prev[roleCode] || { role_label: roleCode, screen_permissions: {} };
       return {
         ...prev,
         [roleCode]: {
           ...curr,
-          is_read_only: !curr.is_read_only,
+          screen_permissions: {
+            ...curr.screen_permissions,
+            [menuKey]: level,
+          },
+        },
+      };
+    });
+  };
+
+  const setAllScreensForRole = (roleCode, level) => {
+    setRoleDrafts((prev) => {
+      const curr = prev[roleCode] || { role_label: roleCode, screen_permissions: {} };
+      const nextMap = {};
+      MENU_DEFINITIONS.forEach((m) => {
+        if (roleCode === 'SYSADMIN' && m.key === 'users') {
+          nextMap[m.key] = 'WRITE';
+        } else {
+          nextMap[m.key] = level;
+        }
+      });
+      return {
+        ...prev,
+        [roleCode]: {
+          ...curr,
+          screen_permissions: nextMap,
         },
       };
     });
@@ -279,14 +357,19 @@ export default function UserManagement({ onChanged }) {
     setError(null);
     setNotice(null);
     try {
+      const sp = draft.screen_permissions || {};
+      const allowedMenus = MENU_DEFINITIONS.map((m) => m.key).filter((k) => sp[k] === 'READ' || sp[k] === 'WRITE');
+      const writeMenus = MENU_DEFINITIONS.map((m) => m.key).filter((k) => sp[k] === 'WRITE');
+      const isReadOnly = allowedMenus.length > 0 && writeMenus.length === 0;
       await updateRole(roleCode, {
         role_label: draft.role_label,
-        allowed_menus: draft.allowed_menus,
-        is_read_only: draft.is_read_only,
+        screen_permissions: sp,
+        allowed_menus: allowedMenus,
+        is_read_only: isReadOnly,
       });
       await load();
       await refreshUser?.();
-      setNotice(`'${draft.role_label}' (${roleCode}) rolünün ekran yetkileri ve izleme modu güncellendi.`);
+      setNotice(`'${draft.role_label}' (${roleCode}) rolünün ekran bazlı yetki matrisi güncellendi.`);
     } catch (err) {
       setError(extractError(err, 'Rol yetkileri güncellenemedi.'));
     } finally {
@@ -306,8 +389,11 @@ export default function UserManagement({ onChanged }) {
       setRoleFormError('Rolün Türkçe görünen adı zorunludur.');
       return;
     }
-    if (!newRoleForm.allowed_menus.length) {
-      setRoleFormError('En az 1 ekran yetkisi seçmelisiniz.');
+    const sp = newRoleForm.screen_permissions || {};
+    const allowedMenus = MENU_DEFINITIONS.map((m) => m.key).filter((k) => sp[k] === 'READ' || sp[k] === 'WRITE');
+    const writeMenus = MENU_DEFINITIONS.map((m) => m.key).filter((k) => sp[k] === 'WRITE');
+    if (!allowedMenus.length) {
+      setRoleFormError('En az 1 ekran için "Salt Okunur" veya "Tam Yetki" seçmelisiniz.');
       return;
     }
 
@@ -318,11 +404,16 @@ export default function UserManagement({ onChanged }) {
       await createRole({
         role_code: code,
         role_label: label,
-        allowed_menus: newRoleForm.allowed_menus,
-        is_read_only: Boolean(newRoleForm.is_read_only),
+        screen_permissions: sp,
+        allowed_menus: allowedMenus,
+        is_read_only: allowedMenus.length > 0 && writeMenus.length === 0,
       });
       setRoleModalOpen(false);
-      setNewRoleForm(EMPTY_ROLE_FORM);
+      setNewRoleForm({
+        role_code: '',
+        role_label: '',
+        screen_permissions: createDefaultNewRoleScreenMap(),
+      });
       await load();
       setNotice(`Yeni '${label}' (${code}) rolü oluşturuldu.`);
     } catch (err) {
@@ -347,6 +438,8 @@ export default function UserManagement({ onChanged }) {
   };
 
   const roleOptions = roles.length ? roles : DEFAULT_ROLE_OPTIONS;
+  const selectedRoleForForm = roleOptions.find((r) => r.role_code === form.role);
+  const selectedRoleScreenMap = buildRoleScreenMap(selectedRoleForForm);
 
   return (
     <div className="space-y-6">
@@ -354,7 +447,8 @@ export default function UserManagement({ onChanged }) {
         <div>
           <h2 className="text-xl font-semibold text-slate-900">Kullanıcı ve Rol Yetkileri Yönetimi</h2>
           <p className="text-sm text-slate-500">
-            Kurumsal kullanıcı hesapları, Üst Yönetim (GM / GMY) izleme profilleri ve dinamik sol menü ekran yetki matrisi.
+            Ekran bazlı 3 seviyeli yetki matrisi: her ekran için <strong>Gizli (Görmesin)</strong>,{' '}
+            <strong>Salt Okunur (Sadece Görsün)</strong> veya <strong>Tam Yetki (Düzenlesin)</strong> tanımlayın.
           </p>
         </div>
 
@@ -397,38 +491,24 @@ export default function UserManagement({ onChanged }) {
           </button>
 
           {activeTab === 'users' ? (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  openCreateModal({
-                    username: 'ozkan.bey',
-                    full_name: 'Özkan Bey (Üst Yönetim — GM / GMY)',
-                    role: 'EXECUTIVE',
-                    password: 'NanoLab2026!',
-                  })
-                }
-                className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-semibold rounded-md px-3 py-2 transition"
-                title="Sadece 5 takip ekranını gören Salt Okunur Üst Yönetim (GM / GMY) hesabını hazır şablonla oluştur"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-indigo-700" />
-                <span>Hazır Üst Yönetim (GM/GMY) Ekle</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateModal()}
-                className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md px-4 py-2 shadow-xs"
-              >
-                <UserPlus className="w-4 h-4" /> Yeni Kullanıcı Ekle
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => openCreateModal()}
+              className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md px-4 py-2 shadow-xs"
+            >
+              <UserPlus className="w-4 h-4" /> Yeni Kullanıcı Ekle
+            </button>
           ) : (
             isSysAdmin && (
               <button
                 type="button"
                 onClick={() => {
                   setRoleFormError(null);
-                  setNewRoleForm(EMPTY_ROLE_FORM);
+                  setNewRoleForm({
+                    role_code: '',
+                    role_label: '',
+                    screen_permissions: createDefaultNewRoleScreenMap(),
+                  });
                   setRoleModalOpen(true);
                 }}
                 className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md px-4 py-2 shadow-xs"
@@ -450,9 +530,7 @@ export default function UserManagement({ onChanged }) {
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* BÖLÜM A: KULLANICI HESAPLARI                                          */}
-      {/* ===================================================================== */}
+
       {activeTab === 'users' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -470,7 +548,7 @@ export default function UserManagement({ onChanged }) {
                   <th className="text-left px-5 py-3 font-semibold">Kullanıcı Adı</th>
                   <th className="text-left px-5 py-3 font-semibold">Ad Soyad (Görünen İsim)</th>
                   <th className="text-left px-5 py-3 font-semibold">Rol & Yetki Modu</th>
-                  <th className="text-left px-5 py-3 font-semibold">Açık Menü Sayısı</th>
+                  <th className="text-left px-5 py-3 font-semibold">Ekran Yetki Özeti</th>
                   <th className="text-left px-5 py-3 font-semibold">Durum</th>
                   <th className="text-right px-5 py-3 font-semibold">İşlemler</th>
                 </tr>
@@ -487,8 +565,10 @@ export default function UserManagement({ onChanged }) {
                     const isSelf = u.id === currentUser?.id;
                     const rInfo = roleOptions.find((r) => r.role_code === u.role);
                     const displayLabel = u.role_label || rInfo?.role_label || ROLE_LABEL[u.role] || u.role;
-                    const readOnlyFlag = u.is_read_only ?? rInfo?.is_read_only ?? (u.role === 'QA' || u.role === 'EXECUTIVE');
-                    const menuCount = u.allowed_menus?.length ?? rInfo?.allowed_menus?.length ?? '—';
+                    const sp = u.screen_permissions || buildRoleScreenMap(rInfo);
+                    const writeCount = MENU_DEFINITIONS.filter((m) => sp[m.key] === 'WRITE').length;
+                    const readCount = MENU_DEFINITIONS.filter((m) => sp[m.key] === 'READ').length;
+                    const customCount = Object.keys(u.custom_screen_permissions || {}).length;
 
                     return (
                       <tr key={u.id} className="hover:bg-slate-50">
@@ -501,10 +581,12 @@ export default function UserManagement({ onChanged }) {
                           )}
                         </td>
                         <td className="px-5 py-3 text-slate-900 font-medium">
-                          <button type="button"
+                          <button
+                            type="button"
                             aria-label={`${u.full_name} kullanıcısını düzenle`}
                             className="text-left hover:text-blue-700 hover:underline"
-                            onClick={() => openEditModal(u)}>
+                            onClick={() => openEditModal(u)}
+                          >
                             {u.full_name}
                           </button>
                           {u.email && <p className="text-xs text-slate-400 font-normal">{u.email}</p>}
@@ -512,22 +594,34 @@ export default function UserManagement({ onChanged }) {
                         </td>
                         <td className="px-5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded border ${
-                                ROLE_BADGE[u.role] || 'bg-slate-100 text-slate-700 border-slate-200'
-                              }`}
-                            >
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
                               <Shield className="w-3 h-3" />
                               {ROLE_SHORT[u.role] || u.role} · {displayLabel}
                             </span>
-                            {readOnlyFlag && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                <Eye className="w-3 h-3" /> Salt Okunur
+                            {customCount > 0 && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                Özel Yetki ({customCount} ekran)
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-5 py-3 text-xs text-slate-600">{menuCount} ekran</td>
+                        <td className="px-5 py-3 text-xs text-slate-600">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {writeCount > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <Pencil className="w-2.5 h-2.5" /> {writeCount} Tam Yetki
+                              </span>
+                            )}
+                            {readCount > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                <Eye className="w-2.5 h-2.5" /> {readCount} Salt Okunur
+                              </span>
+                            )}
+                            {writeCount === 0 && readCount === 0 && (
+                              <span className="text-slate-400">Tüm ekranlar gizli</span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-5 py-3">
                           {u.is_active !== false ? (
                             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
@@ -545,7 +639,7 @@ export default function UserManagement({ onChanged }) {
                             onClick={() => openEditModal(u)}
                             className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-blue-700 px-2.5 py-1.5 rounded hover:bg-blue-50 transition"
                           >
-                            <Pencil className="w-3.5 h-3.5" /> Düzenle
+                            <Pencil className="w-3.5 h-3.5" /> Düzenle / Ekran Yetkisi
                           </button>
                           <button
                             type="button"
@@ -567,9 +661,7 @@ export default function UserManagement({ onChanged }) {
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* BÖLÜM B: ROL YÖNETİMİ VE EKRAN YETKİ MATRİSİ (SADECE SYSADMIN)         */}
-      {/* ===================================================================== */}
+
       {isSysAdmin && activeTab === 'roles' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -577,13 +669,27 @@ export default function UserManagement({ onChanged }) {
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-slate-500" />
                 <h3 className="text-sm font-semibold text-slate-800">
-                  Rol Yönetimi ve Sol Menü Ekran Yetki Matrisi (SYSADMIN)
+                  Rol Yönetimi ve Ekran Bazlı 3 Seviyeli Yetki Matrisi
                 </h3>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Her rolün sol menüde görebileceği ekranları ve <strong>Salt Okunur (İzleme Modu)</strong> durumunu işaretleyip{' '}
+                Her rol için ekran hücrelerine tıklayarak veya açılır menüden{' '}
+                <span className="font-semibold text-slate-600">Gizli (Görmesin)</span>,{' '}
+                <span className="font-semibold text-amber-800">Salt Okunur (Sadece Görsün)</span> veya{' '}
+                <span className="font-semibold text-emerald-800">Tam Yetki (Düzenlesin)</span> seçip{' '}
                 <strong>Kaydet</strong> butonuna basın.
               </p>
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded border bg-slate-100 text-slate-600 border-slate-200 font-semibold">
+                <EyeOff className="w-3 h-3" /> Gizli (Görmesin)
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded border bg-amber-50 text-amber-800 border-amber-200 font-semibold">
+                <Eye className="w-3 h-3" /> Salt Okunur (Sadece Görsün)
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded border bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold">
+                <Pencil className="w-3 h-3" /> Tam Yetki (Düzenlesin)
+              </span>
             </div>
           </div>
 
@@ -591,13 +697,10 @@ export default function UserManagement({ onChanged }) {
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-600 border-b border-slate-200">
                 <tr>
-                  <th className="text-left px-4 py-3 font-semibold min-w-[210px]">Rol Kodu & Görünen Ad</th>
-                  <th className="text-center px-2.5 py-3 font-semibold bg-amber-50/60 text-amber-900">
-                    Salt Okunur
-                    <span className="block text-[9px] font-normal text-amber-700">(İzleme Modu)</span>
-                  </th>
+                  <th className="text-left px-4 py-3 font-semibold min-w-[220px]">Rol Kodu & Görünen Ad</th>
+                  <th className="text-center px-2.5 py-3 font-semibold min-w-[130px]">Hızlı Toplu Ayar</th>
                   {MENU_DEFINITIONS.map((m) => (
-                    <th key={m.key} className="text-center px-2 py-3 font-semibold min-w-[78px]">
+                    <th key={m.key} className="text-center px-2 py-3 font-semibold min-w-[108px]">
                       {m.label}
                     </th>
                   ))}
@@ -608,9 +711,9 @@ export default function UserManagement({ onChanged }) {
                 {roleOptions.map((r) => {
                   const draft = roleDrafts[r.role_code] || {
                     role_label: r.role_label,
-                    allowed_menus: r.allowed_menus || [],
-                    is_read_only: Boolean(r.is_read_only),
+                    screen_permissions: buildRoleScreenMap(r),
                   };
+                  const sp = draft.screen_permissions || {};
                   const isSavingThis = savingRoleCode === r.role_code;
 
                   return (
@@ -630,30 +733,52 @@ export default function UserManagement({ onChanged }) {
                         />
                       </td>
 
-                      <td className="px-2.5 py-3 text-center bg-amber-50/30">
-                        <input
-                          type="checkbox"
-                          aria-label={`${r.role_code} Salt Okunur`}
-                          disabled={r.role_code === 'SYSADMIN'}
-                          checked={Boolean(draft.is_read_only)}
-                          onChange={() => toggleRoleReadOnly(r.role_code)}
-                          className="w-4 h-4 accent-amber-600 rounded cursor-pointer disabled:opacity-40"
-                        />
+                      <td className="px-2.5 py-3 text-center">
+                        <div className="flex flex-col gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setAllScreensForRole(r.role_code, 'WRITE')}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition"
+                          >
+                            Tümü Tam Yetki
+                          </button>
+                          <button
+                            type="button"
+                            disabled={r.role_code === 'SYSADMIN'}
+                            onClick={() => setAllScreensForRole(r.role_code, 'READ')}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 disabled:opacity-40 transition"
+                          >
+                            Tümü Salt Okunur
+                          </button>
+                          <button
+                            type="button"
+                            disabled={r.role_code === 'SYSADMIN'}
+                            onClick={() => setAllScreensForRole(r.role_code, 'NONE')}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 disabled:opacity-40 transition"
+                          >
+                            Tümü Gizli
+                          </button>
+                        </div>
                       </td>
 
                       {MENU_DEFINITIONS.map((m) => {
-                        const checked = draft.allowed_menus.includes(m.key);
+                        const level = sp[m.key] || 'NONE';
+                        const meta = ACCESS_META[level] || ACCESS_META.NONE;
+                        const IconComp = meta.Icon;
                         const lockedSysAdminUsers = r.role_code === 'SYSADMIN' && m.key === 'users';
+
                         return (
-                          <td key={m.key} className="px-2 py-3 text-center">
-                            <input
-                              type="checkbox"
-                              aria-label={`${r.role_code} - ${m.label}`}
+                          <td key={m.key} className="px-1.5 py-3 text-center align-middle">
+                            <button
+                              type="button"
                               disabled={lockedSysAdminUsers}
-                              checked={checked}
-                              onChange={() => toggleRoleMenu(r.role_code, m.key)}
-                              className="w-4 h-4 accent-blue-700 rounded cursor-pointer disabled:opacity-40"
-                            />
+                              onClick={() => cycleRoleScreenPermission(r.role_code, m.key)}
+                              title={`${m.label}: ${meta.fullLabel} (Değiştirmek için tıklayın)`}
+                              className={`w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border text-[11px] font-semibold transition ${meta.cls} disabled:opacity-50`}
+                            >
+                              <IconComp className="w-3 h-3 shrink-0" />
+                              <span>{meta.label}</span>
+                            </button>
                           </td>
                         );
                       })}
@@ -690,16 +815,16 @@ export default function UserManagement({ onChanged }) {
         </div>
       )}
 
-      {/* Yeni Kullanıcı / Düzenleme Modalı */}
+
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <form
             onSubmit={handleSave}
-            className="bg-white rounded-lg shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 text-sm border border-slate-200"
+            className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-4 text-sm border border-slate-200"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-900">
-                {editingUser ? `Kullanıcı Düzenle: ${editingUser.username}` : 'Yeni Kullanıcı Ekle'}
+                {editingUser ? `Kullanıcı ve Ekran Yetkilerini Düzenle: ${editingUser.username}` : 'Yeni Kullanıcı Ekle'}
               </h3>
               <button
                 type="button"
@@ -717,38 +842,37 @@ export default function UserManagement({ onChanged }) {
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Kullanıcı Adı (Username) *
-              </label>
-              <input
-                type="text"
-                required
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-                placeholder="Örn: ozkan.bey, anoop, invivo_3"
-                className="w-full border border-slate-300 rounded-md px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-              <p className="text-[11px] text-slate-400 mt-1">
-                Boşluksuz; yalnızca harf, rakam ve <span className="font-mono">_ - .</span> karakterleri.
-              </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kullanıcı Adı (Username) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.username}
+                  onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  placeholder="Örn: ozkan.bey, anoop, invivo_3"
+                  className="w-full border border-slate-300 rounded-md px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Ad Soyad (Ekranda Görünecek İsim) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.full_name}
+                  onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                  placeholder="Örn: Özkan Bey (Genel Müdür)"
+                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Ad Soyad (Ekranda Görünecek İsim) *
-              </label>
-              <input
-                type="text"
-                required
-                value={form.full_name}
-                onChange={(e) => setForm({ ...form, full_name: e.target.value })}
-                placeholder="Örn: Özkan Bey (Genel Müdür)"
-                className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Sistem Rolü *</label>
                 <select
@@ -779,30 +903,37 @@ export default function UserManagement({ onChanged }) {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Kurumsal E-posta (Opsiyonel)
-              </label>
-              <input
-                type="email"
-                aria-label="Kurumsal e-posta"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="Boş bırakılabilir"
-                className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kurumsal E-posta (Opsiyonel)
+                </label>
+                <input
+                  type="email"
+                  aria-label="Kurumsal e-posta"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="Boş bırakılabilir"
+                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
 
-            <div>
-              <label htmlFor="user-phone" className="block text-xs font-medium text-slate-700 mb-1">
-                Telefon (Opsiyonel)
-              </label>
-              <input id="user-phone" aria-label="Telefon" type="tel" autoComplete="tel"
-                maxLength={60} value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="Boş bırakılabilir"
-                className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+              <div>
+                <label htmlFor="user-phone" className="block text-xs font-medium text-slate-700 mb-1">
+                  Telefon (Opsiyonel)
+                </label>
+                <input
+                  id="user-phone"
+                  aria-label="Telefon"
+                  type="tel"
+                  autoComplete="tel"
+                  maxLength={60}
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="Boş bırakılabilir"
+                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
             </div>
 
             <div>
@@ -817,6 +948,80 @@ export default function UserManagement({ onChanged }) {
                 placeholder={editingUser ? '•••••••• (Değişmeyecek)' : 'Örn: NanoLab2026!'}
                 className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+            </div>
+
+
+            <div className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/60 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800">
+                    Ekran Bazlı Görünürlük ve Düzenleme Yetkileri (Bu Kullanıcı İçin)
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    İstediğiniz ekranı bu kullanıcı için <strong>Gizli (Görmesin)</strong>,{' '}
+                    <strong>Salt Okunur (Sadece Görsün, Değişiklik Yapamasın)</strong> veya{' '}
+                    <strong>Tam Yetki (Düzenleyebilsin)</strong> olarak ayarlayabilirsiniz.
+                  </p>
+                </div>
+                {Object.keys(form.custom_screen_permissions || {}).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, custom_screen_permissions: {} })}
+                    className="text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Tümünü Rol Varsayılanına Sıfırla
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {MENU_DEFINITIONS.map((m) => {
+                  const roleDefault = selectedRoleScreenMap[m.key] || 'NONE';
+                  const roleDefaultLabel = ACCESS_META[roleDefault]?.label || 'Gizli';
+                  const customVal = form.custom_screen_permissions?.[m.key] || 'INHERIT';
+                  const effectiveVal = customVal === 'INHERIT' ? roleDefault : customVal;
+
+                  return (
+                    <div
+                      key={m.key}
+                      className="flex items-center justify-between gap-2 p-2 rounded-md bg-white border border-slate-200"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-800 truncate">{m.label}</div>
+                        <div className="text-[10px] text-slate-400">
+                          Rol varsayılanı: <strong>{roleDefaultLabel}</strong>
+                        </div>
+                      </div>
+                      <select
+                        aria-label={`${m.label} yetkisi`}
+                        value={customVal}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const next = { ...(form.custom_screen_permissions || {}) };
+                          if (val === 'INHERIT') {
+                            delete next[m.key];
+                          } else {
+                            next[m.key] = val;
+                          }
+                          setForm({ ...form, custom_screen_permissions: next });
+                        }}
+                        className={`text-xs font-semibold rounded px-2 py-1 border focus:outline-none ${
+                          effectiveVal === 'WRITE'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : effectiveVal === 'READ'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        <option value="INHERIT">Rol Varsayılanı ({roleDefaultLabel})</option>
+                        <option value="NONE">Gizli (Hiç Görmesin)</option>
+                        <option value="READ">Salt Okunur (Sadece Görsün)</option>
+                        <option value="WRITE">Tam Yetki (Düzenlesin)</option>
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <label className="flex items-center gap-2 text-xs text-slate-700 pt-1">
@@ -850,15 +1055,15 @@ export default function UserManagement({ onChanged }) {
         </div>
       )}
 
-      {/* + Yeni Rol Oluştur Modalı (Sadece SYSADMIN) */}
+
       {roleModalOpen && isSysAdmin && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateNewRole}
-            className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6 space-y-4 text-sm border border-slate-200"
+            className="bg-white rounded-lg shadow-xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-4 text-sm border border-slate-200"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">+ Yeni Rol ve Ekran Yetkisi Oluştur</h3>
+              <h3 className="text-base font-bold text-slate-900">+ Yeni Rol ve Ekran Yetki Matrisi Oluştur</h3>
               <button
                 type="button"
                 onClick={() => setRoleModalOpen(false)}
@@ -906,48 +1111,74 @@ export default function UserManagement({ onChanged }) {
               </div>
             </div>
 
-            <label className="flex items-center gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newRoleForm.is_read_only}
-                onChange={(e) => setNewRoleForm({ ...newRoleForm, is_read_only: e.target.checked })}
-                className="w-4 h-4 accent-amber-600 rounded"
-              />
-              <span>
-                <strong>Salt Okunur (İzleme Modu):</strong> Aktif edilirse bu rol sadece izleme ve Study Plan (.docx)
-                raporu indirme yapabilir; planlama, onaylama veya veri silme yapamaz.
-              </span>
-            </label>
-
             <div>
-              <p className="text-xs font-semibold text-slate-700 mb-2">
-                Sol Menüde Görebileceği Ekranlar:
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-semibold text-slate-700">
+                  Her Ekran İçin Yetki Seviyesi:
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = {};
+                      MENU_DEFINITIONS.forEach((m) => { next[m.key] = 'WRITE'; });
+                      setNewRoleForm({ ...newRoleForm, screen_permissions: next });
+                    }}
+                    className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
+                  >
+                    Tümü Tam Yetki
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = {};
+                      MENU_DEFINITIONS.forEach((m) => { next[m.key] = 'READ'; });
+                      setNewRoleForm({ ...newRoleForm, screen_permissions: next });
+                    }}
+                    className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                  >
+                    Tümü Salt Okunur
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = {};
+                      MENU_DEFINITIONS.forEach((m) => { next[m.key] = 'NONE'; });
+                      setNewRoleForm({ ...newRoleForm, screen_permissions: next });
+                    }}
+                    className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200"
+                  >
+                    Tümü Gizli
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {MENU_DEFINITIONS.map((m) => {
-                  const checked = newRoleForm.allowed_menus.includes(m.key);
+                  const lvl = newRoleForm.screen_permissions?.[m.key] || 'NONE';
                   return (
-                    <label
+                    <div
                       key={m.key}
-                      className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs cursor-pointer transition ${
-                        checked
-                          ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold'
-                          : 'bg-white border-slate-200 text-slate-600'
-                      }`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs"
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          const next = checked
-                            ? newRoleForm.allowed_menus.filter((k) => k !== m.key)
-                            : [...newRoleForm.allowed_menus, m.key];
-                          setNewRoleForm({ ...newRoleForm, allowed_menus: next });
-                        }}
-                        className="accent-blue-700 rounded"
-                      />
-                      <span>{m.label}</span>
-                    </label>
+                      <span className="font-medium text-slate-800">{m.label}</span>
+                      <select
+                        value={lvl}
+                        onChange={(e) =>
+                          setNewRoleForm({
+                            ...newRoleForm,
+                            screen_permissions: {
+                              ...(newRoleForm.screen_permissions || {}),
+                              [m.key]: e.target.value,
+                            },
+                          })
+                        }
+                        className="text-xs font-semibold rounded px-2 py-1 border border-slate-300 bg-white"
+                      >
+                        <option value="NONE">Gizli (Görmesin)</option>
+                        <option value="READ">Salt Okunur (Sadece Görsün)</option>
+                        <option value="WRITE">Tam Yetki (Düzenlesin)</option>
+                      </select>
+                    </div>
                   );
                 })}
               </div>

@@ -1,11 +1,3 @@
-"""
-GLP ÇALIŞMA ŞABLONLARI (Study Templates) — FAZ 6.4
-
-Kullanıcı yalnızca "Aklimatizasyon Başlangıç Tarihi"ni (Gün 0) girer; şablondaki adımlar
-gün ofsetlerine göre otomatik dizilir.
-FAZ 6.4 ile birlikte görev süreleri ve biyolojik tolerans pencereleri veritabanındaki
-`system_calibrations` tablosundan dinamik olarak okunur (Settings.jsx ekranından kalibre edilebilir).
-"""
 from dataclasses import dataclass, replace
 from datetime import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,16 +9,15 @@ from app.models.user import UserRole
 @dataclass(frozen=True)
 class TemplateStep:
     order: int
-    day: int                       # Gün 0'a göre ofset
+    day: int
     name: str
     step_type: str
-    start: time                    # Gün içindeki planlanan başlangıç saati
-    duration_minutes: int          # Personelin fiilen meşgul olduğu süre (cihazda bekleme dahil DEĞİL)
-    roles: Tuple[UserRole, ...]    # Adımda görev alması zorunlu roller
+    start: time
+    duration_minutes: int
+    roles: Tuple[UserRole, ...]
     is_biological_fixed_time: bool = False
     tolerance_minutes: int = 0
     note: str = ""
-    # Biyolojik referans olay ve bağımlı gözlem modellemesi
     is_biological_reference: bool = False
     reference_event_time: Optional[time] = None
     reference_step_order: Optional[int] = None
@@ -40,16 +31,13 @@ class StudyTemplate:
     title: str
     description: str
     steps: Tuple[TemplateStep, ...]
-    # FAZ 8.1 — Kafes (hayvan odası) ve 24-72s uzun süreli cihaz metaverisi
-    animal_room: str = ""                       # RABBIT_ROOM / RAT_ROOM / GUINEA_PIG_ROOM / MOUSE_ROOM ("" = hayvan yok)
-    cage_count: int = 0                         # Çalışmanın gerektirdiği kafes sayısı
+    animal_room: str = ""
+    cage_count: int = 0
     species_label: str = ""
-    equipment_codes: Tuple[str, ...] = ()       # Bilgi amaçlı: kullanılan 24-72s darboğaz cihazları
-    # (cihaz kodu, Gün ofseti, "HH:MM", süre saat) — motorun kapasite denetimi uyguladığı pencereler
+    equipment_codes: Tuple[str, ...] = ()
     equipment_windows: Tuple[Tuple[str, int, str, int], ...] = ()
     docx_title_en: str = ""
     docx_species_en: str = ""
-    # FAZ 8.3 — IN VIVO TEST SÜRELERİ ve TEKRAR KULLANIM (Study Status last version (2).xlsx Sekme 2 & 3)
     animal_count: int = 0
     cohorts: int = 1
     max_animals: int = 0
@@ -63,7 +51,7 @@ class StudyTemplate:
     reuse_allowed: bool = False
     animal_fate_tr: str = ""
     animal_fate_en: str = ""
-    extraction_chain_start_day: int = 4  # İlk ekstraksiyonun başlangıca göre temel ofseti.
+    extraction_chain_start_day: int = 4
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -110,9 +98,6 @@ class StudyTemplate:
         }
 
 
-# ---------------------------------------------------------------------------
-# 1) ISO 10993-23 — İNTRAKÜTANÖZ REAKTİVİTE TESTİ (GLP2026-026)
-# ---------------------------------------------------------------------------
 ISO_10993_23_IC = StudyTemplate(
     code="ISO_10993_23_IC",
     standard="ISO 10993-23",
@@ -180,9 +165,6 @@ ISO_10993_23_IC = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 2) ISO 10993-5 — IN VITRO SİTOTOKSİSİTE TESTİ (GLP2026-024)
-# ---------------------------------------------------------------------------
 ISO_10993_5_CYTO = StudyTemplate(
     code="ISO_10993_5_CYTO",
     standard="ISO 10993-5",
@@ -228,9 +210,6 @@ ISO_10993_5_CYTO = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 3) ISO 10993-10 — SENSİTİZASYON TESTİ (GLP2026-031)
-# ---------------------------------------------------------------------------
 ISO_10993_10_SENS = StudyTemplate(
     code="ISO_10993_10_SENS",
     standard="ISO 10993-10",
@@ -285,9 +264,6 @@ ISO_10993_10_SENS = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 4) ISO 10993-11 — AKUT SİSTEMİK TOKSİSİTE TESTİ (GLP2026-034)
-# ---------------------------------------------------------------------------
 ISO_10993_11_ACUTE = StudyTemplate(
     code="ISO_10993_11_ACUTE",
     standard="ISO 10993-11",
@@ -352,9 +328,6 @@ ISO_10993_11_ACUTE = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 5) ISO 10993-6 — İMPLANTASYON TESTİ (DERİ ALTI) — FAZ 8.1 (GLP2026-072)
-# ---------------------------------------------------------------------------
 ISO_10993_6_IMP = StudyTemplate(
     code="ISO_10993_6_IMP",
     standard="ISO 10993-6",
@@ -454,9 +427,6 @@ ISO_10993_6_IMP = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 6) ISO 10993-11 / USP 151 — PİROJENİTE TESTİ (FAZ 8.3)
-# ---------------------------------------------------------------------------
 ISO_10993_11_PYRO = StudyTemplate(
     code="ISO_10993_11_PYRO",
     standard="ISO 10993-11 / USP 151",
@@ -497,9 +467,6 @@ ISO_10993_11_PYRO = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 7) ISO 10993-4 — HEMOLİTİK ETKİ / HEMOLİZ TESTİ (FAZ 8.3)
-# ---------------------------------------------------------------------------
 ISO_10993_4_HEMO = StudyTemplate(
     code="ISO_10993_4_HEMO",
     standard="ISO 10993-4",
@@ -524,9 +491,6 @@ ISO_10993_4_HEMO = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 8) ISO 10993-11 — SUBAKUT SİSTEMİK TOKSİSİTE TESTİ (14G / 28G) (FAZ 8.3)
-# ---------------------------------------------------------------------------
 ISO_10993_11_SUBACUTE = StudyTemplate(
     code="ISO_10993_11_SUBACUTE",
     standard="ISO 10993-11",
@@ -581,9 +545,6 @@ ISO_10993_11_SUBACUTE = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 9) ISO 10993-11 — SUBKRONİK SİSTEMİK TOKSİSİTE TESTİ (90 GÜN) (FAZ 8.3)
-# ---------------------------------------------------------------------------
 ISO_10993_11_SUBCHRONIC = StudyTemplate(
     code="ISO_10993_11_SUBCHRONIC",
     standard="ISO 10993-11",
@@ -637,9 +598,6 @@ ISO_10993_11_SUBCHRONIC = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 10) ISO 10993-6 — İMPLANTASYON TESTİ (3 AY / 13 HAFTA) (FAZ 8.3)
-# ---------------------------------------------------------------------------
 ISO_10993_6_IMP_13W = StudyTemplate(
     code="ISO_10993_6_IMP_13W",
     standard="ISO 10993-6",
@@ -701,9 +659,6 @@ ISO_10993_6_IMP_13W = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 11) ISO 10993-6 — İMPLANTASYON TESTİ (6 AY / 26 HAFTA) (FAZ 8.3)
-# ---------------------------------------------------------------------------
 ISO_10993_6_IMP_26W = StudyTemplate(
     code="ISO_10993_6_IMP_26W",
     standard="ISO 10993-6",
@@ -765,9 +720,6 @@ ISO_10993_6_IMP_26W = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# 12) FİZİKSEL-KİMYASAL NON-GLP MONOGRAM TESTİ (FAZ 8.3)
-# ---------------------------------------------------------------------------
 PHYS_CHEM_MONO = StudyTemplate(
     code="PHYS_CHEM_MONO",
     standard="EP / USP Monograf",
@@ -798,9 +750,6 @@ PHYS_CHEM_MONO = StudyTemplate(
     ),
 )
 
-# ---------------------------------------------------------------------------
-# FAZ 8.1 & 8.3 — Şablon metaverisi: kafes (oda) gereksinimi, IN VIVO TEST SÜRELERİ ve TEKRAR KULLANIM
-# ---------------------------------------------------------------------------
 _REUSE_TR_RABBIT = "Üretim / İrritasyon / İmplantasyon (Veteriner hekim kontrolü ve HADYEK onayı ile)"
 _REUSE_EN_RABBIT = "Breeding / Irritation / Implantation (subject to Veterinarian examination and HADYEK approval)"
 _REUSE_TR_GP = "Üretim / Diğer hassasiyet çalışmaları (Veteriner hekim kontrolü ve HADYEK onayı ile)"
@@ -952,7 +901,6 @@ TEMPLATES: Dict[str, StudyTemplate] = {
 }
 DEFAULT_TEMPLATE_CODE = ISO_10993_23_IC.code
 
-# FAZ 8.1 & 8.3 — Kullanıcı tarafı kısa kodlar mevcut veritabanı kayıtlarını bozmadan kanonik koda çözülür.
 TEMPLATE_ALIASES: Dict[str, str] = {
     "ISO_10993_5_CYT": "ISO_10993_5_CYTO",
     "ISO_10993_11_SYS": "ISO_10993_11_ACUTE",

@@ -6,18 +6,18 @@ from app.database import Base
 
 
 class ConflictType(str, enum.Enum):
-    PERSONNEL_OVERLAP = "PERSONNEL_OVERLAP"               # Personel zaman çakışması veya aşırı yük
-    EQUIPMENT_OVERLAP = "EQUIPMENT_OVERLAP"               # Cihaz rezervasyon çakışması
-    ROOM_CAPACITY_EXCEEDED = "ROOM_CAPACITY_EXCEEDED"     # Oda/Kabin kapasitesi aşımı
-    BIOLOGICAL_TIME_VIOLATION = "BIOLOGICAL_TIME_VIOLATION" # Biyolojik kilitli saat ihlali (AI asla kaydıramaz!)
-    CALIBRATION_EXPIRED = "CALIBRATION_EXPIRED"           # Kalibrasyonu geçmiş cihaz kullanımı
-    QUALIFICATION_MISMATCH = "QUALIFICATION_MISMATCH"     # Personel GLP yetkinlik/eğitim uyumsuzluğu
+    PERSONNEL_OVERLAP = "PERSONNEL_OVERLAP"
+    EQUIPMENT_OVERLAP = "EQUIPMENT_OVERLAP"
+    ROOM_CAPACITY_EXCEEDED = "ROOM_CAPACITY_EXCEEDED"
+    BIOLOGICAL_TIME_VIOLATION = "BIOLOGICAL_TIME_VIOLATION"
+    CALIBRATION_EXPIRED = "CALIBRATION_EXPIRED"
+    QUALIFICATION_MISMATCH = "QUALIFICATION_MISMATCH"
 
 
 class ConflictSeverity(str, enum.Enum):
-    CRITICAL = "CRITICAL" # GLP kural ihlali veya fiziksel imkansızlık (engelleme gerektirir)
-    WARNING = "WARNING"   # Kapasite sınırına yakınlık veya risk
-    INFO = "INFO"         # Optimizasyon önerisi
+    CRITICAL = "CRITICAL"
+    WARNING = "WARNING"
+    INFO = "INFO"
 
 
 class Conflict(Base):
@@ -32,7 +32,6 @@ class Conflict(Base):
     
     study_id = Column(Integer, ForeignKey("studies.id"), nullable=True)
     step_id = Column(Integer, ForeignKey("study_steps.id"), nullable=True)
-    # Çakışmanın karşı tarafındaki çalışma (örn. taslak ↔ taslak veya taslak ↔ onaylı)
     related_study_id = Column(Integer, ForeignKey("studies.id"), nullable=True)
     
     is_resolved = Column(Boolean, default=False, nullable=False)
@@ -42,7 +41,6 @@ class Conflict(Base):
     
     detected_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-    # Relationships
     study = relationship("Study", foreign_keys=[study_id], back_populates="conflicts")
     related_study = relationship("Study", foreign_keys=[related_study_id])
     step = relationship("StudyStep", back_populates="conflicts")

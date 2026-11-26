@@ -1,7 +1,3 @@
-/**
- * FAZ 9 & 9.1 — Kurumsal Türkçe / İngilizce (TR | EN) Çeviri Sözlüğü ve Dinamik Metin Çevirici
- */
-
 export const STATUS_BADGE_MAP = {
   PENDING: { tr: 'BEKLİYOR', en: 'PENDING' },
   COMPLETED: { tr: 'TAMAMLANDI', en: 'COMPLETED' },
@@ -26,7 +22,7 @@ export function formatStatusBadge(status, lang = 'tr') {
 }
 
 export const EXACT_TR_TO_EN = {
-  // === Sol Menü & Üst Bar (Sidebar & Header) ===
+
   'Yönetici Paneli': 'Executive Dashboard',
   'Numune & Çalışma Takip': 'Sample & Study Tracking',
   'Belge Yükleme': 'Document Upload',
@@ -58,7 +54,7 @@ export const EXACT_TR_TO_EN = {
   'Koyu Tema': 'Dark Mode',
   'Temayı Değiştir': 'Toggle Theme',
 
-  // === Giriş Ekranı (Login.jsx) ===
+
   'GLP · Edirne Test Tesisi': 'GLP · Edirne Test Facility',
   'Nanolab GLP Planlama Sistemi': 'Nanolab GLP Planning System',
   'Nanolab Edirne Test Tesisi kurumsal çalışma ve kaynak yönetimi portalına hoş geldiniz.':
@@ -76,7 +72,7 @@ export const EXACT_TR_TO_EN = {
     'Sign in failed. Please check your username and password.',
   'GLP oturum yetkisi doğrulanıyor…': 'Verifying GLP session credentials…',
 
-  // === Roller ve Personel Unvanları (Roles & Titles) ===
+
   'Sistem Yöneticisi (SYSADMIN)': 'System Administrator (SYSADMIN)',
   'Sistem Yöneticisi': 'System Administrator',
   'Üst Yönetim (GM / GMY)': 'Executive Management (GM / VP)',
@@ -103,7 +99,7 @@ export const EXACT_TR_TO_EN = {
   'Teknisyen': 'Technician',
   'GM / GMY': 'GM / VP',
 
-  // === Ham Durum Kodları ve Rozetleri ===
+
   'BEKLİYOR': 'PENDING',
   'TAMAMLANDI': 'COMPLETED',
   'DEVAM EDİYOR': 'IN PROGRESS',
@@ -119,7 +115,7 @@ export const EXACT_TR_TO_EN = {
   'KRİTİK': 'CRITICAL',
   'UYARI': 'WARNING',
 
-  // === Numune & Çalışma Takip (SampleTracking.jsx) ===
+
   'Numune kabulünden final rapora kadar tüm GLP çalışmaları — tek satırda durum, takvim ve 11 adımlı iş akışı.':
     'All GLP studies from sample acceptance to final report — single-row status, schedule, and 11-step workflow.',
   'Excel (.xlsx / .csv) İçe Aktar': 'Import Excel (.xlsx / .csv)',
@@ -249,7 +245,7 @@ export const EXACT_TR_TO_EN = {
   'Geri al': 'Undo',
   'Tamamlandı olarak işaretle': 'Mark as completed',
 
-  // === 11 Adımlı İş Akışı Başlıkları ve Sorumlular (WORKFLOW_STEPS) ===
+
   'Sponsor sözleşmesinin imzalanması': 'Signing of Sponsor Agreement',
   'Etik kurul başvurusu': 'Ethics Committee Application',
   'Hayvan siparişi ve kabulü': 'Animal Ordering & Reception',
@@ -272,7 +268,7 @@ export const EXACT_TR_TO_EN = {
   'Kalite Güvence bekleniyor': 'Awaiting Quality Assurance',
   'Test Tesisi Yöneticisi bekleniyor': 'Awaiting Test Facility Management',
 
-  // === Yönetici Paneli (Dashboard.jsx) ===
+
   'Laboratuvar operasyonel durumu': 'Laboratory operational status',
   'Yenile': 'Refresh',
   'Aktif Çalışmalar': 'Active Studies',
@@ -315,7 +311,7 @@ export const EXACT_TR_TO_EN = {
     'View / approve draft and active studies in the Planning & Master Calendar screen',
   'Master Operasyon Takvimini aç': 'Open Master Operations Calendar',
 
-  // === Çoklu Çalışma Planlama (Planning.jsx) ===
+
   'Çoklu Çalışma Planlama & Kalıcı Master Operasyon Takvimi':
     'Multi-Study Planning & Persistent Master Operations Calendar',
   'Kayıtlı taslak ve onaylı çalışmaların takvimleri kalıcı olarak saklanır; çakışma çözümleri, haftalık/günlük akış ve çalışma onayları tek ekrandan yönetilir.':
@@ -391,7 +387,7 @@ export const EXACT_TR_TO_EN = {
   'PERSONEL İŞ YÜKÜ / ÇAKIŞMA': 'PERSONNEL WORKLOAD / OVERLAP',
   'ATANACAK PERSONEL YOK': 'NO AVAILABLE PERSONNEL',
 
-  // === GLP Çalışmaları (Studies.jsx) ===
+
   'GLP Test Çalışmaları (Studies)': 'GLP Test Studies',
   'Nanolab Edirne GLP akreditasyonuna uygun kayıtlı test ve çalışma protokolleri.':
     'Registered test and study protocols compliant with Nanolab Edirne GLP accreditation.',
@@ -421,7 +417,7 @@ export const EXACT_TR_TO_EN = {
   'Saat': 'Time',
   'Adım': 'Step',
 
-  // === Personel İş Yükü (Personnel.jsx) ===
+
   'Personel ve İş Yükü Yönetimi': 'Personnel & Workload Management',
   'Yeni Personel': 'New Personnel',
   'GLP Rolü': 'GLP Role',
@@ -442,7 +438,7 @@ export const EXACT_TR_TO_EN = {
   '0 dk': '0 min',
   '9 sa (540 dk)': '9 hr (540 min)',
 
-  // === Belge Yükleme (Upload.jsx) ===
+
   'Belge Yükleme ve Çoklu Belge Dosya Birleştirme (Vision OCR)':
     'Document Upload & Multi-Document Dossier Merging (Vision OCR)',
   'Sözleşme, TIIS, CoA, Hayvan Menşei Sertifikası ve FM.083 belgelerini yükleyin; GPT-4o Vision tüm sayfaları, tabloları ve işaretli kutucukları (':
@@ -472,7 +468,7 @@ export const EXACT_TR_TO_EN = {
   'Yeniden Analiz Et': 'Re-Analyze',
   'Belgeyi dosyadan kaldır': 'Remove document from folder',
 
-  // === Açık Çakışmalar (Conflicts) ===
+
   'Çözülmemiş tüm GLP çakışma kayıtları (en yeni üstte).': 'All unresolved GLP conflict records (newest on top).',
   'Açık çakışma kaydı bulunmuyor.': 'No open conflict records found.',
   'Personel Çakışması / 9 Saat Aşımı': 'Personnel Overlap / 9-Hour Limit Exceeded',
@@ -482,7 +478,7 @@ export const EXACT_TR_TO_EN = {
   'Kalibrasyon Süresi Dolmuş': 'Calibration Expired',
   'Atanacak Personel Yok / Yetkinlik': 'No Available Personnel / Competency Mismatch',
 
-  // === Bugünkü Görevlerim (MyTasks.jsx) ===
+
   'Bugünkü Görev Programım': 'My Task Schedule',
   'GLP protokollerine göre şahsınıza atanmış günlük uygulama, ekstraksiyon ve gözlem adımları.':
     'Daily application, extraction, and observation steps assigned to you under GLP protocols.',
@@ -501,7 +497,7 @@ export const EXACT_TR_TO_EN = {
   'Süre': 'Duration',
   'İşlem': 'Action',
 
-  // === Kullanıcı Yönetimi (UserManagement.jsx) ===
+
   'Kullanıcı ve Rol Yetkileri Yönetimi': 'User & Role Permissions Management',
   'Kurumsal kullanıcı hesapları, Üst Yönetim (GM / GMY) izleme profilleri ve dinamik sol menü ekran yetki matrisi.':
     'Corporate user accounts, Executive (GM / VP) view-only profiles, and dynamic sidebar menu permission matrix.',
@@ -542,7 +538,7 @@ export const EXACT_TR_TO_EN = {
   'Pasife Al': 'Deactivate',
   'Kullanıcıyı Sil': 'Delete User',
 
-  // === Sistem Ayarları, Test Kısıtlama & Kapasite (Settings.jsx, RestrictionManager.jsx, CapacitySettings.jsx) ===
+
   'Test Kısıtlama ve Uygunluk Takvimi': 'Test Restriction & Availability Calendar',
   'Bir test belirli bir tarihe kadar yapılamıyorsa kaydedin; Gün 0 bu aralığa denk gelen çalışmalar otomatik olarak kısıtlama bitişinden sonraki ilk iş gününe ötelenir.':
     'Record when a test cannot be performed until a specific date; studies whose Day 0 falls within this period are automatically shifted to the first business day after the restriction ends.',
@@ -597,7 +593,7 @@ export const EXACT_TR_TO_EN = {
   'Veritabanında henüz kalibrasyon değişikliği kaydı bulunmuyor.':
     'No calibration change records found in the database yet.',
 
-  // === Hayvan Odaları ve Cihaz Adları ===
+
   'Tavşan Odası': 'Rabbit Room',
   'Rat Odası': 'Rat Room',
   'Kobay Odası': 'Guinea Pig Room',
@@ -606,7 +602,7 @@ export const EXACT_TR_TO_EN = {
   'CO2 İnkübatör (Sitotoksisite 24–72s)': 'CO2 Incubator (Cytotoxicity 24–72h)',
   'Etüv / İnkübatör (37°C Uzun Süreli Ekstraksiyon)': 'Oven / Incubator (37°C Long-Term Extraction)',
 
-  // === Tüm 12 Test Şablonu Başlık, Açıklama, Tür ve Biyolojik Adım Adları (templates.py & DB) ===
+
   'İntrakütanöz Reaktivite Testi': 'Intracutaneous Reactivity Test',
   'İntrakütanöz Reaktivite Testi (ISO 10993-23)': 'Intracutaneous Reactivity Test (ISO 10993-23)',
   'Polar ve non-polar ekstraktların intradermal uygulaması; 24/48/72. saat gözlem ve skorlama.':
@@ -765,7 +761,7 @@ export const EXACT_TR_TO_EN = {
   'Gözlem': 'Observation',
   'Gözlem / Terminasyon': 'Observation / Termination',
 
-  // === FAZ 9.2: Çakışma Kategorizasyonu, Eksik Bilgi Rozetleri ve Yeniden Hesaplama ===
+
   'Gerçek Çakışmalar': 'Confirmed Conflicts',
   'Eksik Bilgi Sebebiyle Çakışmalar': 'Conflicts Due to Missing Info',
   'Başlangıç Tarihi Eksik': 'Missing Start Date',
@@ -785,7 +781,7 @@ export const EXACT_TR_TO_EN = {
   'Planlama & Takvimde Aç': 'Open in Planning & Calendar',
   'Bu kategoride açık çakışma kaydı bulunmuyor.': 'No open conflict records found in this category.',
 
-  // === FAZ 9.3: Sahada Deneyde / Rapor-QA Kırılımı, Hayvan/Sarf, Ödeme, Sözleşme & Excel İndir ===
+
   'Aktif / Devam Eden Çalışmalar': 'Active / Ongoing Studies',
   'Sahada Deneyde': 'In Experiment',
   'Rapor / QA Aşamasında': 'In Reporting / QA',
@@ -828,12 +824,12 @@ export const EXACT_TR_TO_EN = {
   'Yeni şifre ve şifre tekrarı eşleşmiyor.': 'New password and confirmation do not match.',
 };
 
-// Ters sözlük (EN -> TR)
+
 export const EXACT_EN_TO_TR = Object.fromEntries(
   Object.entries(EXACT_TR_TO_EN).map(([tr, en]) => [en, tr])
 );
 
-// Dinamik kalıplar (Sayı, tarih, çalışma kodu içeren Türkçe metinleri İngilizceye çevirir)
+
 const REGEX_PATTERNS_TR_TO_EN = [
   [
     /^(\d+)\s+taslak çalışma bekliyor \(Onaylamak için tıkla →\)$/i,
@@ -1002,7 +998,7 @@ const REGEX_PATTERNS_TR_TO_EN = [
   ],
 ];
 
-// Alt parça (phrase) değişimleri (bileşik metinler için)
+
 const PHRASE_REPLACEMENTS_TR_TO_EN = [
   ['İntrakütanöz Reaktivite Testi', 'Intracutaneous Reactivity Test'],
   ['Subkutan İmplantasyon Testi', 'Subcutaneous Implantation Test'],
@@ -1048,9 +1044,7 @@ export function setActiveLang(lang) {
   _activeLang = lang === 'en' ? 'en' : 'tr';
 }
 
-/**
- * Verilen metni seçili dile ('tr' | 'en') çevirir.
- */
+
 export function translateText(input, lang = _activeLang) {
   if (input === null || input === undefined) return input;
   const raw = String(input);
@@ -1067,7 +1061,7 @@ export function translateText(input, lang = _activeLang) {
     return raw;
   }
 
-  // lang === 'en'
+
   if (EXACT_TR_TO_EN[trimmed]) {
     return `${lead}${EXACT_TR_TO_EN[trimmed]}${trail}`;
   }

@@ -2,12 +2,11 @@ import AccessLogs from './pages/AccessLogs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { RefreshCw, ShieldAlert, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import Header from './components/Header';
-import Sidebar from './components/Sidebar';
+import UntitledShell from './components/UntitledShell';
 import ConflictAlert from './components/ConflictAlert';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
+import UntitledDashboard from './pages/UntitledDashboard';
 import Planning from './pages/Planning';
 import Personnel from './pages/Personnel';
 import Studies from './pages/Studies';
@@ -115,12 +114,6 @@ function ConflictsPage({ conflicts, onRefresh }) {
           <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
             {t('Açık Çakışmalar', 'Open Conflicts')}
           </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {t(
-              'Tamamlanmış geçmiş görevler (03.11.2026 öncesi) kapatılmıştır; aktif çakışmalar Gerçek Çakışmalar ve Eksik Bilgi kaynaklı olarak ayrılmıştır.',
-              'Completed historical tasks (prior to Nov 3, 2026) are closed; active conflicts are separated into Confirmed Conflicts and Missing Info.'
-            )}
-          </p>
         </div>
 
         {!isReadOnly && (
@@ -148,7 +141,7 @@ function ConflictsPage({ conflicts, onRefresh }) {
         </div>
       )}
 
-      {/* 2 Ana Kategori Sekmesi */}
+
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-2 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -303,107 +296,109 @@ export default function App() {
     );
   }
 
+  const DashboardView = UntitledDashboard;
+
+  const routesElement = (
+    <Routes>
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute menuKey="dashboard" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <DashboardView key={conflicts.length} onNavigate={(id) => navigate(`/${id}`)} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/dashboard"
+        element={
+          <ProtectedRoute menuKey="dashboard" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <DashboardView key={conflicts.length} onNavigate={(id) => navigate(`/${id}`)} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/samples"
+        element={
+          <ProtectedRoute menuKey="samples">
+            <SampleTracking />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/upload"
+        element={
+          <ProtectedRoute menuKey="upload" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <Upload personnel={personnel} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/planning"
+        element={
+          <ProtectedRoute menuKey="planning" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <Planning onScheduled={refresh} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/personnel"
+        element={
+          <ProtectedRoute menuKey="personnel" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <Personnel onChanged={refresh} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/studies"
+        element={
+          <ProtectedRoute menuKey="studies" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <Studies studies={studies} personnel={personnel} onRefresh={refresh} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/conflicts"
+        element={
+          <ProtectedRoute menuKey="conflicts" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <ConflictsPage conflicts={conflicts} onRefresh={refresh} />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/access-logs" element={<ProtectedRoute sysadminOnly><AccessLogs /></ProtectedRoute>} />
+      <Route
+        path="/users"
+        element={
+          <ProtectedRoute menuKey="users" allowedRoles={USER_ADMIN_ROLES}>
+            <UserManagement onChanged={refresh} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <ProtectedRoute menuKey="settings" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <Settings personnel={personnel} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/my-tasks"
+        element={
+          <ProtectedRoute menuKey="my_tasks">
+            <MyTasks />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="*" element={<Navigate to={defaultHomeRoute || (isTechnician ? '/my-tasks' : '/samples')} replace />} />
+    </Routes>
+  );
+
   return (
     <ProtectedRoute>
-      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] font-sans text-slate-900 dark:text-slate-100">
-        <Header systemStatus={systemOnline} />
-        <div key={lang} className="flex">
-          <Sidebar badges={{ conflicts: confirmedConflictsCount }} />
-          <main className="flex-1 p-6 lg:p-8 max-w-7xl">
-            <Routes>
-              <Route
-                path="/"
-                element={
-                  <ProtectedRoute menuKey="dashboard" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Dashboard key={conflicts.length} onNavigate={(id) => navigate(`/${id}`)} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/dashboard"
-                element={
-                  <ProtectedRoute menuKey="dashboard" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Dashboard key={conflicts.length} onNavigate={(id) => navigate(`/${id}`)} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/samples"
-                element={
-                  <ProtectedRoute menuKey="samples">
-                    <SampleTracking />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/upload"
-                element={
-                  <ProtectedRoute menuKey="upload" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Upload personnel={personnel} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/planning"
-                element={
-                  <ProtectedRoute menuKey="planning" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Planning onScheduled={refresh} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/personnel"
-                element={
-                  <ProtectedRoute menuKey="personnel" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Personnel onChanged={refresh} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/studies"
-                element={
-                  <ProtectedRoute menuKey="studies" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Studies studies={studies} personnel={personnel} onRefresh={refresh} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/conflicts"
-                element={
-                  <ProtectedRoute menuKey="conflicts" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <ConflictsPage conflicts={conflicts} onRefresh={refresh} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="/access-logs" element={<ProtectedRoute sysadminOnly><AccessLogs /></ProtectedRoute>} />
-              <Route
-                path="/users"
-                element={
-                  <ProtectedRoute menuKey="users" allowedRoles={USER_ADMIN_ROLES}>
-                    <UserManagement onChanged={refresh} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  <ProtectedRoute menuKey="settings" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-                    <Settings personnel={personnel} />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/my-tasks"
-                element={
-                  <ProtectedRoute menuKey="my_tasks">
-                    <MyTasks />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="*" element={<Navigate to={defaultHomeRoute || (isTechnician ? '/my-tasks' : '/samples')} replace />} />
-            </Routes>
-          </main>
-        </div>
+      <div key={lang}>
+        <UntitledShell badges={{ conflicts: confirmedConflictsCount }}>
+          {routesElement}
+        </UntitledShell>
       </div>
     </ProtectedRoute>
   );

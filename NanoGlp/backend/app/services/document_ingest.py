@@ -1,7 +1,3 @@
-"""
-FAZ 8.2 — Numune çekmecesinden yüklenen TIIS / CoA / FM.083 belgelerinin saklanması, Vision OCR ile ayrıştırılması
-ve çalışma kaydına (SampleRecord + Study.dossier_metadata) otomatik doldurulması.
-"""
 import hashlib
 import os
 import uuid
@@ -20,7 +16,6 @@ from app.services import document_parser
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
 from app.utils.file_security import validate_and_sanitize_upload
 
-# (belge alanı, SampleRecord alanı, Study alanı, etiket)
 AUTOFILL_FIELDS: List[Tuple[str, str, str, str]] = [
     ("lot_batch_no", "lot_no", "test_item_batch", "Lot / Seri No"),
     ("expiry_date", "expiry_date", "expiry_date", "Son Kullanma Tarihi"),
@@ -33,7 +28,6 @@ AUTOFILL_FIELDS: List[Tuple[str, str, str, str]] = [
     ("extraction_polar", "extraction_polar", "extraction_polar", "Polar Ekstraksiyon"),
     ("extraction_non_polar", "extraction_non_polar", "extraction_non_polar", "Apolar Ekstraksiyon"),
 ]
-# Numune (test maddesi) düzeyinde olup aynı TI kodunu paylaşan çalışmalara boş olanlara yayılan alanlar
 SHARED_ITEM_ATTRS = ("lot_no", "expiry_date", "manufacture_date", "storage_condition")
 
 _PLACEHOLDER_PREFIXES = ("(numune bekleniyor", "belirtilmedi", "n/a", "-", "—")

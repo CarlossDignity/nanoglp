@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import RawDataVerificationPanel from './RawDataVerificationPanel';
 import {
   getFm084,
   getFm084Pdf,
@@ -158,7 +159,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               setFileUrl(loadedBlobUrl);
             }
           } catch {
-            /* PDF önizleme bağlantısı yüklenemezse tablo incelemesi yine devam eder */
+
           }
         }
       } catch (err) {
@@ -404,7 +405,47 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
           <button type="button" className={buttonClass} disabled={Boolean(pending)} onClick={onClose}>Kapat</button>
         </div>
 
-        {reportSources && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-b border-[#EAECF0] pb-3">
+          <button
+            type="button"
+            data-testid="raw-form-tab-RAW_VERIFICATION"
+            onClick={() => {
+              setActiveFormCode('RAW_VERIFICATION');
+              setError('');
+              setNotice('');
+            }}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              activeFormCode === 'RAW_VERIFICATION'
+                ? 'border-[#7F56D9] bg-[#7F56D9] text-white'
+                : 'border-[#D6BBFB] bg-[#F9F5FF] text-[#6941C6] hover:bg-[#F4EBFF]'
+            }`}
+          >
+            Manuel Veri & Tarama Karşılaştırma (İkinci Kişi Doğrulama)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveFormCode('FM084');
+              setError('');
+              setNotice('');
+            }}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              activeFormCode !== 'RAW_VERIFICATION'
+                ? 'border-[#101828] bg-[#101828] text-white'
+                : 'border-[#D0D5DD] bg-white text-[#344054] hover:bg-[#F9FAFB]'
+            }`}
+          >
+            Ham Formlar & SD Çalışma Alanı
+          </button>
+        </div>
+
+        {activeFormCode === 'RAW_VERIFICATION' && (
+          <div className="mt-4">
+            <RawDataVerificationPanel study={study} formCode="FM084" />
+          </div>
+        )}
+
+        {activeFormCode !== 'RAW_VERIFICATION' && reportSources && (
           <div className="mt-4 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -508,7 +549,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
           </div>
         )}
 
-        {activeFormCode !== 'SD_WORKSPACE' && (
+        {activeFormCode !== 'RAW_VERIFICATION' && activeFormCode !== 'SD_WORKSPACE' && (
           <form onSubmit={readFile} className="my-4 flex flex-wrap items-end gap-2">
             <label className="text-sm font-medium text-slate-800">
               {activeFormCode === 'STUDY_PLAN'
@@ -574,7 +615,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               </p>
             </div>
 
-            {/* 1. Sponsor Kimliği ve Adresi */}
+
             <div data-sd-field="sponsor_address" className="rounded-lg border border-slate-200 p-3 text-sm">
               <div className="font-semibold text-slate-900">
                 1. Kapak Sayfası & Bölüm 4 — Sponsor Unvanı ve Adresi
@@ -644,7 +685,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               {renderSdAuditMeta('sponsor_address')}
             </div>
 
-            {/* 2. Bölüm 6.1 Intended Use (İngilizce) */}
+
             <div data-sd-field="intended_use_en" className="rounded-lg border border-slate-200 p-3 text-sm">
               <div className="font-semibold text-slate-900">2. Bölüm 6.1 (Table 9) — Intended Use (Ürünün İngilizce Kullanım Amacı)</div>
               <div className="mt-1 grid gap-2 rounded bg-slate-50 p-2 text-xs text-slate-700 sm:grid-cols-2">
@@ -704,7 +745,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               {renderSdAuditMeta('intended_use_en')}
             </div>
 
-            {/* 3. Bölüm 4 & Bölüm 2 — Study Initiation Date, Completion Date ve SD İmza Tarihi */}
+
             <div data-sd-field="study_initiation_date" className="rounded-lg border border-slate-200 p-3 text-sm">
               <div className="font-semibold text-slate-900">
                 3. Bölüm 4 (Table 7) & Bölüm 2 — Study Initiation Date, Study Completion Date ve SD İmza Tarihi
@@ -802,7 +843,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               {renderSdAuditMeta('sd_signature_date')}
             </div>
 
-            {/* 4. Bölüm 10.5 Tıraş-Uygulama Aralığı ve Bölüm 10.3 Ekstrakt Kullanım Süresi */}
+
             <div data-sd-field="prep_hours_before_dosing" className="rounded-lg border border-slate-200 p-3 text-sm">
               <div className="font-semibold text-slate-900">
                 4. Bölüm 10.5 — Tıraş–Uygulama Aralığı (Preparation of animals) & Bölüm 10.3 — Ekstrakt Kullanım Süresi
@@ -886,7 +927,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               </div>
             </div>
 
-            {/* 5. Bölüm 6.3 Pozitif Kontrol, Bölüm 17 Amendment, Bölüm 20 Monitoring Scientist, Bölüm 5 SD İletişim & Personel */}
+
             <div className="grid gap-3 sm:grid-cols-2">
               <div data-sd-field="positive_control" className="rounded-lg border border-slate-200 p-3 text-sm">
                 <div className="font-semibold text-slate-900">5. Bölüm 6.3 — Pozitif Kontrol Çalışması</div>
@@ -1115,7 +1156,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               </div>
             </div>
 
-            {/* 6. Çizimler ve Ekler (Figure-1, Appendix-2, Appendix-3) */}
+
             <div data-sd-field="water_analysis_applicable" className="rounded-lg border border-slate-200 p-3 text-sm">
               <div data-sd-field="feed_analysis_applicable">
                 <div className="font-semibold text-slate-900">9. Çizimler ve Ekler (Figure-1, Appendix-2 Su Analizi, Appendix-3 Yem Analizi)</div>
@@ -1168,7 +1209,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               </div>
             </div>
 
-            {/* 7. Bilimsel Yorum ve Sonuç Doğrulama Alanları ("SD dolduracak" / "SD doğrulayacak") */}
+
             <div className="rounded-lg border border-indigo-200 bg-white p-3 text-sm space-y-3">
               <div>
                 <div className="font-semibold text-slate-900">
@@ -1255,7 +1296,7 @@ export default function Fm084Review({ study, onClose, initialTab = 'FM084' }) {
               })}
             </div>
 
-            {/* 8. Diğer Rollerin Sorumluluğundaki Alanlar (QA ve TFM) */}
+
             <div data-sd-field="qa_statement" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
               <div data-sd-field="tfm_statement">
                 <div className="font-semibold text-slate-900">11. Diğer Rollerin Sorumluluğundaki Alanlar (Rol Ayrımı)</div>

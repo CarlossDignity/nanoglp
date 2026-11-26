@@ -1,3 +1,4 @@
+# Developer & Designer: Vioniqa
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from sqlalchemy import inspect, text
 
 from app.config import settings
 from app.database import engine, Base, SessionLocal
-import app.models  # Modellerin Base.metadata'ya kaydolması için import edilir
+import app.models
 from app.seed import seed_default_equipment
 from app.services.templates import ensure_default_calibrations
 from app.models.role_permission import ensure_default_role_permissions
@@ -25,7 +26,6 @@ FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" /
 
 
 def _migrate_faz84_yigit_and_cleanups(db) -> None:
-    """FAZ 8.4: 'yigit' hesabını SYSADMIN olarak garantiye alır ve yalnızca açıkça is_historical_demo olarak işaretli demo kayıtları temizler."""
     from app.models.user import User, UserRole
     from app.models.study import Study
     from app.models.study_step import StudyStep
@@ -60,7 +60,6 @@ def _migrate_faz84_yigit_and_cleanups(db) -> None:
 
 
 def _ensure_sqlite_columns() -> None:
-    """Mevcut SQLite tablolarına FAZ 6.1–7.2'de eklenen yeni sütunları veri silmeden ekler ve varsayılanları tamamlar."""
     try:
         insp = inspect(engine)
         with engine.begin() as conn:
@@ -87,7 +86,6 @@ def _ensure_sqlite_columns() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Veritabanı tablolarını oluştur ve eksik sütunları tamamla
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
     yield
@@ -97,15 +95,15 @@ def create_app(is_production: bool | None = None) -> FastAPI:
     prod = settings.is_production if is_production is None else bool(is_production)
     application = FastAPI(
         title=settings.APP_NAME,
-        description="Nanolab Edirne GLP Test Tesisi için Yapay Zeka Destekli Operasyonel Planlama ve Çakışma Yönetim Sistemi API",
+        description="Nanolab Edirne GLP Operasyonel Planlama ve Çakışma Yönetim Sistemi API",
         version="1.0.0",
+        contact={"name": "Vioniqa"},
         lifespan=lifespan,
         docs_url=None if prod else "/docs",
         redoc_url=None if prod else "/redoc",
         openapi_url=None if prod else "/openapi.json",
     )
 
-    # CORS Yapılandırması (Frontend entegrasyonu için)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins_list,
@@ -114,7 +112,6 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    # FAZ 10: Kurumsal HTTP Güvenlik Başlıkları (Security Headers Middleware)
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next):
         response = await call_next(request)
@@ -122,18 +119,16 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["X-Developed-By"] = "Vioniqa"
         return response
 
-    # API Router dahil et
     application.include_router(api_router, prefix=settings.API_V1_STR)
     application.include_router(planning_router, prefix=settings.API_V1_STR)
-    # /api/... kısa yolları (/api/v1/... ile aynı güvenlik ve işlevsellik)
     application.include_router(auth_endpoints.router, prefix="/api", include_in_schema=False)
     application.include_router(health_endpoints.router, prefix="/api", include_in_schema=False)
     application.include_router(samples_endpoints.router, prefix="/api", include_in_schema=False)
     application.include_router(users_endpoints.router, prefix="/api", include_in_schema=False)
 
-    # FAZ 10: Tek Port Canlı Ortam Sunumu (FastAPI + frontend/dist Statik & SPA Yönlendirmesi)
     assets_dir = FRONTEND_DIST_DIR / "assets"
     if assets_dir.is_dir():
         application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
@@ -142,6 +137,8 @@ def create_app(is_production: bool | None = None) -> FastAPI:
     def api_info():
         return {
             "message": "Nanolab Edirne GLP Test Tesisi API Servisi Aktif",
+            "developer": "Vioniqa",
+            "designer": "Vioniqa",
             "docs_url": None if prod else "/docs",
             "health_check": f"{settings.API_V1_STR}/health",
         }

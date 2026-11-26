@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   getMe,
   loginApi,
@@ -37,6 +38,61 @@ export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   ANALYST: ['my_tasks'],
 };
 
+export const ALL_SCREEN_KEYS = [
+  'dashboard',
+  'samples',
+  'upload',
+  'planning',
+  'personnel',
+  'studies',
+  'conflicts',
+  'my_tasks',
+  'users',
+  'settings',
+];
+
+export function resolveMenuKeyFromPath(pathname) {
+  const p = String(pathname || '/').toLowerCase();
+  if (p === '/' || p.startsWith('/dashboard')) return 'dashboard';
+  if (p.startsWith('/samples')) return 'samples';
+  if (p.startsWith('/upload')) return 'upload';
+  if (p.startsWith('/planning')) return 'planning';
+  if (p.startsWith('/personnel')) return 'personnel';
+  if (p.startsWith('/studies')) return 'studies';
+  if (p.startsWith('/conflicts')) return 'conflicts';
+  if (p.startsWith('/my-tasks')) return 'my_tasks';
+  if (p.startsWith('/users')) return 'users';
+  if (p.startsWith('/settings')) return 'settings';
+  return null;
+}
+
+export function buildClientScreenPermissions(userObj) {
+  const role = userObj?.role || null;
+  const fallbackMenus =
+    Array.isArray(userObj?.allowed_menus) && userObj.allowed_menus.length > 0
+      ? userObj.allowed_menus
+      : DEFAULT_ALLOWED_MENUS_BY_ROLE[role] || ['dashboard'];
+  const fallbackRo =
+    userObj?.is_read_only !== undefined && userObj?.is_read_only !== null
+      ? Boolean(userObj.is_read_only)
+      : role === 'QA' || role === 'EXECUTIVE';
+  const rawSp = userObj?.screen_permissions && typeof userObj.screen_permissions === 'object'
+    ? userObj.screen_permissions
+    : {};
+  const map = {};
+  ALL_SCREEN_KEYS.forEach((k) => {
+    const lvl = String(rawSp[k] || '').toUpperCase();
+    if (lvl === 'NONE' || lvl === 'READ' || lvl === 'WRITE') {
+      map[k] = lvl;
+    } else if (fallbackMenus.includes(k)) {
+      map[k] = fallbackRo ? 'READ' : 'WRITE';
+    } else {
+      map[k] = 'NONE';
+    }
+  });
+  return map;
+}
+
 export function getDefaultRouteForRole(roleCode, allowedMenus = []) {
   const r = String(roleCode || '').toUpperCase();
   if (['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'TFM'].includes(r) && (!Array.isArray(allowedMenus) || allowedMenus.includes('dashboard'))) {
@@ -64,6 +120,7 @@ function readStoredUser() {
 }
 
 export function AuthProvider({ children }) {
+  const location = useLocation();
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [user, setUser] = useState(() => readStoredUser());
   const [authChecking, setAuthChecking] = useState(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
@@ -110,7 +167,7 @@ export function AuthProvider({ children }) {
       try {
         if (localStorage.getItem(TOKEN_STORAGE_KEY)) await logoutApi(session?.id);
       } catch {
-        // Explicit local logout always completes, even offline or after expiry.
+
       } finally {
         clearSession();
       }
@@ -191,22 +248,31 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => {
     const role = user?.role || null;
     const isAuthenticated = Boolean(token && user);
-    const allowedMenus =
-      Array.isArray(user?.allowed_menus) && user.allowed_menus.length > 0
-        ? user.allowed_menus
-        : DEFAULT_ALLOWED_MENUS_BY_ROLE[role] || ['dashboard'];
-    const isReadOnly =
-      user?.is_read_only !== undefined && user?.is_read_only !== null
-        ? Boolean(user.is_read_only)
-        : role === 'QA' || role === 'EXECUTIVE';
+    const screenPermissions = buildClientScreenPermissions(user);
+    const allowedMenus = ALL_SCREEN_KEYS.filter((k) => screenPermissions[k] === 'READ' || screenPermissions[k] === 'WRITE');
+    const readOnlyMenus = ALL_SCREEN_KEYS.filter((k) => screenPermissions[k] === 'READ');
+    const writeMenus = ALL_SCREEN_KEYS.filter((k) => screenPermissions[k] === 'WRITE');
+    const globalIsReadOnly = allowedMenus.length > 0 && writeMenus.length === 0;
+
+    const currentMenuKey = resolveMenuKeyFromPath(location?.pathname);
+    const isReadOnly = currentMenuKey
+      ? screenPermissions[currentMenuKey] !== 'WRITE'
+      : globalIsReadOnly;
+
+    const getScreenAccess = (menuKey) => screenPermissions[menuKey] || 'NONE';
+    const isScreenReadOnly = (menuKey) => getScreenAccess(menuKey) === 'READ';
+    const canWriteScreen = (menuKey) => getScreenAccess(menuKey) === 'WRITE';
+
     const isExecutive = role === 'EXECUTIVE';
     const isSysAdmin = role === 'SYSADMIN' || role === 'ADMIN';
     const isTechnician = ['TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(role) || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
     const hasManagementMenu = allowedMenus.some((m) =>
-      ['dashboard', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
+      ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
     );
-    const canWriteManagement = !isReadOnly && (MANAGEMENT_WRITE_ROLES.includes(role) || hasManagementMenu);
+    const canWriteManagement = writeMenus.some((m) =>
+      ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
+    );
     const canViewManagement = MANAGEMENT_VIEW_ROLES.includes(role) || hasManagementMenu;
     const canManageUsers = USER_ADMIN_ROLES.includes(role) || allowedMenus.includes('users');
 
@@ -215,11 +281,18 @@ export function AuthProvider({ children }) {
       user,
       role,
       roleLabel: user?.role_label || role,
+      screenPermissions,
       allowedMenus,
+      readOnlyMenus,
+      writeMenus,
+      getScreenAccess,
+      isScreenReadOnly,
+      canWriteScreen,
       defaultHomeRoute,
       isAuthenticated,
       authChecking,
       isReadOnly,
+      globalIsReadOnly,
       isExecutive,
       isSysAdmin,
       isTechnician,
@@ -230,7 +303,7 @@ export function AuthProvider({ children }) {
       logout,
       refreshUser,
     };
-  }, [token, user, authChecking, login, logout, refreshUser]);
+  }, [token, user, authChecking, location?.pathname, login, logout, refreshUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

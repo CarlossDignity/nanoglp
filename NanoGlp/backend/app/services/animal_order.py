@@ -1,5 +1,3 @@
-"""Operational tracking only: never changes dates/resources on SampleRecord or Study."""
-
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from fastapi import HTTPException
