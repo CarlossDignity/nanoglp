@@ -8,6 +8,13 @@ export default defineConfig({
       jsxImportSource: '/src/i18n',
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        banner: '/*! Developer and designer: Vioniqa */',
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
