@@ -83,6 +83,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
 
   // İnceleme ekranı: yan yana PDF sayfa görüntüsü + karar gerekçesi + detay açılırı
   const [selectedReviewItem, setSelectedReviewItem] = useState(null);
+  const [selectedUnmatchedPage, setSelectedUnmatchedPage] = useState(null);
   const [reviewReason, setReviewReason] = useState('');
   const [previewImg, setPreviewImg] = useState({ key: '', url: '', loading: false, error: '' });
   const [expandedDetailKey, setExpandedDetailKey] = useState('');
@@ -110,7 +111,9 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
       setOverview(ovRes.data);
       if (qRes?.data) {
         setQueue(qRes.data);
-        if (qRes.data.items?.length > 0 && !selectedReviewItem) {
+        if (qRes.data.unmatched_pages?.length > 0 && !selectedReviewItem && !selectedUnmatchedPage) {
+          setSelectedUnmatchedPage(qRes.data.unmatched_pages[0]);
+        } else if (qRes.data.items?.length > 0 && !selectedReviewItem && !selectedUnmatchedPage) {
           setSelectedReviewItem(qRes.data.items[0]);
         }
       }
@@ -172,20 +175,26 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     };
   }, [previewImg.url]);
 
-  // Seçili inceleme kaydının PDF sayfasını otomatik yan yana yükle
+  // Seçili inceleme kaydının veya eşleştirilemeyen tarama sayfasının PDF görüntüsünü otomatik yan yana yükle
   useEffect(() => {
-    const ocr = selectedReviewItem?.ocr_reading;
-    if (!ocr?.scan_batch_id || !ocr?.pdf_page_number) {
+    const batchId = selectedUnmatchedPage
+      ? selectedUnmatchedPage.batch_id
+      : selectedReviewItem?.ocr_reading?.scan_batch_id;
+    const pageNo = selectedUnmatchedPage
+      ? selectedUnmatchedPage.pdf_page_number
+      : selectedReviewItem?.ocr_reading?.pdf_page_number;
+
+    if (!batchId || !pageNo) {
       setPreviewImg((prev) => {
         if (prev.url) URL.revokeObjectURL(prev.url);
         return { key: '', url: '', loading: false, error: '' };
       });
       return;
     }
-    const targetKey = `${ocr.scan_batch_id}-${ocr.pdf_page_number}`;
+    const targetKey = `${batchId}-${pageNo}`;
     let active = true;
     setPreviewImg((prev) => ({ ...prev, key: targetKey, loading: true, error: '' }));
-    getRawScanPageImage(study.id, ocr.scan_batch_id, ocr.pdf_page_number)
+    getRawScanPageImage(study.id, batchId, pageNo)
       .then((res) => {
         if (!active) return;
         const url = URL.createObjectURL(new Blob([res.data], { type: 'image/png' }));
@@ -201,7 +210,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     return () => {
       active = false;
     };
-  }, [selectedReviewItem, study?.id]);
+  }, [selectedReviewItem, selectedUnmatchedPage, study?.id]);
 
   const openFormEntry = async (formCode) => {
     setBusy(`${formCode} formu açılıyor…`);
@@ -282,9 +291,24 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           }`
         );
       } else {
-        setNotice(
-          `${formCode} Sürüm ${data.scan_version} (${data.filename}) aynı dosya üzerinden yeniden işlendi; karşılaştırma güncellendi.`
-        );
+        const wsBatch = (data.workspace?.scan_batches || []).find((sb) => sb.id === data.batch_id);
+        const batchPages = wsBatch?.pages || [];
+        const unmatched = batchPages.filter((p) => p.match_status !== 'MATCHED_UNIQUE');
+        const matched = batchPages.filter((p) => p.match_status === 'MATCHED_UNIQUE');
+        if (unmatched.length > 0 && matched.length === 0) {
+          const firstWarn = unmatched[0]?.warning_label || unmatched[0]?.match_detail || 'Sayfa eşleştirilemedi';
+          setError(
+            `${formCode} Sürüm ${data.scan_version} (${data.filename}) yeniden işlendi ancak karşılaştırmaya bağlanmadı — ${firstWarn}.`
+          );
+        } else if (unmatched.length > 0) {
+          setNotice(
+            `${formCode} Sürüm ${data.scan_version} yeniden işlendi: ${matched.length} sayfa eşleşti, ${unmatched.length} sayfa eşleştirilemedi.`
+          );
+        } else {
+          setNotice(
+            `${formCode} Sürüm ${data.scan_version} (${data.filename}) aynı dosya üzerinden yeniden işlendi; karşılaştırma güncellendi.`
+          );
+        }
       }
       await loadAll();
     } catch (err) {
@@ -292,6 +316,25 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     } finally {
       setBusy('');
     }
+  };
+
+  const openUnmatchedPagePreview = (formCode, formTitle, batch, page) => {
+    setSelectedReviewItem(null);
+    setSelectedUnmatchedPage({
+      form_code: formCode,
+      form_title: formTitle,
+      batch_id: batch.id,
+      scan_version: batch.scan_version,
+      filename: batch.filename,
+      page_id: page.id,
+      pdf_page_number: page.pdf_page_number,
+      detected_study_code: page.detected_study_code,
+      detected_page_key: page.detected_page_key,
+      match_status: page.match_status,
+      warning_label: page.warning_label,
+      match_detail: page.match_detail,
+    });
+    setActiveView('inceleme');
   };
 
   const handleReviewDecision = async (decision) => {
@@ -558,27 +601,66 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                           </span>
                         </div>
 
-                        {/* Kayıtlı tarama PDF'leri (başarısız OCR dahil görünür; PDF'yi Aç + OCR'ı Yeniden Dene) */}
+                        {/* Kayıtlı tarama PDF'leri (başarısız OCR ve eşleşmeyen sayfalar dahil görünür) */}
                         {f.scan_batches?.length > 0 && (
                           <div className="space-y-1.5">
                             {f.scan_batches.map((b) => {
                               const isOcrError = b.ocr_status === 'OCR_ERROR';
                               const isCompleted = b.ocr_status === 'COMPLETED';
+                              const batchPages = b.pages || [];
+                              const matchedPages = batchPages.filter((p) => p.match_status === 'MATCHED_UNIQUE');
+                              const unmatchedPages = batchPages.filter((p) => p.match_status !== 'MATCHED_UNIQUE');
+                              const wrongStudyPage = unmatchedPages.find((p) => p.match_status === 'WRONG_STUDY');
+                              const unreadableCodePage = unmatchedPages.find(
+                                (p) => p.match_status === 'STUDY_CODE_UNREADABLE'
+                              );
+                              const hasUnmatchedOnly = !isOcrError && unmatchedPages.length > 0 && matchedPages.length === 0;
+                              const hasPartial = !isOcrError && unmatchedPages.length > 0 && matchedPages.length > 0;
+
+                              let badgeText = 'Yüklendi';
+                              let badgeCls = 'border-[#D0D5DD] bg-white text-[#344054]';
+                              if (isOcrError) {
+                                badgeText = 'Yüklendi · OCR başarısız';
+                                badgeCls = 'border-[#FECDCA] bg-white text-[#B42318]';
+                              } else if (hasUnmatchedOnly && wrongStudyPage) {
+                                badgeText = wrongStudyPage.warning_label || 'Yanlış çalışma';
+                                badgeCls = 'border-[#FECDCA] bg-white text-[#B42318]';
+                              } else if (hasUnmatchedOnly && unreadableCodePage) {
+                                badgeText = 'Çalışma kodu okunamadı';
+                                badgeCls = 'border-[#FEDF89] bg-white text-[#B54708]';
+                              } else if (hasUnmatchedOnly) {
+                                badgeText = `Yüklendi · Eşleştirilemedi (${unmatchedPages.length} sayfa)`;
+                                badgeCls = 'border-[#FEDF89] bg-white text-[#B54708]';
+                              } else if (hasPartial) {
+                                badgeText = `Kısmi eşleşme (${matchedPages.length}/${batchPages.length} sayfa)`;
+                                badgeCls = 'border-[#FEDF89] bg-white text-[#B54708]';
+                              } else if (isCompleted) {
+                                badgeText = 'Yüklendi · OCR tamamlandı';
+                                badgeCls = 'border-[#ABEFC6] bg-[#ECFDF3] text-[#027A48]';
+                              }
+
+                              const boxCls =
+                                isOcrError || (hasUnmatchedOnly && wrongStudyPage)
+                                  ? 'border-[#FECDCA] bg-[#FEF3F2]/70'
+                                  : unmatchedPages.length > 0
+                                    ? 'border-[#FEDF89] bg-[#FFFAEB]/75'
+                                    : 'border-[#EAECF0] bg-[#F9FAFB]';
+
                               return (
                                 <div
                                   key={b.id}
                                   data-testid={`scan-batch-card-${f.form_code}-v${b.scan_version}`}
-                                  className={`rounded-lg border px-2.5 py-2 text-xs space-y-1.5 ${
-                                    isOcrError
-                                      ? 'border-[#FECDCA] bg-[#FEF3F2]/70'
-                                      : 'border-[#EAECF0] bg-[#F9FAFB]'
-                                  }`}
+                                  className={`rounded-lg border px-2.5 py-2 text-xs space-y-1.5 ${boxCls}`}
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                                       <FileText
                                         className={`h-3.5 w-3.5 shrink-0 ${
-                                          isOcrError ? 'text-[#B42318]' : 'text-[#667085]'
+                                          isOcrError || wrongStudyPage
+                                            ? 'text-[#B42318]'
+                                            : unmatchedPages.length > 0
+                                              ? 'text-[#B54708]'
+                                              : 'text-[#667085]'
                                         }`}
                                       />
                                       <span className="font-medium text-[#101828] truncate max-w-[180px]" title={b.filename}>
@@ -590,19 +672,9 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                                     </div>
                                     <span
                                       data-testid={`scan-batch-status-${b.id}`}
-                                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                                        isOcrError
-                                          ? 'border-[#FECDCA] bg-white text-[#B42318]'
-                                          : isCompleted
-                                            ? 'border-[#ABEFC6] bg-[#ECFDF3] text-[#027A48]'
-                                            : 'border-[#D0D5DD] bg-white text-[#344054]'
-                                      }`}
+                                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badgeCls}`}
                                     >
-                                      {isOcrError
-                                        ? 'Yüklendi · OCR başarısız'
-                                        : isCompleted
-                                          ? 'Yüklendi · OCR tamamlandı'
-                                          : 'Yüklendi'}
+                                      {badgeText}
                                     </span>
                                   </div>
 
@@ -610,6 +682,34 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                                     <p className="text-[11px] text-[#B42318] leading-snug">
                                       {b.ocr_error_message}
                                     </p>
+                                  )}
+
+                                  {!isOcrError && unmatchedPages.length > 0 && (
+                                    <div className="space-y-1 pt-0.5">
+                                      {unmatchedPages.map((pg) => (
+                                        <div
+                                          key={pg.id}
+                                          data-testid={`unmatched-page-alert-${b.id}-${pg.pdf_page_number}`}
+                                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#FECDCA]/80 bg-white/90 px-2 py-1 text-[11px]"
+                                        >
+                                          <span className="text-[#B42318] font-medium">
+                                            Sayfa {pg.pdf_page_number}:{' '}
+                                            <strong>{pg.warning_label || pg.match_status}</strong>
+                                          </span>
+                                          <button
+                                            type="button"
+                                            data-testid={`preview-unmatched-page-${b.id}-${pg.pdf_page_number}`}
+                                            onClick={() => openUnmatchedPagePreview(f.form_code, f.title, b, pg)}
+                                            className="inline-flex items-center gap-1 rounded border border-[#D0D5DD] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                                          >
+                                            <Eye className="h-3 w-3" /> Sayfa Önizleme
+                                          </button>
+                                        </div>
+                                      ))}
+                                      <p className="text-[10px] text-[#667085]">
+                                        Eşleşmeyen sayfaların değerleri seçili çalışmanın karşılaştırmasına bağlanmadı.
+                                      </p>
+                                    </div>
                                   )}
 
                                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -621,7 +721,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                                     >
                                       <ExternalLink className="h-3 w-3" /> PDF’yi Aç
                                     </button>
-                                    {canUploadOrEnter && (isOcrError || !b.pages?.length) && (
+                                    {canUploadOrEnter && (isOcrError || unmatchedPages.length > 0 || !batchPages.length) && (
                                       <button
                                         type="button"
                                         data-testid={`retry-scan-ocr-${b.id}`}
@@ -735,11 +835,59 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             )
           )}
 
-          {/* 2) İNCELEME BEKLEYENLER (Uyuşmazlıklar Önce, Yan Yana PDF) */}
+          {/* 2) İNCELEME BEKLEYENLER (Eşleştirilemeyen Sayfalar + Uyuşmazlıklar Önce, Yan Yana PDF) */}
           {activeView === 'inceleme' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-5 space-y-2 max-h-[68vh] overflow-y-auto pr-1">
-                {reviewItems.length === 0 ? (
+                {queue?.unmatched_pages?.length > 0 && (
+                  <div className="space-y-1.5 pb-2 border-b border-[#EAECF0]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[#B42318] px-1">
+                      Eşleştirilemeyen Tarama Sayfaları ({queue.unmatched_pages.length})
+                    </div>
+                    {queue.unmatched_pages.map((upg) => {
+                      const isSel =
+                        selectedUnmatchedPage &&
+                        selectedUnmatchedPage.batch_id === upg.batch_id &&
+                        selectedUnmatchedPage.pdf_page_number === upg.pdf_page_number;
+                      const isWrong = upg.match_status === 'WRONG_STUDY';
+                      return (
+                        <button
+                          key={`upg-${upg.batch_id}-${upg.pdf_page_number}`}
+                          type="button"
+                          data-testid={`queue-unmatched-${upg.batch_id}-${upg.pdf_page_number}`}
+                          onClick={() => {
+                            setSelectedReviewItem(null);
+                            setSelectedUnmatchedPage(upg);
+                            setReviewReason('');
+                          }}
+                          className={`w-full text-left rounded-xl border p-3 transition ${
+                            isSel
+                              ? 'border-[#D92D20] bg-[#FEF3F2] ring-2 ring-[#D92D20]/15'
+                              : 'border-[#FECDCA] bg-[#FEF3F2]/50 hover:bg-[#FEF3F2]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#101828]">
+                              {upg.form_code} · {upg.filename} (Sayfa {upg.pdf_page_number})
+                            </span>
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                isWrong
+                                  ? 'border-[#FECDCA] bg-white text-[#B42318]'
+                                  : 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708]'
+                              }`}
+                            >
+                              {upg.warning_label || upg.match_status}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-[#7A271A] line-clamp-2">{upg.match_detail}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {reviewItems.length === 0 && !(queue?.unmatched_pages?.length > 0) ? (
                   <div className="rounded-xl border border-[#EAECF0] bg-white p-8 text-center text-sm text-[#475467]">
                     İnceleme bekleyen kayıt bulunmuyor.
                   </div>
@@ -747,17 +895,20 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                   reviewItems.map((item) => {
                     const key = `${item.form_code}-${item.page_key}-${item.row_key}-${item.field_key}`;
                     const isSelected =
+                      !selectedUnmatchedPage &&
                       selectedReviewItem &&
                       selectedReviewItem.form_code === item.form_code &&
                       selectedReviewItem.page_key === item.page_key &&
                       selectedReviewItem.row_key === item.row_key &&
                       selectedReviewItem.field_key === item.field_key;
                     const isMismatch = item.comparison_status === 'MISMATCHED';
+                    const isUncertain = item.comparison_status === 'UNREADABLE';
                     return (
                       <button
                         key={key}
                         type="button"
                         onClick={() => {
+                          setSelectedUnmatchedPage(null);
                           setSelectedReviewItem(item);
                           setReviewReason('');
                         }}
@@ -775,7 +926,9 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                               isMismatch
                                 ? 'border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]'
-                                : 'border-[#D0D5DD] bg-[#F9FAFB] text-[#344054]'
+                                : isUncertain
+                                  ? 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708]'
+                                  : 'border-[#D0D5DD] bg-[#F9FAFB] text-[#344054]'
                             }`}
                           >
                             {COMP_LABEL[item.comparison_status] || item.ui_status}
@@ -796,7 +949,56 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
               </div>
 
               <div className="lg:col-span-7">
-                {selectedReviewItem ? (
+                {selectedUnmatchedPage ? (
+                  <div
+                    data-testid="unmatched-page-detail-panel"
+                    className="rounded-xl border border-[#FECDCA] bg-white p-4 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EAECF0] pb-3">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 rounded-full border border-[#FECDCA] bg-[#FEF3F2] px-2.5 py-0.5 text-xs font-semibold text-[#B42318]">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          {selectedUnmatchedPage.warning_label || selectedUnmatchedPage.match_status}
+                        </div>
+                        <h3 className="mt-2 text-sm font-semibold text-[#101828]">
+                          {selectedUnmatchedPage.form_title || selectedUnmatchedPage.form_code} — {selectedUnmatchedPage.filename} (Sayfa {selectedUnmatchedPage.pdf_page_number})
+                        </h3>
+                        <p className="text-xs text-[#7A271A] mt-1">{selectedUnmatchedPage.match_detail}</p>
+                        <p className="text-[11px] text-[#667085] mt-1">
+                          Bu sayfadaki değerler seçili çalışmanın ({study.study_code}) manuel kayıtlarıyla karşılaştırmaya bağlanmadı.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenScanPdf({
+                            id: selectedUnmatchedPage.batch_id,
+                            filename: selectedUnmatchedPage.filename,
+                            scan_version: selectedUnmatchedPage.scan_version,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> PDF’yi Aç
+                      </button>
+                    </div>
+
+                    <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
+                      <div className="text-xs font-semibold text-[#344054] mb-2">
+                        Kaynak PDF Sayfa Önizlemesi (Sayfa {selectedUnmatchedPage.pdf_page_number})
+                      </div>
+                      {previewImg.loading && <div className="py-8 text-center text-xs text-[#667085]">Kaynak sayfa yükleniyor…</div>}
+                      {previewImg.error && <div className="py-4 text-xs text-[#B42318]">{previewImg.error}</div>}
+                      {previewImg.url && (
+                        <img
+                          src={previewImg.url}
+                          alt={`Eşleştirilemeyen sayfa ${selectedUnmatchedPage.pdf_page_number}`}
+                          className="max-h-[460px] w-full rounded-lg border border-[#EAECF0] object-contain bg-white"
+                        />
+                      )}
+                    </div>
+                  </div>
+                ) : selectedReviewItem ? (
                   <div className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EAECF0] pb-3">
                       <div>
@@ -843,6 +1045,11 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                         <div className="mt-0.5 font-mono text-lg font-bold text-[#101828]">
                           {selectedReviewItem.ocr_reading?.ocr_value ?? '—'} {selectedReviewItem.ocr_reading?.ocr_unit || ''}
                         </div>
+                        {selectedReviewItem.ocr_reading?.ocr_raw_text && (
+                          <div className="mt-0.5 text-[11px] text-[#475467]">
+                            Ham OCR metni: <span className="font-mono font-semibold text-[#101828]">{selectedReviewItem.ocr_reading.ocr_raw_text}</span>
+                          </div>
+                        )}
                         <div className="mt-1 text-[11px] text-[#475467]">
                           {selectedReviewItem.ocr_reading?.pdf_page_number
                             ? `PDF Sayfa ${selectedReviewItem.ocr_reading.pdf_page_number}`
@@ -850,6 +1057,13 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                         </div>
                       </div>
                     </div>
+
+                    {selectedReviewItem.comparison_detail &&
+                      ['MISMATCHED', 'UNREADABLE', 'SOURCE_UNMATCHED', 'OCR_ERROR'].includes(selectedReviewItem.comparison_status) && (
+                        <div className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3 py-2 text-xs text-[#B54708]">
+                          {selectedReviewItem.comparison_detail}
+                        </div>
+                      )}
 
                     {/* İnceleme Karar Alanı (Kaynak sayfa yoksa Doğrula sunulmaz!) */}
                     <div className="space-y-2.5 rounded-lg border border-[#EAECF0] bg-[#FCFCFD] p-3.5">

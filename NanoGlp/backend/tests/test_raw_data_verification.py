@@ -1056,6 +1056,156 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(q_res["items"][0]["row_key"], "ANIMAL-02")
             self.assertEqual(q_res["items"][0]["comparison_status"], svc.COMP_MISMATCHED)
 
+    # ------------------------------------------------------------------
+    # 9) Prompt'a çalışma kodu verilmez + Yanlış çalışma / Çalışma kodu okunamadı + FM.084 aynı sayfada Gün 0 & Gün 3
+    # ------------------------------------------------------------------
+    def test_09_no_study_code_in_prompt_wrong_or_unreadable_code_and_multiday_fm084_same_page(self):
+        today = date(2026, 11, 26)
+        raw_tpls = {
+            "FM084": [
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P2", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P2", "day": 0, "row_key": "ANIMAL-02", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P3", "day": 3, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P3", "day": 3, "row_key": "ANIMAL-02", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P3", "day": 3, "row_key": "ANIMAL-03", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+            ]
+        }
+        study_id, steps = self._create_study("SYNTH-F1-009", raw_tpls, step_specs=[(1, today, [self.operator])])
+
+        # (a) Beklenen çalışma kodu OCR prompt'una ASLA verilmez!
+        seen_prompts: list[str] = []
+        pdf_1 = _make_synthetic_pdf(["DUMMY PAGE"])
+
+        def capture_prompt(messages, response_schema=None):
+            seen_prompts.append(str(messages[0]["content"]))
+            return {"pages": []}
+
+        with patch.object(parser_svc, "_call_openai", side_effect=capture_prompt):
+            svc.extract_scan_pages(pdf_1, "check.pdf", "SYNTH-F1-009", "FM084", raw_tpls["FM084"])
+        self.assertEqual(len(seen_prompts), 1)
+        self.assertNotIn("SYNTH-F1-009", seen_prompts[0])
+
+        with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 26, 9, 30)):
+            # Manuel değerler (Gün 0 & Gün 3)
+            save_m = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries/batch",
+                headers=self.op_headers,
+                json={
+                    "form_code": "FM084",
+                    "step_id": steps[1],
+                    "items": [
+                        {"page_key": "FM084-P2", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3680", "unit": "g"},
+                        {"page_key": "FM084-P2", "row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3800", "unit": "g"},
+                        {"page_key": "FM084-P3", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3791", "unit": "g"},
+                        {"page_key": "FM084-P3", "row_key": "ANIMAL-02", "field_key": "weight_g", "raw_value": "3926", "unit": "g"},
+                        {"page_key": "FM084-P3", "row_key": "ANIMAL-03", "field_key": "weight_g", "raw_value": "4021", "unit": "g"},
+                    ],
+                },
+            )
+            self.assertEqual(save_m.status_code, 200, save_m.text)
+            self.assertEqual(save_m.json()["saved_count"], 5)
+
+            # (b) Yanlış çalışma (GLP2026-041) & okunamayan çalışma kodu (None): önizleme açılır, değerler bağlanmaz!
+            pdf_wrong = _make_synthetic_pdf(["Belgede GLP2026-041", "Calisma kodu bos"])
+            up_wrong = self._upload_with_mock_ocr(
+                study_id,
+                pdf_wrong,
+                {
+                    "page_count": 2,
+                    "ocr_status": "COMPLETED",
+                    "pages": [
+                        {
+                            "pdf_page_number": 1,
+                            "detected_study_code": "GLP2026-041",
+                            "detected_form_code": "FM084",
+                            "detected_page_key": "FM084-P2",
+                            "page_state": "readable",
+                            "readings": [
+                                {"page_key": "FM084-P2", "column_day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_raw_text": "3680", "ocr_value": "3680", "ocr_unit": "g", "ocr_state": "readable"}
+                            ],
+                        },
+                        {
+                            "pdf_page_number": 2,
+                            "detected_study_code": None,
+                            "detected_form_code": "FM084",
+                            "detected_page_key": "FM084-P1",
+                            "page_state": "readable",
+                            "readings": [
+                                {"page_key": "FM084-P1", "column_day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_raw_text": "3576", "ocr_value": "3576", "ocr_unit": "g", "ocr_state": "readable"}
+                            ],
+                        },
+                    ],
+                },
+                filename="wrong_and_blank_code.pdf",
+            )
+            self.assertEqual(up_wrong.status_code, 200, up_wrong.text)
+            wrong_batch_id = up_wrong.json()["batch_id"]
+            ws_wrong = up_wrong.json()["workspace"]
+            self.assertEqual(len(ws_wrong["accumulated_pages"]), 0)
+            self.assertEqual(len(ws_wrong["unmatched_pages"]), 2)
+            by_pno = {u["pdf_page_number"]: u for u in ws_wrong["unmatched_pages"]}
+            self.assertEqual(by_pno[1]["match_status"], svc.PAGE_WRONG_STUDY)
+            self.assertEqual(by_pno[1]["warning_label"], "Yanlış çalışma · Belgede GLP2026-041")
+            self.assertEqual(by_pno[2]["match_status"], svc.PAGE_STUDY_CODE_UNREADABLE)
+            self.assertEqual(by_pno[2]["warning_label"], "Çalışma kodu okunamadı")
+
+            # Değerler karşılaştırmaya BAĞLANMAMIŞ olmalı!
+            for r in ws_wrong["rows"]:
+                self.assertIsNone(r["ocr_reading"])
+                self.assertFalse(r["has_valid_scan_source"])
+
+            # Her iki sayfanın PNG önizlemesi açılabilir!
+            for pno in (1, 2):
+                img_res = self.client.get(
+                    f"/api/v1/studies/{study_id}/raw-verification/scan-batches/{wrong_batch_id}/pages/{pno}/image",
+                    headers=self.sd_headers,
+                )
+                self.assertEqual(img_res.status_code, 200)
+                self.assertEqual(img_res.headers["content-type"], "image/png")
+
+            # (c) Aynı PDF sayfasında Gün 0 (FM084-P2) ve Gün 3 (FM084-P3) + ham metin + üstü çizili düzeltme + belirsiz ondalık!
+            pdf_multi = _make_synthetic_pdf(["SYNTH-F1-009 FM084 Day 0 & Day 3"])
+            up_multi = self._upload_with_mock_ocr(
+                study_id,
+                pdf_multi,
+                {
+                    "page_count": 1,
+                    "ocr_status": "COMPLETED",
+                    "pages": [
+                        {
+                            "pdf_page_number": 1,
+                            "detected_study_code": "SYNTH-F1-009",
+                            "detected_form_code": "FM084",
+                            "detected_page_key": None,
+                            "page_state": "readable",
+                            "readings": [
+                                {"column_day": 0, "row_key": "01", "field_key": "weight_g", "ocr_raw_text": "3680", "ocr_value": "3680", "ocr_unit": "g", "ocr_state": "readable"},
+                                {"column_day": 0, "row_key": "02", "field_key": "weight_g", "ocr_raw_text": "3824", "ocr_value": "3824", "ocr_unit": "g", "ocr_state": "readable"},
+                                {"column_day": 3, "row_key": "01", "field_key": "weight_g", "ocr_raw_text": "3791", "ocr_value": "3791", "ocr_unit": "g", "ocr_state": "readable"},
+                                {"column_day": 3, "row_key": "02", "field_key": "weight_g", "ocr_raw_text": "392.6?", "ocr_value": "392.6", "ocr_unit": "g", "ocr_state": "ambiguous"},
+                                {"column_day": 3, "row_key": "03", "field_key": "weight_g", "ocr_raw_text": "4201* -> 4021", "ocr_value": "4021", "ocr_unit": "g", "ocr_state": "corrected"},
+                            ],
+                        }
+                    ],
+                },
+                filename="fm084_same_page_day0_day3.pdf",
+            )
+            self.assertEqual(up_multi.status_code, 200, up_multi.text)
+            ws_multi = up_multi.json()["workspace"]
+            acc_keys = {p["page_key"] for p in ws_multi["accumulated_pages"]}
+            self.assertIn("FM084-P2", acc_keys)
+            self.assertIn("FM084-P3", acc_keys)
+            row_map = {(r["page_key"], r["row_key"]): r for r in ws_multi["rows"]}
+            self.assertEqual(row_map[("FM084-P2", "ANIMAL-01")]["comparison_status"], svc.COMP_MATCHED)
+            self.assertEqual(row_map[("FM084-P2", "ANIMAL-02")]["comparison_status"], svc.COMP_MISMATCHED)
+            self.assertEqual(row_map[("FM084-P3", "ANIMAL-01")]["comparison_status"], svc.COMP_MATCHED)
+            # Belirsiz ondalık & üstü çizilip düzeltilmiş değer ham metniyle incelemeye çıkar!
+            self.assertEqual(row_map[("FM084-P3", "ANIMAL-02")]["comparison_status"], svc.COMP_UNREADABLE)
+            self.assertEqual(row_map[("FM084-P3", "ANIMAL-02")]["ocr_reading"]["ocr_raw_text"], "392.6?")
+            self.assertEqual(row_map[("FM084-P3", "ANIMAL-03")]["comparison_status"], svc.COMP_UNREADABLE)
+            self.assertEqual(row_map[("FM084-P3", "ANIMAL-03")]["ocr_reading"]["ocr_raw_text"], "4201* -> 4021")
+
 
 if __name__ == "__main__":
     unittest.main()
