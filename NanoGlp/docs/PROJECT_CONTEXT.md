@@ -281,3 +281,10 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
   - `fm084.py`, `endpoints/fm084.py` ve `nanolab_ic_draft_report_template.docx`: Onaylanan `FM.084` vücut ağırlığı tablosunu mevcut Nanolab Draft Report Word şablonunun **Bölüm 22.4 (`Body Weight (g)`)** tablosuna yerleştiren, çalışma/plan/numune bilgilerini dolduran ve ham verisi henüz yüklenmemiş bölümleri (`10.3`, `14`, `22.1`, `22.2`, `22.3`, `22.5`, `22.6`, `22.7`) açıkça işaretleyen tam taslak rapor üreticisi devreye alındı.
   - `config.py` ve `document_parser.py`: OCR/AI istemcisi `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` ve `OPENAI_TIMEOUT_SECONDS` ortam değişkenlerine bağlandı.
 
+## 13. Giriş ekranı ve arayüz kaynak imzası — 26.11.2026
+
+- Kullanıcı kararı: Giriş formunun altında `2026 NanoLab | YKA` gösterilir. Yayınlanan HTML, JavaScript ve CSS çıktılarında geliştirici ve tasarımcı `Vioniqa` olarak belirtilir.
+- Uygulama commit'i: `5a7cdabe7948f1b0326547ccce523faad9c4d94e`.
+- Doğrulama: Aynı Vite yapılandırması doğrudan Vite API'ye verilerek üretim derlemesi alındı. HTML, JS ve CSS imzası, giriş metninin JS paketinde bulunması ve `git diff --check` doğrulandı. Windows erişim kısıtı nedeniyle standart CLI yapılandırma yükleyicisi çalışmadı.
+- Bir sonraki doğrulama: Yayın dalına alındıktan sonra hedef ortamın giriş ekranı ve yayınlanan üç dosya kontrol edilir.
+
