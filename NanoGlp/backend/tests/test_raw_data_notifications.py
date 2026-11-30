@@ -173,8 +173,13 @@ class RawDataNotificationsAndGatesTests(unittest.TestCase):
 
         sent_emails: list[dict] = []
 
-        def fake_smtp(smtp_cfg, recipients, subject, body):
-            sent_emails.append({"recipients": list(recipients), "subject": subject, "body": body})
+        def fake_smtp(smtp_cfg, recipients, subject, body, cc_recipients=None):
+            sent_emails.append({
+                "recipients": list(recipients),
+                "cc_recipients": list(cc_recipients or []),
+                "subject": subject,
+                "body": body,
+            })
 
         # 2) Ertesi gün 08:00 (+8 saat, henüz 24 saat dolmadı): Emine ekranda Ezgi uyarısını görür, mail henüz gitmez!
         t_plus_8h_local = datetime(2026, 11, 21, 8, 0)
@@ -331,14 +336,32 @@ class RawDataNotificationsAndGatesTests(unittest.TestCase):
         )
         captured: list[dict] = []
 
-        def fake_smtp(smtp_cfg, recipients, subject, body):
-            captured.append({"smtp_cfg": smtp_cfg, "recipients": recipients})
+        def fake_smtp(smtp_cfg, recipients, subject, body, cc_recipients=None):
+            captured.append({
+                "smtp_cfg": smtp_cfg,
+                "recipients": recipients,
+                "cc_recipients": list(cc_recipients or []),
+                "subject": subject,
+                "body": body,
+            })
+
+        # Save CC recipients once, then send test email with custom subject & body using saved settings
+        save_cc = self.client.put(
+            "/api/v1/notifications/settings",
+            headers=self.admin_h,
+            json={
+                "cc_email_addresses": ["cc1@nanolab.test", "cc2@nanolab.test", "yigit@nanolab.test"],
+            },
+        )
+        self.assertEqual(save_cc.status_code, 200)
 
         with patch.object(notif_svc, "_send_email_smtp", side_effect=fake_smtp):
             res = self.client.post(
                 "/api/v1/notifications/test-email",
                 headers=self.admin_h,
                 json={
+                    "subject": "Özel Test Konusu",
+                    "body": "Özel test mesajı içeriği.",
                     "smtp_host": "smtp.kurum.test",
                     "smtp_port": 465,
                     "smtp_username": "glp@kurum.test",
@@ -350,15 +373,21 @@ class RawDataNotificationsAndGatesTests(unittest.TestCase):
             self.assertEqual(res.status_code, 200, res.text)
             data = res.json()
             self.assertEqual(data["recipients"], ["yigit@nanolab.test"])
+            # yigit@nanolab.test is already in To -> deduplicated out of CC
+            self.assertEqual(data["cc_recipients"], ["cc1@nanolab.test", "cc2@nanolab.test"])
             self.assertEqual(len(captured), 1)
             self.assertEqual(captured[0]["smtp_cfg"]["host"], "smtp.kurum.test")
             self.assertEqual(captured[0]["smtp_cfg"]["port"], 465)
+            self.assertEqual(captured[0]["subject"], "Özel Test Konusu")
+            self.assertEqual(captured[0]["body"], "Özel test mesajı içeriği.")
+            self.assertEqual(captured[0]["cc_recipients"], ["cc1@nanolab.test", "cc2@nanolab.test"])
 
         # Verify persisted in settings
         cfg = self.client.get("/api/v1/notifications/settings", headers=self.admin_h).json()
         self.assertTrue(cfg["smtp"]["configured"])
         self.assertEqual(cfg["smtp"]["host"], "smtp.kurum.test")
         self.assertEqual(cfg["smtp"]["port"], 465)
+        self.assertEqual(cfg["cc_email_addresses"], ["cc1@nanolab.test", "cc2@nanolab.test", "yigit@nanolab.test"])
 
 
 if __name__ == "__main__":

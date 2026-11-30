@@ -23,6 +23,7 @@ class RawDataNotificationConfig(Base):
     in_app_recipient_user_ids = Column(JSON, default=list, nullable=False)
     email_recipient_user_ids = Column(JSON, default=list, nullable=False)
     extra_email_addresses = Column(JSON, default=list, nullable=False)
+    cc_email_addresses = Column(JSON, default=list, nullable=True)
     email_escalation_hours = Column(Integer, default=24, nullable=False)
 
     smtp_host = Column(String(255), nullable=True)

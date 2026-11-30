@@ -35,8 +35,13 @@ export default function NotificationSettingsPanel() {
   const [inAppIds, setInAppIds] = useState([]);
   const [emailIds, setEmailIds] = useState([]);
   const [extraEmailsText, setExtraEmailsText] = useState('');
+  const [ccEmailsText, setCcEmailsText] = useState('');
   const [escalationHours, setEscalationHours] = useState(24);
   const [testTargetEmail, setTestTargetEmail] = useState('');
+  const [testSubject, setTestSubject] = useState('[NanoLab GLP] Ham Veri & Tarama Bildirim Test E-postası');
+  const [testBody, setTestBody] = useState(
+    'Merhaba,\n\nBu e-posta, NanoLab GLP Ham Veri & Tarama bildirim e-posta ayarlarını doğrulamak için gönderilmiştir.\n\nNanoLab GLP Yönetim Sistemi'
+  );
   const [smtp, setSmtp] = useState({
     configured: false,
     host: '',
@@ -55,6 +60,7 @@ export default function NotificationSettingsPanel() {
     setInAppIds(d.in_app_recipient_user_ids || []);
     setEmailIds(d.email_recipient_user_ids || []);
     setExtraEmailsText((d.extra_email_addresses || []).join(', '));
+    setCcEmailsText((d.cc_email_addresses || []).join(', '));
     setEscalationHours(d.email_escalation_hours ?? 24);
     setSmtp({
       configured: Boolean(d.smtp?.configured),
@@ -95,10 +101,15 @@ export default function NotificationSettingsPanel() {
       .split(/[\s,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const ccs = ccEmailsText
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     return {
       in_app_recipient_user_ids: inAppIds,
       email_recipient_user_ids: emailIds,
       extra_email_addresses: extras,
+      cc_email_addresses: ccs,
       email_escalation_hours: Number(escalationHours) || 24,
       smtp_host: smtp.host,
       smtp_port: Number(smtp.port) || 587,
@@ -149,13 +160,15 @@ export default function NotificationSettingsPanel() {
     setError('');
     setNotice('');
     try {
-      const payload = buildSettingsPayload();
-      const { data: saved } = await updateNotificationSettings(payload);
-      applyPayload(saved);
       const { data } = await sendTestNotificationEmail({
         target_email: testTargetEmail.trim() || undefined,
+        subject: testSubject.trim() || undefined,
+        body: testBody.trim() || undefined,
       });
-      setNotice(`SMTP ayarları kaydedildi ve test e-postası gönderildi: ${(data.recipients || []).join(', ')}`);
+      const toStr = (data.recipients || []).join(', ');
+      const ccList = data.cc_recipients || [];
+      const ccStr = ccList.length > 0 ? ` | CC: ${ccList.join(', ')}` : '';
+      setNotice(`Test e-postası gönderildi — Alıcı: ${toStr}${ccStr}`);
     } catch (err) {
       setError(extractError(err, 'Test e-postası gönderilemedi.'));
     } finally {
@@ -302,9 +315,9 @@ export default function NotificationSettingsPanel() {
               Varsayılan: 24 saat (eksiklik +{escalationHours} saati geçince otomatik e-posta gönderilir).
             </p>
           </div>
-          <div className="md:col-span-2">
+          <div>
             <label className="block text-xs font-medium text-[#344054] mb-1">
-              Ek E-posta Adresleri (Opsiyonel, virgülle ayırın)
+              Ek E-posta Adresleri (Alıcı, virgülle ayırın)
             </label>
             <input
               type="text"
@@ -314,7 +327,22 @@ export default function NotificationSettingsPanel() {
               className="w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs"
             />
             <p className="mt-1 text-[11px] text-[#667085]">
-              Kullanıcı listesi dışındaki yöneticilere veya ortak kalite kutularına da +24s eskalasyon maili iletilebilir.
+              Kullanıcı listesi dışındaki yöneticilere veya ortak kutulara da doğrudan mail iletilir.
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#344054] mb-1">
+              CC E-posta Adresleri (Her maile otomatik eklenir)
+            </label>
+            <input
+              type="text"
+              value={ccEmailsText}
+              onChange={(e) => setCcEmailsText(e.target.value)}
+              placeholder="yonetim@nanolab.com.tr, arsiv@nanolab.com.tr"
+              className="w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs"
+            />
+            <p className="mt-1 text-[11px] text-[#667085]">
+              Sistemin gönderdiği tüm bildirim ve test e-postalarına CC olarak otomatik eklenir.
             </p>
           </div>
         </div>
@@ -401,20 +429,46 @@ export default function NotificationSettingsPanel() {
                   </label>
                 </div>
               </div>
-              <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
-                <div className="flex-1 min-w-[220px] max-w-sm">
+              <div className="pt-2 border-t border-[#EAECF0] space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#344054] mb-1">
+                      Test Alıcı E-posta (Opsiyonel)
+                    </label>
+                    <input
+                      type="email"
+                      value={testTargetEmail}
+                      onChange={(e) => setTestTargetEmail(e.target.value)}
+                      placeholder="Boş bırakılırsa seçili alıcılara / hesabınıza gönderilir"
+                      className="w-full rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#344054] mb-1">
+                      Test E-posta Konusu
+                    </label>
+                    <input
+                      type="text"
+                      value={testSubject}
+                      onChange={(e) => setTestSubject(e.target.value)}
+                      placeholder="[NanoLab GLP] Test E-postası"
+                      className="w-full rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+                <div>
                   <label className="block text-[11px] font-medium text-[#344054] mb-1">
-                    Test Alıcı E-posta (Opsiyonel)
+                    Test E-posta İçeriği
                   </label>
-                  <input
-                    type="email"
-                    value={testTargetEmail}
-                    onChange={(e) => setTestTargetEmail(e.target.value)}
-                    placeholder="Boş bırakılırsa seçili alıcılara / hesabınıza gönderilir"
-                    className="w-full rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs"
+                  <textarea
+                    rows={3}
+                    value={testBody}
+                    onChange={(e) => setTestBody(e.target.value)}
+                    placeholder="Test e-posta mesaj içeriğini yazın..."
+                    className="w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs leading-relaxed"
                   />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={handleSave}
@@ -427,11 +481,11 @@ export default function NotificationSettingsPanel() {
                   <button
                     type="button"
                     onClick={handleTestEmail}
-                    disabled={testingEmail || saving}
+                    disabled={testingEmail}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    {testingEmail ? 'Kaydedilip Gönderiliyor…' : 'Kaydet ve Test E-postası Gönder'}
+                    {testingEmail ? 'Gönderiliyor…' : 'Test Mail Gönder'}
                   </button>
                 </div>
               </div>

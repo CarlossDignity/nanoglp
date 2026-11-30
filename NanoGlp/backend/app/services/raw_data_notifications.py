@@ -59,6 +59,7 @@ def get_or_create_notification_config(db: Session) -> RawDataNotificationConfig:
         in_app_recipient_user_ids=[],
         email_recipient_user_ids=[],
         extra_email_addresses=[],
+        cc_email_addresses=[],
         email_escalation_hours=24,
         smtp_port=settings.SMTP_PORT or 587,
         smtp_use_tls=bool(settings.SMTP_USE_TLS),
@@ -92,11 +93,22 @@ def _send_email_smtp(
     recipients: list[str],
     subject: str,
     body_text: str,
+    cc_recipients: Optional[list[str]] = None,
 ) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = smtp_cfg["from_email"]
     msg["To"] = ", ".join(recipients)
+    to_lower = {r.strip().lower() for r in recipients if r and r.strip()}
+    clean_cc: list[str] = []
+    seen_cc: set[str] = set()
+    for raw_cc in cc_recipients or []:
+        em = str(raw_cc or "").strip()
+        if em and _EMAIL_RE.match(em) and em.lower() not in to_lower and em.lower() not in seen_cc:
+            seen_cc.add(em.lower())
+            clean_cc.append(em)
+    if clean_cc:
+        msg["Cc"] = ", ".join(clean_cc)
     msg.set_content(body_text)
 
     port = int(smtp_cfg["port"] or 587)
@@ -115,6 +127,18 @@ def _send_email_smtp(
             if smtp_cfg["username"] and smtp_cfg["password"]:
                 server.login(smtp_cfg["username"], smtp_cfg["password"])
             server.send_message(msg)
+
+
+def _resolve_cc_recipients(cfg: RawDataNotificationConfig, exclude_recipients: Optional[list[str]] = None) -> list[str]:
+    excluded = {str(r).strip().lower() for r in (exclude_recipients or []) if r}
+    cc_list: list[str] = []
+    seen: set[str] = set()
+    for raw_em in cfg.cc_email_addresses or []:
+        em = str(raw_em or "").strip()
+        if em and _EMAIL_RE.match(em) and em.lower() not in excluded and em.lower() not in seen:
+            seen.add(em.lower())
+            cc_list.append(em)
+    return cc_list
 
 
 def _resolve_email_recipients(db: Session, cfg: RawDataNotificationConfig) -> list[str]:
@@ -150,6 +174,7 @@ def update_notification_config(
     in_app_recipient_user_ids: Optional[list[int]] = None,
     email_recipient_user_ids: Optional[list[int]] = None,
     extra_email_addresses: Optional[list[str]] = None,
+    cc_email_addresses: Optional[list[str]] = None,
     email_escalation_hours: Optional[int] = None,
     smtp_host: Optional[str] = None,
     smtp_port: Optional[int] = None,
@@ -163,6 +188,7 @@ def update_notification_config(
         "in_app_recipient_user_ids": list(cfg.in_app_recipient_user_ids or []),
         "email_recipient_user_ids": list(cfg.email_recipient_user_ids or []),
         "extra_email_addresses": list(cfg.extra_email_addresses or []),
+        "cc_email_addresses": list(cfg.cc_email_addresses or []),
         "email_escalation_hours": cfg.email_escalation_hours,
         "smtp_host": cfg.smtp_host,
         "smtp_port": cfg.smtp_port,
@@ -191,6 +217,14 @@ def update_notification_config(
             if em and _EMAIL_RE.match(em) and em.lower() not in {x.lower() for x in clean_extra}:
                 clean_extra.append(em)
         cfg.extra_email_addresses = clean_extra
+
+    if cc_email_addresses is not None:
+        clean_cc = []
+        for raw_em in cc_email_addresses:
+            em = str(raw_em or "").strip()
+            if em and _EMAIL_RE.match(em) and em.lower() not in {x.lower() for x in clean_cc}:
+                clean_cc.append(em)
+        cfg.cc_email_addresses = clean_cc
 
     if email_escalation_hours is not None:
         hrs = max(1, min(168, int(email_escalation_hours)))
@@ -225,6 +259,7 @@ def update_notification_config(
                 "in_app_recipient_user_ids": list(cfg.in_app_recipient_user_ids or []),
                 "email_recipient_user_ids": list(cfg.email_recipient_user_ids or []),
                 "extra_email_addresses": list(cfg.extra_email_addresses or []),
+                "cc_email_addresses": list(cfg.cc_email_addresses or []),
                 "email_escalation_hours": cfg.email_escalation_hours,
                 "smtp_host": cfg.smtp_host,
                 "smtp_port": cfg.smtp_port,
@@ -468,8 +503,9 @@ def sync_raw_data_compliance_alerts(
                 "Eksik ham veri ve tarama tamamlanmadan çalışma sonlandırılamaz ve taslak rapor (Draft Report) oluşturulamaz.\n\n"
                 "NanoLab GLP Yönetim Sistemi"
             )
+            cc_recipients = _resolve_cc_recipients(cfg, exclude_recipients=recipients)
             try:
-                _send_email_smtp(smtp_cfg, recipients, subject, body)
+                _send_email_smtp(smtp_cfg, recipients, subject, body, cc_recipients=cc_recipients)
                 alert.email_status = "SENT"
                 alert.email_sent_at = utc_now
                 alert.email_recipients = list(recipients)
@@ -488,6 +524,7 @@ def sync_raw_data_compliance_alerts(
                             "page_key": alert.page_key,
                             "alert_type": alert.alert_type,
                             "recipients": list(recipients),
+                            "cc_recipients": list(cc_recipients),
                             "escalation_hours": escalation_hours,
                         },
                         reason=alert.message,
@@ -637,6 +674,7 @@ def build_notification_settings_payload(db: Session) -> dict[str, Any]:
         "in_app_recipient_user_ids": [int(x) for x in (cfg.in_app_recipient_user_ids or []) if str(x).isdigit()],
         "email_recipient_user_ids": [int(x) for x in (cfg.email_recipient_user_ids or []) if str(x).isdigit()],
         "extra_email_addresses": list(cfg.extra_email_addresses or []),
+        "cc_email_addresses": list(cfg.cc_email_addresses or []),
         "email_escalation_hours": escalation_hours,
         "smtp": {
             "configured": smtp_cfg["configured"],
@@ -669,6 +707,8 @@ def send_test_notification_email(
     actor: User,
     target_email: Optional[str] = None,
     *,
+    subject: Optional[str] = None,
+    body: Optional[str] = None,
     smtp_host: Optional[str] = None,
     smtp_port: Optional[int] = None,
     smtp_username: Optional[str] = None,
@@ -695,7 +735,7 @@ def send_test_notification_email(
 
     smtp_cfg = _resolve_smtp_settings(cfg)
     if not smtp_cfg["configured"]:
-        raise ValueError("SMTP sunucusu yapılandırılmamış. Önce SMTP Host bilgisini girin veya backend/.env içine ekleyin.")
+        raise ValueError("SMTP sunucusu yapılandırılmamış. Önce SMTP Ayarlarını Kaydet ile kaydedin veya backend/.env içine ekleyin.")
 
     recipients: list[str] = []
     if target_email and target_email.strip():
@@ -711,15 +751,20 @@ def send_test_notification_email(
     if not recipients:
         raise ValueError("Test e-postası göndermek için en az bir e-posta alıcısı seçin veya test alıcı adresi girin.")
 
+    cc_recipients = _resolve_cc_recipients(cfg, exclude_recipients=recipients)
+    mail_subject = (subject or "").strip() or "[NanoLab GLP] Ham Veri & Tarama Bildirim Test E-postası"
+    mail_body = (body or "").strip() or (
+        "Merhaba,\n\n"
+        f"Bu e-posta, NanoLab GLP Ham Veri & Tarama +24 saat e-posta bildirim ayarlarını doğrulamak için "
+        f"{actor.full_name} tarafından gönderilmiştir.\n\n"
+        "NanoLab GLP Yönetim Sistemi"
+    )
+
     _send_email_smtp(
         smtp_cfg,
         recipients,
-        "[NanoLab GLP] Ham Veri & Tarama Bildirim Test E-postası",
-        (
-            "Merhaba,\n\n"
-            f"Bu e-posta, NanoLab GLP Ham Veri & Tarama +24 saat e-posta bildirim ayarlarını doğrulamak için "
-            f"{actor.full_name} tarafından gönderilmiştir.\n\n"
-            "NanoLab GLP Yönetim Sistemi"
-        ),
+        mail_subject,
+        mail_body,
+        cc_recipients=cc_recipients,
     )
-    return {"status": "sent", "recipients": recipients}
+    return {"status": "sent", "recipients": recipients, "cc_recipients": cc_recipients}

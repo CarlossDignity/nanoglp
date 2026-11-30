@@ -17,6 +17,7 @@ class NotificationSettingsUpdate(BaseModel):
     in_app_recipient_user_ids: Optional[List[int]] = None
     email_recipient_user_ids: Optional[List[int]] = None
     extra_email_addresses: Optional[List[str]] = None
+    cc_email_addresses: Optional[List[str]] = None
     email_escalation_hours: Optional[int] = Field(None, ge=1, le=168)
     smtp_host: Optional[str] = Field(None, max_length=255)
     smtp_port: Optional[int] = Field(None, ge=1, le=65535)
@@ -28,6 +29,8 @@ class NotificationSettingsUpdate(BaseModel):
 
 class TestEmailInput(BaseModel):
     target_email: Optional[str] = None
+    subject: Optional[str] = Field(None, max_length=255)
+    body: Optional[str] = Field(None, max_length=10000)
     smtp_host: Optional[str] = Field(None, max_length=255)
     smtp_port: Optional[int] = Field(None, ge=1, le=65535)
     smtp_username: Optional[str] = Field(None, max_length=255)
@@ -92,6 +95,7 @@ def api_update_notification_settings(
         in_app_recipient_user_ids=payload.in_app_recipient_user_ids,
         email_recipient_user_ids=payload.email_recipient_user_ids,
         extra_email_addresses=payload.extra_email_addresses,
+        cc_email_addresses=payload.cc_email_addresses,
         email_escalation_hours=payload.email_escalation_hours,
         smtp_host=payload.smtp_host,
         smtp_port=payload.smtp_port,
@@ -126,6 +130,8 @@ def api_send_test_email(
             db,
             current_user,
             payload.target_email,
+            subject=payload.subject,
+            body=payload.body,
             smtp_host=payload.smtp_host,
             smtp_port=payload.smtp_port,
             smtp_username=payload.smtp_username,
