@@ -25,6 +25,8 @@ class RawDataNotificationConfig(Base):
     extra_email_addresses = Column(JSON, default=list, nullable=False)
     cc_email_addresses = Column(JSON, default=list, nullable=True)
     email_escalation_hours = Column(Integer, default=24, nullable=False)
+    email_subject_template = Column(String(255), nullable=True)
+    email_body_template = Column(Text, nullable=True)
 
     smtp_host = Column(String(255), nullable=True)
     smtp_port = Column(Integer, default=587, nullable=False)

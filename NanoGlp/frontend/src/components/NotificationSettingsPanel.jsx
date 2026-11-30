@@ -11,6 +11,8 @@ import {
   Server,
   ChevronDown,
   ChevronUp,
+  FileText,
+  RotateCcw,
 } from 'lucide-react';
 import {
   getNotificationSettings,
@@ -21,6 +23,43 @@ import {
 } from '../services/api';
 import { ROLE_SHORT } from '../utils/format';
 
+const FALLBACK_SUBJECT_TEMPLATE =
+  '[NanoLab GLP] {eksik_tur} ({eskalasyon_saat} Saat Gecikme) — {calisma_kodu}';
+
+const FALLBACK_BODY_TEMPLATE = [
+  'Merhaba,',
+  '',
+  'Bu e-posta, NanoLab GLP Ham Veri & Tarama yüklemelerinin {eskalasyon_saat} Saat geciktiğini bildirmek için otomatik gönderilmiştir.',
+  '',
+  'Çalışan : {calisan}',
+  'Bildirilen Çalışma : {calisma_kodu}',
+  'Eksik Veri : {form_kodu} {sayfa_adi} {eksik_detay}',
+  '',
+  'NanoLab GLP Yönetim Sistemi',
+].join('\n');
+
+const renderPreviewTemplate = (tpl, mode, escalationHours) => {
+  const isRaw = mode === 'raw';
+  const ctx = {
+    calisan: 'Ezgi Nur AKIN',
+    calisma_kodu: 'GLP2026-001',
+    form_kodu: 'FM.084',
+    form_adi: 'FM.084 — Vücut Ağırlığı Kaydı',
+    sayfa_adi: 'Aklimatizasyon Tartımı (Gün -5)',
+    eksik_tur: isRaw ? 'Ham Veri Eksik' : 'Tarama Dosyası Eksik',
+    eksik_detay: isRaw ? 'ham verisi girilmedi.' : 'tarama dosyası yüklenmedi.',
+    eskalasyon_saat: String(Number(escalationHours) || 24),
+    gecen_saat: String((Number(escalationHours) || 24) + 2),
+    planlanan_tarih: '26.11.2026',
+    bildirim_mesaji: isRaw
+      ? 'Ezgi Nur AKIN, GLP2026-001 çalışmasının FM.084 (Aklimatizasyon Tartımı (Gün -5)) ham verisini girmedi.'
+      : 'Ezgi Nur AKIN, GLP2026-001 çalışmasının FM.084 (Aklimatizasyon Tartımı (Gün -5)) ham verisini girdi ancak taramasını yüklemedi.',
+  };
+  return String(tpl || '').replace(/\{([a-z_]+)\}/g, (match, key) =>
+    Object.prototype.hasOwnProperty.call(ctx, key) ? ctx[key] : match
+  );
+};
+
 export default function NotificationSettingsPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -28,7 +67,9 @@ export default function NotificationSettingsPanel() {
   const [testingEmail, setTestingEmail] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [showTemplate, setShowTemplate] = useState(false);
   const [showSmtp, setShowSmtp] = useState(false);
+  const [previewMode, setPreviewMode] = useState('raw');
 
   const [users, setUsers] = useState([]);
   const [activeAlerts, setActiveAlerts] = useState([]);
@@ -37,10 +78,15 @@ export default function NotificationSettingsPanel() {
   const [extraEmailsText, setExtraEmailsText] = useState('');
   const [ccEmailsText, setCcEmailsText] = useState('');
   const [escalationHours, setEscalationHours] = useState(24);
+  const [emailSubjectTemplate, setEmailSubjectTemplate] = useState(FALLBACK_SUBJECT_TEMPLATE);
+  const [emailBodyTemplate, setEmailBodyTemplate] = useState(FALLBACK_BODY_TEMPLATE);
+  const [defaultSubjectTemplate, setDefaultSubjectTemplate] = useState(FALLBACK_SUBJECT_TEMPLATE);
+  const [defaultBodyTemplate, setDefaultBodyTemplate] = useState(FALLBACK_BODY_TEMPLATE);
+  const [templateVariables, setTemplateVariables] = useState([]);
   const [testTargetEmail, setTestTargetEmail] = useState('');
-  const [testSubject, setTestSubject] = useState('[NanoLab GLP] Ham Veri & Tarama Bildirim Test E-postası');
+  const [testSubject, setTestSubject] = useState('[TEST_BILDIRIM] NanoLab GLP Ham Veri & Tarama Gecikme Bildirimi');
   const [testBody, setTestBody] = useState(
-    'Merhaba,\n\nBu e-posta, NanoLab GLP Ham Veri & Tarama bildirim e-posta ayarlarını doğrulamak için gönderilmiştir.\n\nNanoLab GLP Yönetim Sistemi'
+    '[TEST_BILDIRIM]\n' + renderPreviewTemplate(FALLBACK_BODY_TEMPLATE, 'raw', 24)
   );
   const [smtp, setSmtp] = useState({
     configured: false,
@@ -62,6 +108,11 @@ export default function NotificationSettingsPanel() {
     setExtraEmailsText((d.extra_email_addresses || []).join(', '));
     setCcEmailsText((d.cc_email_addresses || []).join(', '));
     setEscalationHours(d.email_escalation_hours ?? 24);
+    if (d.email_subject_template) setEmailSubjectTemplate(d.email_subject_template);
+    if (d.email_body_template) setEmailBodyTemplate(d.email_body_template);
+    if (d.default_email_subject_template) setDefaultSubjectTemplate(d.default_email_subject_template);
+    if (d.default_email_body_template) setDefaultBodyTemplate(d.default_email_body_template);
+    if (Array.isArray(d.template_variables)) setTemplateVariables(d.template_variables);
     setSmtp({
       configured: Boolean(d.smtp?.configured),
       host: d.smtp?.host || '',
@@ -111,6 +162,8 @@ export default function NotificationSettingsPanel() {
       extra_email_addresses: extras,
       cc_email_addresses: ccs,
       email_escalation_hours: Number(escalationHours) || 24,
+      email_subject_template: emailSubjectTemplate,
+      email_body_template: emailBodyTemplate,
       smtp_host: smtp.host,
       smtp_port: Number(smtp.port) || 587,
       smtp_username: smtp.username,
@@ -350,6 +403,147 @@ export default function NotificationSettingsPanel() {
         <div className="px-5 py-3 border-t border-[#EAECF0] bg-white">
           <button
             type="button"
+            onClick={() => setShowTemplate((v) => !v)}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-[#344054] hover:text-[#101828]"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#7F56D9]" />
+            <span>Otomatik E-posta Şablonu (Dinamik Değişkenler)</span>
+            <span className="rounded-full border border-[#D6BBFB] bg-[#F9F5FF] px-2 py-0.5 text-[10px] font-semibold text-[#6941C6]">
+              Ham Veri / Tarama Özelleştirilmiş
+            </span>
+            {showTemplate ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          {showTemplate && (
+            <div className="mt-3 pt-3 border-t border-[#EAECF0] space-y-3">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#344054] mb-1">
+                      Otomatik E-posta Konu Şablonu
+                    </label>
+                    <input
+                      type="text"
+                      value={emailSubjectTemplate}
+                      onChange={(e) => setEmailSubjectTemplate(e.target.value)}
+                      className="w-full rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#344054] mb-1">
+                      Otomatik E-posta İçerik Şablonu
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={emailBodyTemplate}
+                      onChange={(e) => setEmailBodyTemplate(e.target.value)}
+                      className="w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs leading-relaxed font-mono"
+                    />
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-medium text-[#475467] mb-1.5">
+                      Tıklayarak şablona değişken ekle:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(templateVariables.length > 0
+                        ? templateVariables
+                        : [
+                            { key: 'calisan', label: 'Çalışan' },
+                            { key: 'calisma_kodu', label: 'Çalışma Kodu' },
+                            { key: 'form_kodu', label: 'Form Kodu' },
+                            { key: 'sayfa_adi', label: 'Aşama / Sayfa' },
+                            { key: 'eksik_tur', label: 'Eksik Türü' },
+                            { key: 'eksik_detay', label: 'Eksik Açıklaması' },
+                            { key: 'eskalasyon_saat', label: 'Eskalasyon Saati' },
+                            { key: 'gecen_saat', label: 'Geçen Saat' },
+                            { key: 'planlanan_tarih', label: 'Planlanan Tarih' },
+                          ]
+                      ).map((v) => (
+                        <button
+                          key={v.key}
+                          type="button"
+                          title={v.example ? `${v.label} (Örn: ${v.example})` : v.label}
+                          onClick={() => setEmailBodyTemplate((prev) => `${prev}{${v.key}}`)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#D6BBFB] bg-[#F9F5FF] hover:bg-[#F4EBFF] px-2 py-0.5 text-[11px] font-mono text-[#6941C6]"
+                        >
+                          {`{${v.key}}`}
+                          <span className="font-sans text-[10px] text-[#7F56D9]">· {v.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-[#667085]">
+                      <code>{`{eksik_detay}`}</code> değişkeni ham veri eksikse <strong>“ham verisi girilmedi.”</strong>, sadece tarama eksikse <strong>“tarama dosyası yüklenmedi.”</strong> şeklinde otomatik özelleşir.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-3.5 flex flex-col justify-between space-y-3">
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#344054]">Canlı Mail Önizlemesi</span>
+                      <div className="inline-flex rounded-lg border border-[#D0D5DD] bg-white p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('raw')}
+                          className={`rounded-md px-2.5 py-1 font-medium transition ${
+                            previewMode === 'raw' ? 'bg-[#7F56D9] text-white' : 'text-[#475467] hover:text-[#101828]'
+                          }`}
+                        >
+                          Ham Veri Eksik
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('scan')}
+                          className={`rounded-md px-2.5 py-1 font-medium transition ${
+                            previewMode === 'scan' ? 'bg-[#7F56D9] text-white' : 'text-[#475467] hover:text-[#101828]'
+                          }`}
+                        >
+                          Tarama Eksik
+                        </button>
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#EAECF0] bg-white px-3 py-2 text-xs">
+                      <div className="text-[11px] text-[#667085]">Konu:</div>
+                      <div className="font-semibold text-[#101828] mt-0.5">
+                        {renderPreviewTemplate(emailSubjectTemplate, previewMode, escalationHours)}
+                      </div>
+                    </div>
+                    <pre className="rounded-lg border border-[#EAECF0] bg-white p-3 text-xs text-[#344054] whitespace-pre-wrap font-sans leading-relaxed">
+                      {renderPreviewTemplate(emailBodyTemplate, previewMode, escalationHours)}
+                    </pre>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmailSubjectTemplate(defaultSubjectTemplate);
+                        setEmailBodyTemplate(defaultBodyTemplate);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Varsayılana Sıfırla
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      disabled={saving || loading}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white px-3 py-1.5 text-xs font-semibold shadow-xs disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {saving ? 'Kaydediliyor…' : 'Şablonu Kaydet'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-[#EAECF0] bg-white">
+          <button
+            type="button"
             onClick={() => setShowSmtp((v) => !v)}
             className="inline-flex items-center gap-2 text-xs font-semibold text-[#344054] hover:text-[#101828]"
           >
@@ -457,11 +651,43 @@ export default function NotificationSettingsPanel() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-[#344054] mb-1">
-                    Test E-posta İçeriği
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <label className="block text-[11px] font-medium text-[#344054]">
+                      Test E-posta İçeriği
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTestSubject(
+                            `[TEST_BILDIRIM] ${renderPreviewTemplate(emailSubjectTemplate, 'raw', escalationHours)}`
+                          );
+                          setTestBody(
+                            `[TEST_BILDIRIM]\n${renderPreviewTemplate(emailBodyTemplate, 'raw', escalationHours)}`
+                          );
+                        }}
+                        className="rounded-md border border-[#D0D5DD] bg-[#F9FAFB] hover:bg-[#F2F4F7] px-2 py-0.5 text-[10px] font-medium text-[#344054]"
+                      >
+                        Şablondan Doldur (Ham Veri)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTestSubject(
+                            `[TEST_BILDIRIM] ${renderPreviewTemplate(emailSubjectTemplate, 'scan', escalationHours)}`
+                          );
+                          setTestBody(
+                            `[TEST_BILDIRIM]\n${renderPreviewTemplate(emailBodyTemplate, 'scan', escalationHours)}`
+                          );
+                        }}
+                        className="rounded-md border border-[#D0D5DD] bg-[#F9FAFB] hover:bg-[#F2F4F7] px-2 py-0.5 text-[10px] font-medium text-[#344054]"
+                      >
+                        Şablondan Doldur (Tarama)
+                      </button>
+                    </div>
+                  </div>
                   <textarea
-                    rows={3}
+                    rows={6}
                     value={testBody}
                     onChange={(e) => setTestBody(e.target.value)}
                     placeholder="Test e-posta mesaj içeriğini yazın..."

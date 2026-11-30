@@ -221,7 +221,11 @@ class RawDataNotificationsAndGatesTests(unittest.TestCase):
             self.assertEqual(chk1["summary"]["emails_sent"], 1)
             self.assertEqual(len(sent_emails), 1)
             self.assertEqual(sent_emails[0]["recipients"], ["ozkan@nanolab.test"])
-            self.assertIn("Ezgi Yılmaz", sent_emails[0]["body"])
+            self.assertIn("Çalışan : Ezgi Yılmaz", sent_emails[0]["body"])
+            self.assertIn("Bildirilen Çalışma : SYNTH-NOTIF-001", sent_emails[0]["body"])
+            self.assertIn("FM.084", sent_emails[0]["body"])
+            self.assertIn("ham verisi girilmedi.", sent_emails[0]["body"])
+            self.assertNotIn("tarama dosyası yüklenmedi.", sent_emails[0]["body"])
 
             # İkinci kontrol aynı uyarı için tekrar mail göndermez
             chk2 = self.client.post("/api/v1/notifications/check-now", headers=self.admin_h).json()
@@ -388,6 +392,68 @@ class RawDataNotificationsAndGatesTests(unittest.TestCase):
         self.assertEqual(cfg["smtp"]["host"], "smtp.kurum.test")
         self.assertEqual(cfg["smtp"]["port"], 465)
         self.assertEqual(cfg["cc_email_addresses"], ["cc1@nanolab.test", "cc2@nanolab.test", "yigit@nanolab.test"])
+
+    def test_03_custom_email_template_and_scan_specific_wording(self):
+        planned = date(2026, 11, 15)
+        study_id, step_id = self._create_single_form_study("SYNTH-NOTIF-TPL", planned)
+
+        # Save a custom template with dynamic variables
+        custom_body = "ÖZEL ŞABLON | {calisan} | {calisma_kodu} | {form_kodu} {sayfa_adi} {eksik_detay}"
+        res = self.client.put(
+            "/api/v1/notifications/settings",
+            headers=self.admin_h,
+            json={
+                "email_recipient_user_ids": [self.ozkan.id],
+                "cc_email_addresses": ["cc-tpl@nanolab.test"],
+                "email_escalation_hours": 24,
+                "email_subject_template": "[ÖZEL] {eksik_tur} - {calisma_kodu}",
+                "email_body_template": custom_body,
+                "smtp_host": "smtp.test.local",
+                "smtp_port": 587,
+                "smtp_from_email": "glp@nanolab.test",
+            },
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+
+        # Ezgi enters raw data on planned day, does NOT upload scan
+        t_enter_local = datetime(2026, 11, 15, 10, 0)
+        t_enter_utc = datetime(2026, 11, 15, 7, 0)
+        with patch.object(raw_svc, "_server_facility_now", return_value=t_enter_local), \
+             patch.object(raw_svc, "_server_utc_now", return_value=t_enter_utc):
+            er = self.client.post(
+                f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
+                headers=self.ezgi_h,
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "row_key": "ANIMAL-01",
+                    "field_key": "weight_g",
+                    "raw_value": "3400",
+                    "unit": "g",
+                    "step_id": step_id,
+                },
+            )
+            self.assertEqual(er.status_code, 201, er.text)
+
+        # +26 hours later: only MISSING_SCAN triggers, renders custom template with "tarama dosyası yüklenmedi."
+        sent: list[dict] = []
+
+        def fake_smtp(smtp_cfg, recipients, subject, body, cc_recipients=None):
+            sent.append({"recipients": recipients, "cc": cc_recipients, "subject": subject, "body": body})
+
+        t_late_local = datetime(2026, 11, 16, 12, 0)
+        t_late_utc = datetime(2026, 11, 16, 9, 0)
+        with patch.object(raw_svc, "_server_facility_now", return_value=t_late_local), \
+             patch.object(raw_svc, "_server_utc_now", return_value=t_late_utc), \
+             patch.object(notif_svc, "_send_email_smtp", side_effect=fake_smtp):
+            chk = self.client.post("/api/v1/notifications/check-now", headers=self.admin_h).json()
+            self.assertEqual(chk["summary"]["emails_sent"], 1)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0]["subject"], "[ÖZEL] Tarama Dosyası Eksik - SYNTH-NOTIF-TPL")
+            self.assertIn("ÖZEL ŞABLON | Ezgi Yılmaz | SYNTH-NOTIF-TPL | FM.084", sent[0]["body"])
+            self.assertIn("tarama dosyası yüklenmedi.", sent[0]["body"])
+            self.assertNotIn("ham verisi girilmedi.", sent[0]["body"])
+            self.assertEqual(sent[0]["cc"], ["cc-tpl@nanolab.test"])
 
 
 if __name__ == "__main__":

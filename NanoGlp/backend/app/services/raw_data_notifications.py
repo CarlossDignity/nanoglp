@@ -22,6 +22,79 @@ ALERT_MISSING_RAW_DATA = "MISSING_RAW_DATA"
 ALERT_MISSING_SCAN = "MISSING_SCAN"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_VAR_RE = re.compile(r"\{([a-z_]+)\}")
+
+DEFAULT_EMAIL_SUBJECT_TEMPLATE = "[NanoLab GLP] {eksik_tur} ({eskalasyon_saat} Saat Gecikme) — {calisma_kodu}"
+
+DEFAULT_EMAIL_BODY_TEMPLATE = (
+    "Merhaba,\n\n"
+    "Bu e-posta, NanoLab GLP Ham Veri & Tarama yüklemelerinin {eskalasyon_saat} Saat geciktiğini bildirmek için otomatik gönderilmiştir.\n\n"
+    "Çalışan : {calisan}\n"
+    "Bildirilen Çalışma : {calisma_kodu}\n"
+    "Eksik Veri : {form_kodu} {sayfa_adi} {eksik_detay}\n\n"
+    "NanoLab GLP Yönetim Sistemi"
+)
+
+TEMPLATE_VARIABLES = [
+    {"key": "calisan", "label": "Çalışan", "example": "Ezgi Nur AKIN"},
+    {"key": "calisma_kodu", "label": "Çalışma Kodu", "example": "GLP2026-001"},
+    {"key": "form_kodu", "label": "Form Kodu", "example": "FM.084"},
+    {"key": "form_adi", "label": "Form Adı", "example": "FM.084 — Vücut Ağırlığı Kaydı"},
+    {"key": "sayfa_adi", "label": "Aşama / Sayfa", "example": "Aklimatizasyon Tartımı (Gün -5)"},
+    {"key": "eksik_tur", "label": "Eksik Türü", "example": "Ham Veri Eksik / Tarama Dosyası Eksik"},
+    {"key": "eksik_detay", "label": "Eksik Açıklaması", "example": "ham verisi girilmedi. / tarama dosyası yüklenmedi."},
+    {"key": "eskalasyon_saat", "label": "Eskalasyon Saati", "example": "24"},
+    {"key": "gecen_saat", "label": "Geçen Süre (Saat)", "example": "26"},
+    {"key": "planlanan_tarih", "label": "Planlanan Tarih", "example": "26.11.2026"},
+    {"key": "bildirim_mesaji", "label": "Tam Sistem Mesajı", "example": "Ezgi Nur AKIN, GLP2026-001..."},
+]
+
+
+def _format_short_form_code(form_code: str, form_title: Optional[str] = None) -> str:
+    raw = str(form_code or "").strip().upper()
+    m = re.match(r"^FM\.?(\d+)$", raw)
+    if m:
+        return f"FM.{m.group(1)}"
+    if form_title and "—" in form_title:
+        lead = form_title.split("—", 1)[0].strip()
+        if lead:
+            return lead
+    return raw or str(form_title or "").strip()
+
+
+def _render_email_template(template: str, context: dict[str, Any]) -> str:
+    def _replace(match: re.Match) -> str:
+        key = match.group(1)
+        if key in context:
+            return str(context[key])
+        return match.group(0)
+
+    return _VAR_RE.sub(_replace, template)
+
+
+def _build_alert_template_context(
+    alert: RawDataComplianceAlert,
+    *,
+    escalation_hours: int,
+    hours_overdue: int,
+) -> dict[str, str]:
+    is_missing_raw = alert.alert_type == ALERT_MISSING_RAW_DATA
+    eksik_tur = "Ham Veri Eksik" if is_missing_raw else "Tarama Dosyası Eksik"
+    eksik_detay = "ham verisi girilmedi." if is_missing_raw else "tarama dosyası yüklenmedi."
+    planned_str = alert.planned_date.strftime("%d.%m.%Y") if alert.planned_date else "-"
+    return {
+        "calisan": alert.responsible_user_name or "Sorumlu Personel",
+        "calisma_kodu": alert.study_code or "-",
+        "form_kodu": _format_short_form_code(alert.form_code, alert.form_title),
+        "form_adi": alert.form_title or alert.form_code or "-",
+        "sayfa_adi": alert.page_label or alert.page_key or "-",
+        "eksik_tur": eksik_tur,
+        "eksik_detay": eksik_detay,
+        "eskalasyon_saat": str(escalation_hours),
+        "gecen_saat": str(hours_overdue),
+        "planlanan_tarih": planned_str,
+        "bildirim_mesaji": alert.message or "",
+    }
 
 
 def _utc_now() -> datetime:
@@ -61,6 +134,8 @@ def get_or_create_notification_config(db: Session) -> RawDataNotificationConfig:
         extra_email_addresses=[],
         cc_email_addresses=[],
         email_escalation_hours=24,
+        email_subject_template=DEFAULT_EMAIL_SUBJECT_TEMPLATE,
+        email_body_template=DEFAULT_EMAIL_BODY_TEMPLATE,
         smtp_port=settings.SMTP_PORT or 587,
         smtp_use_tls=bool(settings.SMTP_USE_TLS),
     )
@@ -176,6 +251,8 @@ def update_notification_config(
     extra_email_addresses: Optional[list[str]] = None,
     cc_email_addresses: Optional[list[str]] = None,
     email_escalation_hours: Optional[int] = None,
+    email_subject_template: Optional[str] = None,
+    email_body_template: Optional[str] = None,
     smtp_host: Optional[str] = None,
     smtp_port: Optional[int] = None,
     smtp_username: Optional[str] = None,
@@ -229,6 +306,12 @@ def update_notification_config(
     if email_escalation_hours is not None:
         hrs = max(1, min(168, int(email_escalation_hours)))
         cfg.email_escalation_hours = hrs
+
+    if email_subject_template is not None:
+        cfg.email_subject_template = email_subject_template.strip() or DEFAULT_EMAIL_SUBJECT_TEMPLATE
+
+    if email_body_template is not None:
+        cfg.email_body_template = email_body_template.strip() or DEFAULT_EMAIL_BODY_TEMPLATE
 
     if smtp_host is not None:
         cfg.smtp_host = smtp_host.strip() or None
@@ -489,20 +572,16 @@ def sync_raw_data_compliance_alerts(
                 emails_skipped += 1
                 continue
 
-            type_tr = "Ham Veri Eksik (+24s)" if alert.alert_type == ALERT_MISSING_RAW_DATA else "Tarama PDF Eksik (+24s)"
-            subject = f"[NanoLab GLP] {type_tr} — {alert.study_code} / {alert.form_code}"
             hours_overdue = int(elapsed.total_seconds() // 3600)
-            body = (
-                "Merhaba,\n\n"
-                f"NanoLab GLP sisteminde +{escalation_hours} saati aşan ham veri / tarama eksikliği tespit edilmiştir:\n\n"
-                f"- Çalışma Kodu: {alert.study_code}\n"
-                f"- Form / Sayfa: {alert.form_title} — {alert.page_label}\n"
-                f"- Sorumlu Personel: {alert.responsible_user_name}\n"
-                f"- Bildirim: {alert.message}\n"
-                f"- Geçen Süre: yaklaşık {hours_overdue} saat\n\n"
-                "Eksik ham veri ve tarama tamamlanmadan çalışma sonlandırılamaz ve taslak rapor (Draft Report) oluşturulamaz.\n\n"
-                "NanoLab GLP Yönetim Sistemi"
+            tpl_ctx = _build_alert_template_context(
+                alert,
+                escalation_hours=escalation_hours,
+                hours_overdue=hours_overdue,
             )
+            subject_tpl = (cfg.email_subject_template or "").strip() or DEFAULT_EMAIL_SUBJECT_TEMPLATE
+            body_tpl = (cfg.email_body_template or "").strip() or DEFAULT_EMAIL_BODY_TEMPLATE
+            subject = _render_email_template(subject_tpl, tpl_ctx)
+            body = _render_email_template(body_tpl, tpl_ctx)
             cc_recipients = _resolve_cc_recipients(cfg, exclude_recipients=recipients)
             try:
                 _send_email_smtp(smtp_cfg, recipients, subject, body, cc_recipients=cc_recipients)
@@ -676,6 +755,11 @@ def build_notification_settings_payload(db: Session) -> dict[str, Any]:
         "extra_email_addresses": list(cfg.extra_email_addresses or []),
         "cc_email_addresses": list(cfg.cc_email_addresses or []),
         "email_escalation_hours": escalation_hours,
+        "email_subject_template": (cfg.email_subject_template or "").strip() or DEFAULT_EMAIL_SUBJECT_TEMPLATE,
+        "email_body_template": (cfg.email_body_template or "").strip() or DEFAULT_EMAIL_BODY_TEMPLATE,
+        "default_email_subject_template": DEFAULT_EMAIL_SUBJECT_TEMPLATE,
+        "default_email_body_template": DEFAULT_EMAIL_BODY_TEMPLATE,
+        "template_variables": TEMPLATE_VARIABLES,
         "smtp": {
             "configured": smtp_cfg["configured"],
             "host": cfg.smtp_host or "",

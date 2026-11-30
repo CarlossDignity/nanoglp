@@ -19,6 +19,8 @@ class NotificationSettingsUpdate(BaseModel):
     extra_email_addresses: Optional[List[str]] = None
     cc_email_addresses: Optional[List[str]] = None
     email_escalation_hours: Optional[int] = Field(None, ge=1, le=168)
+    email_subject_template: Optional[str] = Field(None, max_length=255)
+    email_body_template: Optional[str] = Field(None, max_length=10000)
     smtp_host: Optional[str] = Field(None, max_length=255)
     smtp_port: Optional[int] = Field(None, ge=1, le=65535)
     smtp_username: Optional[str] = Field(None, max_length=255)
@@ -97,6 +99,8 @@ def api_update_notification_settings(
         extra_email_addresses=payload.extra_email_addresses,
         cc_email_addresses=payload.cc_email_addresses,
         email_escalation_hours=payload.email_escalation_hours,
+        email_subject_template=payload.email_subject_template,
+        email_body_template=payload.email_body_template,
         smtp_host=payload.smtp_host,
         smtp_port=payload.smtp_port,
         smtp_username=payload.smtp_username,
