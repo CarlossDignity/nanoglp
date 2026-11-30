@@ -5,6 +5,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
 import re
 import smtplib
+import threading
+import time as time_mod
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session, selectinload
@@ -23,6 +25,15 @@ ALERT_MISSING_SCAN = "MISSING_SCAN"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _VAR_RE = re.compile(r"\{([a-z_]+)\}")
+_SYNC_LOCK = threading.Lock()
+_LAST_SYNC_MONO: float = 0.0
+_LAST_SYNC_DB_URL: str = ""
+MAX_EMAILS_PER_SYNC = 20
+
+
+def invalidate_compliance_sync_cache() -> None:
+    global _LAST_SYNC_MONO
+    _LAST_SYNC_MONO = 0.0
 
 DEFAULT_EMAIL_SUBJECT_TEMPLATE = "[NanoLab GLP] {eksik_tur} ({eskalasyon_saat} Saat Gecikme) — {calisma_kodu}"
 
@@ -382,7 +393,74 @@ def sync_raw_data_compliance_alerts(
     db: Session,
     *,
     dispatch_emails: bool = True,
+    min_interval_seconds: float = 0.0,
+    non_blocking: bool = False,
+    max_emails_per_run: int = MAX_EMAILS_PER_SYNC,
 ) -> dict[str, Any]:
+    global _LAST_SYNC_MONO, _LAST_SYNC_DB_URL
+
+    db_url = str(db.bind.url) if getattr(db, "bind", None) is not None else ""
+    now_mono = time_mod.monotonic()
+    if (
+        min_interval_seconds > 0
+        and not dispatch_emails
+        and _LAST_SYNC_DB_URL == db_url
+        and (now_mono - _LAST_SYNC_MONO) < min_interval_seconds
+    ):
+        active_total = (
+            db.query(RawDataComplianceAlert)
+            .filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+            .count()
+        )
+        return {
+            "active_alerts": active_total,
+            "created": 0,
+            "resolved": 0,
+            "emails_sent": 0,
+            "emails_skipped": 0,
+            "emails_failed": 0,
+            "throttled": True,
+            "checked_at": _utc_now().isoformat(),
+        }
+
+    acquired = _SYNC_LOCK.acquire(blocking=not non_blocking)
+    if not acquired:
+        active_total = (
+            db.query(RawDataComplianceAlert)
+            .filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+            .count()
+        )
+        return {
+            "active_alerts": active_total,
+            "created": 0,
+            "resolved": 0,
+            "emails_sent": 0,
+            "emails_skipped": 0,
+            "emails_failed": 0,
+            "skipped_busy": True,
+            "checked_at": _utc_now().isoformat(),
+        }
+
+    try:
+        return _sync_raw_data_compliance_alerts_locked(
+            db,
+            dispatch_emails=dispatch_emails,
+            max_emails_per_run=max_emails_per_run,
+            db_url=db_url,
+        )
+    finally:
+        _SYNC_LOCK.release()
+
+
+def _sync_raw_data_compliance_alerts_locked(
+    db: Session,
+    *,
+    dispatch_emails: bool,
+    max_emails_per_run: int,
+    db_url: str,
+) -> dict[str, Any]:
+    global _LAST_SYNC_MONO, _LAST_SYNC_DB_URL
+
     cfg = get_or_create_notification_config(db)
     local_now = _facility_now()
     today_local = local_now.date()
@@ -495,6 +573,7 @@ def sync_raw_data_compliance_alerts(
     }
 
     created_count = 0
+    updated_count = 0
     resolved_count = 0
 
     for key, payload in desired_keys.items():
@@ -510,24 +589,32 @@ def sync_raw_data_compliance_alerts(
             db.add(rec)
             created_count += 1
         else:
-            was_resolved = rec.is_resolved
-            rec.study_code = payload["study_code"]
-            rec.form_title = payload["form_title"]
-            rec.page_label = payload["page_label"]
-            rec.step_id = payload["step_id"]
-            rec.responsible_user_id = payload["responsible_user_id"]
-            rec.responsible_user_name = payload["responsible_user_name"]
-            rec.planned_date = payload["planned_date"]
-            rec.trigger_anchor_at = payload["trigger_anchor_at"]
-            rec.message = payload["message"]
-            if was_resolved:
+            changed = False
+            for field in (
+                "study_code",
+                "form_title",
+                "page_label",
+                "step_id",
+                "responsible_user_id",
+                "responsible_user_name",
+                "planned_date",
+                "trigger_anchor_at",
+                "message",
+            ):
+                if getattr(rec, field) != payload[field]:
+                    setattr(rec, field, payload[field])
+                    changed = True
+            if rec.is_resolved:
                 rec.is_resolved = False
                 rec.resolved_at = None
                 rec.read_by_user_ids = []
                 rec.email_status = "PENDING"
                 rec.email_sent_at = None
                 rec.email_error = None
-            rec.updated_at = utc_now
+                changed = True
+            if changed:
+                rec.updated_at = utc_now
+                updated_count += 1
 
     for key, rec in existing_map.items():
         if key not in desired_keys and not rec.is_resolved:
@@ -536,7 +623,9 @@ def sync_raw_data_compliance_alerts(
             rec.updated_at = utc_now
             resolved_count += 1
 
-    db.flush()
+    # Commit Phase 1 immediately so NO SQLite write lock is held during SMTP I/O
+    if created_count or updated_count or resolved_count:
+        db.commit()
 
     emails_sent = 0
     emails_skipped = 0
@@ -549,11 +638,18 @@ def sync_raw_data_compliance_alerts(
                 RawDataComplianceAlert.is_resolved == False,  # noqa: E712
                 RawDataComplianceAlert.email_sent_at.is_(None),
             )
+            .order_by(RawDataComplianceAlert.trigger_anchor_at.desc())
             .all()
         )
         recipients = _resolve_email_recipients(db, cfg)
         smtp_cfg = _resolve_smtp_settings(cfg)
         threshold_delta = timedelta(hours=escalation_hours)
+        subject_tpl = (cfg.email_subject_template or "").strip() or DEFAULT_EMAIL_SUBJECT_TEMPLATE
+        body_tpl = (cfg.email_body_template or "").strip() or DEFAULT_EMAIL_BODY_TEMPLATE
+        cc_recipients = _resolve_cc_recipients(cfg, exclude_recipients=recipients)
+
+        due_jobs: list[dict[str, Any]] = []
+        skip_updates: list[tuple[int, str, str]] = []
 
         for alert in active_alerts:
             elapsed = utc_now - alert.trigger_anchor_at
@@ -561,14 +657,18 @@ def sync_raw_data_compliance_alerts(
                 continue
 
             if not recipients:
-                alert.email_status = "SKIPPED_NO_RECIPIENTS"
-                alert.email_error = "E-posta alıcısı tanımlanmamış."
+                if alert.email_status != "SKIPPED_NO_RECIPIENTS":
+                    skip_updates.append((alert.id, "SKIPPED_NO_RECIPIENTS", "E-posta alıcısı tanımlanmamış."))
                 emails_skipped += 1
                 continue
 
             if not smtp_cfg["configured"]:
-                alert.email_status = "SKIPPED_NO_SMTP"
-                alert.email_error = "SMTP sunucusu yapılandırılmamış."
+                if alert.email_status != "SKIPPED_NO_SMTP":
+                    skip_updates.append((alert.id, "SKIPPED_NO_SMTP", "SMTP sunucusu yapılandırılmamış."))
+                emails_skipped += 1
+                continue
+
+            if len(due_jobs) >= max(1, int(max_emails_per_run)):
                 emails_skipped += 1
                 continue
 
@@ -578,43 +678,71 @@ def sync_raw_data_compliance_alerts(
                 escalation_hours=escalation_hours,
                 hours_overdue=hours_overdue,
             )
-            subject_tpl = (cfg.email_subject_template or "").strip() or DEFAULT_EMAIL_SUBJECT_TEMPLATE
-            body_tpl = (cfg.email_body_template or "").strip() or DEFAULT_EMAIL_BODY_TEMPLATE
-            subject = _render_email_template(subject_tpl, tpl_ctx)
-            body = _render_email_template(body_tpl, tpl_ctx)
-            cc_recipients = _resolve_cc_recipients(cfg, exclude_recipients=recipients)
+            due_jobs.append(
+                {
+                    "alert_id": alert.id,
+                    "study_code": alert.study_code,
+                    "form_code": alert.form_code,
+                    "page_key": alert.page_key,
+                    "alert_type": alert.alert_type,
+                    "message": alert.message,
+                    "subject": _render_email_template(subject_tpl, tpl_ctx),
+                    "body": _render_email_template(body_tpl, tpl_ctx),
+                }
+            )
+
+        if skip_updates:
+            for aid, status_val, err_val in skip_updates:
+                rec = db.get(RawDataComplianceAlert, aid)
+                if rec is not None:
+                    rec.email_status = status_val
+                    rec.email_error = err_val
+            db.commit()
+
+        # End any open read transaction BEFORE network SMTP calls
+        db.rollback()
+
+        for job in due_jobs:
             try:
-                _send_email_smtp(smtp_cfg, recipients, subject, body, cc_recipients=cc_recipients)
-                alert.email_status = "SENT"
-                alert.email_sent_at = utc_now
-                alert.email_recipients = list(recipients)
-                alert.email_error = None
-                emails_sent += 1
+                _send_email_smtp(smtp_cfg, recipients, job["subject"], job["body"], cc_recipients=cc_recipients)
+                rec = db.get(RawDataComplianceAlert, job["alert_id"])
+                if rec is not None:
+                    rec.email_status = "SENT"
+                    rec.email_sent_at = utc_now
+                    rec.email_recipients = list(recipients)
+                    rec.email_error = None
                 db.add(
                     AuditLog(
                         user_id=None,
                         user_email=smtp_cfg["from_email"],
                         entity_name="RawDataComplianceAlert",
-                        entity_id=alert.id,
+                        entity_id=job["alert_id"],
                         action="SEND_RAW_DATA_ESCALATION_EMAIL",
                         new_values={
-                            "study_code": alert.study_code,
-                            "form_code": alert.form_code,
-                            "page_key": alert.page_key,
-                            "alert_type": alert.alert_type,
+                            "study_code": job["study_code"],
+                            "form_code": job["form_code"],
+                            "page_key": job["page_key"],
+                            "alert_type": job["alert_type"],
                             "recipients": list(recipients),
                             "cc_recipients": list(cc_recipients),
                             "escalation_hours": escalation_hours,
                         },
-                        reason=alert.message,
+                        reason=job["message"],
                     )
                 )
+                db.commit()
+                emails_sent += 1
             except Exception as exc:
-                alert.email_status = "FAILED"
-                alert.email_error = str(exc)[:500]
+                db.rollback()
+                rec = db.get(RawDataComplianceAlert, job["alert_id"])
+                if rec is not None:
+                    rec.email_status = "FAILED"
+                    rec.email_error = str(exc)[:500]
+                    db.commit()
                 emails_failed += 1
 
-    db.commit()
+    _LAST_SYNC_MONO = time_mod.monotonic()
+    _LAST_SYNC_DB_URL = db_url
 
     active_total = (
         db.query(RawDataComplianceAlert)
@@ -671,10 +799,8 @@ def get_in_app_notifications_for_user(
     *,
     include_resolved: bool = False,
     run_sync: bool = True,
+    limit: int = 50,
 ) -> dict[str, Any]:
-    if run_sync:
-        sync_raw_data_compliance_alerts(db, dispatch_emails=True)
-
     cfg = get_or_create_notification_config(db)
     in_app_ids = {int(x) for x in (cfg.in_app_recipient_user_ids or []) if str(x).isdigit()}
     is_recipient = int(user.id) in in_app_ids
@@ -687,14 +813,29 @@ def get_in_app_notifications_for_user(
             "items": [],
         }
 
+    if run_sync:
+        sync_raw_data_compliance_alerts(
+            db,
+            dispatch_emails=False,
+            min_interval_seconds=30.0,
+            non_blocking=True,
+        )
+
     q = db.query(RawDataComplianceAlert)
     if not include_resolved:
         q = q.filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
-    alerts = q.order_by(RawDataComplianceAlert.is_resolved.asc(), RawDataComplianceAlert.trigger_anchor_at.asc()).all()
+    alerts = q.order_by(RawDataComplianceAlert.is_resolved.asc(), RawDataComplianceAlert.trigger_anchor_at.desc()).all()
 
-    items = [_serialize_alert(a, user.id, int(cfg.email_escalation_hours or 24)) for a in alerts]
-    unread_count = sum(1 for it in items if not it["is_resolved"] and not it["is_read"])
-    active_count = sum(1 for it in items if not it["is_resolved"])
+    escalation_hours = int(cfg.email_escalation_hours or 24)
+    active_count = sum(1 for a in alerts if not a.is_resolved)
+    unread_count = 0
+    for a in alerts:
+        if not a.is_resolved:
+            rids = {int(x) for x in (a.read_by_user_ids or []) if str(x).isdigit()}
+            if int(user.id) not in rids:
+                unread_count += 1
+
+    items = [_serialize_alert(a, user.id, escalation_hours) for a in alerts[: max(1, int(limit))]]
     return {
         "is_recipient": True,
         "unread_count": unread_count,
@@ -733,7 +874,7 @@ def mark_all_alerts_read(db: Session, user: User) -> int:
     return updated
 
 
-def build_notification_settings_payload(db: Session) -> dict[str, Any]:
+def build_notification_settings_payload(db: Session, *, alert_limit: int = 50) -> dict[str, Any]:
     cfg = get_or_create_notification_config(db)
     smtp_cfg = _resolve_smtp_settings(cfg)
     active_users = (
@@ -742,10 +883,12 @@ def build_notification_settings_payload(db: Session) -> dict[str, Any]:
         .order_by(User.full_name.asc())
         .all()
     )
+    active_q = db.query(RawDataComplianceAlert).filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+    active_total = active_q.count()
     alerts = (
-        db.query(RawDataComplianceAlert)
-        .filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
-        .order_by(RawDataComplianceAlert.trigger_anchor_at.asc())
+        active_q
+        .order_by(RawDataComplianceAlert.trigger_anchor_at.desc())
+        .limit(max(1, int(alert_limit)))
         .all()
     )
     escalation_hours = int(cfg.email_escalation_hours or 24)
@@ -782,6 +925,7 @@ def build_notification_settings_payload(db: Session) -> dict[str, Any]:
             }
             for u in active_users
         ],
+        "active_alerts_total": active_total,
         "active_alerts": [_serialize_alert(a, None, escalation_hours) for a in alerts],
     }
 

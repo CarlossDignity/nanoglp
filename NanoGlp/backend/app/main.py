@@ -85,18 +85,23 @@ def _ensure_sqlite_columns() -> None:
         pass
 
 
+def _run_notification_escalation_once() -> None:
+    from app.services.raw_data_notifications import sync_raw_data_compliance_alerts
+
+    db = SessionLocal()
+    try:
+        sync_raw_data_compliance_alerts(db, dispatch_emails=True)
+    finally:
+        db.close()
+
+
 async def _notification_escalation_loop() -> None:
     interval = max(60, int(getattr(settings, "NOTIFICATION_POLL_SECONDS", 600) or 600))
-    from app.services.raw_data_notifications import sync_raw_data_compliance_alerts
 
     while True:
         try:
             await asyncio.sleep(interval)
-            db = SessionLocal()
-            try:
-                sync_raw_data_compliance_alerts(db, dispatch_emails=True)
-            finally:
-                db.close()
+            await asyncio.to_thread(_run_notification_escalation_once)
         except asyncio.CancelledError:
             break
         except Exception:

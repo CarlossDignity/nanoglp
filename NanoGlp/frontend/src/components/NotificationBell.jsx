@@ -29,9 +29,9 @@ export default function NotificationBell() {
 
   useEffect(() => {
     loadNotifications();
-    const timer = setInterval(loadNotifications, 60000);
+    const timer = setInterval(loadNotifications, 90000);
     return () => clearInterval(timer);
-  }, [loadNotifications, location.pathname]);
+  }, [loadNotifications]);
 
   useEffect(() => {
     const onDocClick = (e) => {

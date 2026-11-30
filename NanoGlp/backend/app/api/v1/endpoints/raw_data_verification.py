@@ -194,6 +194,8 @@ def api_create_manual_entry(
             unit=payload.unit,
             step_id=payload.step_id,
         )
+        from app.services.raw_data_notifications import invalidate_compliance_sync_cache
+        invalidate_compliance_sync_cache()
         ws = svc.build_verification_workspace(db, study, form_code=payload.form_code)
         return {
             "entry_id": entry.id,
@@ -230,6 +232,8 @@ def api_batch_save_manual_entries(
             step_id=payload.step_id,
             items=[it.model_dump() for it in payload.items],
         )
+        from app.services.raw_data_notifications import invalidate_compliance_sync_cache
+        invalidate_compliance_sync_cache()
         result["workspace"] = svc.build_verification_workspace(db, study, form_code=payload.form_code)
         return result
     except svc.VerificationServiceError as exc:
@@ -327,6 +331,8 @@ async def api_upload_scan_batch(
             filename=filename,
             pdf_bytes=pdf_bytes,
         )
+        from app.services.raw_data_notifications import invalidate_compliance_sync_cache
+        invalidate_compliance_sync_cache()
         ws = svc.build_verification_workspace(db, study, form_code=form_code)
         return {
             "batch_id": batch.id,
@@ -358,6 +364,8 @@ def api_retry_scan_batch_ocr(
             batch_id,
             current_user,
         )
+        from app.services.raw_data_notifications import invalidate_compliance_sync_cache
+        invalidate_compliance_sync_cache()
         ws = svc.build_verification_workspace(db, study, form_code=batch.form_code)
         overview = svc.build_study_report_readiness(db, study, include_supporting_check=True)
         return {

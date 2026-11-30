@@ -73,6 +73,7 @@ export default function NotificationSettingsPanel() {
 
   const [users, setUsers] = useState([]);
   const [activeAlerts, setActiveAlerts] = useState([]);
+  const [activeAlertsTotal, setActiveAlertsTotal] = useState(0);
   const [inAppIds, setInAppIds] = useState([]);
   const [emailIds, setEmailIds] = useState([]);
   const [extraEmailsText, setExtraEmailsText] = useState('');
@@ -103,6 +104,7 @@ export default function NotificationSettingsPanel() {
   const applyPayload = useCallback((d) => {
     setUsers(d.users || []);
     setActiveAlerts(d.active_alerts || []);
+    setActiveAlertsTotal(d.active_alerts_total ?? (d.active_alerts || []).length);
     setInAppIds(d.in_app_recipient_user_ids || []);
     setEmailIds(d.email_recipient_user_ids || []);
     setExtraEmailsText((d.extra_email_addresses || []).join(', '));
@@ -723,8 +725,13 @@ export default function NotificationSettingsPanel() {
       <div className="bg-white border border-[#EAECF0] rounded-xl shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#EAECF0] flex items-center justify-between">
           <h4 className="text-xs font-semibold text-[#101828]">
-            Aktif Ham Veri / Tarama Eksiklik Uyarıları ({activeAlerts.length})
+            Aktif Ham Veri / Tarama Eksiklik Uyarıları ({activeAlertsTotal})
           </h4>
+          {activeAlertsTotal > activeAlerts.length && (
+            <span className="text-[11px] text-[#667085]">
+              Son {activeAlerts.length} / {activeAlertsTotal} kayıt gösteriliyor
+            </span>
+          )}
         </div>
         {activeAlerts.length === 0 ? (
           <div className="px-5 py-6 text-center text-xs text-[#667085] flex items-center justify-center gap-1.5">

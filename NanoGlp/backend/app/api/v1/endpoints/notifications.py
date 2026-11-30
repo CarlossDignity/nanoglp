@@ -81,7 +81,6 @@ def api_get_notification_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user_admin),
 ):
-    notif_svc.sync_raw_data_compliance_alerts(db, dispatch_emails=False)
     return notif_svc.build_notification_settings_payload(db)
 
 
