@@ -15,7 +15,9 @@ import {
   EyeOff,
   KeyRound,
   SlidersHorizontal,
+  Bell,
 } from 'lucide-react';
+import NotificationSettingsPanel from '../components/NotificationSettingsPanel';
 import {
   getUsers,
   createUser,
@@ -479,16 +481,31 @@ export default function UserManagement({ onChanged }) {
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Rol Yönetimi ve Ekran Yetki Matrisi ({roleOptions.length})</span>
               </button>
+              <button
+                type="button"
+                data-testid="tab-notification-recipients"
+                onClick={() => setActiveTab('notifications')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                  activeTab === 'notifications'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>Bildirim & E-posta Alıcıları</span>
+              </button>
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={load}
-            className="flex items-center gap-1.5 text-xs font-medium text-slate-600 border border-slate-300 bg-white rounded-md px-3 py-2 hover:bg-slate-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Yenile
-          </button>
+          {activeTab !== 'notifications' && (
+            <button
+              type="button"
+              onClick={load}
+              className="flex items-center gap-1.5 text-xs font-medium text-slate-600 border border-slate-300 bg-white rounded-md px-3 py-2 hover:bg-slate-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Yenile
+            </button>
+          )}
 
           {activeTab === 'users' ? (
             <button
@@ -498,7 +515,7 @@ export default function UserManagement({ onChanged }) {
             >
               <UserPlus className="w-4 h-4" /> Yeni Kullanıcı Ekle
             </button>
-          ) : (
+          ) : activeTab === 'roles' ? (
             isSysAdmin && (
               <button
                 type="button"
@@ -517,7 +534,7 @@ export default function UserManagement({ onChanged }) {
                 <span>Yeni Rol Oluştur</span>
               </button>
             )
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -530,6 +547,8 @@ export default function UserManagement({ onChanged }) {
         </div>
       )}
 
+
+      {activeTab === 'notifications' && isSysAdmin && <NotificationSettingsPanel />}
 
       {activeTab === 'users' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">

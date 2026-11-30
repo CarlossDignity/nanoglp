@@ -1,4 +1,5 @@
 # Developer & Designer: Vioniqa
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -84,11 +85,37 @@ def _ensure_sqlite_columns() -> None:
         pass
 
 
+async def _notification_escalation_loop() -> None:
+    interval = max(60, int(getattr(settings, "NOTIFICATION_POLL_SECONDS", 600) or 600))
+    from app.services.raw_data_notifications import sync_raw_data_compliance_alerts
+
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            db = SessionLocal()
+            try:
+                sync_raw_data_compliance_alerts(db, dispatch_emails=True)
+            finally:
+                db.close()
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
-    yield
+    bg_task = asyncio.create_task(_notification_escalation_loop())
+    try:
+        yield
+    finally:
+        bg_task.cancel()
+        try:
+            await bg_task
+        except asyncio.CancelledError:
+            pass
 
 
 def create_app(is_production: bool | None = None) -> FastAPI:

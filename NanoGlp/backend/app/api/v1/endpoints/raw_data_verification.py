@@ -535,6 +535,7 @@ def api_download_unified_draft_report(
     study = _get_study_or_404(db, study_id)
     try:
         svc.authorize_study_access(db, study, current_user, action="READ")
+        svc.enforce_raw_data_and_scan_complete(db, study, action_label="Taslak rapor (Draft Report) alma")
     except svc.VerificationServiceError as exc:
         _raise_service_error(exc)
 

@@ -8,6 +8,7 @@ from app.api.v1.endpoints import (
     equipment,
     fm084,
     health,
+    notifications,
     personnel,
     raw_data_verification,
     restrictions,
@@ -31,3 +32,4 @@ api_router.include_router(documents.router)
 api_router.include_router(restrictions.router)
 api_router.include_router(capacity.router)
 api_router.include_router(samples.router)
+api_router.include_router(notifications.router)

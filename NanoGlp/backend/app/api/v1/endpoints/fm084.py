@@ -376,6 +376,10 @@ def export_study_draft_report(
     from app.services import raw_data_verification as raw_verif
 
     if raw_verif.is_dual_entry_study(db, study):
+        try:
+            raw_verif.enforce_raw_data_and_scan_complete(db, study, action_label="Taslak rapor (Draft Report) alma")
+        except raw_verif.VerificationServiceError as exc:
+            raise HTTPException(exc.status_code, exc.detail_payload or exc.message) from exc
         rows = None
         fname = ""
     else:
@@ -577,6 +581,10 @@ def export_fm084(
     if not source:
         raise HTTPException(404, "Bu çalışmaya ait FM.084 kaynağı bulunamadı.")
     if raw_verif.is_dual_entry_study(db, study):
+        try:
+            raw_verif.enforce_raw_data_and_scan_complete(db, study, action_label="Taslak rapor (Draft Report) alma")
+        except raw_verif.VerificationServiceError as exc:
+            raise HTTPException(exc.status_code, exc.detail_payload or exc.message) from exc
         rows = None
     elif review is not None:
         try:

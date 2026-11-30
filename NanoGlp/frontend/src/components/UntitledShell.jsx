@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { ALL_NAV_SECTIONS } from './Sidebar';
+import NotificationBell from './NotificationBell';
 import { useAuth } from '../state/AuthContext';
 import { ThemeLanguageControls, usePreferences } from '../state/PreferencesContext';
 import { ROLE_LABEL } from '../utils/format';
@@ -263,6 +264,8 @@ export default function UntitledShell({ badges = {}, children }) {
                 {isExecutive ? t('İzleme Modu', 'View Only') : t('Salt Okunur', 'Read Only')}
               </span>
             )}
+
+            {user && <NotificationBell />}
 
             <ThemeLanguageControls variant="header" />
 

@@ -29,6 +29,7 @@ import {
   linkSharedRawSource,
   recordCustomerDraftApproval,
   approveFinalReportRawData,
+  completeStudy,
   downloadUnifiedDraftReportDocx,
   uploadStudyRawForm,
   extractError,
@@ -433,6 +434,38 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
         setError(`${detail.message} — ${detail.blocking_reasons.slice(0, 3).join(' | ')}`);
       } else {
         setError(extractError(err, 'Nihai rapor serbest bırakılamadı.'));
+      }
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleDownloadDraft = async () => {
+    setBusy('Taslak rapor hazırlanıyor…');
+    setError('');
+    try {
+      await downloadUnifiedDraftReportDocx(study.id, study.study_code);
+    } catch (err) {
+      setError(await extractBlobError(err, 'Eksik ham veri veya tarama olduğu için taslak rapor indirilemedi.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleCompleteStudy = async () => {
+    setBusy('Çalışma sonlandırılıyor…');
+    setError('');
+    setNotice('');
+    try {
+      await completeStudy(study.id);
+      setNotice(`'${study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı.`);
+      await loadAll();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      if (detail && typeof detail === 'object' && Array.isArray(detail.blocking_reasons)) {
+        setError(`${detail.message} — ${detail.blocking_reasons.slice(0, 3).join(' | ')}`);
+      } else {
+        setError(extractError(err, 'Çalışma sonlandırılamadı.'));
       }
     } finally {
       setBusy('');
@@ -1190,10 +1223,41 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadUnifiedDraftReportDocx(study.id, study.study_code)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                    data-testid="download-draft-report-btn"
+                    onClick={handleDownloadDraft}
+                    disabled={!overview.raw_data_and_scans_complete || Boolean(busy)}
+                    title={
+                      overview.raw_data_and_scans_complete
+                        ? 'Taslak Rapor İndir (.docx)'
+                        : 'Eksik ham veri veya yüklenmemiş tarama (PDF) varken taslak rapor alınamaz.'
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
+                      overview.raw_data_and_scans_complete
+                        ? 'border border-[#D0D5DD] bg-white text-[#344054] hover:bg-[#F9FAFB]'
+                        : 'border border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] opacity-70 cursor-not-allowed'
+                    }`}
                   >
-                    <FileDown className="h-3.5 w-3.5" /> Taslak Rapor İndir (.docx)
+                    {overview.raw_data_and_scans_complete ? <FileDown className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                    Taslak Rapor İndir (.docx)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="complete-study-btn"
+                    onClick={handleCompleteStudy}
+                    disabled={!overview.raw_data_and_scans_complete || Boolean(busy) || study.status === 'COMPLETED'}
+                    title={
+                      overview.raw_data_and_scans_complete
+                        ? 'Çalışmayı Sonlandır'
+                        : 'Eksik ham veri veya yüklenmemiş tarama (PDF) varken çalışma sonlandırılamaz.'
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
+                      overview.raw_data_and_scans_complete
+                        ? 'bg-[#027A48] text-white hover:bg-[#05603A]'
+                        : 'border border-[#FECDCA] bg-[#FEF3F2] text-[#B42318] opacity-70 cursor-not-allowed'
+                    }`}
+                  >
+                    {overview.raw_data_and_scans_complete ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                    {study.status === 'COMPLETED' ? 'Çalışma Tamamlandı' : 'Çalışmayı Sonlandır'}
                   </button>
                   <button
                     type="button"
@@ -1210,6 +1274,25 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                   </button>
                 </div>
               </div>
+
+              {!overview.raw_data_and_scans_complete && (
+                <div
+                  data-testid="missing-raw-or-scan-gate-banner"
+                  className="rounded-xl border border-[#FECDCA] bg-[#FEF3F2] px-4 py-3 text-xs text-[#B42318] flex items-start gap-2.5"
+                >
+                  <Lock className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold">
+                      Eksik ham veri veya yüklenmemiş tarama (PDF) nedeniyle çalışma sonlandırılamaz ve Draft Report alınamaz.
+                    </div>
+                    {overview.missing_raw_or_scan_reasons?.length > 0 && (
+                      <div className="mt-1 text-[11px] text-[#7A271A]">
+                        {overview.missing_raw_or_scan_reasons.slice(0, 3).join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
 
               {overview.blocking_items?.length > 0 && (

@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 25
     MAX_PARSE_CHARS: int = 60000
 
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM_EMAIL: Optional[str] = None
+    SMTP_USE_TLS: bool = True
+    NOTIFICATION_POLL_SECONDS: int = 600
+
     @property
     def is_production(self) -> bool:
         env_val = (os.environ.get("ENV") or os.environ.get("APP_ENV") or self.ENV or self.APP_ENV or "").strip().lower()

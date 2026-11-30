@@ -3326,6 +3326,63 @@ def build_reviewer_queue(db: Session, study: Study) -> dict[str, Any]:
     }
 
 
+def check_study_raw_data_and_scan_completeness(
+    db: Session,
+    study: Study,
+) -> tuple[bool, list[str]]:
+    """Çalışmadaki tüm uygulanabilir formlar için zorunlu ham verilerin VE taranmış PDF kaynaklarının eksiksiz olduğunu denetler."""
+    prof = get_study_form_profile(study)
+    all_entry_codes = prof["manual_forms"] + prof["shared_or_manual_forms"]
+    reasons: list[str] = []
+
+    for code in all_entry_codes:
+        ws = build_verification_workspace(db, study, code)
+        if ws["shared_source_link"] is not None:
+            continue
+
+        short_name = ws["form_template"]["short_name"]
+        by_page: dict[str, list[dict[str, Any]]] = {}
+        for row in ws["rows"]:
+            if not row.get("required"):
+                continue
+            by_page.setdefault(row["page_key"], []).append(row)
+
+        for pk, rows in by_page.items():
+            page_label = rows[0].get("page_label") or pk
+            missing_manual = [r for r in rows if r.get("manual_entry") is None]
+            has_scan = any(r.get("has_valid_scan_source") for r in rows)
+
+            if missing_manual:
+                reasons.append(
+                    f"{short_name} ({page_label}): {len(missing_manual)}/{len(rows)} zorunlu ham veri girişi eksik."
+                )
+            if not has_scan:
+                reasons.append(
+                    f"{short_name} ({page_label}): Taranmış PDF kaynağı yüklenmemiş veya eşleştirilmemiş."
+                )
+
+    return len(reasons) == 0, reasons
+
+
+def enforce_raw_data_and_scan_complete(
+    db: Session,
+    study: Study,
+    *,
+    action_label: str = "İşlem",
+) -> None:
+    ok, reasons = check_study_raw_data_and_scan_completeness(db, study)
+    if not ok:
+        raise VerificationServiceError(
+            f"{action_label} engellendi: Eksik ham veri girişi veya yüklenmemiş tarama (PDF) bulunuyor.",
+            status_code=409,
+            detail_payload={
+                "code": "MISSING_RAW_DATA_OR_SCAN",
+                "message": f"{action_label} engellendi: Eksik ham veri girişi veya yüklenmemiş tarama (PDF) bulunuyor.",
+                "blocking_reasons": reasons,
+            },
+        )
+
+
 def build_study_report_readiness(
     db: Session,
     study: Study,
@@ -3486,6 +3543,7 @@ def build_study_report_readiness(
     )
 
     blocking_reasons = [b["message"] for b in blocking_items]
+    raw_scan_ok, missing_raw_or_scan_reasons = check_study_raw_data_and_scan_completeness(db, study)
 
     return {
         "study_id": study.id,
@@ -3494,6 +3552,8 @@ def build_study_report_readiness(
         "template_code": study.template_code,
         "raw_data_mode": "DUAL_ENTRY" if is_dual_entry_study(db, study) else "LEGACY_PDF_ONLY",
         "draft_fingerprint": draft_fingerprint,
+        "raw_data_and_scans_complete": raw_scan_ok,
+        "missing_raw_or_scan_reasons": missing_raw_or_scan_reasons,
         "internal_verification_ready": internal_verification_ready,
         "customer_approval_valid": customer_approval_valid_for_current_draft,
         "can_release_final_report": internal_verification_ready and customer_approval_valid_for_current_draft,

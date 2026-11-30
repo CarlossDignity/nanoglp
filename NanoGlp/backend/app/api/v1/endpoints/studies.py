@@ -19,7 +19,8 @@ from app.models.raw_data_verification import (
     RawSharedSourceLink,
 )
 from app.models.sample import SampleRecord
-from app.models.study import Study
+from app.models.notifications import RawDataComplianceAlert
+from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep
 from app.models.user import User
 from app.schemas.study import StudyOut, StudyCreate
@@ -124,6 +125,7 @@ def purge_study_cascade(db: Session, study: Study, *, delete_linked_sample: bool
 
     db.query(RawReportApproval).filter(RawReportApproval.study_id == sid).delete(synchronize_session=False)
     db.query(RawDraftApproval).filter(RawDraftApproval.study_id == sid).delete(synchronize_session=False)
+    db.query(RawDataComplianceAlert).filter(RawDataComplianceAlert.study_id == sid).delete(synchronize_session=False)
     db.query(RawSharedSourceLink).filter(
         or_(RawSharedSourceLink.study_id == sid, RawSharedSourceLink.source_study_id == sid)
     ).delete(synchronize_session=False)
@@ -181,6 +183,7 @@ def reset_all_operational_data(
 
     db.query(RawReportApproval).delete(synchronize_session=False)
     db.query(RawDraftApproval).delete(synchronize_session=False)
+    db.query(RawDataComplianceAlert).delete(synchronize_session=False)
     db.query(RawSharedSourceLink).delete(synchronize_session=False)
     db.query(RawFieldVerification).delete(synchronize_session=False)
     db.query(RawScanFieldReading).delete(synchronize_session=False)
@@ -251,3 +254,44 @@ def delete_study_by_id(
     )
     db.commit()
     return {"status": "success", **summary}
+
+
+@router.post(
+    "/{study_id}/complete",
+    summary="GLP Çalışmasını Sonlandır / Bitir (Eksik Ham Veri veya Tarama Varsa Engellenir)",
+)
+def complete_study(
+    study_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_management_write),
+):
+    from app.services import raw_data_verification as raw_svc
+
+    study = db.query(Study).filter(Study.id == study_id).first()
+    if not study:
+        raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")
+
+    if study.status == StudyStatus.COMPLETED:
+        return {"status": "COMPLETED", "study_id": study.id, "study_code": study.study_code}
+
+    try:
+        raw_svc.enforce_raw_data_and_scan_complete(db, study, action_label="Çalışmayı sonlandırma")
+    except raw_svc.VerificationServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
+
+    old_status = study.status.value if hasattr(study.status, "value") else str(study.status)
+    study.status = StudyStatus.COMPLETED
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            user_email=current_user.email,
+            entity_name="Study",
+            entity_id=study.id,
+            action="COMPLETE_STUDY",
+            old_values={"status": old_status},
+            new_values={"status": StudyStatus.COMPLETED.value},
+            reason=f"{current_user.full_name}: '{study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı.",
+        )
+    )
+    db.commit()
+    return {"status": StudyStatus.COMPLETED.value, "study_id": study.id, "study_code": study.study_code}

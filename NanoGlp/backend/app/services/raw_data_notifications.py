@@ -1,0 +1,685 @@
+# Developer & Designer: Vioniqa
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+from email.message import EmailMessage
+import re
+import smtplib
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session, selectinload
+
+from app.config import settings
+from app.models.audit_log import AuditLog
+from app.models.notifications import RawDataComplianceAlert, RawDataNotificationConfig
+from app.models.study import Study, StudyStatus
+from app.models.study_step import StudyStep
+from app.models.user import User
+from app.services import raw_data_verification as raw_svc
+from app.utils.facility_time import FACILITY_TZ
+
+ALERT_MISSING_RAW_DATA = "MISSING_RAW_DATA"
+ALERT_MISSING_SCAN = "MISSING_SCAN"
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _utc_now() -> datetime:
+    return raw_svc._server_utc_now()
+
+
+def _facility_now() -> datetime:
+    return raw_svc._server_facility_now()
+
+
+def _local_midnight_to_utc(d: date) -> datetime:
+    dt_local = datetime.combine(d, time.min, tzinfo=FACILITY_TZ)
+    return dt_local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _parse_iso_utc(val: Optional[str]) -> Optional[datetime]:
+    if not val:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(val))
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt
+    except ValueError:
+        return None
+
+
+def get_or_create_notification_config(db: Session) -> RawDataNotificationConfig:
+    cfg = db.query(RawDataNotificationConfig).filter(RawDataNotificationConfig.id == 1).first()
+    if cfg is not None:
+        return cfg
+
+    cfg = RawDataNotificationConfig(
+        id=1,
+        in_app_recipient_user_ids=[],
+        email_recipient_user_ids=[],
+        extra_email_addresses=[],
+        email_escalation_hours=24,
+        smtp_port=settings.SMTP_PORT or 587,
+        smtp_use_tls=bool(settings.SMTP_USE_TLS),
+    )
+    db.add(cfg)
+    db.commit()
+    db.refresh(cfg)
+    return cfg
+
+
+def _resolve_smtp_settings(cfg: RawDataNotificationConfig) -> dict[str, Any]:
+    host = (cfg.smtp_host or settings.SMTP_HOST or "").strip()
+    port = int(cfg.smtp_port or settings.SMTP_PORT or 587)
+    username = (cfg.smtp_username or settings.SMTP_USERNAME or "").strip()
+    password = (cfg.smtp_password or settings.SMTP_PASSWORD or "").strip()
+    from_email = (cfg.smtp_from_email or settings.SMTP_FROM_EMAIL or username or "noreply@nanolab-glp.local").strip()
+    use_tls = bool(cfg.smtp_use_tls if cfg.smtp_host else settings.SMTP_USE_TLS)
+    return {
+        "configured": bool(host),
+        "host": host,
+        "port": port,
+        "username": username,
+        "password": password,
+        "from_email": from_email,
+        "use_tls": use_tls,
+    }
+
+
+def _send_email_smtp(
+    smtp_cfg: dict[str, Any],
+    recipients: list[str],
+    subject: str,
+    body_text: str,
+) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = smtp_cfg["from_email"]
+    msg["To"] = ", ".join(recipients)
+    msg.set_content(body_text)
+
+    with smtplib.SMTP(smtp_cfg["host"], smtp_cfg["port"], timeout=15) as server:
+        server.ehlo()
+        if smtp_cfg["use_tls"]:
+            server.starttls()
+            server.ehlo()
+        if smtp_cfg["username"] and smtp_cfg["password"]:
+            server.login(smtp_cfg["username"], smtp_cfg["password"])
+        server.send_message(msg)
+
+
+def _resolve_email_recipients(db: Session, cfg: RawDataNotificationConfig) -> list[str]:
+    emails: list[str] = []
+    seen: set[str] = set()
+
+    uid_list = [int(uid) for uid in (cfg.email_recipient_user_ids or []) if str(uid).isdigit()]
+    if uid_list:
+        users = (
+            db.query(User)
+            .filter(User.id.in_(uid_list), User.is_active == True)  # noqa: E712
+            .all()
+        )
+        for u in users:
+            em = str(u.email or "").strip()
+            if em and _EMAIL_RE.match(em) and em.lower() not in seen:
+                seen.add(em.lower())
+                emails.append(em)
+
+    for raw_em in cfg.extra_email_addresses or []:
+        em = str(raw_em or "").strip()
+        if em and _EMAIL_RE.match(em) and em.lower() not in seen:
+            seen.add(em.lower())
+            emails.append(em)
+
+    return emails
+
+
+def update_notification_config(
+    db: Session,
+    actor: User,
+    *,
+    in_app_recipient_user_ids: Optional[list[int]] = None,
+    email_recipient_user_ids: Optional[list[int]] = None,
+    extra_email_addresses: Optional[list[str]] = None,
+    email_escalation_hours: Optional[int] = None,
+    smtp_host: Optional[str] = None,
+    smtp_port: Optional[int] = None,
+    smtp_username: Optional[str] = None,
+    smtp_password: Optional[str] = None,
+    smtp_from_email: Optional[str] = None,
+    smtp_use_tls: Optional[bool] = None,
+) -> RawDataNotificationConfig:
+    cfg = get_or_create_notification_config(db)
+    old_snapshot = {
+        "in_app_recipient_user_ids": list(cfg.in_app_recipient_user_ids or []),
+        "email_recipient_user_ids": list(cfg.email_recipient_user_ids or []),
+        "extra_email_addresses": list(cfg.extra_email_addresses or []),
+        "email_escalation_hours": cfg.email_escalation_hours,
+        "smtp_host": cfg.smtp_host,
+        "smtp_port": cfg.smtp_port,
+    }
+
+    valid_uids = {u[0] for u in db.query(User.id).filter(User.is_active == True).all()}  # noqa: E712
+
+    if in_app_recipient_user_ids is not None:
+        clean_in_app = []
+        for uid in in_app_recipient_user_ids:
+            if int(uid) in valid_uids and int(uid) not in clean_in_app:
+                clean_in_app.append(int(uid))
+        cfg.in_app_recipient_user_ids = clean_in_app
+
+    if email_recipient_user_ids is not None:
+        clean_email = []
+        for uid in email_recipient_user_ids:
+            if int(uid) in valid_uids and int(uid) not in clean_email:
+                clean_email.append(int(uid))
+        cfg.email_recipient_user_ids = clean_email
+
+    if extra_email_addresses is not None:
+        clean_extra = []
+        for raw_em in extra_email_addresses:
+            em = str(raw_em or "").strip()
+            if em and _EMAIL_RE.match(em) and em.lower() not in {x.lower() for x in clean_extra}:
+                clean_extra.append(em)
+        cfg.extra_email_addresses = clean_extra
+
+    if email_escalation_hours is not None:
+        hrs = max(1, min(168, int(email_escalation_hours)))
+        cfg.email_escalation_hours = hrs
+
+    if smtp_host is not None:
+        cfg.smtp_host = smtp_host.strip() or None
+    if smtp_port is not None:
+        cfg.smtp_port = max(1, min(65535, int(smtp_port)))
+    if smtp_username is not None:
+        cfg.smtp_username = smtp_username.strip() or None
+    if smtp_password is not None and smtp_password != "********":
+        cfg.smtp_password = smtp_password.strip() or None
+    if smtp_from_email is not None:
+        cfg.smtp_from_email = smtp_from_email.strip() or None
+    if smtp_use_tls is not None:
+        cfg.smtp_use_tls = bool(smtp_use_tls)
+
+    cfg.updated_by_id = actor.id
+    cfg.updated_by_name = actor.full_name
+    cfg.updated_at = _utc_now()
+
+    db.add(
+        AuditLog(
+            user_id=actor.id,
+            user_email=actor.email,
+            entity_name="RawDataNotificationConfig",
+            entity_id=cfg.id,
+            action="UPDATE_NOTIFICATION_CONFIG",
+            old_values=old_snapshot,
+            new_values={
+                "in_app_recipient_user_ids": list(cfg.in_app_recipient_user_ids or []),
+                "email_recipient_user_ids": list(cfg.email_recipient_user_ids or []),
+                "extra_email_addresses": list(cfg.extra_email_addresses or []),
+                "email_escalation_hours": cfg.email_escalation_hours,
+                "smtp_host": cfg.smtp_host,
+                "smtp_port": cfg.smtp_port,
+            },
+            reason="Ham veri & tarama bildirim alıcı ayarları güncellendi",
+        )
+    )
+    db.commit()
+    db.refresh(cfg)
+    return cfg
+
+
+def _resolve_responsible_person(
+    study: Study,
+    step_by_id: dict[int, StudyStep],
+    step_id: Optional[int],
+    manual_rows: list[dict[str, Any]],
+) -> tuple[Optional[int], str]:
+    for r in manual_rows:
+        me = r.get("manual_entry")
+        if me and me.get("entered_by_name"):
+            return me.get("entered_by_id"), str(me["entered_by_name"])
+
+    if step_id and step_id in step_by_id:
+        st = step_by_id[step_id]
+        if st.assignees:
+            names = ", ".join(u.full_name for u in st.assignees if u.full_name)
+            return st.assignees[0].id, names or st.assignees[0].username
+
+    if study.study_director is not None:
+        return study.study_director.id, study.study_director.full_name
+
+    return None, "Sorumlu Personel"
+
+
+def sync_raw_data_compliance_alerts(
+    db: Session,
+    *,
+    dispatch_emails: bool = True,
+) -> dict[str, Any]:
+    cfg = get_or_create_notification_config(db)
+    local_now = _facility_now()
+    today_local = local_now.date()
+    utc_now = _utc_now()
+    escalation_hours = int(cfg.email_escalation_hours or 24)
+
+    active_studies = (
+        db.query(Study)
+        .options(selectinload(Study.study_director))
+        .filter(Study.status.in_([StudyStatus.APPROVED, StudyStatus.IN_PROGRESS]))
+        .all()
+    )
+
+    active_study_ids = [s.id for s in active_studies]
+    step_by_id: dict[int, StudyStep] = {}
+    if active_study_ids:
+        steps = (
+            db.query(StudyStep)
+            .options(selectinload(StudyStep.assignees))
+            .filter(StudyStep.study_id.in_(active_study_ids))
+            .all()
+        )
+        step_by_id = {st.id: st for st in steps}
+
+    desired_keys: dict[tuple[int, str, str, str], dict[str, Any]] = {}
+
+    for study in active_studies:
+        prof = raw_svc.get_study_form_profile(study)
+        form_codes = list(prof.get("manual_forms") or [])
+        for fcode in form_codes:
+            ws = raw_svc.build_verification_workspace(db, study, fcode)
+            if ws.get("shared_source_link") is not None:
+                continue
+
+            short_name = ws["form_template"]["short_name"]
+            form_title = ws["form_template"]["title"]
+
+            by_page: dict[str, list[dict[str, Any]]] = {}
+            for row in ws["rows"]:
+                if not row.get("required"):
+                    continue
+                by_page.setdefault(row["page_key"], []).append(row)
+
+            for pk, rows in by_page.items():
+                page_label = rows[0].get("page_label") or pk
+                step_id = rows[0].get("step_id")
+                planned_str = rows[0].get("planned_date")
+                planned_d = date.fromisoformat(planned_str) if planned_str else None
+
+                missing_manual_rows = [r for r in rows if r.get("manual_entry") is None]
+                entered_manual_rows = [r for r in rows if r.get("manual_entry") is not None]
+                has_valid_scan = any(r.get("has_valid_scan_source") for r in rows)
+
+                if planned_d is not None and today_local > planned_d and missing_manual_rows:
+                    resp_id, resp_name = _resolve_responsible_person(study, step_by_id, step_id, [])
+                    anchor_utc = _local_midnight_to_utc(planned_d + timedelta(days=1))
+                    planned_tr = planned_d.strftime("%d.%m.%Y")
+                    msg = (
+                        f"{resp_name}, {study.study_code} çalışmasının {short_name} ({page_label}) "
+                        f"ham verisini girmedi (Planlanan: {planned_tr}, eksik alan: {len(missing_manual_rows)}/{len(rows)})."
+                    )
+                    desired_keys[(study.id, fcode, pk, ALERT_MISSING_RAW_DATA)] = {
+                        "study_id": study.id,
+                        "study_code": study.study_code,
+                        "form_code": fcode,
+                        "form_title": form_title,
+                        "page_key": pk,
+                        "page_label": page_label,
+                        "step_id": step_id,
+                        "responsible_user_id": resp_id,
+                        "responsible_user_name": resp_name,
+                        "alert_type": ALERT_MISSING_RAW_DATA,
+                        "planned_date": planned_d,
+                        "trigger_anchor_at": anchor_utc,
+                        "message": msg,
+                    }
+
+                if entered_manual_rows and not has_valid_scan:
+                    resp_id, resp_name = _resolve_responsible_person(study, step_by_id, step_id, entered_manual_rows)
+                    recorded_times = [
+                        _parse_iso_utc(r["manual_entry"].get("first_recorded_at"))
+                        for r in entered_manual_rows
+                    ]
+                    valid_times = [dt for dt in recorded_times if dt is not None]
+                    anchor_utc = min(valid_times) if valid_times else utc_now
+                    msg = (
+                        f"{resp_name}, {study.study_code} çalışmasının {short_name} ({page_label}) "
+                        f"ham verisini girdi ancak taramasını yüklemedi."
+                    )
+                    desired_keys[(study.id, fcode, pk, ALERT_MISSING_SCAN)] = {
+                        "study_id": study.id,
+                        "study_code": study.study_code,
+                        "form_code": fcode,
+                        "form_title": form_title,
+                        "page_key": pk,
+                        "page_label": page_label,
+                        "step_id": step_id,
+                        "responsible_user_id": resp_id,
+                        "responsible_user_name": resp_name,
+                        "alert_type": ALERT_MISSING_SCAN,
+                        "planned_date": planned_d,
+                        "trigger_anchor_at": anchor_utc,
+                        "message": msg,
+                    }
+
+    existing_alerts = db.query(RawDataComplianceAlert).all()
+    existing_map = {
+        (a.study_id, a.form_code, a.page_key, a.alert_type): a
+        for a in existing_alerts
+    }
+
+    created_count = 0
+    resolved_count = 0
+
+    for key, payload in desired_keys.items():
+        rec = existing_map.get(key)
+        if rec is None:
+            rec = RawDataComplianceAlert(
+                **payload,
+                is_resolved=False,
+                read_by_user_ids=[],
+                email_status="PENDING",
+                email_recipients=[],
+            )
+            db.add(rec)
+            created_count += 1
+        else:
+            was_resolved = rec.is_resolved
+            rec.study_code = payload["study_code"]
+            rec.form_title = payload["form_title"]
+            rec.page_label = payload["page_label"]
+            rec.step_id = payload["step_id"]
+            rec.responsible_user_id = payload["responsible_user_id"]
+            rec.responsible_user_name = payload["responsible_user_name"]
+            rec.planned_date = payload["planned_date"]
+            rec.trigger_anchor_at = payload["trigger_anchor_at"]
+            rec.message = payload["message"]
+            if was_resolved:
+                rec.is_resolved = False
+                rec.resolved_at = None
+                rec.read_by_user_ids = []
+                rec.email_status = "PENDING"
+                rec.email_sent_at = None
+                rec.email_error = None
+            rec.updated_at = utc_now
+
+    for key, rec in existing_map.items():
+        if key not in desired_keys and not rec.is_resolved:
+            rec.is_resolved = True
+            rec.resolved_at = utc_now
+            rec.updated_at = utc_now
+            resolved_count += 1
+
+    db.flush()
+
+    emails_sent = 0
+    emails_skipped = 0
+    emails_failed = 0
+
+    if dispatch_emails:
+        active_alerts = (
+            db.query(RawDataComplianceAlert)
+            .filter(
+                RawDataComplianceAlert.is_resolved == False,  # noqa: E712
+                RawDataComplianceAlert.email_sent_at.is_(None),
+            )
+            .all()
+        )
+        recipients = _resolve_email_recipients(db, cfg)
+        smtp_cfg = _resolve_smtp_settings(cfg)
+        threshold_delta = timedelta(hours=escalation_hours)
+
+        for alert in active_alerts:
+            elapsed = utc_now - alert.trigger_anchor_at
+            if elapsed < threshold_delta:
+                continue
+
+            if not recipients:
+                alert.email_status = "SKIPPED_NO_RECIPIENTS"
+                alert.email_error = "E-posta alıcısı tanımlanmamış."
+                emails_skipped += 1
+                continue
+
+            if not smtp_cfg["configured"]:
+                alert.email_status = "SKIPPED_NO_SMTP"
+                alert.email_error = "SMTP sunucusu yapılandırılmamış."
+                emails_skipped += 1
+                continue
+
+            type_tr = "Ham Veri Eksik (+24s)" if alert.alert_type == ALERT_MISSING_RAW_DATA else "Tarama PDF Eksik (+24s)"
+            subject = f"[NanoLab GLP] {type_tr} — {alert.study_code} / {alert.form_code}"
+            hours_overdue = int(elapsed.total_seconds() // 3600)
+            body = (
+                "Merhaba,\n\n"
+                f"NanoLab GLP sisteminde +{escalation_hours} saati aşan ham veri / tarama eksikliği tespit edilmiştir:\n\n"
+                f"- Çalışma Kodu: {alert.study_code}\n"
+                f"- Form / Sayfa: {alert.form_title} — {alert.page_label}\n"
+                f"- Sorumlu Personel: {alert.responsible_user_name}\n"
+                f"- Bildirim: {alert.message}\n"
+                f"- Geçen Süre: yaklaşık {hours_overdue} saat\n\n"
+                "Eksik ham veri ve tarama tamamlanmadan çalışma sonlandırılamaz ve taslak rapor (Draft Report) oluşturulamaz.\n\n"
+                "NanoLab GLP Yönetim Sistemi"
+            )
+            try:
+                _send_email_smtp(smtp_cfg, recipients, subject, body)
+                alert.email_status = "SENT"
+                alert.email_sent_at = utc_now
+                alert.email_recipients = list(recipients)
+                alert.email_error = None
+                emails_sent += 1
+                db.add(
+                    AuditLog(
+                        user_id=None,
+                        user_email=smtp_cfg["from_email"],
+                        entity_name="RawDataComplianceAlert",
+                        entity_id=alert.id,
+                        action="SEND_RAW_DATA_ESCALATION_EMAIL",
+                        new_values={
+                            "study_code": alert.study_code,
+                            "form_code": alert.form_code,
+                            "page_key": alert.page_key,
+                            "alert_type": alert.alert_type,
+                            "recipients": list(recipients),
+                            "escalation_hours": escalation_hours,
+                        },
+                        reason=alert.message,
+                    )
+                )
+            except Exception as exc:
+                alert.email_status = "FAILED"
+                alert.email_error = str(exc)[:500]
+                emails_failed += 1
+
+    db.commit()
+
+    active_total = (
+        db.query(RawDataComplianceAlert)
+        .filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+        .count()
+    )
+    return {
+        "active_alerts": active_total,
+        "created": created_count,
+        "resolved": resolved_count,
+        "emails_sent": emails_sent,
+        "emails_skipped": emails_skipped,
+        "emails_failed": emails_failed,
+        "checked_at": utc_now.isoformat(),
+    }
+
+
+def _serialize_alert(alert: RawDataComplianceAlert, user_id: Optional[int], escalation_hours: int) -> dict[str, Any]:
+    utc_now = _utc_now()
+    elapsed_hours = max(0.0, (utc_now - alert.trigger_anchor_at).total_seconds() / 3600.0) if alert.trigger_anchor_at else 0.0
+    read_ids = [int(x) for x in (alert.read_by_user_ids or []) if str(x).isdigit()]
+    is_read = bool(user_id is not None and int(user_id) in read_ids)
+    return {
+        "id": alert.id,
+        "study_id": alert.study_id,
+        "study_code": alert.study_code,
+        "form_code": alert.form_code,
+        "form_title": alert.form_title,
+        "page_key": alert.page_key,
+        "page_label": alert.page_label,
+        "step_id": alert.step_id,
+        "responsible_user_id": alert.responsible_user_id,
+        "responsible_user_name": alert.responsible_user_name,
+        "alert_type": alert.alert_type,
+        "planned_date": alert.planned_date.isoformat() if alert.planned_date else None,
+        "trigger_anchor_at": alert.trigger_anchor_at.isoformat() if alert.trigger_anchor_at else None,
+        "elapsed_hours": round(elapsed_hours, 1),
+        "email_due": elapsed_hours >= escalation_hours,
+        "message": alert.message,
+        "is_resolved": alert.is_resolved,
+        "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
+        "is_read": is_read,
+        "email_status": alert.email_status,
+        "email_sent_at": alert.email_sent_at.isoformat() if alert.email_sent_at else None,
+        "email_recipients": list(alert.email_recipients or []),
+        "email_error": alert.email_error,
+        "created_at": alert.created_at.isoformat() if alert.created_at else None,
+    }
+
+
+def get_in_app_notifications_for_user(
+    db: Session,
+    user: User,
+    *,
+    include_resolved: bool = False,
+    run_sync: bool = True,
+) -> dict[str, Any]:
+    if run_sync:
+        sync_raw_data_compliance_alerts(db, dispatch_emails=True)
+
+    cfg = get_or_create_notification_config(db)
+    in_app_ids = {int(x) for x in (cfg.in_app_recipient_user_ids or []) if str(x).isdigit()}
+    is_recipient = int(user.id) in in_app_ids
+
+    if not is_recipient:
+        return {
+            "is_recipient": False,
+            "unread_count": 0,
+            "active_count": 0,
+            "items": [],
+        }
+
+    q = db.query(RawDataComplianceAlert)
+    if not include_resolved:
+        q = q.filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+    alerts = q.order_by(RawDataComplianceAlert.is_resolved.asc(), RawDataComplianceAlert.trigger_anchor_at.asc()).all()
+
+    items = [_serialize_alert(a, user.id, int(cfg.email_escalation_hours or 24)) for a in alerts]
+    unread_count = sum(1 for it in items if not it["is_resolved"] and not it["is_read"])
+    active_count = sum(1 for it in items if not it["is_resolved"])
+    return {
+        "is_recipient": True,
+        "unread_count": unread_count,
+        "active_count": active_count,
+        "items": items,
+    }
+
+
+def mark_alert_read(db: Session, user: User, alert_id: int) -> bool:
+    alert = db.query(RawDataComplianceAlert).filter(RawDataComplianceAlert.id == alert_id).first()
+    if alert is None:
+        return False
+    read_ids = [int(x) for x in (alert.read_by_user_ids or []) if str(x).isdigit()]
+    if int(user.id) not in read_ids:
+        read_ids.append(int(user.id))
+        alert.read_by_user_ids = read_ids
+        db.commit()
+    return True
+
+
+def mark_all_alerts_read(db: Session, user: User) -> int:
+    alerts = (
+        db.query(RawDataComplianceAlert)
+        .filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+        .all()
+    )
+    updated = 0
+    for alert in alerts:
+        read_ids = [int(x) for x in (alert.read_by_user_ids or []) if str(x).isdigit()]
+        if int(user.id) not in read_ids:
+            read_ids.append(int(user.id))
+            alert.read_by_user_ids = read_ids
+            updated += 1
+    if updated:
+        db.commit()
+    return updated
+
+
+def build_notification_settings_payload(db: Session) -> dict[str, Any]:
+    cfg = get_or_create_notification_config(db)
+    smtp_cfg = _resolve_smtp_settings(cfg)
+    active_users = (
+        db.query(User)
+        .filter(User.is_active == True)  # noqa: E712
+        .order_by(User.full_name.asc())
+        .all()
+    )
+    alerts = (
+        db.query(RawDataComplianceAlert)
+        .filter(RawDataComplianceAlert.is_resolved == False)  # noqa: E712
+        .order_by(RawDataComplianceAlert.trigger_anchor_at.asc())
+        .all()
+    )
+    escalation_hours = int(cfg.email_escalation_hours or 24)
+    return {
+        "in_app_recipient_user_ids": [int(x) for x in (cfg.in_app_recipient_user_ids or []) if str(x).isdigit()],
+        "email_recipient_user_ids": [int(x) for x in (cfg.email_recipient_user_ids or []) if str(x).isdigit()],
+        "extra_email_addresses": list(cfg.extra_email_addresses or []),
+        "email_escalation_hours": escalation_hours,
+        "smtp": {
+            "configured": smtp_cfg["configured"],
+            "host": cfg.smtp_host or "",
+            "port": int(cfg.smtp_port or 587),
+            "username": cfg.smtp_username or "",
+            "has_password": bool(cfg.smtp_password or settings.SMTP_PASSWORD),
+            "from_email": cfg.smtp_from_email or "",
+            "use_tls": bool(cfg.smtp_use_tls),
+            "env_fallback_active": bool(not cfg.smtp_host and settings.SMTP_HOST),
+        },
+        "updated_by_name": cfg.updated_by_name,
+        "updated_at": cfg.updated_at.isoformat() if cfg.updated_at else None,
+        "users": [
+            {
+                "id": u.id,
+                "username": u.username,
+                "full_name": u.full_name,
+                "email": u.email,
+                "role": u.role.value if hasattr(u.role, "value") else str(u.role),
+            }
+            for u in active_users
+        ],
+        "active_alerts": [_serialize_alert(a, None, escalation_hours) for a in alerts],
+    }
+
+
+def send_test_notification_email(db: Session, actor: User, target_email: Optional[str] = None) -> dict[str, Any]:
+    cfg = get_or_create_notification_config(db)
+    smtp_cfg = _resolve_smtp_settings(cfg)
+    if not smtp_cfg["configured"]:
+        raise ValueError("SMTP sunucusu yapılandırılmamış. Önce SMTP sunucu bilgilerini kaydedin veya backend/.env içine ekleyin.")
+
+    recipients: list[str] = []
+    if target_email and _EMAIL_RE.match(target_email.strip()):
+        recipients = [target_email.strip()]
+    else:
+        recipients = _resolve_email_recipients(db, cfg)
+
+    if not recipients:
+        raise ValueError("Test e-postası göndermek için en az bir e-posta alıcısı seçili olmalıdır.")
+
+    _send_email_smtp(
+        smtp_cfg,
+        recipients,
+        "[NanoLab GLP] Ham Veri & Tarama Bildirim Test E-postası",
+        (
+            "Merhaba,\n\n"
+            f"Bu e-posta, NanoLab GLP Ham Veri & Tarama +24 saat e-posta bildirim ayarlarını doğrulamak için "
+            f"{actor.full_name} tarafından gönderilmiştir.\n\n"
+            "NanoLab GLP Yönetim Sistemi"
+        ),
+    )
+    return {"status": "sent", "recipients": recipients}

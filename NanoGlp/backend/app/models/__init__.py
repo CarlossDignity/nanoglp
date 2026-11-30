@@ -24,6 +24,10 @@ from app.models.raw_data_verification import (
     RawDraftApproval,
     RawReportApproval,
 )
+from app.models.notifications import (
+    RawDataNotificationConfig,
+    RawDataComplianceAlert,
+)
 
 __all__ = [
     "Document",
@@ -41,6 +45,8 @@ __all__ = [
     "RawSharedSourceLink",
     "RawDraftApproval",
     "RawReportApproval",
+    "RawDataNotificationConfig",
+    "RawDataComplianceAlert",
     "User",
     "UserRole",
     "Room",
