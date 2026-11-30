@@ -99,14 +99,22 @@ def _send_email_smtp(
     msg["To"] = ", ".join(recipients)
     msg.set_content(body_text)
 
-    with smtplib.SMTP(smtp_cfg["host"], smtp_cfg["port"], timeout=15) as server:
-        server.ehlo()
-        if smtp_cfg["use_tls"]:
-            server.starttls()
+    port = int(smtp_cfg["port"] or 587)
+    if port == 465:
+        with smtplib.SMTP_SSL(smtp_cfg["host"], port, timeout=15) as server:
             server.ehlo()
-        if smtp_cfg["username"] and smtp_cfg["password"]:
-            server.login(smtp_cfg["username"], smtp_cfg["password"])
-        server.send_message(msg)
+            if smtp_cfg["username"] and smtp_cfg["password"]:
+                server.login(smtp_cfg["username"], smtp_cfg["password"])
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(smtp_cfg["host"], port, timeout=15) as server:
+            server.ehlo()
+            if smtp_cfg["use_tls"]:
+                server.starttls()
+                server.ehlo()
+            if smtp_cfg["username"] and smtp_cfg["password"]:
+                server.login(smtp_cfg["username"], smtp_cfg["password"])
+            server.send_message(msg)
 
 
 def _resolve_email_recipients(db: Session, cfg: RawDataNotificationConfig) -> list[str]:
@@ -656,20 +664,52 @@ def build_notification_settings_payload(db: Session) -> dict[str, Any]:
     }
 
 
-def send_test_notification_email(db: Session, actor: User, target_email: Optional[str] = None) -> dict[str, Any]:
-    cfg = get_or_create_notification_config(db)
+def send_test_notification_email(
+    db: Session,
+    actor: User,
+    target_email: Optional[str] = None,
+    *,
+    smtp_host: Optional[str] = None,
+    smtp_port: Optional[int] = None,
+    smtp_username: Optional[str] = None,
+    smtp_password: Optional[str] = None,
+    smtp_from_email: Optional[str] = None,
+    smtp_use_tls: Optional[bool] = None,
+) -> dict[str, Any]:
+    if any(
+        val is not None
+        for val in (smtp_host, smtp_port, smtp_username, smtp_password, smtp_from_email, smtp_use_tls)
+    ):
+        cfg = update_notification_config(
+            db,
+            actor,
+            smtp_host=smtp_host,
+            smtp_port=smtp_port,
+            smtp_username=smtp_username,
+            smtp_password=smtp_password,
+            smtp_from_email=smtp_from_email,
+            smtp_use_tls=smtp_use_tls,
+        )
+    else:
+        cfg = get_or_create_notification_config(db)
+
     smtp_cfg = _resolve_smtp_settings(cfg)
     if not smtp_cfg["configured"]:
-        raise ValueError("SMTP sunucusu yapılandırılmamış. Önce SMTP sunucu bilgilerini kaydedin veya backend/.env içine ekleyin.")
+        raise ValueError("SMTP sunucusu yapılandırılmamış. Önce SMTP Host bilgisini girin veya backend/.env içine ekleyin.")
 
     recipients: list[str] = []
-    if target_email and _EMAIL_RE.match(target_email.strip()):
-        recipients = [target_email.strip()]
+    if target_email and target_email.strip():
+        em = target_email.strip()
+        if not _EMAIL_RE.match(em):
+            raise ValueError("Geçerli bir test e-posta adresi girin.")
+        recipients = [em]
     else:
         recipients = _resolve_email_recipients(db, cfg)
+        if not recipients and actor.email and _EMAIL_RE.match(actor.email.strip()):
+            recipients = [actor.email.strip()]
 
     if not recipients:
-        raise ValueError("Test e-postası göndermek için en az bir e-posta alıcısı seçili olmalıdır.")
+        raise ValueError("Test e-postası göndermek için en az bir e-posta alıcısı seçin veya test alıcı adresi girin.")
 
     _send_email_smtp(
         smtp_cfg,

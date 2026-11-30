@@ -28,6 +28,12 @@ class NotificationSettingsUpdate(BaseModel):
 
 class TestEmailInput(BaseModel):
     target_email: Optional[str] = None
+    smtp_host: Optional[str] = Field(None, max_length=255)
+    smtp_port: Optional[int] = Field(None, ge=1, le=65535)
+    smtp_username: Optional[str] = Field(None, max_length=255)
+    smtp_password: Optional[str] = Field(None, max_length=255)
+    smtp_from_email: Optional[str] = Field(None, max_length=255)
+    smtp_use_tls: Optional[bool] = None
 
 
 @router.get("/my", summary="Giriş Yapan Kullanıcının Uygulama İçi Ham Veri & Tarama Bildirimleri")
@@ -116,7 +122,17 @@ def api_send_test_email(
     current_user: User = Depends(require_user_admin),
 ):
     try:
-        return notif_svc.send_test_notification_email(db, current_user, payload.target_email)
+        return notif_svc.send_test_notification_email(
+            db,
+            current_user,
+            payload.target_email,
+            smtp_host=payload.smtp_host,
+            smtp_port=payload.smtp_port,
+            smtp_username=payload.smtp_username,
+            smtp_password=payload.smtp_password,
+            smtp_from_email=payload.smtp_from_email,
+            smtp_use_tls=payload.smtp_use_tls,
+        )
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=str(ve))
     except Exception as exc:

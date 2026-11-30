@@ -79,8 +79,11 @@ export const markAllNotificationsRead = () => api.post('/notifications/read-all'
 export const getNotificationSettings = () => api.get('/notifications/settings');
 export const updateNotificationSettings = (data) => api.put('/notifications/settings', data);
 export const checkNotificationsNow = () => api.post('/notifications/check-now');
-export const sendTestNotificationEmail = (targetEmail = null) =>
-  api.post('/notifications/test-email', targetEmail ? { target_email: targetEmail } : {});
+export const sendTestNotificationEmail = (payload = null) =>
+  api.post(
+    '/notifications/test-email',
+    typeof payload === 'string' ? { target_email: payload } : (payload || {}),
+  );
 export const updatePersonnelContact = (id, data) => api.patch(`/personnel/${id}/contact`, data);
 export const getPersonnel = () => api.get('/personnel/');
 export const createPersonnel = (data) => api.post('/personnel/', data);

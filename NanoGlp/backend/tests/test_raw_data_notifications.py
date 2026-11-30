@@ -318,6 +318,48 @@ class RawDataNotificationsAndGatesTests(unittest.TestCase):
             self.assertEqual(comp_ok.status_code, 200)
             self.assertEqual(comp_ok.json()["status"], "COMPLETED")
 
+    def test_02_test_email_saves_inline_smtp_and_falls_back_to_actor_email(self):
+        # Clear SMTP & recipients first
+        self.client.put(
+            "/api/v1/notifications/settings",
+            headers=self.admin_h,
+            json={
+                "email_recipient_user_ids": [],
+                "extra_email_addresses": [],
+                "smtp_host": "",
+            },
+        )
+        captured: list[dict] = []
+
+        def fake_smtp(smtp_cfg, recipients, subject, body):
+            captured.append({"smtp_cfg": smtp_cfg, "recipients": recipients})
+
+        with patch.object(notif_svc, "_send_email_smtp", side_effect=fake_smtp):
+            res = self.client.post(
+                "/api/v1/notifications/test-email",
+                headers=self.admin_h,
+                json={
+                    "smtp_host": "smtp.kurum.test",
+                    "smtp_port": 465,
+                    "smtp_username": "glp@kurum.test",
+                    "smtp_password": "secret",
+                    "smtp_from_email": "glp@kurum.test",
+                    "smtp_use_tls": True,
+                },
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            data = res.json()
+            self.assertEqual(data["recipients"], ["yigit@nanolab.test"])
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0]["smtp_cfg"]["host"], "smtp.kurum.test")
+            self.assertEqual(captured[0]["smtp_cfg"]["port"], 465)
+
+        # Verify persisted in settings
+        cfg = self.client.get("/api/v1/notifications/settings", headers=self.admin_h).json()
+        self.assertTrue(cfg["smtp"]["configured"])
+        self.assertEqual(cfg["smtp"]["host"], "smtp.kurum.test")
+        self.assertEqual(cfg["smtp"]["port"], 465)
+
 
 if __name__ == "__main__":
     unittest.main()

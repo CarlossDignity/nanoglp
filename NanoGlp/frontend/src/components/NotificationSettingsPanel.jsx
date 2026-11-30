@@ -36,6 +36,7 @@ export default function NotificationSettingsPanel() {
   const [emailIds, setEmailIds] = useState([]);
   const [extraEmailsText, setExtraEmailsText] = useState('');
   const [escalationHours, setEscalationHours] = useState(24);
+  const [testTargetEmail, setTestTargetEmail] = useState('');
   const [smtp, setSmtp] = useState({
     configured: false,
     host: '',
@@ -89,27 +90,31 @@ export default function NotificationSettingsPanel() {
     setList((prev) => (prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]));
   };
 
+  const buildSettingsPayload = () => {
+    const extras = extraEmailsText
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      in_app_recipient_user_ids: inAppIds,
+      email_recipient_user_ids: emailIds,
+      extra_email_addresses: extras,
+      email_escalation_hours: Number(escalationHours) || 24,
+      smtp_host: smtp.host,
+      smtp_port: Number(smtp.port) || 587,
+      smtp_username: smtp.username,
+      smtp_password: smtp.password,
+      smtp_from_email: smtp.from_email,
+      smtp_use_tls: smtp.use_tls,
+    };
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      const extras = extraEmailsText
-        .split(/[\s,;]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const { data } = await updateNotificationSettings({
-        in_app_recipient_user_ids: inAppIds,
-        email_recipient_user_ids: emailIds,
-        extra_email_addresses: extras,
-        email_escalation_hours: Number(escalationHours) || 24,
-        smtp_host: smtp.host,
-        smtp_port: Number(smtp.port) || 587,
-        smtp_username: smtp.username,
-        smtp_password: smtp.password,
-        smtp_from_email: smtp.from_email,
-        smtp_use_tls: smtp.use_tls,
-      });
+      const { data } = await updateNotificationSettings(buildSettingsPayload());
       applyPayload(data);
       setNotice('Ham veri ve tarama bildirim alıcı ayarları kaydedildi.');
     } catch (err) {
@@ -144,8 +149,13 @@ export default function NotificationSettingsPanel() {
     setError('');
     setNotice('');
     try {
-      const { data } = await sendTestNotificationEmail();
-      setNotice(`Test e-postası gönderildi: ${(data.recipients || []).join(', ')}`);
+      const payload = buildSettingsPayload();
+      const { data: saved } = await updateNotificationSettings(payload);
+      applyPayload(saved);
+      const { data } = await sendTestNotificationEmail({
+        target_email: testTargetEmail.trim() || undefined,
+      });
+      setNotice(`SMTP ayarları kaydedildi ve test e-postası gönderildi: ${(data.recipients || []).join(', ')}`);
     } catch (err) {
       setError(extractError(err, 'Test e-postası gönderilemedi.'));
     } finally {
@@ -343,7 +353,7 @@ export default function NotificationSettingsPanel() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-[#344054] mb-1">Port</label>
+                  <label className="block text-[11px] font-medium text-[#344054] mb-1">Port (587 STARTTLS / 465 SSL)</label>
                   <input
                     type="number"
                     value={smtp.port}
@@ -391,16 +401,39 @@ export default function NotificationSettingsPanel() {
                   </label>
                 </div>
               </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleTestEmail}
-                  disabled={testingEmail}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  {testingEmail ? 'Gönderiliyor…' : 'Test E-postası Gönder'}
-                </button>
+              <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+                <div className="flex-1 min-w-[220px] max-w-sm">
+                  <label className="block text-[11px] font-medium text-[#344054] mb-1">
+                    Test Alıcı E-posta (Opsiyonel)
+                  </label>
+                  <input
+                    type="email"
+                    value={testTargetEmail}
+                    onChange={(e) => setTestTargetEmail(e.target.value)}
+                    placeholder="Boş bırakılırsa seçili alıcılara / hesabınıza gönderilir"
+                    className="w-full rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={saving || loading}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white px-3 py-1.5 text-xs font-semibold shadow-xs disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {saving ? 'Kaydediliyor…' : 'SMTP Ayarlarını Kaydet'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTestEmail}
+                    disabled={testingEmail || saving}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {testingEmail ? 'Kaydedilip Gönderiliyor…' : 'Kaydet ve Test E-postası Gönder'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
