@@ -23,3 +23,11 @@ Thumbs.db
 
 # Docker persistent SQLite directory (including WAL/SHM)
 backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+backend/uploads/
+backend/runtime_*/
+backend/backups/

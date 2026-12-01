@@ -33,8 +33,25 @@ def _migrate_faz84_yigit_and_cleanups(db) -> None:
     from app.models.conflict import Conflict
     from app.models.sample import SampleRecord
 
+    from app.utils.security import get_password_hash
+    from app.services.sample_service import ensure_excel_personnel_users
+
     yigit = db.query(User).filter(User.username == "yigit").first()
-    if yigit is not None:
+    if yigit is None and db.query(User).filter(User.role == UserRole.SYSADMIN).first() is None:
+        yigit = User(
+            username="yigit",
+            full_name="Yiğit Kadir",
+            role=UserRole.SYSADMIN,
+            department="Sistem Yönetimi",
+            is_active=True,
+            max_daily_hours=9,
+            qualifications=[],
+            hashed_password=get_password_hash("Nanolab2026!"),
+        )
+        db.add(yigit)
+        db.commit()
+        ensure_excel_personnel_users(db, commit=True)
+    elif yigit is not None:
         yigit.role = UserRole.SYSADMIN
         yigit.department = "Sistem Yönetimi"
         yigit.is_active = True
