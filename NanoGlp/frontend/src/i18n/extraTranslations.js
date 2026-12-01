@@ -540,9 +540,42 @@ export const EXTRA_EXACT_TR_TO_EN = {
   'Kaynaklar Arası Sponsor Ayrışması Var — SD Seçimi Gerekli':
     'Sponsor Mismatch Across Sources — SD Selection Required',
   'Bu Sponsor Kaydını Seç': 'Select This Sponsor Record',
+  'Unvan:': 'Name:',
+  'Adres:': 'Address:',
   'Sponsor Unvanı': 'Sponsor Name',
   'Sponsor unvanı': 'Sponsor name',
+  'Sponsor Adresi': 'Sponsor Address',
+  'Sponsor adresi': 'Sponsor address',
+  '1. Kapak Sayfası & Bölüm 4 — Sponsor Unvanı ve Adresi':
+    '1. Cover Page & Section 4 — Sponsor Name & Address',
   'Rapora Yazılacak İngilizce Intended Use': 'English Intended Use for Report',
+  'Nihai Çalışma Planı Bölüm 5.1 veya TIIS SD İngilizce Onayı':
+    'Final Study Plan Section 5.1 or TIIS SD English Approval',
+  'Nihai Çalışma Planı Bölüm 25 SD İmza Kaydı': 'Final Study Plan Section 25 SD Signature Record',
+  'Nihai Çalışma Planı Bölüm 5.3 / Rapor Kaydı': 'Final Study Plan Section 5.3 / Report Record',
+  'FM.219 kırpma saati ve uygulama kaydı': 'FM.219 clipping time and dosing record',
+  'FM.225 bitiş saati ve uygulama saati kaydı': 'FM.225 end time and dosing time record',
+  'FM.219 Uygulama Tarihi:': 'FM.219 Dosing Date:',
+  'Bölüm 10.3 Ekstraksiyon Bitişi (FM.225):': 'Section 10.3 Extraction End (FM.225):',
+  'Fiilî Uygulama Saati (Opsiyonel)': 'Actual Dosing Time (Optional)',
+  'Tamamlanma Tarihi': 'Completion Date',
+  'Ortalama Skor': 'Mean Score',
+  'GG.AA.YYYY': 'DD.MM.YYYY',
+  'Dayanak': 'Basis',
+  'Dayanak / Kaynak': 'Basis / Source',
+  'Dayanak (Zorunlu)': 'Basis (Required)',
+  'Çalışma Direktörü (SD) inceleme teyidi': 'Study Director (SD) review confirmation',
+  'Dayanak: Sapma kontrol teyidi': 'Basis: Deviation check confirmation',
+  'SD Telefon': 'SD Phone',
+  'Telefon': 'Phone',
+  'Fiilen çalışan personel ad(lar)ı': 'Actual participating personnel name(s)',
+  'Mevcut (Arrangement of the Injection Sites — ISO 10993-23)':
+    'Available (Arrangement of the Injection Sites — ISO 10993-23)',
+  '· Kaydeden:': '· Saved by:',
+  'Atanan': 'Assigned',
+  'Üretilen Takvim': 'Generated Schedule',
+  'Doğrulanmış FM.180 verilerinden onaylı ISO 10993-23 kuralıyla türetilir.':
+    'Derived from verified FM.180 data using the approved ISO 10993-23 rule.',
   'Ham Türkçe Kaynak (TIIS):': 'Raw Turkish Source (TIIS):',
   'Nihai Çalışma Planı İngilizce Kaynak:': 'Final Study Plan English Source:',
   'İngilizce Öneri:': 'English Suggestion:',
@@ -1498,6 +1531,111 @@ export const EXTRA_REGEX_PATTERNS_TR_TO_EN = [
   [
     /^(\d+) çalışmanın 72s ekstraksiyon \(G4–G7\) penceresindeki zirve doluluğu\.?$/i,
     (_, n) => `Peak occupancy across ${n} studies in the 72h extraction (D4–D7) window.`,
+  ],
+  [
+    /^çakışmasız planlandı \((.+?)\)\.\s*(\d+)\s+adım takvime yerleştirildi$/i,
+    (_, std, n) => `scheduled without conflicts (${std}). ${n} steps placed on schedule`,
+  ],
+  [
+    /^Üretilen Takvim — (.+)$/i,
+    (_, rest) => `Generated Schedule — ${rest}`,
+  ],
+  [
+    /^Biyolojik ±(\d+)\s*dk$/i,
+    (_, m) => `Biological ±${m} min`,
+  ],
+  [
+    /^Biyolojik Kilit Mesai Dışında \(Hafta Sonu Görevi\):\s*Gün\s+(-?\d+)\s*—\s*(.+)$/i,
+    (t, _, day, stepName) => `Biological Lock Outside Working Hours (Weekend Task): Day ${day} — ${t(stepName)}`,
+  ],
+  [
+    /^Biyolojik Zaman Kilidi:\s*(.+)$/i,
+    (t, _, stepName) => `Biological Time Lock: ${t(stepName)}`,
+  ],
+  [
+    /^Personel Çakışması \(Biyolojik Kilitli Adım\):\s*Gün\s+(-?\d+)\s*—\s*(.+)$/i,
+    (_, day, person) => `Personnel Conflict (Biologically Locked Step): Day ${day} — ${person}`,
+  ],
+  [
+    /^Personel Çakışması:\s*Gün\s+(-?\d+)\s*—\s*(.+)$/i,
+    (_, day, person) => `Personnel Conflict: Day ${day} — ${person}`,
+  ],
+  [
+    /^'(.+?)' biyolojik kilitli \(planlanan:\s*(.+?),\s*tolerans ±(\d+)\s*dk\)\.(.*)$/i,
+    (t, _, stepName, planned, tol, tail) => {
+      const trDayMap = {
+        Pazartesi: 'Monday',
+        Salı: 'Tuesday',
+        Çarşamba: 'Wednesday',
+        Perşembe: 'Thursday',
+        Cuma: 'Friday',
+        Cumartesi: 'Saturday',
+        Pazar: 'Sunday',
+      };
+      let rest = String(tail || '');
+      rest = rest
+        .replace(/Denenen yeni zaman:\s*/g, 'Attempted new time: ')
+        .replace(/Gerekçe:\s*/g, 'Reason: ')
+        .replace(
+          /Adım hafta sonuna \((Pazartesi|Salı|Çarşamba|Perşembe|Cuma|Cumartesi|Pazar) (\d{2}\.\d{2}\.\d{4})\) denk geliyor\./g,
+          (__, d, dt) => `Step falls on a weekend (${trDayMap[d] || d} ${dt}).`
+        )
+        .replace(
+          /Adım mesai saatleri \(([^)]+)\) dışına taşıyor \(([^)]+)\)\./g,
+          'Step falls outside working hours ($1) ($2).'
+        )
+        .replace(
+          /Saat ötelenemez; nöbetçi \/ hafta sonu personeli onaylanmalı veya ekstraksiyon Cuma'ya hizalanmalıdır\./g,
+          'Time cannot be postponed; on-call / weekend personnel must be approved or extraction must be aligned to Friday.'
+        )
+        .replace(
+          /GLP kuralı:\s*Biyolojik saatler kendiliğinden KAYDIRILAMAZ\./g,
+          'GLP rule: Biological clocks CANNOT be shifted automatically.'
+        )
+        .replace(
+          /Nöbetçi\/yedek yetkin personel onaylanmalı veya ekstraksiyon başlangıcı Cuma'ya hizalanmalıdır\./g,
+          'On-call/backup qualified personnel must be approved or extraction start must be aligned to Friday.'
+        )
+        .replace(
+          /Bu rolde o saatte boşta başka yetkin personel bulunamadı\./g,
+          'No other qualified personnel in this role are available at that time.'
+        )
+        .replace(
+          /([^\n,]+),\s*(\S+)\s*\(([^)]+)\)\s*çalışmasının '(.+?)' görevinde \(([^)]+)\) zaten görevli;\s*(\d+)\s*dk örtüşme\./g,
+          (__, person, code, st, otherStep, win, ov) =>
+            `${person} is already assigned to '${t(otherStep)}' (${win}) of study ${code} (${st}); ${ov} min overlap.`
+        );
+      return `'${t(stepName)}' is biologically locked (planned: ${planned}, tolerance ±${tol} min).${rest}`;
+    },
+  ],
+  [
+    /^([^\n,]+),\s*(\S+)\s*\(([^)]+)\)\s*çalışmasının '(.+?)' görevinde \(([^)]+)\) zaten görevli;\s*(\d+)\s*dk örtüşme\.(.*)$/i,
+    (t, _, person, code, st, otherStep, win, ov, tail) => {
+      const rest = String(tail || '').replace(
+        /Gün içinde boş saat dilimi bulunamadı; planlayıcı\/SD kararı gereklidir\./g,
+        'No free time slot available during the day; planner/SD decision required.'
+      );
+      return `${person} is already assigned to '${t(otherStep)}' (${win}) of study ${code} (${st}); ${ov} min overlap.${rest}`;
+    },
+  ],
+  [
+    /^(.+\((?:Teknisyen|Analist|Satış|TRM Kabul|PK|Çalışma Yöneticisi|Test Tesisi Yöneticisi|Kalite Güvence)\).*)$/,
+    (_, full) => {
+      const roleParenMap = {
+        '(Teknisyen)': '(Technician)',
+        '(Analist)': '(Analyst)',
+        '(Satış)': '(Sales)',
+        '(TRM Kabul)': '(TRM Acceptance)',
+        '(PK)': '(PC)',
+        '(Çalışma Yöneticisi)': '(Study Director)',
+        '(Test Tesisi Yöneticisi)': '(Test Facility Management)',
+        '(Kalite Güvence)': '(Quality Assurance)',
+      };
+      return full.replace(
+        /\((?:Teknisyen|Analist|Satış|TRM Kabul|PK|Çalışma Yöneticisi|Test Tesisi Yöneticisi|Kalite Güvence)\)/g,
+        (match) => roleParenMap[match] || match
+      );
+    },
   ],
 ];
 
