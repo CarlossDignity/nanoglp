@@ -428,7 +428,7 @@ export default function Personnel({ onChanged }) {
                     <th
                       key={dIso}
                       className={`text-center px-3 py-3 font-semibold min-w-[95px] ${
-                        idx >= 5 ? 'bg-amber-50/60 text-amber-900' : ''
+                        idx === 6 ? 'bg-amber-50/60 text-amber-900' : ''
                       }`}
                     >
                       <div>{DAY_SHORT_TR[idx]}</div>
@@ -456,7 +456,7 @@ export default function Personnel({ onChanged }) {
                             setViewTab('daily');
                           }}
                           className={`text-center px-2 py-3 cursor-pointer transition ${
-                            idx >= 5 ? 'bg-amber-50/20' : ''
+                            idx === 6 ? 'bg-amber-50/20' : ''
                           } hover:bg-blue-50/60`}
                           title={
                             hasWork

@@ -322,14 +322,14 @@ export default function Planning({ onScheduled }) {
           ...s,
           day: stStep?.study_day ?? s.day,
           date: dt,
-          weekend: dt.getDay() === 0 || dt.getDay() === 6,
+          weekend: dt.getDay() === 0,
         };
       });
     }
     const [y, m, d] = startDate.split('-').map(Number);
     return template.steps.map((s) => {
       const dt = new Date(y, m - 1, d + s.day);
-      return { ...s, date: dt, weekend: dt.getDay() === 0 || dt.getDay() === 6 };
+      return { ...s, date: dt, weekend: dt.getDay() === 0 };
     });
   }, [template, startDate, matchedFormStudy]);
 
@@ -621,7 +621,7 @@ export default function Planning({ onScheduled }) {
       return {
         iso,
         dayName: DAY_NAMES_TR[i],
-        isWeekend: i >= 5,
+        isWeekend: i === 6,
       };
     });
   }, [weekStart]);

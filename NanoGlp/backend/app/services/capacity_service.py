@@ -24,8 +24,8 @@ def _d(d: date) -> str:
 
 
 def next_business_day(d: date) -> date:
-    """Hafta sonuna denk gelen tarihi sonraki Pazartesi'ye taşır."""
-    while d.weekday() >= 5:
+    """Pazar gününe denk gelen tarihi sonraki Pazartesi'ye taşır (Cumartesi çalışma günüdür)."""
+    while d.weekday() == 6:
         d += timedelta(days=1)
     return d
 

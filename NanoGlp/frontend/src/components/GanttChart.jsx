@@ -59,7 +59,7 @@ export default function GanttChart({ steps = [], conflictStepIds = new Set(), mo
           <div className="flex ml-72 border-b border-slate-200 text-[10px] text-slate-500">
             {Array.from({ length: dayCount }).map((_, i) => {
               const d = new Date(rangeStart.getTime() + i * DAY_MS);
-              const weekend = d.getDay() === 0 || d.getDay() === 6;
+              const weekend = d.getDay() === 0;
               return (
                 <div
                   key={i}

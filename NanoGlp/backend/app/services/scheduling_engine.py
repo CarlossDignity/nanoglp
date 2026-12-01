@@ -60,8 +60,8 @@ def _overlap_minutes(a_start: datetime, a_end: datetime, b_start: datetime, b_en
 
 
 def _working_hours_issue(start: datetime, end: datetime) -> Optional[str]:
-    """Görev hafta sonuna veya mesai dışına düşüyorsa açıklama döner."""
-    if start.weekday() >= 5:
+    """Görev Pazar gününe (hafta sonu) veya mesai dışına düşüyorsa açıklama döner. Cumartesi çalışma günüdür."""
+    if start.weekday() == 6:
         return f"hafta sonuna ({_TR_DAYS[start.weekday()]} {start:%d.%m.%Y}) denk geliyor"
     if start.time() < WORKDAY_START or end.time() > WORKDAY_END or end.date() != start.date():
         return (f"mesai saatleri ({WORKDAY_START:%H:%M}–{WORKDAY_END:%H:%M}) dışına taşıyor "
@@ -695,7 +695,7 @@ def build_conflict_resolutions(
         base_day0 = study.acclimatization_start_date or study.target_start_date or date.today()
         if fast_mode:
             cand_dt = (study.target_end_date or (base_day0 + timedelta(days=7))) + timedelta(days=1)
-            while cand_dt.weekday() >= 5:
+            while cand_dt.weekday() == 6:
                 cand_dt += timedelta(days=1)
             free_g0 = cand_dt.isoformat()
         else:
