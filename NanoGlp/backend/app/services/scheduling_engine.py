@@ -4345,3 +4345,327 @@ def recompute_all_conflicts(
         **sync_stats,
     }
 
+
+def _simulate_schedule_once(
+    db: Session,
+    *,
+    acclimatization_start_date: date,
+    template: Any,
+    study_code: str,
+    existing_study: Optional[Study],
+    study_director_id: Optional[int],
+    extraction_start_offset_days: int,
+    align_extraction_to_friday: bool,
+    extraction_polar: Optional[bool],
+    extraction_polar_solvent: Optional[str],
+    extraction_non_polar: Optional[bool],
+    extraction_non_polar_solvent: Optional[str],
+    others: List[Study],
+    existing_steps: List[StudyStep],
+    existing_assignees: Dict[int, set],
+    water_bath: Equipment,
+) -> Dict[str, Any]:
+    shift = apply_restriction_shift(db, template.code, acclimatization_start_date)
+    restricted = bool(shift.get("shifted"))
+    restriction_notice = shift.get("notice")
+
+    if align_extraction_to_friday:
+        offset_days = compute_friday_alignment_offset(
+            acclimatization_start_date,
+            max(0, int(extraction_start_offset_days or 0)),
+            extraction_day=template.extraction_chain_start_day,
+        )
+    else:
+        offset_days = max(0, int(extraction_start_offset_days or 0))
+
+    temp_study = Study(
+        id=existing_study.id if existing_study is not None else -999999,
+        study_code=study_code,
+        template_code=template.code,
+        title=f"{template.standard} {template.title} ({study_code})",
+        test_item_name=(existing_study.test_item_name if existing_study else None) or "PREVIEW",
+        study_director_id=study_director_id or (existing_study.study_director_id if existing_study else None),
+        status=StudyStatus.DRAFT,
+        acclimatization_start_date=acclimatization_start_date,
+        target_start_date=acclimatization_start_date,
+        extraction_start_offset_days=offset_days,
+        extraction_polar=extraction_polar if extraction_polar is not None else (existing_study.extraction_polar if existing_study else None),
+        extraction_polar_solvent=extraction_polar_solvent or (existing_study.extraction_polar_solvent if existing_study else None),
+        extraction_non_polar=extraction_non_polar if extraction_non_polar is not None else (existing_study.extraction_non_polar if existing_study else None),
+        extraction_non_polar_solvent=extraction_non_polar_solvent or (existing_study.extraction_non_polar_solvent if existing_study else None),
+    )
+
+    day0 = datetime.combine(acclimatization_start_date, time.min)
+    planned: List[Tuple[TemplateStep, datetime, datetime, int]] = []
+    for ts in template.steps:
+        effective_day = ts.day + (offset_days if ts.day >= template.extraction_chain_start_day else 0)
+        start = day0 + timedelta(days=effective_day, hours=ts.start.hour, minutes=ts.start.minute)
+        planned.append((ts, start, start + timedelta(minutes=ts.duration_minutes), effective_day))
+
+    planned_3 = [(ts, s, e) for ts, s, e, _ in planned]
+    assignment, unfilled_roles = _assign_roles(db, temp_study, planned_3, existing_steps, existing_assignees)
+    ext_usage = get_study_extraction_usage(temp_study)
+
+    new_steps: List[Tuple[TemplateStep, StudyStep]] = []
+    for idx, (ts, start, end, _effective_day) in enumerate(planned):
+        step_assignees: List[User] = []
+        if ts.is_biological_fixed_time:
+            for r in ts.roles:
+                default_person = assignment.get(r)
+                if default_person is None:
+                    continue
+                has_overlap = any(
+                    default_person.id in existing_assignees.get(ex.id, set())
+                    and _overlap_minutes(start, end, ex.planned_start, ex.planned_end) > 0
+                    for ex in existing_steps
+                )
+                if has_overlap and r != UserRole.STUDY_DIRECTOR:
+                    candidates = [
+                        u for u in db.query(User).filter(User.role == r, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                        if is_eligible_lab_personnel(u)
+                    ]
+                    free_candidates = [
+                        u for u in candidates
+                        if all(
+                            u.id not in existing_assignees.get(ex.id, set())
+                            or _overlap_minutes(start, end, ex.planned_start, ex.planned_end) == 0
+                            for ex in existing_steps
+                        )
+                    ]
+                    if free_candidates:
+                        chosen = min(
+                            free_candidates,
+                            key=lambda u: (calculate_personnel_workload(db, u.id, start.date())["total_minutes"], u.id),
+                        )
+                        step_assignees.append(chosen)
+                        continue
+                step_assignees.append(default_person)
+        else:
+            step_assignees = [assignment[r] for r in ts.roles if r in assignment]
+            busy_pool = existing_steps + [s for _, s in new_steps]
+            busy_map = dict(existing_assignees)
+            for _, prior_s in new_steps:
+                busy_map[prior_s.id] = {u.id for u in prior_s.assignees}
+            start, end = _find_free_slot_for_flexible_step(
+                target_day=start.date(),
+                default_start=start,
+                duration_minutes=ts.duration_minutes,
+                assignees=step_assignees,
+                busy_steps=busy_pool,
+                busy_assignees_map=busy_map,
+            )
+
+        computed_day = (start.date() - acclimatization_start_date).days
+        is_extraction = ts.step_type == "Ekstraksiyon" or "Ekstraksiyon" in ts.name
+        eq_id = water_bath.id if (is_extraction and ext_usage["uses_water_bath"]) else None
+        step = StudyStep(
+            id=-(idx + 1),
+            study_id=temp_study.id,
+            step_order=ts.order,
+            study_day=computed_day,
+            step_name=ts.name,
+            step_type=ts.step_type,
+            planned_start=start,
+            planned_end=end,
+            is_biological_fixed_time=ts.is_biological_fixed_time,
+            biological_tolerance_minutes=ts.tolerance_minutes,
+            equipment_id=eq_id,
+            status=StepStatus.PENDING,
+        )
+        step.assignees = step_assignees
+        new_steps.append((ts, step))
+
+    step_objs = [s for _, s in new_steps]
+    temp_study.target_end_date = max(s.planned_end for s in step_objs).date() if step_objs else acclimatization_start_date
+
+    findings = evaluate_study_conflicts(
+        db=db,
+        study=temp_study,
+        steps=step_objs,
+        existing_steps=existing_steps,
+        existing_assignees=existing_assignees,
+        water_bath=water_bath,
+        unfilled_roles=unfilled_roles,
+        template=template,
+        persist_conflicts=False,
+    )
+
+    cap_info = _safe_capacity_report(db, temp_study, template)
+    step_id_to_order = {s.id: s.step_order for s in step_objs}
+    flagged_step_orders: set = set()
+    conflicts_out: List[Dict[str, Any]] = []
+    critical_count = 0
+    warning_count = 0
+
+    for c, sids in findings:
+        sev = c.severity.value if hasattr(c.severity, "value") else str(c.severity)
+        ctype = c.conflict_type.value if hasattr(c.conflict_type, "value") else str(c.conflict_type)
+        orders = [step_id_to_order[sid] for sid in (sids or []) if sid in step_id_to_order]
+        if c.step_id in step_id_to_order and step_id_to_order[c.step_id] not in orders:
+            orders.append(step_id_to_order[c.step_id])
+        flagged_step_orders.update(orders)
+        if sev == ConflictSeverity.CRITICAL.value:
+            critical_count += 1
+        else:
+            warning_count += 1
+        conflicts_out.append(
+            {
+                "severity": sev,
+                "conflict_type": ctype,
+                "title": c.title,
+                "reason": getattr(c, "description", None) or getattr(c, "reason", None) or "",
+                "step_orders": sorted(orders),
+            }
+        )
+
+    steps_out = [
+        {
+            "step_order": s.step_order,
+            "study_day": s.study_day,
+            "step_name": s.step_name,
+            "step_type": s.step_type,
+            "planned_start": s.planned_start.isoformat(),
+            "planned_end": s.planned_end.isoformat(),
+            "duration_minutes": int((s.planned_end - s.planned_start).total_seconds() // 60),
+            "is_biological_fixed_time": bool(s.is_biological_fixed_time),
+            "is_sunday": s.planned_start.weekday() == 6,
+            "assignee_names": [u.full_name for u in s.assignees],
+            "has_conflict": s.step_order in flagged_step_orders,
+        }
+        for s in step_objs
+    ]
+
+    return {
+        "preview_only": True,
+        "study_code": study_code,
+        "template_code": template.code,
+        "template_title": f"{template.standard} {template.title}",
+        "acclimatization_start_date": acclimatization_start_date.isoformat(),
+        "target_end_date": temp_study.target_end_date.isoformat(),
+        "extraction_start_offset_days": offset_days,
+        "restricted": restricted,
+        "restriction_notice": restriction_notice,
+        "critical_conflicts": critical_count,
+        "warning_conflicts": warning_count,
+        "total_conflicts": len(conflicts_out),
+        "is_clean": critical_count == 0 and warning_count == 0 and not restricted,
+        "can_approve_immediately": critical_count == 0 and not restricted and bool(cap_info.get("verified", True)),
+        "capacity_info": cap_info,
+        "steps": steps_out,
+        "conflicts": conflicts_out,
+    }
+
+
+def preview_study_schedule(
+    db: Session,
+    *,
+    acclimatization_start_date: date,
+    template_code: str = DEFAULT_TEMPLATE_CODE,
+    study_code: Optional[str] = None,
+    study_id: Optional[int] = None,
+    study_director_id: Optional[int] = None,
+    extraction_start_offset_days: int = 0,
+    align_extraction_to_friday: bool = False,
+    extraction_polar: Optional[bool] = None,
+    extraction_polar_solvent: Optional[str] = None,
+    extraction_non_polar: Optional[bool] = None,
+    extraction_non_polar_solvent: Optional[str] = None,
+    find_clean_suggestion: bool = True,
+) -> Dict[str, Any]:
+    """Veritabanına HİÇBİR KAYIT YAZMADAN (read-only) seçilen başlangıç tarihinin çakışma ve kapasite önizlemesini üretir."""
+    existing_study: Optional[Study] = None
+    if study_id is not None:
+        existing_study = db.query(Study).filter(Study.id == study_id).first()
+    elif study_code and study_code.strip():
+        existing_study = db.query(Study).filter(Study.study_code == study_code.strip()).first()
+
+    code = (study_code or (existing_study.study_code if existing_study else "") or "ONIZLEME").strip()
+    resolved_tpl_code = template_code or (existing_study.template_code if existing_study else None) or DEFAULT_TEMPLATE_CODE
+    template = get_template(resolved_tpl_code, db=db)
+
+    # Pull solvents/SD from SampleRecord if no Study exists yet
+    if existing_study is None and code and code != "ONIZLEME":
+        from app.models.sample import SampleRecord
+        sample_rec = db.query(SampleRecord).filter(SampleRecord.study_code == code).first()
+        if sample_rec is not None:
+            if extraction_polar is None:
+                extraction_polar = sample_rec.extraction_polar
+            if not extraction_polar_solvent:
+                extraction_polar_solvent = sample_rec.extraction_polar_solvent
+            if extraction_non_polar is None:
+                extraction_non_polar = sample_rec.extraction_non_polar
+            if not extraction_non_polar_solvent:
+                extraction_non_polar_solvent = sample_rec.extraction_non_polar_solvent
+
+    water_bath = seed_default_equipment(db)
+    exclude_id = existing_study.id if existing_study is not None else -1
+    others = (
+        db.query(Study)
+        .filter(Study.id != exclude_id, Study.status.in_(COMPARED_STUDY_STATUSES))
+        .all()
+    )
+    other_ids = [s.id for s in others]
+    existing_steps: List[StudyStep] = []
+    if other_ids:
+        existing_steps = (
+            db.query(StudyStep)
+            .options(selectinload(StudyStep.assignees), selectinload(StudyStep.study))
+            .filter(StudyStep.study_id.in_(other_ids), StudyStep.status != StepStatus.CANCELLED)
+            .all()
+        )
+    existing_assignees = {ex.id: {u.id for u in ex.assignees} for ex in existing_steps}
+
+    result = _simulate_schedule_once(
+        db,
+        acclimatization_start_date=acclimatization_start_date,
+        template=template,
+        study_code=code,
+        existing_study=existing_study,
+        study_director_id=study_director_id,
+        extraction_start_offset_days=extraction_start_offset_days,
+        align_extraction_to_friday=align_extraction_to_friday,
+        extraction_polar=extraction_polar,
+        extraction_polar_solvent=extraction_polar_solvent,
+        extraction_non_polar=extraction_non_polar,
+        extraction_non_polar_solvent=extraction_non_polar_solvent,
+        others=others,
+        existing_steps=existing_steps,
+        existing_assignees=existing_assignees,
+        water_bath=water_bath,
+    )
+
+    suggested_clean_date: Optional[str] = None
+    if find_clean_suggestion and not result["is_clean"]:
+        cand = acclimatization_start_date
+        for _ in range(21):
+            cand = cand + timedelta(days=1)
+            if cand.weekday() == 6:
+                continue
+            probe = _simulate_schedule_once(
+                db,
+                acclimatization_start_date=cand,
+                template=template,
+                study_code=code,
+                existing_study=existing_study,
+                study_director_id=study_director_id,
+                extraction_start_offset_days=extraction_start_offset_days,
+                align_extraction_to_friday=align_extraction_to_friday,
+                extraction_polar=extraction_polar,
+                extraction_polar_solvent=extraction_polar_solvent,
+                extraction_non_polar=extraction_non_polar,
+                extraction_non_polar_solvent=extraction_non_polar_solvent,
+                others=others,
+                existing_steps=existing_steps,
+                existing_assignees=existing_assignees,
+                water_bath=water_bath,
+            )
+            if probe["is_clean"]:
+                suggested_clean_date = cand.isoformat()
+                break
+
+    result["suggested_clean_date"] = suggested_clean_date
+    # Guarantee zero dirty objects remain in session
+    db.expunge_all()
+    return result
+
+

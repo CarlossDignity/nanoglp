@@ -115,6 +115,7 @@ export const downloadOperationPlanExcel = async (params) => {
   }
 };
 export const getStudySchedule = (studyId) => api.get(`/planning/studies/${studyId}/schedule`);
+export const previewSchedule = (data) => api.post('/planning/preview-schedule', data);
 export const approveStudyPlan = (studyId) => api.post(`/planning/studies/${studyId}/approve`);
 export const getBiologicalRevisionPreview = (studyId) =>
   api.get(`/planning/studies/${studyId}/revision-preview`);

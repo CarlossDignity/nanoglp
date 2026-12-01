@@ -37,6 +37,7 @@ from app.services.scheduling_engine import (
     is_eligible_lab_personnel,
     is_historical_unverified_step,
     preview_biological_revision,
+    preview_study_schedule,
     recompute_all_conflicts,
     revalidate_study_conflicts,
     schedule_new_study,
@@ -60,6 +61,7 @@ router = APIRouter(prefix="/planning", tags=["Operasyonel Planlama ve Çakışma
 class ScheduleStudyRequest(BaseModel):
     """study_id VEYA study_code verilmelidir. Kod sistemde yoksa DRAFT çalışma açılır."""
     study_id: Optional[int] = None
+    sample_id: Optional[int] = None
     study_code: Optional[str] = None
     acclimatization_start_date: date
     study_director_id: Optional[int] = None
@@ -67,6 +69,7 @@ class ScheduleStudyRequest(BaseModel):
     template_code: str = DEFAULT_TEMPLATE_CODE
     extraction_start_offset_days: Optional[int] = None
     align_extraction_to_friday: bool = False
+    auto_approve: bool = False
 
     title: Optional[str] = None
     test_type: Optional[str] = None
@@ -99,6 +102,22 @@ class ScheduleStudyRequest(BaseModel):
         if self.study_id is None and not (self.study_code and self.study_code.strip()):
             raise ValueError("study_id veya study_code alanlarından biri zorunludur.")
         return self
+
+
+class PreviewScheduleRequest(BaseModel):
+    study_id: Optional[int] = None
+    sample_id: Optional[int] = None
+    study_code: Optional[str] = None
+    acclimatization_start_date: date
+    study_director_id: Optional[int] = None
+    template_code: str = DEFAULT_TEMPLATE_CODE
+    extraction_start_offset_days: Optional[int] = 0
+    align_extraction_to_friday: bool = False
+    extraction_polar: Optional[bool] = None
+    extraction_polar_solvent: Optional[str] = None
+    extraction_non_polar: Optional[bool] = None
+    extraction_non_polar_solvent: Optional[str] = None
+    find_clean_suggestion: bool = True
 
 
 class CheckWorkloadRequest(BaseModel):
@@ -377,6 +396,59 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     return study
 
 
+@router.post("/preview-schedule", summary="Veritabanına Kaydetmeden Plan & Çakışma Önizlemesi (Salt-Okunur)")
+def api_preview_schedule(
+    payload: PreviewScheduleRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_management_read),
+):
+    from app.models.sample import SampleRecord
+
+    study_code = (payload.study_code or "").strip() or None
+    study_id = payload.study_id
+    template_code = payload.template_code
+    extraction_polar = payload.extraction_polar
+    extraction_polar_solvent = payload.extraction_polar_solvent
+    extraction_non_polar = payload.extraction_non_polar
+    extraction_non_polar_solvent = payload.extraction_non_polar_solvent
+
+    if payload.sample_id is not None:
+        srec = db.get(SampleRecord, payload.sample_id)
+        if srec is not None:
+            study_code = study_code or srec.study_code
+            if study_id is None and srec.study_code:
+                matched_st = db.query(Study).filter(Study.study_code == srec.study_code).first()
+                if matched_st is not None:
+                    study_id = matched_st.id
+            if extraction_polar is None:
+                extraction_polar = srec.extraction_polar
+            if not extraction_polar_solvent:
+                extraction_polar_solvent = srec.extraction_polar_solvent
+            if extraction_non_polar is None:
+                extraction_non_polar = srec.extraction_non_polar
+            if not extraction_non_polar_solvent:
+                extraction_non_polar_solvent = srec.extraction_non_polar_solvent
+
+    try:
+        return preview_study_schedule(
+            db=db,
+            acclimatization_start_date=payload.acclimatization_start_date,
+            template_code=template_code,
+            study_code=study_code,
+            study_id=study_id,
+            study_director_id=payload.study_director_id,
+            extraction_start_offset_days=payload.extraction_start_offset_days or 0,
+            align_extraction_to_friday=payload.align_extraction_to_friday,
+            extraction_polar=extraction_polar,
+            extraction_polar_solvent=extraction_polar_solvent,
+            extraction_non_polar=extraction_non_polar,
+            extraction_non_polar_solvent=extraction_non_polar_solvent,
+            find_clean_suggestion=payload.find_clean_suggestion,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+
+
 @router.post("/schedule-study", summary="Yeni Çalışma Ekleme ve Çakışma Analizi (Non-Destructive)")
 def api_schedule_new_study(
     payload: ScheduleStudyRequest,
@@ -388,6 +460,38 @@ def api_schedule_new_study(
     yeni çalışmanın adımlarını ve çakışmalarını (9 saat iş yükü, biyolojik kilitler, kaynak çakışmaları)
     tespit eder ve Conflict tablosuna kaydeder.
     """
+    from app.models.sample import SampleRecord
+
+    linked_sample = None
+    if payload.sample_id is not None:
+        linked_sample = db.get(SampleRecord, payload.sample_id)
+    if linked_sample is None and payload.study_code:
+        linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == payload.study_code.strip()).first()
+
+    if linked_sample is not None:
+        if not payload.study_code:
+            payload.study_code = linked_sample.study_code
+        if not payload.sponsor_name and (linked_sample.sponsor_name or linked_sample.billing_company):
+            payload.sponsor_name = linked_sample.sponsor_name or linked_sample.billing_company
+        if not payload.test_item_name and linked_sample.test_item_name:
+            payload.test_item_name = linked_sample.test_item_name
+        if not payload.test_item_batch and linked_sample.lot_no:
+            payload.test_item_batch = linked_sample.lot_no
+        if not payload.expiry_date and linked_sample.expiry_date:
+            payload.expiry_date = linked_sample.expiry_date
+        if not payload.manufacture_date and linked_sample.manufacture_date:
+            payload.manufacture_date = linked_sample.manufacture_date
+        if not payload.test_item_storage_condition and linked_sample.storage_condition:
+            payload.test_item_storage_condition = linked_sample.storage_condition
+        if payload.extraction_polar is None:
+            payload.extraction_polar = linked_sample.extraction_polar
+        if not payload.extraction_polar_solvent and linked_sample.extraction_polar_solvent:
+            payload.extraction_polar_solvent = linked_sample.extraction_polar_solvent
+        if payload.extraction_non_polar is None:
+            payload.extraction_non_polar = linked_sample.extraction_non_polar
+        if not payload.extraction_non_polar_solvent and linked_sample.extraction_non_polar_solvent:
+            payload.extraction_non_polar_solvent = linked_sample.extraction_non_polar_solvent
+
     try:
         study = _resolve_or_create_draft_study(db, payload)
         result = schedule_new_study(
@@ -404,15 +508,29 @@ def api_schedule_new_study(
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
-    if payload.study_director_id is not None and study.study_director_id is not None:
-        assigned_sd = db.query(User).filter(User.id == study.study_director_id).first()
-        if assigned_sd:
-            from app.models.sample import SampleRecord
+    if linked_sample is None and study.study_code:
+        linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
+    if linked_sample is not None:
+        from app.services.sample_service import classify_animal_consumable_status
 
-            sample_rec = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
-            if sample_rec and sample_rec.study_director_name != assigned_sd.full_name:
-                sample_rec.study_director_name = assigned_sd.full_name
-                db.commit()
+        assigned_sd = db.query(User).filter(User.id == study.study_director_id).first() if study.study_director_id else None
+        linked_sample.template_code = study.template_code
+        if assigned_sd and linked_sample.study_director_name != assigned_sd.full_name:
+            linked_sample.study_director_name = assigned_sd.full_name
+        if study.acclimatization_start_date:
+            linked_sample.planned_start = study.acclimatization_start_date
+        if study.target_end_date:
+            linked_sample.planned_end = study.target_end_date
+            anim_meta = classify_animal_consumable_status(linked_sample.animal_consumable_status)
+            q_days = 7 if anim_meta.get("requires_quarantine") else 0
+            linked_sample.draft_report_date = study.target_end_date + timedelta(days=3 + q_days)
+            base_final = study.target_end_date + timedelta(days=7 + q_days)
+            if linked_sample.draft_report_date and base_final < linked_sample.draft_report_date + timedelta(days=4):
+                base_final = linked_sample.draft_report_date + timedelta(days=4)
+            linked_sample.final_report_date = base_final
+        if (linked_sample.stored_status or "").upper() in ("", "EXPECTED"):
+            linked_sample.stored_status = "PLANNED"
+        db.commit()
 
     if payload.former_study_director_name:
         assigned_sd = db.query(User).filter(User.id == study.study_director_id).first()
@@ -488,6 +606,20 @@ def api_schedule_new_study(
         ))
         db.commit()
         result["source_document_id"] = payload.source_document_id
+
+    if payload.auto_approve and study.status == StudyStatus.DRAFT:
+        unresolved_critical = (
+            db.query(Conflict)
+            .filter(
+                Conflict.study_id == study.id,
+                Conflict.is_resolved == False,  # noqa: E712
+                Conflict.severity == ConflictSeverity.CRITICAL,
+            )
+            .count()
+        )
+        if unresolved_critical == 0:
+            return api_approve_study_plan(study_id=study.id, db=db, current_user=current_user)
+
     return result
 
 

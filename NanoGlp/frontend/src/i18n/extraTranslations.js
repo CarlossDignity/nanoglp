@@ -786,6 +786,41 @@ export const EXTRA_EXACT_TR_TO_EN = {
   'Çalışma & Belge Kaydı': 'Study & Document Registration',
   'Çalışma Kaydı & Belge Yükle': 'Study Registration & Document Upload',
   'Çalışma Planlama & Takvim': 'Study Planning & Schedule',
+  'Takvimde Önizle & Planla →': 'Preview & Schedule on Calendar →',
+  'Takvimde Yeniden Önizle & Planla →': 'Re-Preview & Schedule on Calendar →',
+  'Operasyonel Takvimi Aç →': 'Open Operational Schedule →',
+  'Operasyonel Takvimi Kaydet & Onayla': 'Save & Approve Operational Schedule',
+  'Operasyonel Takvimi Onayla ve Aktif Çalışmalara Al': 'Approve Operational Schedule & Activate Study',
+  'Taslak Olarak Kaydet (DRAFT)': 'Save as Draft (DRAFT)',
+  'Uygunluğu Önizle (Kaydetmeden)': 'Preview Availability (No Save)',
+  'Önizleniyor…': 'Previewing…',
+  'Canlı Uygunluk Önizlemesi (Veritabanına Kaydetmez)': 'Live Availability Preview (Does Not Save to DB)',
+  'Planlanmayı Bekleyen Çalışmalar (Numune Takip’ten)': 'Pending Studies Awaiting Scheduling (From Sample Tracking)',
+  'Planlamak İçin Seç →': 'Select to Schedule →',
+  'Seçili Çalışma': 'Selected Study',
+  'Farklı / Manuel Kod Gir': 'Enter Custom / Manual Code',
+  'Listeden Seç': 'Select from List',
+  'Haftalık Takvime Göz At →': 'View Weekly Calendar →',
+  'Kayıtlı & Taslak Çalışmalar': 'Registered & Draft Studies',
+  'KAYITLI & TASLAK ÇALIŞMALAR': 'REGISTERED & DRAFT STUDIES',
+  'BELİRTİLMEDİ — SD tarafından girilecek': 'NOT SPECIFIED — To be entered by SD',
+  'Resmî Study Plan Belge İmzaları (SD · QA · TFM)': 'Official Study Plan Document Signatures (SD · QA · TFM)',
+  'GLP yönetmeliği gereği resmî Study Plan belgesinin 3’lü imza takibidir (operasyonel takvim onayından ayrıdır).':
+    'Tracks the 3 required official Study Plan document signatures under GLP regulations (separate from operational schedule approval).',
+  'Tarih seçmeden önce mevcut takvimi ve çakışmaları kaydetmeden önizlemek için Çalışma Planlama & Takvim ekranını kullanın.':
+    'Use the Study Planning & Schedule screen to preview calendar occupancy and conflicts before saving a date.',
+  'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TFM) Numune Takip’ten ayrıca takip edilir.':
+    'Locks the operational schedule and releases tasks to technicians in My Tasks Today. Official Study Plan signatures (SD·QA·TFM) are tracked separately in Sample Tracking.',
+  'Bu tarih tamamen uygun! 0 çakışma tespit edildi.': 'This date is completely clean! 0 conflicts detected.',
+  'Önizleme alınamadı.': 'Failed to generate schedule preview.',
+  'Planla & Tarih Önizle (Kaydetmeden Test Et)': 'Schedule & Preview Date (Test Without Saving)',
+  'Atanan Personel': 'Assigned Personnel',
+  'Pazar (Hafta Sonu)': 'Sunday (Weekend)',
+  'Temiz': 'Clean',
+  'Tarih denerken veritabanına hiçbir kayıt açılmaz; yalnızca aşağıdaki kaydet/onayla butonlarına bastığınızda işlenir.':
+    'Testing dates never writes to the database; changes are saved only when you click the Save or Approve button below.',
+  'Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.':
+    'Operational schedule approval on the Study Planning & Schedule screen is required before executing tasks.',
   'Numune & Çalışma Takip': 'Sample & Study Tracking',
   'Belge Bekleniyor': 'Awaiting Document',
   'Belge No:': 'Document No:',
@@ -1428,6 +1463,22 @@ export const EXTRA_REGEX_PATTERNS_TR_TO_EN = [
   [
     /^Bilinmeyen durum(.*)$/i,
     (_, rest) => `Unknown status${rest}`,
+  ],
+  [
+    /^Temiz Tarihi Dene \((.+)\)$/i,
+    (_, dt) => `Try Clean Date (${dt})`,
+  ],
+  [
+    /^(.+?) · Gün 0:\s*(.+)$/i,
+    (_, code, dt) => `${code} · Day 0: ${dt}`,
+  ],
+  [
+    /^(\d+) kritik çakışma · (\d+) uyarı tespit edildi$/i,
+    (_, c, w) => `${c} critical conflicts · ${w} warnings detected`,
+  ],
+  [
+    /^Bu tarih tamamen uygun · 0 çakışma \((\d+) adım · Bitiş:\s*(.+)\)$/i,
+    (_, n, dt) => `This date is completely clean · 0 conflicts (${n} steps · End: ${dt})`,
   ],
   [
     /^(\d+) çalışmanın 72s ekstraksiyon \(G4–G7\) penceresindeki zirve doluluğu\.?$/i,

@@ -1732,36 +1732,22 @@ export default function SampleTracking() {
                             {lastPlan.capacity_info.cage.message}
                           </p>
                         )}
-                        {perms.can_plan && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
-                          <label className="block mt-3 text-xs text-slate-700">
-                            Deney Başlangıç Tarihi
-                            <input type="date" aria-label="Deney başlangıç tarihi" value={planStartDate}
-                              onChange={(e) => setPlanStartDate(e.target.value)} className={`${inputCls} mt-1 max-w-xs`} />
-                          </label>
-                        )}
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          {perms.can_plan && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                          {perms.can_plan && canOpenPlanning && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
                             <button
                               type="button"
-                              className={ghostBtn}
-                              disabled={busy[`plan-${detail.id}`] || !planStartDate}
-                              onClick={async () => {
-                                setBusyKey(`plan-${detail.id}`, true);
-                                setDrawerError(null);
-                                try {
-                                  const res = await planSample(detail.id, { start_date: planStartDate });
-                                  setLastPlan(res.data.plan);
-                                  setDetail(res.data.sample);
-                                  await load();
-                                } catch (err) {
-                                  setDrawerError(extractError(err, 'Otomatik takvim oluşturulamadı.'));
-                                } finally {
-                                  setBusyKey(`plan-${detail.id}`, false);
-                                }
-                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
+                              onClick={() =>
+                                navigate('/planning', {
+                                  state: {
+                                    sampleToPlan: detail,
+                                    ...(detail.study?.id ? { selectedStudyId: detail.study.id } : {}),
+                                  },
+                                })
+                              }
                             >
-                              {busy[`plan-${detail.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
-                              {detail.scheduled ? 'Seçilen Başlangıçla Yeniden Planla' : 'Çalışma Planını Oluştur'}
+                              <Calendar className="w-3.5 h-3.5" />
+                              {detail.scheduled ? 'Takvimde Yeniden Önizle & Planla →' : 'Takvimde Önizle & Planla →'}
                             </button>
                           )}
                           {detail.scheduled && detail.study?.id && canOpenPlanning && (
@@ -1770,7 +1756,7 @@ export default function SampleTracking() {
                               className={ghostBtn}
                               onClick={() => navigate('/planning', { state: { selectedStudyId: detail.study.id } })}
                             >
-                              Planlama Ekranında Aç
+                              Operasyonel Takvimi Aç →
                             </button>
                           )}
                           <button type="button" className={ghostBtn} onClick={() => handleDocx(detail)} disabled={busy[`docx-${detail.id}`]}>
@@ -1778,6 +1764,11 @@ export default function SampleTracking() {
                             Study Plan İndir (.docx)
                           </button>
                         </div>
+                        {perms.can_plan && !detail.scheduled && (
+                          <p className="mt-2 text-[11px] text-slate-500">
+                            Tarih seçmeden önce mevcut takvimi ve çakışmaları kaydetmeden önizlemek için Çalışma Planlama & Takvim ekranını kullanın.
+                          </p>
+                        )}
                       </Section>
 
                       {/* d) 11 adımlı iş akışı */}
@@ -1856,8 +1847,8 @@ export default function SampleTracking() {
 
                                   {s.no === 6 && (
                                     <p className="mt-1.5 text-[11px] text-slate-600">
-                                      ÇY/KG/TBY belge imzaları operasyonel plan onayından ayrı kaydedilir.
-                                      {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için planlama ekranında plan onayı gerekir.'}
+                                      GLP yönetmeliği gereği resmî Study Plan belgesinin 3’lü imza takibidir (operasyonel takvim onayından ayrıdır).
+                                      {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
                                     </p>
                                   )}
                                   {s.no === 11 && (

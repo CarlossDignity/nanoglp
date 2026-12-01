@@ -29,9 +29,11 @@ import ConflictAlert from '../components/ConflictAlert';
 import GanttChart from '../components/GanttChart';
 import {
   scheduleStudy,
+  previewSchedule,
   getTemplates,
   getPersonnel,
   getCalendar,
+  getSamples,
   getStudySchedule,
   approveStudyPlan,
   getBiologicalRevisionPreview,
@@ -147,8 +149,16 @@ export default function Planning({ onScheduled }) {
   const [isStudiesListOpen, setIsStudiesListOpen] = useState(true);
   const [studySearchQuery, setStudySearchQuery] = useState('');
   const [studyStatusFilter, setStudyStatusFilter] = useState('ALL');
-  const [studyCode, setStudyCode] = useState(() => prefill?.study_code || '');
-  const [startDate, setStartDate] = useState('');
+  const [studyCode, setStudyCode] = useState(() => location.state?.sampleToPlan?.study_code || prefill?.study_code || '');
+  const [selectedSampleId, setSelectedSampleId] = useState(() => location.state?.sampleToPlan?.id || null);
+  const [manualCodeMode, setManualCodeMode] = useState(false);
+  const [pendingSamples, setPendingSamples] = useState([]);
+  const [startDate, setStartDate] = useState(
+    () => location.state?.sampleToPlan?.dates?.start || location.state?.sampleToPlan?.planned_start || ''
+  );
+  const [livePreview, setLivePreview] = useState(null);
+  const [loadingLivePreview, setLoadingLivePreview] = useState(false);
+  const [livePreviewError, setLivePreviewError] = useState(null);
   const [activeSds, setActiveSds] = useState(() => prefill?.sd_resolution?.active_sds || []);
   const [selectedSdId, setSelectedSdId] = useState(() => {
     if (prefill?.sd_resolution) return directorIdFromDocument(prefill.sd_resolution);
@@ -256,28 +266,134 @@ export default function Planning({ onScheduled }) {
     [initialFocusApplied, location.state, result?.study_id]
   );
 
-  useEffect(() => {
-    getTemplates()
-      .then((res) => {
-        setTemplates(res.data.templates);
-        const suggested = prefill?.template_code;
-        const exists = suggested && res.data.templates.some((t) => t.code === suggested);
-        setTemplateCode(exists ? suggested : res.data.default);
-      })
-      .catch((err) => setError(extractError(err, 'Şablonlar alınamadı.')));
+  const loadPendingSamples = useCallback(async () => {
+    try {
+      const res = await getSamples();
+      const items = res.data?.items || res.data || [];
+      const waiting = (Array.isArray(items) ? items : []).filter((s) => {
+        const st = String(s.status || '').toUpperCase();
+        const studySt = String(s.study?.status || '').toUpperCase();
+        if (st === 'CANCELLED' || st === 'COMPLETED') return false;
+        if (studySt === 'APPROVED' || studySt === 'IN_PROGRESS' || studySt === 'COMPLETED') return false;
+        return !s.scheduled || studySt === 'DRAFT';
+      });
+      setPendingSamples(waiting);
+      return waiting;
+    } catch {
+      return [];
+    }
+  }, []);
 
-    getPersonnel()
-      .then((res) => {
-        const sds = (res.data || []).filter((p) => p.role === 'STUDY_DIRECTOR' && p.is_active !== false);
-        if (sds.length > 0) {
-          setActiveSds(sds);
+  const selectSampleForPlanning = useCallback(
+    (sample, sdsList = activeSds, tplList = templates) => {
+      if (!sample) return;
+      setSelectedSampleId(sample.id || null);
+      setStudyCode(sample.study_code || '');
+      setManualCodeMode(false);
+      setIsFormOpen(true);
+      setViewMode('study');
+      setError(null);
+      setLivePreviewError(null);
+
+      const candidateTpl =
+        sample.template_code || STUDY_CODE_TEMPLATE_MAP[(sample.study_code || '').toUpperCase()];
+      if (candidateTpl && (!tplList.length || tplList.some((x) => x.code === candidateTpl))) {
+        setTemplateCode(candidateTpl);
+      }
+      if (sample.dates?.start || sample.planned_start) {
+        setStartDate(sample.dates?.start || sample.planned_start);
+      } else if (!startDate) {
+        setStartDate(todayISO());
+      }
+      if (sample.study_director_name && sdsList.length > 0) {
+        const target = sample.study_director_name.trim().toLowerCase();
+        const matchedSd = sdsList.find(
+          (u) =>
+            (u.full_name || '').trim().toLowerCase() === target ||
+            (u.full_name || '').trim().toLowerCase().includes(target)
+        );
+        if (matchedSd) setSelectedSdId(String(matchedSd.id));
+      }
+    },
+    [activeSds, templates, startDate]
+  );
+
+  useEffect(() => {
+    let mountedSds = [];
+    let mountedTpls = [];
+    const incomingSample = location.state?.sampleToPlan || null;
+
+    Promise.allSettled([getTemplates(), getPersonnel(), loadPendingSamples()]).then(([tplRes, persRes, pendRes]) => {
+      if (tplRes.status === 'fulfilled') {
+        mountedTpls = tplRes.value.data.templates || [];
+        setTemplates(mountedTpls);
+        const suggested = incomingSample?.template_code || prefill?.template_code;
+        const exists = suggested && mountedTpls.some((t) => t.code === suggested);
+        setTemplateCode(exists ? suggested : tplRes.value.data.default);
+      } else {
+        setError(extractError(tplRes.reason, 'Şablonlar alınamadı.'));
+      }
+
+      if (persRes.status === 'fulfilled') {
+        mountedSds = (persRes.value.data || []).filter((p) => p.role === 'STUDY_DIRECTOR' && p.is_active !== false);
+        if (mountedSds.length > 0) {
+          setActiveSds(mountedSds);
         }
-      })
-      .catch(() => {});
+      }
+
+      if (incomingSample) {
+        selectSampleForPlanning(incomingSample, mountedSds, mountedTpls);
+      } else if (pendRes.status === 'fulfilled' && (pendRes.value || []).length > 0) {
+        setIsFormOpen(true);
+      }
+    });
 
     loadCalendar();
-
   }, []);
+
+  const runLivePreview = useCallback(
+    async (overrideDate = null) => {
+      const targetStart = overrideDate || startDate;
+      if (!templateCode || !targetStart) {
+        setLivePreview(null);
+        return;
+      }
+      setLoadingLivePreview(true);
+      setLivePreviewError(null);
+      try {
+        const existingMatch = calendarData.studies.find(
+          (s) => (s.study_code || '').toUpperCase() === (studyCode || '').trim().toUpperCase()
+        );
+        const res = await previewSchedule({
+          study_code: (studyCode || '').trim() || undefined,
+          study_id: existingMatch?.study_id || undefined,
+          sample_id: selectedSampleId || undefined,
+          acclimatization_start_date: targetStart,
+          template_code: templateCode,
+          ...(selectedSdId ? { study_director_id: parseInt(selectedSdId, 10) } : {}),
+          find_clean_suggestion: true,
+        });
+        setLivePreview(res.data || null);
+      } catch (err) {
+        setLivePreview(null);
+        setLivePreviewError(extractError(err, 'Önizleme alınamadı.'));
+      } finally {
+        setLoadingLivePreview(false);
+      }
+    },
+    [templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
+  );
+
+  useEffect(() => {
+    if (!isFormOpen || !templateCode || !startDate) {
+      setLivePreview(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      runLivePreview();
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [isFormOpen, templateCode, startDate, studyCode, selectedSampleId, selectedSdId, runLivePreview]);
 
   const clearPrefill = () => {
     setPrefill(null);
@@ -343,11 +459,12 @@ export default function Planning({ onScheduled }) {
     return preview.filter((s) => s.weekend && s.is_biological_fixed_time);
   }, [preview, matchedFormStudy]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const commitSchedule = async (autoApprove = false) => {
     if (isReadOnly) return;
+    if (!studyCode.trim() || !startDate || !templateCode || !selectedSdId) return;
     setSubmitting(true);
     setError(null);
+    setResolutionNotice(null);
     try {
       const dossierExtras = prefill
         ? {
@@ -389,27 +506,44 @@ export default function Planning({ onScheduled }) {
         : {};
       const res = await scheduleStudy({
         study_code: studyCode.trim(),
+        ...(selectedSampleId ? { sample_id: selectedSampleId } : {}),
         acclimatization_start_date: startDate,
         template_code: templateCode,
+        auto_approve: Boolean(autoApprove),
         ...(selectedSdId ? { study_director_id: parseInt(selectedSdId, 10) } : {}),
         ...(prefill?.former_study_director_name
           ? { former_study_director_name: prefill.former_study_director_name }
           : {}),
         ...dossierExtras,
       });
-      setResolutionNotice(null);
       setResult(res.data);
+      setLivePreview(null);
+      if (res.data?.study_status === 'APPROVED') {
+        setResolutionNotice(
+          res.data.approval_message ||
+            `'${res.data.study_code}' çalışma planı onaylandı ve Aktif Çalışmalar (APPROVED) listesine alındı.`
+        );
+        setSelectedSampleId(null);
+        setIsFormOpen(false);
+      } else {
+        setResolutionNotice(`'${res.data?.study_code || studyCode.trim()}' taslak planı (DRAFT) kaydedildi.`);
+      }
       if (res.data?.acclimatization_start_date) {
         setDailyDate(res.data.acclimatization_start_date);
         setWeekStart(toMondayISO(res.data.acclimatization_start_date));
       }
-      await loadCalendar(res.data?.study_id);
+      await Promise.all([loadCalendar(res.data?.study_id), loadPendingSamples()]);
       onScheduled?.();
     } catch (err) {
       setError(extractError(err, 'Planlama isteği başarısız oldu.'));
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await runLivePreview();
   };
 
   const handleApplyResolution = async (conflictId, resolution) => {
@@ -1127,22 +1261,77 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* Yeni Çalışma Ekleme / Taslak Yeniden Analiz Formu (Yalnızca Çalışma Detay sekmesinde, varsayılan daraltılmış) */}
+      {/* Planlanmayı Bekleyen Çalışmalar (Numune Takip'ten) */}
+      {viewMode === 'study' && !isReadOnly && pendingSamples.length > 0 && (
+        <div className="bg-white border border-[#D6BBFB] rounded-xl shadow-xs overflow-hidden">
+          <div className="px-4 py-3 bg-[#F9F5FF] border-b border-[#E9D7FE] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarPlus className="w-4 h-4 text-[#7F56D9]" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#6941C6]">
+                Planlanmayı Bekleyen Çalışmalar (Numune Takip’ten) ({pendingSamples.length})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewMode('weekly')}
+              className="text-xs font-semibold text-[#6941C6] hover:underline"
+            >
+              Haftalık Takvime Göz At →
+            </button>
+          </div>
+          <div className="p-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {pendingSamples.map((sm) => {
+              const isSelected =
+                selectedSampleId === sm.id ||
+                (studyCode && (sm.study_code || '').toUpperCase() === studyCode.trim().toUpperCase());
+              return (
+                <button
+                  key={sm.id}
+                  type="button"
+                  onClick={() => selectSampleForPlanning(sm)}
+                  className={`text-left rounded-lg border p-3 transition ${
+                    isSelected
+                      ? 'border-[#7F56D9] bg-[#F9F5FF] ring-1 ring-[#7F56D9]'
+                      : 'border-[#EAECF0] bg-white hover:border-[#D6BBFB] hover:bg-[#FCFAFF]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-bold text-[#101828]">{sm.study_code}</span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F4EBFF] text-[#6941C6]">
+                      {sm.scheduled ? 'Taslak' : 'Planlamak İçin Seç →'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-[#344054] truncate">
+                    {sm.test_item_name || sm.requested_analysis || '—'}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#667085] truncate">
+                    {sm.sponsor_name || '—'}
+                    {sm.study_director_name ? ` · SD: ${sm.study_director_name}` : ''}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Planla & Tarih Önizle (Veritabanına Kaydetmeden Canlı Uygunluk Kontrolü) */}
       {viewMode === 'study' && !isReadOnly && (
-        <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
           <button
             type="button"
             onClick={() => setIsFormOpen((v) => !v)}
             className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-50 transition"
           >
-            <div className="flex items-center gap-2 text-sm font-semibold text-blue-800">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#6941C6]">
               {isFormOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-              <span>Seçili Çalışmanın Başlangıç Tarihini (Gün 0) Değiştir veya Manuel Simülasyon Yap</span>
+              <span>Planla & Tarih Önizle (Kaydetmeden Test Et)</span>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-500">
               {studyCode && (
                 <span className="font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                  {studyCode} · Gün 0: {startDate}
+                  {studyCode}
+                  {startDate ? ` · Gün 0: ${startDate}` : ''}
                 </span>
               )}
               <span>{isFormOpen ? 'Paneli Daralt' : 'Formu Aç'}</span>
@@ -1151,7 +1340,92 @@ export default function Planning({ onScheduled }) {
 
           {isFormOpen && (
             <form onSubmit={handleSubmit} className="border-t border-slate-200">
-              <div className="p-5 grid grid-cols-1 md:grid-cols-[1.3fr_1fr_1fr_auto] gap-4 items-end">
+              <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="studyCode" className="block text-xs font-medium text-slate-700">
+                      Seçili Çalışma
+                    </label>
+                    {(pendingSamples.length > 0 || calendarData.studies.some((s) => s.study_status === 'DRAFT')) && (
+                      <button
+                        type="button"
+                        onClick={() => setManualCodeMode((v) => !v)}
+                        className="text-[11px] font-medium text-[#6941C6] hover:underline"
+                      >
+                        {manualCodeMode ? 'Listeden Seç' : 'Farklı / Manuel Kod Gir'}
+                      </button>
+                    )}
+                  </div>
+                  {!manualCodeMode && (pendingSamples.length > 0 || calendarData.studies.some((s) => s.study_status === 'DRAFT')) ? (
+                    <select
+                      id="studyCode"
+                      required
+                      value={studyCode}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const matchedSample = pendingSamples.find((sm) => sm.study_code === val);
+                        if (matchedSample) {
+                          selectSampleForPlanning(matchedSample);
+                          return;
+                        }
+                        setSelectedSampleId(null);
+                        setStudyCode(val);
+                        const existing = calendarData.studies.find(
+                          (s) => (s.study_code || '').toUpperCase() === val.trim().toUpperCase()
+                        );
+                        if (existing) {
+                          if (existing.acclimatization_start_date) setStartDate(existing.acclimatization_start_date);
+                          if (existing.template?.code) setTemplateCode(existing.template.code);
+                          if (existing.study_director_id) setSelectedSdId(String(existing.study_director_id));
+                        }
+                      }}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
+                    >
+                      <option value="">Seçiniz…</option>
+                      {pendingSamples.map((sm) => (
+                        <option key={`sm-${sm.id}`} value={sm.study_code}>
+                          {sm.study_code} — {sm.test_item_name || sm.requested_analysis || 'Numune'}
+                        </option>
+                      ))}
+                      {calendarData.studies
+                        .filter(
+                          (s) =>
+                            s.study_status === 'DRAFT' &&
+                            !pendingSamples.some((sm) => sm.study_code === s.study_code)
+                        )
+                        .map((s) => (
+                          <option key={`dr-${s.study_id}`} value={s.study_code}>
+                            {s.study_code} (Taslak)
+                          </option>
+                        ))}
+                    </select>
+                  ) : (
+                    <input
+                      id="studyCode"
+                      required
+                      disabled={isReadOnly}
+                      value={studyCode}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedSampleId(null);
+                        setStudyCode(val);
+                        const upper = val.trim().toUpperCase();
+                        if (STUDY_CODE_TEMPLATE_MAP[upper]) {
+                          setTemplateCode(STUDY_CODE_TEMPLATE_MAP[upper]);
+                        }
+                        const existing = calendarData.studies.find(
+                          (s) => (s.study_code || '').toUpperCase() === upper
+                        );
+                        if (existing?.acclimatization_start_date) {
+                          setStartDate(existing.acclimatization_start_date);
+                        }
+                      }}
+                      placeholder="GLP2026-001"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7F56D9] disabled:bg-slate-100"
+                    />
+                  )}
+                </div>
+
                 <div>
                   <label htmlFor="template" className="block text-xs font-medium text-slate-700 mb-1.5">
                     Test Şablonu
@@ -1160,150 +1434,247 @@ export default function Planning({ onScheduled }) {
                     id="template"
                     value={templateCode}
                     onChange={(e) => setTemplateCode(e.target.value)}
-                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
                   >
-                    {templates.map((t) => (
-                      <option key={t.code} value={t.code}>
-                        {t.standard} — {t.title}
+                    {templates.map((tpl) => (
+                      <option key={tpl.code} value={tpl.code}>
+                        {tpl.standard} — {tpl.title}
                       </option>
                     ))}
                   </select>
                 </div>
+
                 <div>
-                  <label htmlFor="studyCode" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Çalışma Kodu (Yeni veya Mevcut Taslak)
-                  </label>
-                  <input
-                    id="studyCode"
-                    required
-                    disabled={isReadOnly}
-                    value={studyCode}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setStudyCode(val);
-                      const upper = val.trim().toUpperCase();
-                      if (STUDY_CODE_TEMPLATE_MAP[upper]) {
-                        setTemplateCode(STUDY_CODE_TEMPLATE_MAP[upper]);
-                      }
-                      const existing = calendarData.studies.find(
-                        (s) => (s.study_code || '').toUpperCase() === upper
-                      );
-                      if (existing?.acclimatization_start_date) {
-                        setStartDate(existing.acclimatization_start_date);
-                      }
-                    }}
-                    placeholder="GLP2026-026"
-                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="startDate" className="block text-xs font-medium text-slate-700 mb-1.5">
-                    Deney Başlangıç Tarihi
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="startDate" className="block text-xs font-medium text-slate-700">
+                      Deney Başlangıç Tarihi
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('weekly')}
+                      className="text-[11px] font-medium text-[#6941C6] hover:underline"
+                    >
+                      Haftalık Takvime Göz At →
+                    </button>
+                  </div>
                   <input
                     id="startDate"
                     type="date"
                     required
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
                   />
                 </div>
+
                 <div>
                   <label htmlFor="studyDirector" className="block text-xs font-medium text-slate-700 mb-1.5">
                     Çalışma Yöneticisi (Atama Yazısı)
                   </label>
-                  <select id="studyDirector" required value={selectedSdId}
+                  <select
+                    id="studyDirector"
+                    required
+                    value={selectedSdId}
                     onChange={(e) => setSelectedSdId(e.target.value)}
-                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm">
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
+                  >
                     <option value="">Çalışma Yöneticisini seçin</option>
-                    {activeSds.map((sd) => <option key={sd.id} value={sd.id}>{sd.full_name}</option>)}
+                    {activeSds.map((sd) => (
+                      <option key={sd.id} value={sd.id}>
+                        {sd.full_name}
+                      </option>
+                    ))}
                   </select>
                 </div>
-                <button
-                  type="submit"
-                  disabled={isReadOnly || submitting || !templateCode || !startDate || !selectedSdId}
-                  title={isReadOnly ? 'QA rolü salt okunur yetkiye sahiptir' : undefined}
-                  className="flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 text-white text-sm font-medium rounded-md px-5 py-2.5"
-                >
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarPlus className="w-4 h-4" />}
-                  {isReadOnly ? 'Salt Okunur (QA)' : submitting ? 'Analiz ediliyor…' : 'Planla ve Analiz Et'}
-                </button>
               </div>
 
-              {template && (
-                <div className="border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setShowTemplate((v) => !v)}
-                    className="w-full flex items-center gap-2 px-5 py-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    {showTemplate ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                    Şablon önizlemesi — {template.steps.length} adım (seçilen Gün 0'a göre)
-                    {weekendLocked.length > 0 && (
-                      <span className="ml-2 text-amber-700 font-semibold">
-                        ⚠ {weekendLocked.length} kilitli adım hafta sonuna düşüyor
-                      </span>
-                    )}
-                  </button>
-                  {showTemplate && (
-                    <table className="w-full text-xs">
-                      <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-xs">
-                        <tr>
-                          <th className="text-left px-5 py-2 font-semibold">Gün</th>
-                          <th className="text-left px-5 py-2 font-semibold">Tarih</th>
-                          <th className="text-left px-5 py-2 font-semibold">Adım</th>
-                          <th className="text-left px-5 py-2 font-semibold">Saat / Süre</th>
-                          <th className="text-left px-5 py-2 font-semibold">Rol</th>
-                          <th className="text-left px-5 py-2 font-semibold">Kilit</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {preview.map((s) => (
-                          <tr
-                            key={s.order}
-                            className={
-                              weekendLocked.some((w) => w.order === s.order) ? 'bg-amber-50' : ''
-                            }
+              {/* Canlı Uygunluk Önizleme Kutusu (Salt-Okunur — DB'ye Kaydetmez) */}
+              <div className="px-5 pb-5 space-y-3">
+                <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#101828]">
+                      <Eye className="w-4 h-4 text-[#7F56D9]" />
+                      <span>Canlı Uygunluk Önizlemesi (Veritabanına Kaydetmez)</span>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loadingLivePreview || !templateCode || !startDate}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
+                    >
+                      {loadingLivePreview ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      {loadingLivePreview ? 'Önizleniyor…' : 'Uygunluğu Önizle (Kaydetmeden)'}
+                    </button>
+                  </div>
+
+                  {livePreviewError && (
+                    <div className="p-2.5 rounded-lg bg-[#FEF3F2] border border-[#FECDCA] text-xs text-[#B42318]">
+                      {livePreviewError}
+                    </div>
+                  )}
+
+                  {livePreview && (
+                    <>
+                      <div
+                        className={`rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                          livePreview.is_clean
+                            ? 'border-[#ABEFC6] bg-[#ECFDF3] text-[#027A48]'
+                            : livePreview.critical_conflicts > 0 || livePreview.restricted
+                            ? 'border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]'
+                            : 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 font-semibold">
+                          {livePreview.is_clean ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>
+                            {livePreview.is_clean
+                              ? `Bu tarih tamamen uygun · 0 çakışma (${livePreview.steps?.length || 0} adım · Bitiş: ${livePreview.target_end_date})`
+                              : `${livePreview.critical_conflicts} kritik çakışma · ${livePreview.warning_conflicts} uyarı tespit edildi`}
+                          </span>
+                        </div>
+                        {livePreview.suggested_clean_date && (
+                          <button
+                            type="button"
+                            onClick={() => setStartDate(livePreview.suggested_clean_date)}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-white border border-current/25 px-2.5 py-1 text-xs font-semibold hover:opacity-90"
                           >
-                            <td className="px-5 py-2 font-mono font-semibold text-slate-700">G{s.day}</td>
-                            <td
-                              className={`px-5 py-2 ${
-                                weekendLocked.some((w) => w.order === s.order)
-                                  ? 'text-amber-700 font-medium'
-                                  : 'text-slate-600'
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Temiz Tarihi Dene ({livePreview.suggested_clean_date})
+                          </button>
+                        )}
+                      </div>
+
+                      {livePreview.restriction_notice && (
+                        <div className="text-xs text-[#B42318] bg-[#FEF3F2] border border-[#FECDCA] rounded-lg px-3 py-2">
+                          {livePreview.restriction_notice}
+                        </div>
+                      )}
+
+                      {livePreview.conflicts?.length > 0 && (
+                        <ul className="space-y-1.5">
+                          {livePreview.conflicts.map((c, idx) => (
+                            <li
+                              key={idx}
+                              className={`text-xs rounded-lg border px-3 py-2 ${
+                                c.severity === 'CRITICAL'
+                                  ? 'border-[#FECDCA] bg-white text-[#B42318]'
+                                  : 'border-[#FEDF89] bg-white text-[#B54708]'
                               }`}
                             >
-                              {s.date.toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR', { weekday: 'short', day: '2-digit', month: '2-digit' })}
-                            </td>
-                            <td className="px-5 py-2 text-slate-800">{s.name}</td>
-                            <td className="px-5 py-2 text-slate-600 whitespace-nowrap">
-                              {s.start} • {fmtMinutes(s.duration_minutes)}
-                            </td>
-                            <td className="px-5 py-2 text-slate-600">
-                              {s.roles.map((r) => ROLE_SHORT[r] || r).join(' + ')}
-                            </td>
-                            <td className="px-5 py-2">
-                              {s.is_biological_fixed_time ? (
-                                <span className="inline-flex items-center gap-1 text-blue-700 font-medium">
-                                  <Lock className="w-3 h-3" /> ±{s.tolerance_minutes} dk
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">Esnek</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                              <span className="font-bold mr-1.5">[{c.severity}]</span>
+                              <span className="font-semibold">{c.title}</span>
+                              {c.reason && <p className="text-[11px] text-[#475467] mt-0.5">{c.reason}</p>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {livePreview.steps?.length > 0 && (
+                        <div className="overflow-x-auto rounded-lg border border-[#EAECF0] bg-white">
+                          <table className="w-full text-xs">
+                            <thead className="bg-[#F9FAFB] text-[#475467] uppercase tracking-wider text-[10px]">
+                              <tr>
+                                <th className="text-left px-3 py-2 font-semibold">Gün</th>
+                                <th className="text-left px-3 py-2 font-semibold">Tarih</th>
+                                <th className="text-left px-3 py-2 font-semibold">Adım</th>
+                                <th className="text-left px-3 py-2 font-semibold">Saat / Süre</th>
+                                <th className="text-left px-3 py-2 font-semibold">Atanan Personel</th>
+                                <th className="text-left px-3 py-2 font-semibold">Durum</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#EAECF0]">
+                              {livePreview.steps.map((st) => {
+                                const dt = new Date(st.planned_start);
+                                return (
+                                  <tr
+                                    key={st.step_order}
+                                    className={st.has_conflict ? 'bg-[#FEF3F2]/50' : st.is_sunday ? 'bg-[#FFFAEB]/60' : ''}
+                                  >
+                                    <td className="px-3 py-2 font-mono font-semibold text-[#344054]">G{st.study_day}</td>
+                                    <td className="px-3 py-2 whitespace-nowrap text-[#475467]">
+                                      {dt.toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR', {
+                                        weekday: 'short',
+                                        day: '2-digit',
+                                        month: '2-digit',
+                                      })}
+                                    </td>
+                                    <td className="px-3 py-2 text-[#101828] font-medium">{st.step_name}</td>
+                                    <td className="px-3 py-2 text-[#475467] whitespace-nowrap">
+                                      {fmtTime(st.planned_start)} • {fmtMinutes(st.duration_minutes)}
+                                    </td>
+                                    <td className="px-3 py-2 text-[#344054]">
+                                      {st.assignee_names?.length ? st.assignee_names.join(', ') : '—'}
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap">
+                                      {st.has_conflict ? (
+                                        <span className="inline-flex rounded-full bg-[#FEF3F2] border border-[#FECDCA] px-2 py-0.5 text-[10px] font-semibold text-[#B42318]">
+                                          ÇAKIŞMA
+                                        </span>
+                                      ) : st.is_sunday ? (
+                                        <span className="inline-flex rounded-full bg-[#FFFAEB] border border-[#FEDF89] px-2 py-0.5 text-[10px] font-semibold text-[#B54708]">
+                                          Pazar (Hafta Sonu)
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex rounded-full bg-[#ECFDF3] border border-[#ABEFC6] px-2 py-0.5 text-[10px] font-semibold text-[#027A48]">
+                                          Temiz
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
                   )}
-                  <p className="px-5 py-2.5 text-[11px] text-slate-500 flex items-start gap-1.5 border-t border-slate-100">
-                    <Info className="w-3.5 h-3.5 mt-px shrink-0" />
-                    Saat, süre ve tolerans değerleri sistem varsayılanıdır; protokole göre SD tarafından teyit edilmelidir.
-                    Kod sistemde yoksa DRAFT çalışma açılır. Onaylı çalışmalar yeniden planlanamaz.
-                  </p>
                 </div>
-              )}
+
+                {/* Açık Kaydet / Onayla Aksiyonları */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 shrink-0" />
+                    Tarih denerken veritabanına hiçbir kayıt açılmaz; yalnızca aşağıdaki kaydet/onayla butonlarına bastığınızda işlenir.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isReadOnly || submitting || !studyCode.trim() || !templateCode || !startDate || !selectedSdId}
+                      onClick={() => commitSchedule(false)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] disabled:opacity-45 text-[#344054] text-xs font-semibold px-4 py-2.5 transition"
+                    >
+                      {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarPlus className="w-3.5 h-3.5" />}
+                      Taslak Olarak Kaydet (DRAFT)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        isReadOnly ||
+                        submitting ||
+                        !studyCode.trim() ||
+                        !templateCode ||
+                        !startDate ||
+                        !selectedSdId ||
+                        (livePreview && !livePreview.can_approve_immediately)
+                      }
+                      onClick={() => commitSchedule(true)}
+                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TFM) Numune Takip’ten ayrıca takip edilir."
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 shadow-xs transition"
+                    >
+                      {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
+                      Operasyonel Takvimi Kaydet & Onayla
+                    </button>
+                  </div>
+                </div>
+              </div>
             </form>
           )}
         </div>
@@ -1357,7 +1728,7 @@ export default function Planning({ onScheduled }) {
                   title={
                     result.critical_conflicts > 0
                       ? 'Planı onaylamak için önce aşağıdaki kritik çakışmaları çözün.'
-                      : 'Taslak çalışma planını onaylayarak Aktif Çalışmalar (APPROVED) listesine alır.'
+                      : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TFM) Numune Takip’ten ayrıca takip edilir.'
                   }
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow-xs transition"
                 >
@@ -1366,7 +1737,7 @@ export default function Planning({ onScheduled }) {
                   ) : (
                     <CheckCheck className="w-4 h-4" />
                   )}
-                  <span>Planı Onayla ve Aktif Çalışmalara Al (APPROVE)</span>
+                  <span>Operasyonel Takvimi Onayla ve Aktif Çalışmalara Al</span>
                 </button>
               )}
 
