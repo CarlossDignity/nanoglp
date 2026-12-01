@@ -37,7 +37,7 @@ import {
 } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import FormManualEntrySheet from './FormManualEntrySheet';
-import Fm084Review from './Fm084Review';
+import SdReportWorkspace from './SdReportWorkspace';
 
 const STATUS_STYLE = {
   Planlandı: 'bg-[#F9FAFB] text-[#475467] border-[#EAECF0]',
@@ -93,7 +93,6 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const [custApprover, setCustApprover] = useState('');
   const [custRef, setCustRef] = useState('');
   const [custNotes, setCustNotes] = useState('');
-  const [showSdModal, setShowSdModal] = useState(false);
 
   const role = String(user?.role || '').toUpperCase();
   const canManageReport = ['STUDY_DIRECTOR', 'TFM', 'SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR'].includes(role);
@@ -145,7 +144,6 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
-      if (showSdModal) return;
       e.preventDefault();
       e.stopPropagation();
       if (confirmCloseOpen) {
@@ -164,7 +162,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showSdModal, confirmCloseOpen, sharedModalForm, sharedRef, requestClose]);
+  }, [confirmCloseOpen, sharedModalForm, sharedRef, requestClose]);
 
   useEffect(() => {
     loadAll();
@@ -524,6 +522,18 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       {reviewItems.length}
                     </span>
                   )}
+                </button>
+              )}
+              {canManageReport && (
+                <button
+                  type="button"
+                  data-testid="study-tab-sd-alanlari"
+                  onClick={() => setActiveView('sd_alanlari')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                    activeView === 'sd_alanlari' ? 'bg-white text-[#101828] shadow-xs' : 'text-[#475467] hover:text-[#101828]'
+                  }`}
+                >
+                  SD Rapor Alanları
                 </button>
               )}
               {canManageReport && (
@@ -1203,6 +1213,14 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           )}
 
 
+          {activeView === 'sd_alanlari' && canManageReport && (
+            <SdReportWorkspace
+              study={study}
+              onGoToReport={() => setActiveView('rapor')}
+              onSaved={loadAll}
+            />
+          )}
+
           {activeView === 'rapor' && overview && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1214,13 +1232,6 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowSdModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
-                  >
-                    <FileText className="h-3.5 w-3.5" /> SD Alanları & Ekler
-                  </button>
                   <button
                     type="button"
                     data-testid="download-draft-report-btn"
@@ -1476,18 +1487,6 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             </div>
           </div>
         </div>
-      )}
-
-
-      {showSdModal && (
-        <Fm084Review
-          study={study}
-          initialTab="SD_WORKSPACE"
-          onClose={() => {
-            setShowSdModal(false);
-            loadAll();
-          }}
-        />
       )}
     </div>
   );

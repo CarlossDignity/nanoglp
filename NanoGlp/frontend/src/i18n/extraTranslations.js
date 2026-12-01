@@ -511,7 +511,19 @@ export const EXTRA_EXACT_TR_TO_EN = {
   'Destek belgesi yüklenemedi.': 'Failed to upload supporting document.',
   'İç veri doğrulaması:': 'Internal data verification:',
 
-  // SD Workspace (Fm084Review.jsx)
+  // SD Workspace (SdReportWorkspace.jsx)
+  'SD Rapor Alanları': 'SD Report Fields',
+  'Rapor Sekmesinden Plan Yükle →': 'Upload Plan from Report Tab →',
+  'SD rapor alanları yükleniyor…': 'Loading SD report fields…',
+  'SD rapor alanları yüklenemedi.': 'Failed to load SD report fields.',
+  'SD rapor alanları kaydedildi.': 'SD report fields saved.',
+  'Kaydedilecek yeni bir değişiklik yok.': 'No new changes to save.',
+  'Kaydedilmemiş değişiklikler var.': 'You have unsaved changes.',
+  'Atanmış SD:': 'Assigned SD:',
+  'Nihai Çalışma Planı:': 'Final Study Plan:',
+  'Değişiklik Yapılmadığını Teyit Et': 'Confirm No Amendments',
+  'Sapma Görülmediğini Teyit Et': 'Confirm No Deviations',
+  '10. Bilimsel Yorum ve Sonuç Doğrulama Alanları': '10. Scientific Interpretations & Conclusion Verification',
   'Çalışma Direktörü (SD)': 'Study Director (SD)',
   'Çalışma Direktörü (SD) Çalışma ve Onay Alanı': 'Study Director (SD) Workspace & Approval Panel',
   'SD Alanları & Ekler': 'SD Fields & Appendices',
