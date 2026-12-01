@@ -9,6 +9,7 @@ import {
 } from '../services/api';
 import { todayISO } from '../utils/format';
 import { usePreferences } from '../state/PreferencesContext';
+import { translateText } from '../i18n/translations';
 
 const fmt = (iso) => {
   if (!iso) return '—';
@@ -80,7 +81,7 @@ export default function RestrictionManager({ canEdit = false, embedded = false }
   };
 
   const handleDelete = async (r) => {
-    if (!window.confirm(`"${r.test_name}" kısıtlamasını silmek istiyor musunuz?`)) return;
+    if (!window.confirm(translateText(`"${r.test_name}" kısıtlamasını silmek istiyor musunuz?`))) return;
     try {
       await deleteRestriction(r.id);
       await load();

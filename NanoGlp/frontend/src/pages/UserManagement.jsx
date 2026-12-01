@@ -18,6 +18,7 @@ import {
   Bell,
 } from 'lucide-react';
 import NotificationSettingsPanel from '../components/NotificationSettingsPanel';
+import { translateText } from '../i18n/translations';
 import {
   getUsers,
   createUser,
@@ -278,7 +279,7 @@ export default function UserManagement({ onChanged }) {
 
   const handleDelete = async (u) => {
     if (u.id === currentUser?.id) return;
-    if (!window.confirm(`"${u.username}" (${u.full_name}) kullanıcısını silmek istediğinize emin misiniz?`)) {
+    if (!window.confirm(translateText(`"${u.username}" (${u.full_name}) kullanıcısını silmek istediğinize emin misiniz?`))) {
       return;
     }
     setError(null);
@@ -427,7 +428,7 @@ export default function UserManagement({ onChanged }) {
 
   const handleDeleteCustomRole = async (r) => {
     if (r.is_system) return;
-    if (!window.confirm(`"${r.role_label}" (${r.role_code}) rolünü silmek istiyor musunuz?`)) return;
+    if (!window.confirm(translateText(`"${r.role_label}" (${r.role_code}) rolünü silmek istiyor musunuz?`))) return;
     setError(null);
     setNotice(null);
     try {

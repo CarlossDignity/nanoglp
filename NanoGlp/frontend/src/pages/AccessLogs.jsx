@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { getAccessLogs, getAccessPresence, extractError } from '../services/api';
 import { useAuth } from '../state/AuthContext';
+import { getActiveLang } from '../i18n/translations';
 
 const localDate = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date());
-export const formatAccessTime = value => new Intl.DateTimeFormat('tr-TR', {
+export const formatAccessTime = value => new Intl.DateTimeFormat(getActiveLang() === 'en' ? 'en-GB' : 'tr-TR', {
   timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'medium',
 }).format(new Date(value));
 const inputClass = 'rounded border border-slate-300 bg-white px-2 py-1';

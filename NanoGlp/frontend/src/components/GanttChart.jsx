@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lock, AlertTriangle, FileWarning } from 'lucide-react';
 import { fmtDateTime, fmtMinutes } from '../utils/format';
+import { getActiveLang } from '../i18n/translations';
 
 const DAY_MS = 86400000;
 const STRIPES_RED = 'repeating-linear-gradient(45deg, #dc2626 0 6px, #991b1b 6px 12px)';
@@ -65,7 +66,7 @@ export default function GanttChart({ steps = [], conflictStepIds = new Set(), mo
                   className={`flex-1 text-center py-1 border-l border-slate-100 ${weekend ? 'bg-amber-50 text-amber-700' : ''}`}
                 >
                   <div className="font-semibold text-slate-700">G{firstStudyDay + i}</div>
-                  <div>{d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })}</div>
+                  <div>{d.toLocaleDateString(getActiveLang() === 'en' ? 'en-GB' : 'tr-TR', { day: '2-digit', month: '2-digit' })}</div>
                 </div>
               );
             })}

@@ -290,9 +290,11 @@ export default function App() {
 
   if (location.pathname === '/login') {
     return (
-      <Routes>
-        <Route path="/login" element={<Login />} />
-      </Routes>
+      <div key={lang}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+        </Routes>
+      </div>
     );
   }
 

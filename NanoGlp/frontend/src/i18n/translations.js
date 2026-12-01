@@ -1,3 +1,9 @@
+import {
+  EXTRA_EXACT_TR_TO_EN,
+  EXTRA_REGEX_PATTERNS_TR_TO_EN,
+  EXTRA_PHRASE_REPLACEMENTS_TR_TO_EN,
+} from './extraTranslations.js';
+
 export const STATUS_BADGE_MAP = {
   PENDING: { tr: 'BEKLİYOR', en: 'PENDING' },
   COMPLETED: { tr: 'TAMAMLANDI', en: 'COMPLETED' },
@@ -822,6 +828,7 @@ export const EXACT_TR_TO_EN = {
   'Mevcut şifreniz hatalı. Lütfen kontrol edip tekrar deneyin.': 'Your current password is incorrect. Please check and try again.',
   'Yeni şifre en az 8 karakter uzunluğunda olmalıdır.': 'New password must be at least 8 characters long.',
   'Yeni şifre ve şifre tekrarı eşleşmiyor.': 'New password and confirmation do not match.',
+  ...EXTRA_EXACT_TR_TO_EN,
 };
 
 
@@ -1034,6 +1041,13 @@ const PHRASE_REPLACEMENTS_TR_TO_EN = [
   ['ÇY:', 'SD:'],
 ];
 
+const ALL_PHRASE_REPLACEMENTS_TR_TO_EN = [
+  ...EXTRA_PHRASE_REPLACEMENTS_TR_TO_EN,
+  ...PHRASE_REPLACEMENTS_TR_TO_EN,
+].sort((a, b) => b[0].length - a[0].length);
+
+const COMPOUND_SEPARATORS = [' · ', ' • ', ' — ', ' | '];
+
 let _activeLang = 'tr';
 
 export function getActiveLang() {
@@ -1044,6 +1058,99 @@ export function setActiveLang(lang) {
   _activeLang = lang === 'en' ? 'en' : 'tr';
 }
 
+function _lookupExactOrSuffixed(text) {
+  if (EXACT_TR_TO_EN[text]) return EXACT_TR_TO_EN[text];
+
+  const collapsed = text.replace(/\s+/g, ' ');
+  if (collapsed !== text && EXACT_TR_TO_EN[collapsed]) {
+    return EXACT_TR_TO_EN[collapsed];
+  }
+
+  // Match trailing punctuation or count badges: ":", " *", "…", "...", "→", "(N)", "(N/M)"
+  const suffixMatch = collapsed.match(/^(.+?)(\s*\*|\s*:|\s*…|\s*\.\.\.|\s*→|\s*\(\d+(?:\s*\/\s*\d+)?\))$/);
+  if (suffixMatch) {
+    const [, base, suffix] = suffixMatch;
+    const baseTr = EXACT_TR_TO_EN[base.trim()];
+    if (baseTr) {
+      return `${baseTr}${suffix}`;
+    }
+  }
+
+  // Match normalized ellipsis ("..." <-> "…")
+  if (collapsed.endsWith('...')) {
+    const withEllipsis = `${collapsed.slice(0, -3)}…`;
+    if (EXACT_TR_TO_EN[withEllipsis]) {
+      return EXACT_TR_TO_EN[withEllipsis].replace(/…$/, '...');
+    }
+  } else if (collapsed.endsWith('…')) {
+    const withDots = `${collapsed.slice(0, -1)}...`;
+    if (EXACT_TR_TO_EN[withDots]) {
+      return EXACT_TR_TO_EN[withDots].replace(/\.\.\.$/, '…');
+    }
+  }
+
+  return null;
+}
+
+function _translateEnCore(trimmed, depth = 0) {
+  if (!trimmed) return trimmed;
+
+  const exact = _lookupExactOrSuffixed(trimmed);
+  if (exact !== null) return exact;
+
+  const normalized = trimmed.replace(/\s+/g, ' ');
+
+  for (const [regex, replacer] of EXTRA_REGEX_PATTERNS_TR_TO_EN) {
+    const m = normalized.match(regex);
+    if (m) {
+      if (replacer.length >= m.length + 1) {
+        return replacer((s) => _translateEnCore(String(s || '').trim(), depth + 1), ...m);
+      }
+      return replacer(...m);
+    }
+  }
+
+  for (const [regex, replacer] of REGEX_PATTERNS_TR_TO_EN) {
+    const m = normalized.match(regex);
+    if (m) {
+      return replacer(...m);
+    }
+  }
+
+  // Compound labels split by ·, •, —, |
+  if (depth < 2) {
+    for (const sep of COMPOUND_SEPARATORS) {
+      if (normalized.includes(sep)) {
+        const parts = normalized.split(sep);
+        let anyChanged = false;
+        const translatedParts = parts.map((part) => {
+          const pTrim = part.trim();
+          if (!pTrim) return part;
+          const pTr = _translateEnCore(pTrim, depth + 1);
+          if (pTr !== pTrim) anyChanged = true;
+          return pTr;
+        });
+        if (anyChanged) {
+          return translatedParts.join(sep);
+        }
+      }
+    }
+  }
+
+  let out = normalized;
+  let changed = false;
+  for (const [trPhrase, enPhrase] of ALL_PHRASE_REPLACEMENTS_TR_TO_EN) {
+    if (out.includes(trPhrase)) {
+      out = out.split(trPhrase).join(enPhrase);
+      changed = true;
+    }
+  }
+  if (changed) {
+    return out;
+  }
+
+  return trimmed;
+}
 
 export function translateText(input, lang = _activeLang) {
   if (input === null || input === undefined) return input;
@@ -1061,28 +1168,9 @@ export function translateText(input, lang = _activeLang) {
     return raw;
   }
 
-
-  if (EXACT_TR_TO_EN[trimmed]) {
-    return `${lead}${EXACT_TR_TO_EN[trimmed]}${trail}`;
-  }
-
-  for (const [regex, replacer] of REGEX_PATTERNS_TR_TO_EN) {
-    const m = trimmed.match(regex);
-    if (m) {
-      return `${lead}${replacer(...m)}${trail}`;
-    }
-  }
-
-  let out = trimmed;
-  let changed = false;
-  for (const [trPhrase, enPhrase] of PHRASE_REPLACEMENTS_TR_TO_EN) {
-    if (out.includes(trPhrase)) {
-      out = out.split(trPhrase).join(enPhrase);
-      changed = true;
-    }
-  }
-  if (changed) {
-    return `${lead}${out}${trail}`;
+  const translated = _translateEnCore(trimmed, 0);
+  if (translated !== trimmed) {
+    return `${lead}${translated}${trail}`;
   }
 
   return raw;

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { directorIdFromDocument } from '../utils/planningIdentity';
+import { translateText } from '../i18n/translations';
 import {
   UploadCloud,
   FileText,
@@ -301,7 +302,7 @@ export default function Upload() {
 
   const handleDeleteDoc = async (doc) => {
     if (!canUpload || !doc?.id) return;
-    if (!window.confirm(`"${doc.original_filename}" belgesini çalışma dosyasından kaldırmak istiyor musunuz?`)) return;
+    if (!window.confirm(translateText(`"${doc.original_filename}" belgesini çalışma dosyasından kaldırmak istiyor musunuz?`))) return;
     try {
       await deleteDocument(doc.id);
       setItems((prev) => prev.filter((it) => it.doc?.id !== doc.id));

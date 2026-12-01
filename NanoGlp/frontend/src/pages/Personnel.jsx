@@ -13,6 +13,7 @@ import {
 import { getDailyWorkload, getWeeklyWorkload, createPersonnel, extractError } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
+import { getActiveLang } from '../i18n/translations';
 import { fmtMinutes, fmtTime, todayISO, ROLE_LABEL } from '../utils/format';
 
 const emptyForm = { full_name: '', role: 'TECHNICIAN', qualifications: '', max_daily_hours: 9 };
@@ -32,7 +33,8 @@ function fmtShortDateTR(isoDate) {
   if (!isoDate) return '—';
   const [y, m, d] = isoDate.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', weekday: 'short' });
+  const loc = getActiveLang() === 'en' ? 'en-GB' : 'tr-TR';
+  return dt.toLocaleDateString(loc, { day: '2-digit', month: 'short', weekday: 'short' });
 }
 
 function fmtWeekRangeTR(mondayIso) {
@@ -42,7 +44,8 @@ function fmtWeekRangeTR(mondayIso) {
   const [y2, m2, d2] = sundayIso.split('-').map(Number);
   const dt1 = new Date(y1, m1 - 1, d1);
   const dt2 = new Date(y2, m2 - 1, d2);
-  return `${dt1.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' })} – ${dt2.toLocaleDateString('tr-TR', {
+  const loc = getActiveLang() === 'en' ? 'en-GB' : 'tr-TR';
+  return `${dt1.toLocaleDateString(loc, { day: '2-digit', month: 'short' })} – ${dt2.toLocaleDateString(loc, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',

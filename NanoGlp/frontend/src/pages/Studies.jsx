@@ -27,6 +27,7 @@ import {
 } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
+import { translateText } from '../i18n/translations';
 import StudyRawDataModal from '../components/StudyRawDataModal';
 import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 
@@ -417,7 +418,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   try {
                     await downloadStudyReportDocx(study.id, study.study_code);
                   } catch (err) {
-                    window.alert(await extractBlobError(err, 'Study Report indirilemedi.'));
+                    window.alert(translateText(await extractBlobError(err, 'Study Report indirilemedi.')));
                   } finally {
                     setDownloadingReportId(null);
                   }
