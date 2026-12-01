@@ -574,8 +574,71 @@ export const EXTRA_EXACT_TR_TO_EN = {
   '· Kaydeden:': '· Saved by:',
   'Atanan': 'Assigned',
   'Üretilen Takvim': 'Generated Schedule',
+  'Nihai Raporu Serbest Bırak': 'Release Final Report',
+  'Destek Belgeleri': 'Supporting Documents',
+  'Hayvan Orijin Belgesi (Tutanak)': 'Animal Origin Certificate (Record)',
+  'HADYEK Etik Kurul Kararı': 'HADYEK Ethics Committee Decision',
+  'Nihai Çalışma Planı (Final Study Plan — .doc / .docx / .pdf)': 'Final Study Plan (.doc / .docx / .pdf)',
+  'Müşteri / Sponsor Taslak Onayı': 'Customer / Sponsor Draft Approval',
+  'Müşteri Onaylayan Adı': 'Customer Approver Name',
+  'Müşteri Taslak Onayını Kaydet': 'Save Customer Draft Approval',
+  'Önceki onay veri değişikliği nedeniyle geçersiz': 'Previous approval invalid due to data change',
+  'Destek belgesi yüklenemedi.': 'Failed to upload supporting document.',
   'Doğrulanmış FM.180 verilerinden onaylı ISO 10993-23 kuralıyla türetilir.':
     'Derived from verified FM.180 data using the approved ISO 10993-23 rule.',
+  // Raw data page / row / field labels
+  'Aklimatizasyon Tartımı (Gün -5)': 'Acclimatization Weighing (Day -5)',
+  'Uygulama Öncesi Tartım (Gün 0)': 'Pre-Application Weighing (Day 0)',
+  'Sonlandırma Tartımı (Gün 3)': 'Termination Weighing (Day 3)',
+  'Aklimatizasyon Mortalite Kontrolü (Gün -5)': 'Acclimatization Mortality Check (Day -5)',
+  'Uygulama Günü Mortalite Kontrolü (Gün 0)': 'Application Day Mortality Check (Day 0)',
+  '24. Saat Mortalite Kontrolü (Gün 1)': '24-Hour Mortality Check (Day 1)',
+  '48. Saat Mortalite Kontrolü (Gün 2)': '48-Hour Mortality Check (Day 2)',
+  '72. Saat Mortalite Kontrolü (Gün 3)': '72-Hour Mortality Check (Day 3)',
+  'Aklimatizasyon Klinik Gözlem (Gün -5)': 'Acclimatization Clinical Observation (Day -5)',
+  'Uygulama Günü Klinik Gözlem (Gün 0)': 'Application Day Clinical Observation (Day 0)',
+  '72. Saat Klinik Gözlem (Gün 3)': '72-Hour Clinical Observation (Day 3)',
+  'Hazırlık ve İntradermal Dozlama (Gün 0)': 'Preparation & Intradermal Dosing (Day 0)',
+  '24. Saat Cilt Reaksiyon Skorlaması': '24-Hour Skin Reaction Scoring',
+  '48. Saat Cilt Reaksiyon Skorlaması': '48-Hour Skin Reaction Scoring',
+  '72. Saat Cilt Reaksiyon Skorlaması': '72-Hour Skin Reaction Scoring',
+  'Ekstraksiyon Kurulumu (72 Saat)': 'Extraction Setup (72 Hours)',
+  'Hayvan Odası Sıcaklık & Nem Özeti': 'Animal Room Temperature & Humidity Summary',
+  'Hayvan Kabul & Aklimatizasyon Teslimi': 'Animal Intake & Acclimatization Delivery',
+  'Gün -5 (Aklimatizasyon)': 'Day -5 (Acclimatization)',
+  'Gün 0 (Uygulama)': 'Day 0 (Application)',
+  'Gün 1 (24. Saat)': 'Day 1 (24-Hour)',
+  'Gün 2 (48. Saat)': 'Day 2 (48-Hour)',
+  'Gün 3 (72. Saat)': 'Day 3 (72-Hour)',
+  'Sabah Mortalite': 'Morning Mortality',
+  'Akşam Mortalite': 'Evening Mortality',
+  'Ölen Hayvan Sayısı': 'Dead Animal Count',
+  'Klinik Bulgu': 'Clinical Finding',
+  'Gözlem Notu': 'Observation Note',
+  'Tüy Kesim Saati': 'Hair Clipping Time',
+  'Enjeksiyon Hacmi': 'Injection Volume',
+  'Polar Test Eritem': 'Polar Test Erythema',
+  'Polar Test Ödem': 'Polar Test Edema',
+  'Polar Kontrol Eritem': 'Polar Control Erythema',
+  'Polar Kontrol Ödem': 'Polar Control Edema',
+  'Apolar Test Eritem': 'Non-polar Test Erythema',
+  'Apolar Test Ödem': 'Non-polar Test Edema',
+  'Apolar Kontrol Eritem': 'Non-polar Control Erythema',
+  'Apolar Kontrol Ödem': 'Non-polar Control Edema',
+  'Polar Çözücü (%0.9 NaCl)': 'Polar Solvent (0.9% NaCl)',
+  'Apolar Çözücü (Pamuk Yağı)': 'Non-polar Solvent (Cottonseed Oil)',
+  'Çözücü Hacmi': 'Solvent Volume',
+  'Hayvan Odası Ortam Ölçümü': 'Animal Room Environmental Measurement',
+  'Min. Sıcaklık': 'Min. Temperature',
+  'Maks. Sıcaklık': 'Max. Temperature',
+  'Min. Nem': 'Min. Humidity',
+  'Maks. Nem': 'Max. Humidity',
+  'Hayvan Kabul Kaydı': 'Animal Intake Record',
+  'Teslim Alınan Hayvan Sayısı': 'Received Animal Count',
+  'Cinsiyet': 'Sex',
+  'Erkek': 'Male',
+  'Dişi': 'Female',
+  'Karışık': 'Mixed',
   'Ham Türkçe Kaynak (TIIS):': 'Raw Turkish Source (TIIS):',
   'Nihai Çalışma Planı İngilizce Kaynak:': 'Final Study Plan English Source:',
   'İngilizce Öneri:': 'English Suggestion:',
@@ -1635,6 +1698,61 @@ export const EXTRA_REGEX_PATTERNS_TR_TO_EN = [
         /\((?:Teknisyen|Analist|Satış|TRM Kabul|PK|Çalışma Yöneticisi|Test Tesisi Yöneticisi|Kalite Güvence)\)/g,
         (match) => roleParenMap[match] || match
       );
+    },
+  ],
+  [
+    /^Kalan Engeller \((\d+)\)$/i,
+    (_, n) => `Remaining Blockers (${n})`,
+  ],
+  [
+    /^([A-Z0-9.]+)\s+Formuna Git →$/i,
+    (_, code) => `Go to ${code} Form →`,
+  ],
+  [
+    /^Seçilen Gün Görevleri \((.+)\)$/i,
+    (_, dt) => `Selected Day Tasks (${dt})`,
+  ],
+  [
+    /^Toplam (\d+) atanmış çalışma adımı$/i,
+    (_, n) => `${n} total assigned study steps`,
+  ],
+  [
+    /^Taslak v(\d+) Onaylı \((.+)\)$/i,
+    (_, v, name) => `Draft v${v} Approved (${name})`,
+  ],
+  [
+    /^([^:·]+?)\s*\(([^·]+)\):\s*(\d+\/\d+)\s*zorunlu ham veri girişi eksik\.$/i,
+    (t, _, shortName, pageLabel, ratio) =>
+      `${shortName} (${t(pageLabel)}): ${ratio} required raw data entries missing.`,
+  ],
+  [
+    /^([^:·]+?)\s*\(([^·]+)\):\s*Taranmış PDF kaynağı yüklenmemiş veya eşleştirilmemiş\.$/i,
+    (t, _, shortName, pageLabel) =>
+      `${shortName} (${t(pageLabel)}): Scanned PDF source not uploaded or unmatched.`,
+  ],
+  [
+    /^([A-Z0-9.]+)\s*\/\s*([^/]+?)\s*\/\s*([^/]+?)\s*\/\s*([^:]+?):\s*(.+)$/i,
+    (t, _, formCode, pageKey, rowLabel, fieldLabel, reason) => {
+      const reasonMap = {
+        'Hem manuel giriş hem tarama eksik.': 'Both manual entry and scan missing.',
+        'Manuel giriş eksik.': 'Manual entry missing.',
+        'Tarama sayfası eksik.': 'Scan page missing.',
+        'Tarama kaynağı eşleştirilemedi.': 'Scan source could not be matched.',
+        'Tarama okunamadı veya belirsiz.': 'Scan unreadable or ambiguous.',
+        'OCR hatası çözülmedi.': 'OCR error unresolved.',
+        'Operatöre düzeltme için iade edildi.': 'Returned to operator for correction.',
+        'Yeniden tarama bekleniyor.': 'Awaiting rescan.',
+        'Kâğıt düzeltme sürecine yönlendirildi.': 'Routed to paper correction process.',
+        'Yeni sürüm/tarama nedeniyle yeniden inceleme gerekli.': 'Re-review required due to new version/scan.',
+        'Otomatik eşleşme var ancak bağımsız ikinci kişi doğrulaması eksik.':
+          'Auto-matched, but independent second-person verification is missing.',
+      };
+      let enReason = reasonMap[reason.trim()];
+      if (!enReason) {
+        const m = reason.trim().match(/^Bağımsız doğrulama tamamlanmadı \((.+)\)\.$/);
+        enReason = m ? `Independent verification incomplete (${m[1]}).` : t(reason.trim());
+      }
+      return `${formCode} / ${pageKey.trim()} / ${t(rowLabel.trim())} / ${t(fieldLabel.trim())}: ${enReason}`;
     },
   ],
 ];
