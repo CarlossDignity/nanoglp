@@ -268,14 +268,6 @@ export default function UntitledDashboard({ onNavigate }) {
               : t('Çakışma Yok', 'All Clear')
           }
           badgeTone={confirmedConflicts > 0 ? 'error' : 'success'}
-          subtitle={
-            summary
-              ? t(
-                  `+ ${summary.missing_info_conflicts ?? 0} eksik bilgi kaynaklı olası çakışma`,
-                  `+ ${summary.missing_info_conflicts ?? 0} potential conflicts due to missing info`
-                )
-              : ''
-          }
           icon={ShieldAlert}
           sparkStroke={confirmedConflicts > 0 ? '#F04438' : '#17B26A'}
           sparkFill={confirmedConflicts > 0 ? 'rgba(240, 68, 56, 0.12)' : 'rgba(23, 178, 106, 0.12)'}
@@ -296,7 +288,6 @@ export default function UntitledDashboard({ onNavigate }) {
             `${summary?.total_planned_tasks ?? 0} Total Planned`
           )}
           badgeTone="gray"
-          subtitle={t('Bugüne düşen planlı biyolojik ve operasyonel GLP adımları', 'Scheduled biological and operational GLP steps for today')}
           icon={ClipboardList}
           sparkStroke="#2E90FA"
           sparkFill="rgba(46, 144, 250, 0.10)"

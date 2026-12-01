@@ -113,11 +113,6 @@ export default function AccessLogs() {
   if (!allowed) return <p>Erişim yalnız sistem yöneticilerine açıktır.</p>;
   return <div className="space-y-4">
     <h2 className="text-xl font-semibold">Giriş / Çıkış Kayıtları</h2>
-    <p className="text-sm text-slate-600">
-      Saatler ve tarih filtreleri: Europe/Istanbul. Giriş ve çıkış kayıtları yapılan işlemleri gösterir.
-      Uygulama açılışı, mevcut oturumla yeniden açmayı ve sayfa yenilemeyi de kapsar;
-      yeniden şifreyle giriş anlamına gelmez.
-    </p>
     <AccessPresence userFilter={query.user} />
     <h3 className="font-semibold">Olay geçmişi</h3>
     <form className="flex flex-wrap items-center gap-3" onSubmit={e => {

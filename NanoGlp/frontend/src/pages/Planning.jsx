@@ -1325,7 +1325,7 @@ export default function Planning({ onScheduled }) {
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-[#6941C6]">
               {isFormOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-              <span>Planla & Tarih Önizle (Kaydetmeden Test Et)</span>
+              <span>Planla & Tarih Önizle</span>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-500">
               {studyCode && (
@@ -1494,7 +1494,7 @@ export default function Planning({ onScheduled }) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#101828]">
                       <Eye className="w-4 h-4 text-[#7F56D9]" />
-                      <span>Canlı Uygunluk Önizlemesi (Veritabanına Kaydetmez)</span>
+                      <span>Canlı Uygunluk Önizlemesi</span>
                     </div>
                     <button
                       type="submit"
@@ -1506,7 +1506,7 @@ export default function Planning({ onScheduled }) {
                       ) : (
                         <RefreshCw className="w-3.5 h-3.5" />
                       )}
-                      {loadingLivePreview ? 'Önizleniyor…' : 'Uygunluğu Önizle (Kaydetmeden)'}
+                      {loadingLivePreview ? 'Önizleniyor…' : 'Uygunluğu Önizle'}
                     </button>
                   </div>
 
@@ -1639,11 +1639,7 @@ export default function Planning({ onScheduled }) {
                 </div>
 
                 {/* Açık Kaydet / Onayla Aksiyonları */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                    <Info className="w-3.5 h-3.5 shrink-0" />
-                    Tarih denerken veritabanına hiçbir kayıt açılmaz; yalnızca aşağıdaki kaydet/onayla butonlarına bastığınızda işlenir.
-                  </p>
+                <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"

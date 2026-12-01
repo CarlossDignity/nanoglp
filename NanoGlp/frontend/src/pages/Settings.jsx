@@ -42,7 +42,7 @@ export default function Settings() {
   const [polarCap, setPolarCap] = useState(3);
   const [apolarCap, setApolarCap] = useState(1);
 
-  const canEdit = Boolean(user && canWriteManagement && !isReadOnly && reason.trim().length >= MIN_REASON);
+  const canEdit = Boolean(user && canWriteManagement && !isReadOnly);
 
   const applyServerData = useCallback((data) => {
     const stepList = data?.steps || [];
@@ -103,7 +103,7 @@ export default function Settings() {
     setNotice(null);
     try {
       const res = await updateCalibration({
-        reason: reason.trim(),
+        reason: reason.trim() || 'Sistem kalibrasyonu güncellendi',
         step_id: step.id,
         duration_minutes: Number(edited.duration_minutes),
         tolerance_minutes: Number(edited.tolerance_minutes),
@@ -128,7 +128,7 @@ export default function Settings() {
     setNotice(null);
     try {
       const res = await updateCalibration({
-        reason: reason.trim(),
+        reason: reason.trim() || 'Cihaz kapasitesi güncellendi',
         equipment_code: 'EQ-WB-001',
         polar_capacity: Number(polarCap),
         non_polar_capacity: Number(apolarCap),
@@ -172,22 +172,13 @@ export default function Settings() {
         </button>
       </div>
 
-      {isReadOnly ? (
+      {isReadOnly && (
         <div className="flex items-center gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <Eye className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
             <strong>Kalite Güvence (QA) Salt Okunur Modu:</strong> Standart görev sürelerini, toleransları, cihaz
             kapasitelerini ve denetim izi geçmişini inceleyebilirsiniz; değerleri değiştirme yetkiniz kapalıdır.
           </span>
-        </div>
-      ) : (
-        <div className="flex items-start gap-3 rounded-lg border border-[#6ee7b7] bg-[#ecfdf5] dark:bg-[#062e22] dark:border-emerald-500/45 px-4 py-3">
-          <CheckCircle2 className="w-5 h-5 text-[#047857] dark:text-[#a7f3d0] shrink-0 mt-0.5" />
-          <p className="text-xs text-[#065f46] dark:text-[#ecfdf5] leading-relaxed">
-            <strong>Canlı Veritabanı Bağlantısı Aktif (`/api/v1/planning/calibration`):</strong> Bu ekranda yaptığınız
-            tüm süre, tolerans ve kapasite güncellemeleri kalıcı olarak veritabanına kaydedilir, elektronik imzanızla{' '}
-            <code>AuditLog</code> tablosuna işlenir ve yeni çalışma planlamalarında doğrudan kullanılır.
-          </p>
         </div>
       )}
 
@@ -201,45 +192,6 @@ export default function Settings() {
           {notice}
         </div>
       )}
-
-
-      <section className="bg-white border border-slate-200 rounded-lg shadow-xs p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <UserCheck className="w-4 h-4 text-slate-500" />
-          <h3 className="text-sm font-semibold text-slate-800">Elektronik İmza ve Değişiklik Gerekçesi (JWT & GLP AuditLog)</h3>
-          <span
-            className={`ml-auto text-[11px] font-medium px-2 py-0.5 rounded ${
-              canEdit ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'
-            }`}
-          >
-            {canEdit ? 'Düzenleme açık' : `Gerekçe girin (min. ${MIN_REASON} karakter)`}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-4 items-end">
-          <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">Oturum Açan Yetkili</span>
-            <div className="w-full border border-slate-200 rounded-md px-3 py-2 text-sm bg-slate-50 text-slate-800 font-medium">
-              {user?.full_name} ({ROLE_LABEL[user?.role] || user?.role})
-            </div>
-          </div>
-          <label className="block">
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">
-              GLP Değişiklik Gerekçesi (Kaydet butonlarını aktif etmek için zorunludur)
-            </span>
-            <input
-              value={reason}
-              disabled={isReadOnly || !canWriteManagement}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={
-                isReadOnly
-                  ? 'QA rolü salt okunur yetkiye sahiptir'
-                  : 'Örn. SOP revizyonu / zaman etüdü doğrultusunda görev süresi ve su banyosu kapasitesi güncellendi'
-              }
-              className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100"
-            />
-          </label>
-        </div>
-      </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1.6fr_1fr] gap-6 items-start">
 

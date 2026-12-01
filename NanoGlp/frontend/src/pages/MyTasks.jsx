@@ -628,7 +628,6 @@ export default function MyTasks() {
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Biyolojik Kilitli Adımlar</p>
             <p className="text-2xl font-bold text-blue-800 mt-1">{lockedCount}</p>
-            <p className="text-xs text-slate-500 mt-1">Tolerans dışına çıkılamaz, saat kaydırılamaz</p>
           </div>
           <div className="text-slate-400">
             <Lock className="w-5 h-5" />

@@ -96,11 +96,6 @@ export default function CapacitySettings({ canEdit = false }) {
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Hayvan Odaları Kafes Kapasitesi</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Kapasite hayvan sayısı üzerinden değil <strong>kafes sayısı</strong> üzerinden hesaplanır:{' '}
-              <span className="font-mono">Planlama Kapasitesi = Fiziksel Kafes × (1 + Dr. Anoop Esneklik % / 100)</span>. Doluluk
-              fiziksel kafes ile planlama kapasitesi arasındaysa çalışma engellenmez, yalnızca bilgi etiketi gösterilir.
-            </p>
           </div>
           <div className="border border-slate-200 bg-slate-50/70 rounded px-3 py-1.5 text-xs">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 block">

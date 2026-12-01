@@ -142,105 +142,20 @@ function ConflictsPage({ conflicts, onRefresh }) {
       )}
 
 
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-2 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('CONFIRMED')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-semibold transition ${
-              activeTab === 'CONFIRMED'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <ShieldAlert className={`w-3.5 h-3.5 ${activeTab === 'CONFIRMED' ? 'text-red-300' : 'text-red-600'}`} />
-            <span>
-              {t('Gerçek Çakışmalar', 'Confirmed Conflicts')} ({confirmedConflicts.length})
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('MISSING_INFO')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-semibold transition ${
-              activeTab === 'MISSING_INFO'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <AlertTriangle
-              className={`w-3.5 h-3.5 ${activeTab === 'MISSING_INFO' ? 'text-amber-300' : 'text-amber-600'}`}
-            />
-            <span>
-              {t('Eksik Bilgi Sebebiyle Çakışmalar', 'Conflicts Due to Missing Info')} ({missingInfoConflicts.length})
-            </span>
-          </button>
-        </div>
-
-        <span className="text-[11px] font-mono text-slate-500 px-2">
-          {t(
-            `Toplam Açık: ${conflicts.length} (${confirmedConflicts.length} Gerçek + ${missingInfoConflicts.length} Eksik Bilgi)`,
-            `Total Open: ${conflicts.length} (${confirmedConflicts.length} Confirmed + ${missingInfoConflicts.length} Missing Info)`
-          )}
-        </span>
-      </div>
-
-      {activeTab === 'MISSING_INFO' && (
-        <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5 shadow-xs">
-          <p className="text-xs text-slate-600 leading-relaxed">
-            {t(
-              'Bu sekmedeki olası çakışmalar; Excel’de başlangıç tarihi girilmemiş olması, saha teknisyeninin henüz atanmamış olması (varsayılan teknisyen) veya TIIS / CoA PDF belgesinin henüz yüklenmemiş olmasından kaynaklanmaktadır. Eksik bilgileri tamamladıktan sonra üstteki "Çakışmaları Yeniden Hesapla" butonuna tıklayın.',
-              'Potential conflicts in this tab are caused by missing start dates in Excel, unassigned field technicians (default technician), or unuploaded TIIS / CoA PDF documents. After completing the missing info, click "Recompute Conflicts" above.'
-            )}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { code: 'ALL', label: t('Tümü', 'All') },
-              { code: 'MISSING_START_DATE', label: t('Başlangıç Tarihi Eksik', 'Missing Start Date') },
-              { code: 'DEFAULT_TECHNICIAN', label: t('Teknisyen Ataması Varsayılan', 'Default Technician Assignment') },
-              { code: 'MISSING_TIIS_OR_EQUIPMENT', label: t('TIIS PDF / Cihaz Bilgisi Eksik', 'Missing TIIS PDF / Equipment Info') },
-            ].map((f) => {
-              const active = reasonFilter === f.code;
-              return (
-                <button
-                  key={f.code}
-                  type="button"
-                  onClick={() => setReasonFilter(f.code)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {f.label} ({reasonCounts[f.code] ?? 0})
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {displayedList.length ? (
+      {confirmedConflicts.length ? (
         <ConflictAlert
-          conflicts={displayedList}
+          conflicts={confirmedConflicts}
           onApplyResolution={handleApplyResolution}
           isReadOnly={isReadOnly}
           showNavigationLinks={true}
-          title={
-            activeTab === 'CONFIRMED'
-              ? t(
-                  `${displayedList.length} GERÇEK GLP ÇAKIŞMASI (ONAYLI BAŞLANGIÇ TARİHİ & ÇY)`,
-                  `${displayedList.length} CONFIRMED GLP CONFLICTS (CONFIRMED START DATE & SD)`
-                )
-              : t(
-                  `${displayedList.length} EKSİK BİLGİ SEBEBİYLE OLASI ÇAKIŞMA`,
-                  `${displayedList.length} POTENTIAL CONFLICTS DUE TO MISSING INFO`
-                )
-          }
+          title={t(
+            `${confirmedConflicts.length} GERÇEK GLP ÇAKIŞMASI (ONAYLI BAŞLANGIÇ TARİHİ & ÇY)`,
+            `${confirmedConflicts.length} CONFIRMED GLP CONFLICTS (CONFIRMED START DATE & SD)`
+          )}
         />
       ) : (
         <p className="p-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-center text-sm text-slate-400">
-          {t('Bu kategoride açık çakışma kaydı bulunmuyor.', 'No open conflict records found in this category.')}
+          {t('Açık çakışma kaydı bulunmuyor.', 'No open conflict records found.')}
         </p>
       )}
     </div>

@@ -1220,7 +1220,7 @@ export default function SampleTracking() {
         </table>
       </div>
       <p className="text-[11px] text-slate-400">
-        {filtered.length} / {items.length} kayıt · Bir satıra tıklayarak sağdan açılan detay ve 11 adımlı iş akışı çekmecesini görüntüleyin.
+        {filtered.length} / {items.length} kayıt
       </p>
 
       {/* ============================================================= */}
