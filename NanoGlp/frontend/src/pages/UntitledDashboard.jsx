@@ -243,14 +243,6 @@ export default function UntitledDashboard({ onNavigate }) {
           value={summary?.active_studies ?? '—'}
           badgeText={t(`${summary?.draft_studies ?? 0} Taslak`, `${summary?.draft_studies ?? 0} Draft`)}
           badgeTone="brand"
-          subtitle={
-            summary
-              ? t(
-                  `${summary.ongoing_in_experiment ?? 0} sahada deneyde · ${summary.ongoing_in_reporting ?? 0} rapor / QA aşamasında`,
-                  `${summary.ongoing_in_experiment ?? 0} in experiment · ${summary.ongoing_in_reporting ?? 0} in reporting / QA`
-                )
-              : ''
-          }
           icon={FlaskConical}
           sparkStroke="#7F56D9"
           sparkFill="rgba(127, 86, 217, 0.12)"

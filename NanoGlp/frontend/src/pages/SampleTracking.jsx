@@ -1851,11 +1851,6 @@ export default function SampleTracking() {
                                       {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
                                     </p>
                                   )}
-                                  {s.no === 11 && (
-                                    <p className="mt-1.5 text-[11px] text-slate-600">
-                                      Final rapor onayı belge iş akışına aittir; operasyonel çalışmayı otomatik olarak tamamlamaz.
-                                    </p>
-                                  )}
 
                                   {s.no === 3 ? (
                                     <AnimalOrder key={detail.id} step={s} busy={busy['wf-3']} onAction={body => doWorkflow(3, body)} />
