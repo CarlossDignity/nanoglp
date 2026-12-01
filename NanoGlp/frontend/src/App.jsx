@@ -11,7 +11,6 @@ import Planning from './pages/Planning';
 import Personnel from './pages/Personnel';
 import Studies from './pages/Studies';
 import Settings from './pages/Settings';
-import Upload from './pages/Upload';
 import MyTasks from './pages/MyTasks';
 import UserManagement from './pages/UserManagement';
 import SampleTracking from './pages/SampleTracking';
@@ -241,14 +240,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/upload"
-        element={
-          <ProtectedRoute menuKey="upload" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-            <Upload personnel={personnel} />
-          </ProtectedRoute>
-        }
-      />
+      <Route path="/upload" element={<Navigate to="/samples" replace />} />
       <Route
         path="/planning"
         element={

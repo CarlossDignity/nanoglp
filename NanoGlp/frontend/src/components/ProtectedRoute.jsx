@@ -6,7 +6,6 @@ import { useAuth } from '../state/AuthContext';
 const MENU_KEY_TO_PATH = {
   dashboard: '/',
   samples: '/samples',
-  upload: '/upload',
   planning: '/planning',
   personnel: '/personnel',
   studies: '/studies',

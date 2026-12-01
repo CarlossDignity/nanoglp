@@ -6,7 +6,6 @@ import {
   Users,
   FlaskConical,
   ShieldAlert,
-  FileUp,
   Settings as SettingsIcon,
   ClipboardCheck,
   UserCog,
@@ -23,7 +22,6 @@ export const ALL_NAV_SECTIONS = [
     items: [
       { to: '/', menuKey: 'dashboard', label: 'Yönetici Paneli', icon: LayoutDashboard, tint: 'bg-[#007AFF]', end: true },
       { to: '/samples', menuKey: 'samples', label: 'Numune & Çalışma Takip', icon: FlaskRound, tint: 'bg-[#34C759]' },
-      { to: '/upload', menuKey: 'upload', label: 'Çalışma & Belge Kaydı', icon: FileUp, tint: 'bg-[#5856D6]' },
       { to: '/planning', menuKey: 'planning', label: 'Çalışma Planlama & Takvim', icon: CalendarClock, tint: 'bg-[#FF9500]' },
       { to: '/personnel', menuKey: 'personnel', label: 'Personel İş Yükü', icon: Users, tint: 'bg-[#AF52DE]' },
       { to: '/studies', menuKey: 'studies', label: 'GLP Çalışmaları', icon: FlaskConical, tint: 'bg-[#00C7BE]' },

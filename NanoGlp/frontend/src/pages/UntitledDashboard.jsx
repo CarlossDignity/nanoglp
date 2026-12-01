@@ -518,7 +518,7 @@ export default function UntitledDashboard({ onNavigate }) {
             <div className="space-y-2">
               {[
                 { to: '/samples', label: t('Numune & Çalışma Takip', 'Sample & Study Tracking'), desc: t('11 adımlı iş akışı ve takip listesi', '11-step workflow and register'), icon: TestTubes },
-                { to: '/upload', label: t('Çalışma & Belge Kaydı', 'Study & Document Registration'), desc: t('PDF / TIIS / CoA dosya birleştirme', 'PDF / TIIS / CoA dossier merge'), icon: FileUp },
+                { to: '/planning', label: t('Çalışma Planlama & Takvim', 'Study Planning & Schedule'), desc: t('Canlı takvim önizleme ve çakışma kontrolü', 'Live schedule preview and conflict check'), icon: CalendarClock },
                 { to: '/studies', label: t('GLP Çalışmaları & Raporlar', 'GLP Studies & Reports'), desc: t('Ham Veri ve Study Report (.docx)', 'Raw Data and Study Report (.docx)'), icon: FlaskConical },
               ].map((item) => {
                 const IconComp = item.icon;

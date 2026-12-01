@@ -36,8 +36,7 @@ import { ROLE_LABEL, ROLE_SHORT } from '../utils/format';
 export const MENU_DEFINITIONS = [
   { key: 'dashboard', label: 'Yönetici Paneli' },
   { key: 'samples', label: 'Numune & Çalışma Takip' },
-  { key: 'upload', label: 'Çalışma & Belge Kaydı' },
-  { key: 'planning', label: 'Çoklu Çalışma Planlama' },
+  { key: 'planning', label: 'Çalışma Planlama & Takvim' },
   { key: 'personnel', label: 'Personel İş Yükü' },
   { key: 'studies', label: 'GLP Çalışmaları' },
   { key: 'conflicts', label: 'Açık Çakışmalar' },

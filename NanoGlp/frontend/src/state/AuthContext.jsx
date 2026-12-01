@@ -24,14 +24,14 @@ export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'QA', 'EXECUTIV
 export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   EXECUTIVE: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
   SALES: ['samples'],
-  TRM_KABUL: ['samples', 'upload'],
-  TRM_ACCEPTANCE: ['samples', 'upload'],
-  SYSADMIN: ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
-  ADMIN: ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
-  TFM: ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
-  STUDY_DIRECTOR: ['samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'settings'],
-  PLANNING_COORDINATOR: ['samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'settings'],
-  QA: ['samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'settings'],
+  TRM_KABUL: ['samples'],
+  TRM_ACCEPTANCE: ['samples'],
+  SYSADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
+  ADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
+  TFM: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
+  STUDY_DIRECTOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'settings'],
+  PLANNING_COORDINATOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'settings'],
+  QA: ['samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'],
   TECHNICIAN: ['my_tasks'],
   TECH: ['my_tasks'],
   VET: ['my_tasks', 'studies'],
@@ -41,7 +41,6 @@ export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
 export const ALL_SCREEN_KEYS = [
   'dashboard',
   'samples',
-  'upload',
   'planning',
   'personnel',
   'studies',
@@ -55,7 +54,6 @@ export function resolveMenuKeyFromPath(pathname) {
   const p = String(pathname || '/').toLowerCase();
   if (p === '/' || p.startsWith('/dashboard')) return 'dashboard';
   if (p.startsWith('/samples')) return 'samples';
-  if (p.startsWith('/upload')) return 'upload';
   if (p.startsWith('/planning')) return 'planning';
   if (p.startsWith('/personnel')) return 'personnel';
   if (p.startsWith('/studies')) return 'studies';
@@ -268,10 +266,10 @@ export function AuthProvider({ children }) {
     const isTechnician = ['TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(role) || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
     const hasManagementMenu = allowedMenus.some((m) =>
-      ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
+      ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
     );
     const canWriteManagement = writeMenus.some((m) =>
-      ['dashboard', 'samples', 'upload', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
+      ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
     );
     const canViewManagement = MANAGEMENT_VIEW_ROLES.includes(role) || hasManagementMenu;
     const canManageUsers = USER_ADMIN_ROLES.includes(role) || allowedMenus.includes('users');
