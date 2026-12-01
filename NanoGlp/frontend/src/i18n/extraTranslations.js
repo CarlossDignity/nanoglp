@@ -573,6 +573,7 @@ export const EXTRA_EXACT_TR_TO_EN = {
     'Available (Arrangement of the Injection Sites — ISO 10993-23)',
   '· Kaydeden:': '· Saved by:',
   'Atanan': 'Assigned',
+  'Excel Arşiv': 'Excel Archive',
   'Üretilen Takvim': 'Generated Schedule',
   'Nihai Raporu Serbest Bırak': 'Release Final Report',
   'Destek Belgeleri': 'Supporting Documents',

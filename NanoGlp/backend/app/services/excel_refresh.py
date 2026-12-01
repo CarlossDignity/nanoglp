@@ -291,7 +291,17 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
                 setattr(sample, field, value)
                 changed_fields.add(field)
                 report(field, old, value)
-        if study is None:
+        if rec["stored_status"] in ("COMPLETED", "CANCELLED"):
+            workflow["_legacy_archive"] = True
+            workflow.pop("_legacy_ongoing", None)
+        elif rec["stored_status"] == "ONGOING":
+            workflow["_legacy_ongoing"] = True
+            workflow.pop("_legacy_archive", None)
+        else:
+            workflow.pop("_legacy_archive", None)
+            workflow.pop("_legacy_ongoing", None)
+
+        if study is None and auto_schedule and rec["stored_status"] in ("PLANNED", "EXPECTED"):
             sd = ss.match_study_director(
                 db, sample.study_director_name, include_inactive=True
             )
@@ -311,98 +321,99 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
                 title=sample.test_item_name or code,
                 test_item_name=sample.test_item_name or "BELİRTİLMEDİ",
                 study_director_id=sd.id,
-                status=(
-                    StudyStatus.COMPLETED
-                    if rec["stored_status"] == "COMPLETED"
-                    else (
-                        StudyStatus.IN_PROGRESS
-                        if rec["stored_status"] == "ONGOING"
-                        else StudyStatus.DRAFT
-                    )
-                ),
+                status=StudyStatus.DRAFT,
                 dossier_metadata={"historical_excel_import": True},
             )
             db.add(study)
             db.flush()
-        for field, dest in SHARED.items():
-            value = getattr(sample, field)
-            if value not in (None, "", []) and getattr(study, dest) != value:
-                report(field, getattr(study, dest), value, target="Study." + dest)
-                setattr(study, dest, value)
-        contact = (
-            "; ".join(
-                f"{c.get('name', '')} <{c.get('email', '')}>".replace(" <>", "")
-                for c in (sample.contacts or [])
-            )
-            or None
-        )
-        if contact and study.sponsor_contact != contact:
-            report(
-                "contacts",
-                study.sponsor_contact,
-                contact,
-                target="Study.sponsor_contact",
-            )
-            study.sponsor_contact = contact
-        if not protected:
-            if "study_director_name" in changed_fields:
-                director = ss.match_study_director(
-                    db, sample.study_director_name, include_inactive=True
+        if study is not None:
+            if rec["stored_status"] in ("COMPLETED", "CANCELLED", "ONGOING"):
+                meta = dict(study.dossier_metadata or {})
+                meta["historical_excel_import"] = True
+                if rec["stored_status"] in ("COMPLETED", "CANCELLED"):
+                    meta["legacy_archive"] = True
+                else:
+                    meta["legacy_excel_exempt"] = True
+                study.dossier_metadata = meta
+            for field, dest in SHARED.items():
+                value = getattr(sample, field)
+                if value not in (None, "", []) and getattr(study, dest) != value:
+                    report(field, getattr(study, dest), value, target="Study." + dest)
+                    setattr(study, dest, value)
+            contact = (
+                "; ".join(
+                    f"{c.get('name', '')} <{c.get('email', '')}>".replace(" <>", "")
+                    for c in (sample.contacts or [])
                 )
-                if director and director.id != study.study_director_id:
-                    previous_director_id = study.study_director_id
-                    study.study_director_id = director.id
-                    for step in steps:
-                        old_ids = [person.id for person in step.assignees]
-                        if previous_director_id not in old_ids:
-                            continue
-                        assignees = [
-                            person
-                            for person in step.assignees
-                            if person.id != previous_director_id
-                        ]
-                        if director.id not in [person.id for person in assignees]:
-                            assignees.append(director)
-                        step.assignees = assignees
-                        report(
-                            "assignees",
-                            old_ids,
-                            [person.id for person in assignees],
-                            target=f"StudyStep.{step.id}.assignees",
-                        )
-                    if steps:
-                        revalidate_ids.add(study.id)
-                        result["scheduling"].append(
-                            dict(
-                                study_code=code,
-                                reason="Çalışma yöneticisi değişti; SD atamaları ve çakışmalar yeniden değerlendirildi",
-                            )
-                        )
-                elif director is None:
-                    report(
-                        "study_director_name",
-                        study.study_director_id,
-                        sample.study_director_name,
-                        "Çalışma yöneticisi eşleşmedi; mevcut atama korundu",
-                        target="Study.study_director_id",
-                    )
-            for field, dest in SCHEDULE.items():
-                if field in changed_fields and getattr(sample, field) is not None:
-                    setattr(study, dest, getattr(sample, field))
-            if "planned_start" in changed_fields:
-                study.acclimatization_start_date = sample.planned_start
-        operational = {
-            "DRAFT": "PLANNED",
-            "IN_PROGRESS": "ONGOING",
-        }.get(study.status.value, study.status.value)
-        if rec.get("raw_status_text") and rec["stored_status"] != operational:
-            report(
-                "status",
-                study.status.value,
-                rec["stored_status"],
-                "Excel durumu operasyonel durumu değiştirmedi",
-                target="Study.status",
+                or None
             )
+            if contact and study.sponsor_contact != contact:
+                report(
+                    "contacts",
+                    study.sponsor_contact,
+                    contact,
+                    target="Study.sponsor_contact",
+                )
+                study.sponsor_contact = contact
+            if not protected:
+                if "study_director_name" in changed_fields:
+                    director = ss.match_study_director(
+                        db, sample.study_director_name, include_inactive=True
+                    )
+                    if director and director.id != study.study_director_id:
+                        previous_director_id = study.study_director_id
+                        study.study_director_id = director.id
+                        for step in steps:
+                            old_ids = [person.id for person in step.assignees]
+                            if previous_director_id not in old_ids:
+                                continue
+                            assignees = [
+                                person
+                                for person in step.assignees
+                                if person.id != previous_director_id
+                            ]
+                            if director.id not in [person.id for person in assignees]:
+                                assignees.append(director)
+                            step.assignees = assignees
+                            report(
+                                "assignees",
+                                old_ids,
+                                [person.id for person in assignees],
+                                target=f"StudyStep.{step.id}.assignees",
+                            )
+                        if steps:
+                            revalidate_ids.add(study.id)
+                            result["scheduling"].append(
+                                dict(
+                                    study_code=code,
+                                    reason="Çalışma yöneticisi değişti; SD atamaları ve çakışmalar yeniden değerlendirildi",
+                                )
+                            )
+                    elif director is None:
+                        report(
+                            "study_director_name",
+                            study.study_director_id,
+                            sample.study_director_name,
+                            "Çalışma yöneticisi eşleşmedi; mevcut atama korundu",
+                            target="Study.study_director_id",
+                        )
+                for field, dest in SCHEDULE.items():
+                    if field in changed_fields and getattr(sample, field) is not None:
+                        setattr(study, dest, getattr(sample, field))
+                if "planned_start" in changed_fields:
+                    study.acclimatization_start_date = sample.planned_start
+            operational = {
+                "DRAFT": "PLANNED",
+                "IN_PROGRESS": "ONGOING",
+            }.get(study.status.value, study.status.value)
+            if rec.get("raw_status_text") and rec["stored_status"] != operational:
+                report(
+                    "status",
+                    study.status.value,
+                    rec["stored_status"],
+                    "Excel durumu operasyonel durumu değiştirmedi",
+                    target="Study.status",
+                )
         if code in markers:
             imported = ss._build_workflow_from_markers(
                 markers[code], None, None, None, None, None, None, None, None

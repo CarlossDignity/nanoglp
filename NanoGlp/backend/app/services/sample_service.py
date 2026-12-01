@@ -92,6 +92,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "can_edit_trm": r in SUPER_ROLES or is_dynamic_full_write or r in TRM_ROLES,
         "can_plan": r in PLAN_ROLES or is_dynamic_full_write,
         "can_import": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"} or is_dynamic_full_write,
+        "can_excel_import": is_yigit_kadir(user),
         "can_delete": is_yigit_kadir(user),
         "can_upload_documents": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"} or is_dynamic_full_write,
         "can_assign_planning": r in PLAN_ROLES or r == "SALES" or is_dynamic_full_write,
@@ -433,13 +434,13 @@ def compute_next_study_codes(db: Session) -> Dict[str, str]:
             m = re.match(r"^(\d{1,3})$", tail)
             if m:
                 n = int(m.group(1))
-                if 1 <= n <= 150 and n > glp_max:
+                if 1 <= n <= 999 and n > glp_max:
                     glp_max = n
         elif "NGLP" in c and "2026" in c:
             after_yr = c.split("2026", 1)[1]
             for m_num in re.findall(r"\d{1,3}", after_yr):
                 n = int(m_num)
-                if 1 <= n <= 150 and n > nglp_max:
+                if 1 <= n <= 999 and n > nglp_max:
                     nglp_max = n
     return {
         "next_glp_code": f"GLP2026-{glp_max + 1:03d}",
@@ -731,6 +732,8 @@ def serialize_sample(
         "ongoing_phase_label": ongoing_phase_label,
         "is_draft_report_overdue": is_draft_report_overdue,
         "scheduled": has_schedule,
+        "legacy_archive": bool((s.workflow or {}).get("_legacy_archive")),
+        "legacy_ongoing": bool((s.workflow or {}).get("_legacy_ongoing")),
         "study": (
             {"id": study.id, "status": study.status.value, "has_schedule": has_schedule} if study is not None else None
         ),
@@ -1985,11 +1988,35 @@ def _import_study_status_workbook(
             draft_dt = None
             final_dt = parse_date_any(ws_nglp.cell(r, 24).value, epoch=wb_epoch)
             col17_str = str(ws_nglp.cell(r, 17).value or "").strip()
+            col20_str = str(ws_nglp.cell(r, 20).value or "").strip()
             col23_str = str(ws_nglp.cell(r, 23).value or "").strip()
-            note_col = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 25).value or "")).strip() or None
-            if "plan" in norm_key(col23_str) or "baslanmadi" in norm_key(col17_str):
-                stored_status = "PLANNED"
-                raw_status = "Planlanan/Planning"
+            note_col = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 25).value or ws_nglp.cell(r, 20).value or "")).strip() or None
+            fill_rgb = ""
+            try:
+                fg = ws_nglp.cell(r, 14).fill.fgColor
+                if fg and isinstance(fg.rgb, str):
+                    fill_rgb = fg.rgb.upper()
+            except Exception:
+                fill_rgb = ""
+            note_norm = norm_key(note_col or col20_str)
+            if (
+                fill_rgb.endswith("00B050")
+                or "musteriye iletildi" in note_norm
+                or "rapor gonderildi" in note_norm
+                or "tamamlandi" in note_norm
+                or "biten" in note_norm
+            ):
+                stored_status = "COMPLETED"
+                raw_status = "Biten/Finished"
+            elif (
+                "bekleniyor" in note_norm
+                or "standardi gerekli" in note_norm
+                or "temini icin" in note_norm
+                or "plan" in norm_key(col23_str)
+                or "baslanmadi" in norm_key(col17_str)
+            ):
+                stored_status = "EXPECTED" if ("bekleniyor" in note_norm or "standardi gerekli" in note_norm) else "PLANNED"
+                raw_status = "Beklenen/Expected" if stored_status == "EXPECTED" else "Planlanan/Planning"
             else:
                 stored_status = "ONGOING"
                 raw_status = "Devem eden/On going"

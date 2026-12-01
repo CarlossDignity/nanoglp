@@ -748,7 +748,7 @@ export default function SampleTracking() {
               Excel (.xlsx) İndir
             </button>
           )}
-          {isYigit && perms.can_import && !isReadOnly && (
+          {isYigit && perms.can_excel_import && !isReadOnly && (
             <button type="button" className={ghostBtn} disabled={busy.import} onClick={() => fileRef.current?.click()}>
               {busy.import && <Loader2 className="w-3 h-3 animate-spin" />}
               Excel (.xlsx / .csv) İçe Aktar
@@ -1090,6 +1090,11 @@ export default function SampleTracking() {
                         {(r.glp_type || 'GLP') === 'NON-GLP' && (
                           <span className="border border-slate-300 bg-slate-50 rounded px-1 py-0.5 text-[10px] font-mono text-slate-600">
                             NON-GLP
+                          </span>
+                        )}
+                        {r.legacy_archive && (
+                          <span className="border border-slate-200 bg-slate-100 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                            Excel Arşiv
                           </span>
                         )}
                       </div>

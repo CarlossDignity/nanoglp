@@ -467,12 +467,19 @@ def _sync_raw_data_compliance_alerts_locked(
     utc_now = _utc_now()
     escalation_hours = int(cfg.email_escalation_hours or 24)
 
-    active_studies = (
-        db.query(Study)
-        .options(selectinload(Study.study_director))
-        .filter(Study.status.in_([StudyStatus.APPROVED, StudyStatus.IN_PROGRESS]))
-        .all()
-    )
+    active_studies = [
+        s
+        for s in (
+            db.query(Study)
+            .options(selectinload(Study.study_director))
+            .filter(Study.status.in_([StudyStatus.APPROVED, StudyStatus.IN_PROGRESS]))
+            .all()
+        )
+        if not (
+            isinstance(s.dossier_metadata, dict)
+            and (s.dossier_metadata.get("legacy_archive") or s.dossier_metadata.get("legacy_excel_exempt"))
+        )
+    ]
 
     active_study_ids = [s.id for s in active_studies]
     step_by_id: dict[int, StudyStep] = {}

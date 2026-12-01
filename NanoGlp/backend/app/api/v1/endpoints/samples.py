@@ -186,9 +186,14 @@ async def import_excel(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
+    from app.utils.security import is_yigit_kadir
+
     perms = ss.sample_permissions(current_user)
-    if not perms["can_import"]:
-        raise HTTPException(status_code=403, detail="Excel içe aktarma yetkiniz yok.")
+    if not is_yigit_kadir(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Excel içe aktarma yetkisi yalnızca Sistem Proje Yöneticisi (Yiğit Kadir) hesabına tanımlıdır.",
+        )
     limit = settings.MAX_UPLOAD_MB * 1024 * 1024
     content = await file.read(limit + 1)
     if not content:
@@ -201,7 +206,7 @@ async def import_excel(
     )
     if ss.is_study_status_workbook(clean_filename, content):
         try:
-            result = ss.import_study_status_workbook(db, content, current_user, auto_schedule=True, prune_non_excel=True)
+            result = ss.import_study_status_workbook(db, content, current_user, auto_schedule=False, prune_non_excel=False)
         except ValueError as ve:
             raise HTTPException(status_code=422, detail=str(ve))
         except Exception:

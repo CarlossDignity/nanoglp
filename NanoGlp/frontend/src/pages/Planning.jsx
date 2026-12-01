@@ -273,7 +273,8 @@ export default function Planning({ onScheduled }) {
       const waiting = (Array.isArray(items) ? items : []).filter((s) => {
         const st = String(s.status || '').toUpperCase();
         const studySt = String(s.study?.status || '').toUpperCase();
-        if (st === 'CANCELLED' || st === 'COMPLETED') return false;
+        if (st === 'CANCELLED' || st === 'COMPLETED' || st === 'ONGOING') return false;
+        if (s.legacy_archive || s.legacy_ongoing) return false;
         if (studySt === 'APPROVED' || studySt === 'IN_PROGRESS' || studySt === 'COMPLETED') return false;
         return !s.scheduled || studySt === 'DRAFT';
       });
