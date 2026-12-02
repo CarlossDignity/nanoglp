@@ -80,11 +80,11 @@ def sample_permissions(user: User) -> Dict[str, Any]:
             "approval_roles": [],
         }
 
-    can_view_sales = is_super or r == "SALES"
-    can_view_trm = is_super or r in TRM_ROLES
+    can_view_sales = is_super or r in {"SALES", "TFM"}
+    can_view_trm = is_super or r in TRM_ROLES or r in {"SALES", "TFM"}
     planning_access = sp.get("planning") if isinstance(sp, dict) else None
-    can_view_planning = is_super or (
-        r in {"PLANNING_COORDINATOR", "TFM", "STUDY_DIRECTOR", "QA", "EXECUTIVE"}
+    can_view_planning = is_super or r in {"SALES", "TFM"} or (
+        r in {"PLANNING_COORDINATOR", "STUDY_DIRECTOR", "QA", "EXECUTIVE"}
         and planning_access != "NONE"
     )
 
@@ -121,16 +121,16 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "role": r,
         "is_read_only": False,
         "can_view_sales": can_view_sales,
-        "can_edit_sales": is_super or r == "SALES",
+        "can_edit_sales": is_super or r in {"SALES", "TFM"},
         "can_view_trm": can_view_trm,
-        "can_edit_trm": is_super or r in TRM_ROLES,
+        "can_edit_trm": is_super or r in TRM_ROLES or r in {"SALES", "TFM"},
         "can_view_planning": can_view_planning,
         "can_plan": is_super or r == "PLANNING_COORDINATOR",
-        "can_import": is_super or r == "SALES",
+        "can_import": is_super or r in {"SALES", "TFM"},
         "can_excel_import": is_yigit_kadir(user),
         "can_delete": is_yigit_kadir(user),
-        "can_upload_documents": is_super or r in TRM_ROLES,
-        "can_assign_planning": is_super or r == "PLANNING_COORDINATOR",
+        "can_upload_documents": is_super or r in TRM_ROLES or r in {"SALES", "TFM"},
+        "can_assign_planning": is_super or r in {"PLANNING_COORDINATOR", "SALES", "TFM"},
         "workflow_steps": steps_allowed,
         "approval_roles": approvals_for_role,
     }
