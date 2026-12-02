@@ -126,7 +126,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "can_excel_import": is_yigit_kadir(user),
         "can_delete": is_yigit_kadir(user),
         "can_upload_documents": is_super or r in TRM_ROLES,
-        "can_assign_planning": is_super or r in {"PLANNING_COORDINATOR", "TFM", "STUDY_DIRECTOR"},
+        "can_assign_planning": is_super or r == "PLANNING_COORDINATOR",
         "workflow_steps": steps_allowed,
         "approval_roles": approvals_for_role,
     }

@@ -467,7 +467,6 @@ def _migrate_faz10_role_matrix(db: Session) -> None:
     emine = db.query(User).filter(User.username == "emine.armutoglu").first()
     if emine is not None:
         emine.role = "TFM"
-        emine.custom_screen_permissions = None
 
     db.add(
         AuditLog(
