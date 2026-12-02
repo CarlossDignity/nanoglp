@@ -82,7 +82,11 @@ def sample_permissions(user: User) -> Dict[str, Any]:
 
     can_view_sales = is_super or r == "SALES"
     can_view_trm = is_super or r in TRM_ROLES
-    can_view_planning = is_super or r in {"PLANNING_COORDINATOR", "TFM", "STUDY_DIRECTOR", "QA", "EXECUTIVE"}
+    planning_access = sp.get("planning") if isinstance(sp, dict) else None
+    can_view_planning = is_super or (
+        r in {"PLANNING_COORDINATOR", "TFM", "STUDY_DIRECTOR", "QA", "EXECUTIVE"}
+        and planning_access != "NONE"
+    )
 
     # Even when samples screen is READ (e.g. QA), allow that role's own Step 6 / 11 approval signature
     approvals_for_role = [
