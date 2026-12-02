@@ -1316,10 +1316,11 @@ export default function SampleTracking() {
                     />
                   )}
 
-                  {/* a) Satış bilgileri */}
+                  {/* a) Satış bilgileri — Sadece Satış & SYSADMIN */}
+                  {(drawerId === 'new' || perms.can_view_sales) && (
                   <Section
                     title="a) Satış Bilgileri"
-                    hint="Bu bölümü Satış rolü düzenler."
+                    hint="Bu bölümü Satış rolü görüntüler ve düzenler."
                     actions={
                       editing === 'sales' ? (
                         <>
@@ -1501,13 +1502,15 @@ export default function SampleTracking() {
                       </dl>
                     )}
                   </Section>
+                  )}
 
                   {drawerId !== 'new' && (
                     <>
-                      {/* b) Numune kabul — TRM */}
+                      {/* b) Numune kabul — Sadece Numune Kabul & SYSADMIN */}
+                      {perms.can_view_trm && (
                       <Section
                         title="b) Numune Kabul — Test ve Referans Madde"
-                        hint="Bu bölümü TRM Kabul rolü düzenler."
+                        hint="Bu bölümü Numune Kabul rolü görüntüler ve düzenler."
                         actions={
                           editing === 'trm' ? (
                             <>
@@ -1662,8 +1665,10 @@ export default function SampleTracking() {
                           </dl>
                         )}
                       </Section>
+                      )}
 
                       {/* c) Otomatik takvim ve rapor tarihleri */}
+                      {perms.can_view_planning && (
                       <Section
                         title="c) Otomatik Takvim & Rapor Tarihleri"
                         hint="Tarihler çalışma takvimi oluşturulduğunda sistem tarafından hesaplanır."
@@ -1775,6 +1780,7 @@ export default function SampleTracking() {
                           </p>
                         )}
                       </Section>
+                      )}
 
                       {/* d) 11 adımlı iş akışı */}
                       <section className="px-6 py-5">

@@ -396,6 +396,10 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     return study
 
 
+def _role_str(user: User) -> str:
+    return (user.role.value if hasattr(user.role, "value") else str(user.role)).strip().upper()
+
+
 @router.post("/preview-schedule", summary="Veritabanına Kaydetmeden Plan & Çakışma Önizlemesi (Salt-Okunur)")
 def api_preview_schedule(
     payload: PreviewScheduleRequest,
@@ -403,6 +407,12 @@ def api_preview_schedule(
     current_user: User = Depends(require_management_read),
 ):
     from app.models.sample import SampleRecord
+
+    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Canlı tarih önizleme yalnızca Test Birim Yöneticisi (TBY) ve Sistem Proje Yöneticisi yetkisindedir.",
+        )
 
     study_code = (payload.study_code or "").strip() or None
     study_id = payload.study_id
@@ -461,6 +471,18 @@ def api_schedule_new_study(
     tespit eder ve Conflict tablosuna kaydeder.
     """
     from app.models.sample import SampleRecord
+
+    caller_role = _role_str(current_user)
+    if caller_role not in ("SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Taslak çalışma planı oluşturma yalnızca Test Birim Yöneticisi (TBY) ve Sistem Proje Yöneticisi yetkisindedir.",
+        )
+    if payload.auto_approve and caller_role == "PLANNING_COORDINATOR":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Test Birim Yöneticisi (TBY) çalışmayı yalnızca Taslak (DRAFT) olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
+        )
 
     linked_sample = None
     if payload.sample_id is not None:
@@ -934,6 +956,11 @@ def api_approve_study_plan(
     DRAFT durumundaki bir çalışmanın çözülmemiş CRITICAL çakışması yoksa statüsünü APPROVED yapar,
     protocol_approved_at zaman damgasını işler ve GLP AuditLog kaydı oluşturur.
     """
+    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "STUDY_DIRECTOR"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Taslak çalışma planını onaylama yetkisi yalnızca Çalışma Yöneticisi (SD) ve Sistem Proje Yöneticisi rollerindedir.",
+        )
     study = db.query(Study).options(selectinload(Study.study_director)).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP çalışması bulunamadı.")
@@ -1740,6 +1767,11 @@ def api_recompute_all_conflicts(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
+    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "TFM"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Çakışma yeniden hesaplama yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
+        )
     return recompute_all_conflicts(db=db, user=current_user)
 
 
@@ -1750,6 +1782,11 @@ def api_resolve_conflict(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
+    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "TFM"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Çakışma çözme yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
+        )
     conflict = db.query(Conflict).filter(Conflict.id == conflict_id).first()
     if not conflict:
         raise HTTPException(status_code=404, detail="Çakışma kaydı bulunamadı.")
@@ -1783,6 +1820,11 @@ def api_apply_conflict_resolution(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
+    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "TFM"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Çakışma çözme yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
+        )
     try:
         return apply_conflict_resolution(
             db=db,

@@ -101,11 +101,11 @@ def _payload_dict(payload: SampleIn) -> Dict[str, Any]:
 
 def _check_edit_perms(data: Dict[str, Any], perms: Dict[str, Any]) -> None:
     if any(f in data for f in ss.SALES_FIELDS) and not perms["can_edit_sales"]:
-        raise HTTPException(status_code=403, detail="Satış bilgilerini yalnızca Satış rolü (veya TFM / SYSADMIN) düzenleyebilir.")
+        raise HTTPException(status_code=403, detail="Bölüm A (Satış Bilgileri) alanlarını yalnızca Satış rolü (veya SYSADMIN) düzenleyebilir.")
     if any(f in data for f in ss.TRM_FIELDS) and not perms["can_edit_trm"]:
-        raise HTTPException(status_code=403, detail="Numune kabul bilgilerini yalnızca TRM Kabul rolü (veya TFM / SYSADMIN) düzenleyebilir.")
+        raise HTTPException(status_code=403, detail="Bölüm B (Numune Kabul) alanlarını yalnızca Numune Kabul rolü (veya SYSADMIN) düzenleyebilir.")
     if any(f in data for f in ss.PLANNING_FIELDS) and not perms["can_assign_planning"]:
-        raise HTTPException(status_code=403, detail="Şablon ve Çalışma Yöneticisi atamasını yalnızca planlama / satış yetkisi olan roller yapabilir.")
+        raise HTTPException(status_code=403, detail="Şablon ve Çalışma Yöneticisi atamasını yalnızca yetkili planlama rolleri yapabilir.")
 
 
 def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:

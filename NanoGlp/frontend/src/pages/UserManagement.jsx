@@ -47,10 +47,10 @@ export const MENU_DEFINITIONS = [
 
 const DEFAULT_ROLE_OPTIONS = [
   { role_code: 'EXECUTIVE', role_label: 'Üst Yönetim (GM / GMY)' },
-  { role_code: 'SYSADMIN', role_label: 'Sistem Yöneticisi (SYSADMIN)' },
-  { role_code: 'TFM', role_label: 'Test Tesisi Yöneticisi (TFM)' },
+  { role_code: 'SYSADMIN', role_label: 'Sistem Proje Yöneticisi (SYSADMIN)' },
+  { role_code: 'TFM', role_label: 'Tesis Yöneticisi (TY)' },
   { role_code: 'STUDY_DIRECTOR', role_label: 'Çalışma Yöneticisi (SD)' },
-  { role_code: 'PLANNING_COORDINATOR', role_label: 'Planlama Koordinatörü (PK)' },
+  { role_code: 'PLANNING_COORDINATOR', role_label: 'Test Birim Yöneticisi (TBY)' },
   { role_code: 'QA', role_label: 'Kalite Güvence (QA)' },
   { role_code: 'TECHNICIAN', role_label: 'Teknisyen' },
   { role_code: 'ANALYST', role_label: 'Analist' },

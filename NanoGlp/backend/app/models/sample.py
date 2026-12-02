@@ -7,8 +7,8 @@ WORKFLOW_STEPS = [
     {"no": 2, "title": "Etik kurul başvurusu", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
     {"no": 3, "title": "Hayvan siparişi ve kabulü", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
     {"no": 4, "title": "Test maddesinin kabulü ve arşiv", "owner": "TRM kabul", "kind": "auto_or_manual", "roles": ["TRM_KABUL", "TRM_ACCEPTANCE"]},
-    {"no": 5, "title": "Taslak çalışma planı", "owner": "Çalışma yöneticisi", "kind": "auto", "roles": ["STUDY_DIRECTOR"]},
-    {"no": 6, "title": "Resmî Study Plan Belge İmzaları (SD · QA · TFM)", "owner": "ÇY · KG · TBY", "kind": "approval", "roles": []},
+    {"no": 5, "title": "Taslak çalışma planı", "owner": "Test Birim Yöneticisi (TBY)", "kind": "auto", "roles": ["PLANNING_COORDINATOR"]},
+    {"no": 6, "title": "Resmî Study Plan Belge İmzaları (SD · QA · TBY)", "owner": "ÇY · KG · TBY", "kind": "approval", "roles": []},
     {"no": 7, "title": "Çalışmanın başlaması", "owner": "Test başlangıç tarihi", "kind": "auto", "roles": []},
     {"no": 8, "title": "Çalışmanın bitişi", "owner": "Test bitiş tarihi", "kind": "auto", "roles": []},
     {"no": 9, "title": "Taslak rapor gönderimi", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
@@ -17,9 +17,9 @@ WORKFLOW_STEPS = [
 ]
 
 APPROVAL_ROLES = {
-    "CY": {"label": "ÇY", "full": "Çalışma Yöneticisi", "roles": ["STUDY_DIRECTOR"]},
-    "KG": {"label": "KG", "full": "Kalite Güvence", "roles": ["QA"]},
-    "TBY": {"label": "TBY", "full": "Test Tesisi Yöneticisi", "roles": ["TFM"]},
+    "CY": {"label": "ÇY (SD)", "full": "Çalışma Yöneticisi (SD)", "roles": ["STUDY_DIRECTOR"]},
+    "KG": {"label": "KG (QA)", "full": "Kalite Güvence (QA)", "roles": ["QA"]},
+    "TBY": {"label": "TBY / TY", "full": "Test Birim / Tesis Yöneticisi", "roles": ["PLANNING_COORDINATOR", "TFM"]},
 }
 
 

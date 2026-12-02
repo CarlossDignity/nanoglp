@@ -65,16 +65,23 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_code": "EXECUTIVE",
         "role_label": "Üst Yönetim (GM / GMY)",
         "allowed_menus": ["dashboard", "samples", "planning", "personnel", "studies", "conflicts"],
+        "screen_permissions": {
+            "dashboard": "READ",
+            "samples": "READ",
+            "planning": "READ",
+            "personnel": "READ",
+            "studies": "READ",
+            "conflicts": "READ",
+        },
         "is_read_only": True,
         "is_system": True,
     },
     {
         "role_code": "SYSADMIN",
-        "role_label": "Sistem Yöneticisi (SYSADMIN)",
+        "role_label": "Sistem Proje Yöneticisi (SYSADMIN)",
         "allowed_menus": [
             "dashboard",
             "samples",
-            "upload",
             "planning",
             "personnel",
             "studies",
@@ -83,24 +90,42 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
             "users",
             "settings",
         ],
+        "screen_permissions": {
+            "dashboard": "WRITE",
+            "samples": "WRITE",
+            "planning": "WRITE",
+            "personnel": "WRITE",
+            "studies": "WRITE",
+            "conflicts": "WRITE",
+            "my_tasks": "WRITE",
+            "users": "WRITE",
+            "settings": "WRITE",
+        },
         "is_read_only": False,
         "is_system": True,
     },
     {
         "role_code": "TFM",
-        "role_label": "Test Tesisi Yöneticisi (TFM)",
+        "role_label": "Tesis Yöneticisi (TY)",
         "allowed_menus": [
             "dashboard",
             "samples",
-            "upload",
             "planning",
             "personnel",
             "studies",
             "conflicts",
-            "my_tasks",
-            "users",
-            "settings",
         ],
+        "screen_permissions": {
+            "dashboard": "READ",
+            "samples": "WRITE",
+            "planning": "WRITE",
+            "personnel": "WRITE",
+            "studies": "WRITE",
+            "conflicts": "WRITE",
+            "my_tasks": "NONE",
+            "users": "NONE",
+            "settings": "NONE",
+        },
         "is_read_only": False,
         "is_system": True,
     },
@@ -109,30 +134,46 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_label": "Çalışma Yöneticisi (SD)",
         "allowed_menus": [
             "samples",
-            "upload",
             "planning",
-            "personnel",
             "studies",
             "conflicts",
             "my_tasks",
-            "settings",
         ],
+        "screen_permissions": {
+            "dashboard": "NONE",
+            "samples": "WRITE",
+            "planning": "WRITE",
+            "personnel": "NONE",
+            "studies": "WRITE",
+            "conflicts": "READ",
+            "my_tasks": "WRITE",
+            "users": "NONE",
+            "settings": "NONE",
+        },
         "is_read_only": False,
         "is_system": True,
     },
     {
         "role_code": "PLANNING_COORDINATOR",
-        "role_label": "Planlama Koordinatörü (PK)",
+        "role_label": "Test Birim Yöneticisi (TBY)",
         "allowed_menus": [
             "samples",
-            "upload",
             "planning",
             "personnel",
             "studies",
             "conflicts",
-            "my_tasks",
-            "settings",
         ],
+        "screen_permissions": {
+            "dashboard": "NONE",
+            "samples": "WRITE",
+            "planning": "WRITE",
+            "personnel": "WRITE",
+            "studies": "WRITE",
+            "conflicts": "READ",
+            "my_tasks": "NONE",
+            "users": "NONE",
+            "settings": "NONE",
+        },
         "is_read_only": False,
         "is_system": True,
     },
@@ -141,13 +182,21 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_label": "Kalite Güvence (QA)",
         "allowed_menus": [
             "samples",
-            "upload",
             "planning",
-            "personnel",
             "studies",
             "conflicts",
-            "settings",
         ],
+        "screen_permissions": {
+            "dashboard": "NONE",
+            "samples": "READ",
+            "planning": "READ",
+            "personnel": "NONE",
+            "studies": "READ",
+            "conflicts": "READ",
+            "my_tasks": "NONE",
+            "users": "NONE",
+            "settings": "NONE",
+        },
         "is_read_only": True,
         "is_system": True,
     },
@@ -155,6 +204,7 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_code": "TECHNICIAN",
         "role_label": "Teknisyen",
         "allowed_menus": ["my_tasks"],
+        "screen_permissions": {"my_tasks": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
@@ -162,6 +212,7 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_code": "TECH",
         "role_label": "In Vivo Teknisyeni (TECH)",
         "allowed_menus": ["my_tasks"],
+        "screen_permissions": {"my_tasks": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
@@ -169,6 +220,7 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_code": "VET",
         "role_label": "Veteriner Hekim (VET)",
         "allowed_menus": ["my_tasks", "studies"],
+        "screen_permissions": {"my_tasks": "WRITE", "studies": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
@@ -176,6 +228,7 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_code": "ANALYST",
         "role_label": "Analist",
         "allowed_menus": ["my_tasks"],
+        "screen_permissions": {"my_tasks": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
@@ -183,20 +236,23 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "role_code": "SALES",
         "role_label": "Satış",
         "allowed_menus": ["samples"],
-        "is_read_only": True,
+        "screen_permissions": {"samples": "WRITE"},
+        "is_read_only": False,
         "is_system": True,
     },
     {
         "role_code": "TRM_KABUL",
-        "role_label": "TRM Kabul (Test ve Referans Madde Kabul)",
-        "allowed_menus": ["samples", "upload"],
+        "role_label": "Numune Kabul (TRM)",
+        "allowed_menus": ["samples"],
+        "screen_permissions": {"samples": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
     {
         "role_code": "TRM_ACCEPTANCE",
-        "role_label": "TRM Kabul (Test ve Referans Madde Kabul)",
-        "allowed_menus": ["samples", "upload"],
+        "role_label": "Numune Kabul (TRM)",
+        "allowed_menus": ["samples"],
+        "screen_permissions": {"samples": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
@@ -243,13 +299,18 @@ def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
     added = False
     for item in DEFAULT_ROLE_PERMISSIONS:
         if item["role_code"] not in existing:
-            sp = build_screen_permissions(None, item["allowed_menus"], bool(item["is_read_only"]))
+            sp = build_screen_permissions(
+                item.get("screen_permissions"),
+                item["allowed_menus"],
+                bool(item["is_read_only"]),
+            )
+            derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
             row = RolePermission(
                 role_code=item["role_code"],
                 role_label=item["role_label"],
-                allowed_menus=list(item["allowed_menus"]),
+                allowed_menus=derived_menus,
                 screen_permissions=sp,
-                is_read_only=bool(item["is_read_only"]),
+                is_read_only=derived_ro,
                 is_system=bool(item.get("is_system", False)),
             )
             db.add(row)
@@ -259,6 +320,7 @@ def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
     _migrate_add_samples_menu(db)
     _migrate_faz83_role_menus(db)
     _migrate_faz84_dashboard_menus(db)
+    _migrate_faz10_role_matrix(db)
     rows = db.query(RolePermission).order_by(RolePermission.id.asc()).all()
     dirty = False
     for r in rows:
@@ -363,6 +425,56 @@ def _migrate_faz84_dashboard_menus(db: Session) -> None:
             entity_id=0,
             action="MIGRATE_FAZ84_DASHBOARD_MENUS",
             reason="FAZ 8.4: Yönetici Paneli ('dashboard') erişimi yalnızca SYSADMIN, EXECUTIVE ve TFM rollerine sınırlandı.",
+        )
+    )
+    db.commit()
+
+
+def _migrate_faz10_role_matrix(db: Session) -> None:
+    """FAZ 10: TY (TFM), TBY (PLANNING_COORDINATOR), SD, SALES, TRM_KABUL, TECHNICIAN yetki matrisi."""
+    from app.models.audit_log import AuditLog
+    from app.models.user import User
+
+    marker = (
+        db.query(AuditLog)
+        .filter(AuditLog.entity_name == "RolePermission", AuditLog.action == "MIGRATE_FAZ10_ROLE_MATRIX_V1")
+        .first()
+    )
+    if marker is not None:
+        return
+
+    rows = {r.role_code: r for r in db.query(RolePermission).all()}
+    for item in DEFAULT_ROLE_PERMISSIONS:
+        row = rows.get(item["role_code"])
+        if row is None:
+            continue
+        sp = build_screen_permissions(
+            item.get("screen_permissions"),
+            item["allowed_menus"],
+            bool(item["is_read_only"]),
+        )
+        derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
+        row.role_label = item["role_label"]
+        row.screen_permissions = sp
+        row.allowed_menus = derived_menus
+        row.is_read_only = derived_ro
+
+    anoop = db.query(User).filter(User.username == "shivadasan.anoop").first()
+    if anoop is not None:
+        anoop.role = "PLANNING_COORDINATOR"
+        anoop.custom_screen_permissions = None
+
+    emine = db.query(User).filter(User.username == "emine.armutoglu").first()
+    if emine is not None:
+        emine.role = "TFM"
+        emine.custom_screen_permissions = None
+
+    db.add(
+        AuditLog(
+            entity_name="RolePermission",
+            entity_id=0,
+            action="MIGRATE_FAZ10_ROLE_MATRIX_V1",
+            reason="FAZ 10: TY (Emine), TBY (Anoop), SD, Satış, Numune Kabul ve Teknisyen rol matrisi güncellendi; Kullanıcı Yönetimi ve Sistem Ayarları yalnızca SYSADMIN'e sınırlandı.",
         )
     )
     db.commit()

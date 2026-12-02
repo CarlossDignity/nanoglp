@@ -28,7 +28,8 @@ import {
 
 function ConflictsPage({ conflicts, onRefresh }) {
   const { t } = usePreferences();
-  const { isReadOnly } = useAuth();
+  const { isReadOnly, role } = useAuth();
+  const canResolveConflicts = !isReadOnly && ['SYSADMIN', 'ADMIN', 'TFM'].includes(String(role || '').toUpperCase());
   const [activeTab, setActiveTab] = useState('CONFIRMED');
   const [reasonFilter, setReasonFilter] = useState('ALL');
   const [recomputing, setRecomputing] = useState(false);
@@ -115,7 +116,7 @@ function ConflictsPage({ conflicts, onRefresh }) {
           </h2>
         </div>
 
-        {!isReadOnly && (
+        {canResolveConflicts && (
           <button
             type="button"
             disabled={recomputing}
@@ -145,7 +146,7 @@ function ConflictsPage({ conflicts, onRefresh }) {
         <ConflictAlert
           conflicts={confirmedConflicts}
           onApplyResolution={handleApplyResolution}
-          isReadOnly={isReadOnly}
+          isReadOnly={!canResolveConflicts}
           showNavigationLinks={true}
           title={t(
             `${confirmedConflicts.length} GERÇEK GLP ÇAKIŞMASI (ONAYLI BAŞLANGIÇ TARİHİ & ÇY)`,

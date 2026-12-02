@@ -19,10 +19,10 @@ from app.utils.facility_time import facility_today
 from app.services.capacity_service import get_auto_schedule_notice, next_business_day, require_available_manual_start
 from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, get_template, resolve_template_code
 
-SUPER_ROLES = {"SYSADMIN", "ADMIN", "TFM"}
+SUPER_ROLES = {"SYSADMIN", "ADMIN"}
 PLAN_ROLES = {"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"}
 TRM_ROLES = {"TRM_KABUL", "TRM_ACCEPTANCE"}
-SAMPLE_ACCESS_ROLES = SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "QA", "EXECUTIVE"}
+SAMPLE_ACCESS_ROLES = SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "TFM", "QA", "EXECUTIVE"}
 
 STATUS_LABELS = {
     "EXPECTED": "Beklenen",
@@ -55,18 +55,24 @@ def role_of(user: User) -> str:
 
 
 def sample_permissions(user: User) -> Dict[str, Any]:
-    """Rol ve ekran bazlı numune ekranı yetkileri (kayıt düzenleme, planlama, belge yükleme, iş akışı)."""
-    r = role_of(user)
+    """Rol ve ekran bazlı numune ekranı yetkileri (Bölüm A/B/C görünürlük & düzenleme, planlama, belge yükleme, 11 adımlı iş akışı)."""
+    r = role_of(user).upper()
+    is_super = r in SUPER_ROLES
     sp = getattr(user, "screen_permissions", None)
     samples_access = sp.get("samples") if isinstance(sp, dict) else None
-    if samples_access in ("READ", "NONE"):
+
+    if samples_access == "NONE" and not is_super:
         return {
             "role": r,
             "is_read_only": True,
+            "can_view_sales": False,
             "can_edit_sales": False,
+            "can_view_trm": False,
             "can_edit_trm": False,
+            "can_view_planning": False,
             "can_plan": False,
             "can_import": False,
+            "can_excel_import": False,
             "can_delete": False,
             "can_upload_documents": False,
             "can_assign_planning": False,
@@ -74,30 +80,55 @@ def sample_permissions(user: User) -> Dict[str, Any]:
             "approval_roles": [],
         }
 
-    custom_sp = getattr(user, "custom_screen_permissions", None)
-    has_custom_write = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).upper() == "WRITE"
-    is_dynamic_full_write = has_custom_write or (
-        samples_access == "WRITE" and r not in (SUPER_ROLES | PLAN_ROLES | TRM_ROLES | {"SALES"})
-    )
+    can_view_sales = is_super or r == "SALES"
+    can_view_trm = is_super or r in TRM_ROLES
+    can_view_planning = is_super or r in {"PLANNING_COORDINATOR", "TFM", "STUDY_DIRECTOR", "QA", "EXECUTIVE"}
+
+    # Even when samples screen is READ (e.g. QA), allow that role's own Step 6 / 11 approval signature
+    approvals_for_role = [
+        k for k, v in APPROVAL_ROLES.items()
+        if is_super or r in v["roles"]
+    ]
+
+    if samples_access == "READ" and not is_super:
+        return {
+            "role": r,
+            "is_read_only": True,
+            "can_view_sales": can_view_sales,
+            "can_edit_sales": False,
+            "can_view_trm": can_view_trm,
+            "can_edit_trm": False,
+            "can_view_planning": can_view_planning,
+            "can_plan": False,
+            "can_import": False,
+            "can_excel_import": False,
+            "can_delete": False,
+            "can_upload_documents": False,
+            "can_assign_planning": False,
+            "workflow_steps": [],
+            "approval_roles": approvals_for_role if r == "QA" else [],
+        }
 
     steps_allowed = [
         s["no"] for s in WORKFLOW_STEPS
-        if s["kind"] in ("manual", "auto_or_manual") and (r in SUPER_ROLES or is_dynamic_full_write or r in s["roles"])
+        if s["kind"] in ("manual", "auto_or_manual") and (is_super or r in s["roles"])
     ]
-    approvals = [k for k, v in APPROVAL_ROLES.items() if r in ("SYSADMIN", "ADMIN") or is_dynamic_full_write or r in v["roles"]]
     return {
         "role": r,
         "is_read_only": False,
-        "can_edit_sales": r in SUPER_ROLES or is_dynamic_full_write or r == "SALES",
-        "can_edit_trm": r in SUPER_ROLES or is_dynamic_full_write or r in TRM_ROLES,
-        "can_plan": r in PLAN_ROLES or is_dynamic_full_write,
-        "can_import": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"} or is_dynamic_full_write,
+        "can_view_sales": can_view_sales,
+        "can_edit_sales": is_super or r == "SALES",
+        "can_view_trm": can_view_trm,
+        "can_edit_trm": is_super or r in TRM_ROLES,
+        "can_view_planning": can_view_planning,
+        "can_plan": is_super or r == "PLANNING_COORDINATOR",
+        "can_import": is_super or r == "SALES",
         "can_excel_import": is_yigit_kadir(user),
         "can_delete": is_yigit_kadir(user),
-        "can_upload_documents": r in SUPER_ROLES | {"SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"} or is_dynamic_full_write,
-        "can_assign_planning": r in PLAN_ROLES or r == "SALES" or is_dynamic_full_write,
+        "can_upload_documents": is_super or r in TRM_ROLES,
+        "can_assign_planning": is_super or r in {"PLANNING_COORDINATOR", "TFM", "STUDY_DIRECTOR"},
         "workflow_steps": steps_allowed,
-        "approval_roles": approvals,
+        "approval_roles": approvals_for_role,
     }
 
 
@@ -1296,7 +1327,7 @@ EXCEL_PERSONNEL_ACCOUNTS: Tuple[Tuple[str, str, str, bool], ...] = (
     ("burcu.diger", "Burcu DİGER KULAKSIZ", "STUDY_DIRECTOR", True),
     ("ceyla.abay", "Ceyla Abay", "STUDY_DIRECTOR", True),
     ("yigit.babaoglu", "Yiğit Babaoğlu", "STUDY_DIRECTOR", False),
-    ("shivadasan.anoop", "Dr. Shivadasan Anoop", "EXECUTIVE", True),
+    ("shivadasan.anoop", "Dr. Shivadasan Anoop", "PLANNING_COORDINATOR", True),
     ("ozkan.bey", "Özkan Bey", "EXECUTIVE", True),
     ("ilknur.toklu", "İlknur Toklu", "SALES", True),
     ("aysenur.dural", "Ayşenur Dural", "SALES", True),

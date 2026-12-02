@@ -49,9 +49,9 @@ MANAGEMENT_READ_ROLES = MANAGEMENT_WRITE_ROLES | {
 
 USER_ADMIN_ROLES = {
     UserRole.SYSADMIN,
-    UserRole.TFM,
+    UserRole.ADMIN,
     "SYSADMIN",
-    "TFM",
+    "ADMIN",
 }
 
 YIGIT_USERNAMES = {"yigit", "yigit.kadir"}
@@ -78,8 +78,8 @@ def _infer_target_menu_keys(path: str) -> set[str]:
         return {"personnel"}
     if "/planning/conflicts" in p or "/conflicts" in p:
         return {"conflicts", "planning"}
-    if "/planning/calibration" in p or "/restrictions" in p or "/room-capacities" in p or "/long-equipment" in p:
-        return {"settings", "planning"}
+    if "/planning/calibration" in p or "/restrictions" in p or "/room-capacities" in p or "/long-equipment" in p or "/equipment" in p:
+        return {"settings"}
     if "/planning/steps/" in p and "/status" in p:
         return {"my_tasks", "planning", "studies"}
     if "/planning" in p:
@@ -243,13 +243,13 @@ def require_management_write(
 
 
 def require_user_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Yalnızca SYSADMIN ve TFM (veya users menüsü açık yönetici rolü) kullanıcı yönetimi (/api/v1/users) işlemlerini yapabilir."""
+    """Yalnızca SYSADMIN (veya users menüsü açık yönetici) kullanıcı yönetimi (/api/v1/users) işlemlerini yapabilir."""
     role_code = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
     allowed_menus = set(getattr(current_user, "allowed_menus", None) or [])
-    if role_code not in USER_ADMIN_ROLES and "users" not in allowed_menus:
+    if role_code not in ("SYSADMIN", "ADMIN") and "users" not in allowed_menus:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Kullanıcı yönetimi işlemlerine yalnızca SYSADMIN ve TFM rolleri erişebilir.",
+            detail="Kullanıcı yönetimi işlemlerine yalnızca Sistem Proje Yöneticisi (SYSADMIN) erişebilir.",
         )
     return current_user
 

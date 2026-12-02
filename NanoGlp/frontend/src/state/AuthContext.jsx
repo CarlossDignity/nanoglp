@@ -17,7 +17,7 @@ import {
 
 const AuthContext = createContext(null);
 
-export const USER_ADMIN_ROLES = ['SYSADMIN', 'TFM'];
+export const USER_ADMIN_ROLES = ['SYSADMIN', 'ADMIN'];
 export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'ADMIN'];
 export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'QA', 'EXECUTIVE'];
 
@@ -28,10 +28,10 @@ export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   TRM_ACCEPTANCE: ['samples'],
   SYSADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
   ADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
-  TFM: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
-  STUDY_DIRECTOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'settings'],
-  PLANNING_COORDINATOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'settings'],
-  QA: ['samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'],
+  TFM: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
+  STUDY_DIRECTOR: ['samples', 'planning', 'studies', 'conflicts', 'my_tasks'],
+  PLANNING_COORDINATOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts'],
+  QA: ['samples', 'planning', 'studies', 'conflicts'],
   TECHNICIAN: ['my_tasks'],
   TECH: ['my_tasks'],
   VET: ['my_tasks', 'studies'],

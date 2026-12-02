@@ -135,6 +135,10 @@ function fmtWeekRangeTR(mondayIso) {
 
 export default function Planning({ onScheduled }) {
   const { isReadOnly, isExecutive, role } = useAuth();
+  const normalizedRole = String(role || '').toUpperCase();
+  const canDraftPlan = !isReadOnly && ['SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR'].includes(normalizedRole);
+  const canApprovePlan = !isReadOnly && ['SYSADMIN', 'ADMIN', 'STUDY_DIRECTOR'].includes(normalizedRole);
+  const canResolveConflicts = !isReadOnly && ['SYSADMIN', 'ADMIN', 'TFM'].includes(normalizedRole);
   const { t, tr, lang, formatStatusBadge } = usePreferences();
   const location = useLocation();
   const navigate = useNavigate();
@@ -354,6 +358,10 @@ export default function Planning({ onScheduled }) {
 
   const runLivePreview = useCallback(
     async (overrideDate = null) => {
+      if (!canDraftPlan) {
+        setLivePreview(null);
+        return;
+      }
       const targetStart = overrideDate || startDate;
       if (!templateCode || !targetStart) {
         setLivePreview(null);
@@ -860,7 +868,7 @@ export default function Planning({ onScheduled }) {
 
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isReadOnly && (
+          {canResolveConflicts && (
             <button
               type="button"
               disabled={recomputingConflicts}
@@ -1067,7 +1075,7 @@ export default function Planning({ onScheduled }) {
                         <span>
                           Gün 0: <strong>{st.acclimatization_start_date}</strong> · {st.total_new_steps} adım
                         </span>
-                        {isDraft && !isReadOnly && (
+                        {isDraft && canDraftPlan && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1262,8 +1270,8 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* Planlanmayı Bekleyen Çalışmalar (Numune Takip'ten) */}
-      {viewMode === 'study' && !isReadOnly && pendingSamples.length > 0 && (
+      {/* Planlanmayı Bekleyen Çalışmalar (Numune Takip'ten) — Sadece TBY & SYSADMIN */}
+      {viewMode === 'study' && canDraftPlan && pendingSamples.length > 0 && (
         <div className="bg-white border border-[#D6BBFB] rounded-xl shadow-xs overflow-hidden">
           <div className="px-4 py-3 bg-[#F9F5FF] border-b border-[#E9D7FE] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1316,8 +1324,8 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* Planla & Tarih Önizle (Veritabanına Kaydetmeden Canlı Uygunluk Kontrolü) */}
-      {viewMode === 'study' && !isReadOnly && (
+      {/* Planla & Tarih Önizle (Veritabanına Kaydetmeden Canlı Uygunluk Kontrolü) — Sadece TBY & SYSADMIN */}
+      {viewMode === 'study' && canDraftPlan && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
           <button
             type="button"
@@ -1644,17 +1652,18 @@ export default function Planning({ onScheduled }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={isReadOnly || submitting || !studyCode.trim() || !templateCode || !startDate || !selectedSdId}
+                      disabled={!canDraftPlan || submitting || !studyCode.trim() || !templateCode || !startDate || !selectedSdId}
                       onClick={() => commitSchedule(false)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] disabled:opacity-45 text-[#344054] text-xs font-semibold px-4 py-2.5 transition"
                     >
                       {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarPlus className="w-3.5 h-3.5" />}
                       Taslak Olarak Kaydet (DRAFT)
                     </button>
+                    {canApprovePlan && (
                     <button
                       type="button"
                       disabled={
-                        isReadOnly ||
+                        !canDraftPlan ||
                         submitting ||
                         !studyCode.trim() ||
                         !templateCode ||
@@ -1663,12 +1672,13 @@ export default function Planning({ onScheduled }) {
                         (livePreview && !livePreview.can_approve_immediately)
                       }
                       onClick={() => commitSchedule(true)}
-                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TFM) Numune Takip’ten ayrıca takip edilir."
+                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TBY) Numune Takip’ten ayrıca takip edilir."
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 shadow-xs transition"
                     >
                       {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
                       Operasyonel Takvimi Kaydet & Onayla
                     </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1717,7 +1727,7 @@ export default function Planning({ onScheduled }) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {result.study_status === 'DRAFT' && !isReadOnly && (
+              {result.study_status === 'DRAFT' && canApprovePlan && (
                 <button
                   type="button"
                   disabled={approving || result.critical_conflicts > 0 || !result.steps?.length}
@@ -1780,7 +1790,7 @@ export default function Planning({ onScheduled }) {
             <ConflictAlert
               conflicts={result.conflicts}
               steps={result.steps}
-              isReadOnly={isReadOnly}
+              isReadOnly={!canResolveConflicts}
               onApplyResolution={handleApplyResolution}
               title={
                 result.critical_conflicts > 0
