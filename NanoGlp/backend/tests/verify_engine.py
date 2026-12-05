@@ -1025,28 +1025,6 @@ def main(_facility_clock):
                 assert manual.status_code == 200, manual.text
             s76 = client.get(f"/api/v1/samples/{sid['GLP2026-076']}", headers=h_tfm).json()
             check(s76["scheduled"] and s76["study_director_name"] == "Ayşe Özgür", "076 çalışması Ayşe Özgür'e atandı ve takvimlendi")
-            # Excel / CSV içe aktarma
-            from openpyxl import Workbook
-            wb = Workbook()
-            ws = wb.active
-            ws.append(["Rapor: Numune Listesi"])
-            ws.append(["GLP No", "Talep Edilen Analiz", "Test Maddesinin Adı", "Sponsor", "Teklif No", "Beklenen Geliş Tarihi", "Çalışma Yöneticisi"])
-            ws.append(["GLP2026-090", "Sitotoksisite Testi", "Örnek Test Ürünü", "ACME Medikal", "TKL-2026-200", "15.11.2026", "Burcu DİGER KULAK"])
-            ws.append(["GLP2026-091", "Sensitizasyon Testi", "Örnek Test Ürünü 2", "ACME Medikal", "TKL-2026-201", datetime(2026, 11, 20), None])
-            buf = _io.BytesIO()
-            wb.save(buf)
-            imp_x = client.post("/api/v1/samples/import-excel", headers=h_sales,
-                                files={"file": ("numuneler.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
-            check(imp_x.status_code == 200 and imp_x.json()["created"] == 2, "Excel (.xlsx) içe aktarma: başlık satırı otomatik bulundu, 2 kayıt oluştu")
-            csv_txt = "GLP No;Teklif No;Lot No\nGLP2026-090;TKL-2026-999;LOT-77\n"
-            imp_c = client.post("/api/v1/samples/import-excel", headers=h_tfm, files={"file": ("guncelle.csv", csv_txt.encode("utf-8"), "text/csv")})
-            check(imp_c.status_code == 200 and imp_c.json()["updated"] == 1, "CSV (;) içe aktarma: mevcut kayıt güncellendi")
-            s90 = client.get("/api/v1/samples", headers=h_tfm).json()
-            row90 = next(i for i in s90["items"] if i["study_code"] == "GLP2026-090")
-            check(row90["template_code"] == "ISO_10993_5_CYTO" and row90["quote_no"] == "TKL-2026-999" and row90["expected_arrival_date"] == "2026-11-15",
-                  "İçe aktarma: analiz adından şablon (sitotoksisite) çıkarıldı, tarih ve alanlar eşlendi")
-            check(client.post("/api/v1/samples/import-excel", headers=h_exec, files={"file": ("x.csv", b"GLP No\nGLP1", "text/csv")}).status_code == 403,
-                  "EXECUTIVE Excel içe aktaramaz → 403")
             print("\n[14] FAZ 8.2: Şablona Özgü Study Plan (.docx) Bölüm 6–10 Metinleri ve Çekmeceden TIIS / CoA / FM.083 PDF Yükleme + Otomatik Doldurma")
             import re as _re
 
@@ -1188,7 +1166,7 @@ def main(_facility_clock):
             check(study72.test_item_batch == "LOT-2026-77", "Study.test_item_batch de eşitlendi")
             check("LOT-2026-77" in docx_text(study72.id), "Study Plan .docx belgesi yüklenen belgedeki Lot ile dolduruldu")
 
-            print("\n[15] FAZ 8.3: Study Status last version (2).xlsx Tam İçe Aktarım (88 GLP + 5 Non-GLP + 47 İş Akışı), 12 Şablon TAT/Hayvan Akıbeti ve Otomatik Takvimleme")
+            print("\n[15] FAZ 8.3: Şablon süreleri ve tesis kapasitesi")
             from app.services.templates import TEMPLATES as _TPLS
             check(len(_TPLS) >= 12 and {"ISO_10993_11_PYRO", "ISO_10993_4_HEMO", "ISO_10993_11_SUBACUTE", "ISO_10993_11_SUBCHRONIC",
                                         "ISO_10993_6_IMP_13W", "ISO_10993_6_IMP_26W", "PHYS_CHEM_MONO"}.issubset(set(_TPLS.keys())),
@@ -1199,50 +1177,6 @@ def main(_facility_clock):
             rc_res = client.get("/api/v1/room-capacities", headers=h_tfm).json()
             check(rc_res.get("available_animals") == {"Guinea pig": 152, "Rabbit": 98, "Mouse": 20, "Rat": 19},
                   "Tesiste mevcut hayvan stok bilgisi (Guinea pig: 152, Rabbit: 98, Mouse: 20, Rat: 19) doğrulandı")
-            # [1]..[14] bölümlerinde oluşturulan geçici test kayıtlarını açıkça is_historical_demo=True olarak işaretle
-            from app.models.sample import SampleRecord as _SR83
-            for _sr_tmp in db.query(_SR83).filter(_SR83.study_code.in_(["GLP2026-090", "GLP2026-091"])).all():
-                _wf_tmp = dict(_sr_tmp.workflow or {})
-                _wf_tmp["is_historical_demo"] = True
-                _sr_tmp.workflow = _wf_tmp
-            for _st_tmp in db.query(Study).all():
-                if (_st_tmp.study_code or "").startswith(("T-", "26/", "GLP-2026-EDR-")) or _st_tmp.study_code in ("GLP2026-090", "GLP2026-091"):
-                    _md_tmp = dict(_st_tmp.dossier_metadata or {})
-                    _md_tmp["is_historical_demo"] = True
-                    _st_tmp.dossier_metadata = _md_tmp
-            db.commit()
-            xlsx_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "Study Status last version (2).xlsx"))
-            with open(xlsx_path, "rb") as _xf:
-                xlsx_bytes = _xf.read()
-            before_codes = {x.study_code for x in db.query(_SR83).all()}
-            before_030 = [x.id for x in db.query(StudyStep).join(Study).filter(Study.study_code == "GLP2026-030").all()]
-            imp83 = client.post("/api/v1/samples/import-excel", headers=h_tfm,
-                                files={"file": ("Study Status last version (2).xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
-            j83 = imp83.json()
-            check(imp83.status_code == 200 and j83["glp_count"] == 88 and j83["non_glp_count"] == 5 and j83["total_rows"] == 93 and j83["workflow_matched"] == 47,
-                  "Study Status last version (2).xlsx: 88 GLP + 5 Non-GLP = 93 çalışma ve 47 numune iş akışı içe aktarıldı")
-            s_all = client.get("/api/v1/samples", headers=h_tfm).json()
-            check(before_codes.issubset({x["study_code"] for x in s_all["items"]}) and len(s_all["items"]) == 93 + len(before_codes - {x.study_code for x in db.query(_SR83).all() if (x.workflow or {}).get("_excel_source")}), "Excel satırları aktarıldı; dosyada olmayan kayıtlar korundu")
-            glp_items = [i for i in s_all["items"] if i.get("glp_type") == "GLP"]
-            nglp_items = [i for i in s_all["items"] if i.get("glp_type") == "NON-GLP"]
-            from collections import Counter as _Cnt
-            glp_cnt = _Cnt((i.workflow or {}).get("_excel_source", {}).get("stored_status") for i in db.query(_SR83).all() if i.glp_type == "GLP" and (i.workflow or {}).get("_excel_source"))
-            nglp_cnt = _Cnt((i.workflow or {}).get("_excel_source", {}).get("stored_status") for i in db.query(_SR83).all() if i.glp_type == "NON-GLP" and (i.workflow or {}).get("_excel_source"))
-            check(glp_cnt["EXPECTED"] == 3 and glp_cnt["PLANNED"] == 14 and glp_cnt["ONGOING"] == 30 and glp_cnt["COMPLETED"] == 41,
-                  f"88 GLP durum dağılımı birebir: 3 Beklenen, 14 Planlanan, 30 Devam Eden, 41 Biten ({dict(glp_cnt)})")
-            check(nglp_cnt["PLANNED"] == 2 and nglp_cnt["ONGOING"] == 3,
-                  f"5 Non-GLP durum dağılımı birebir: 2 Planlanan, 3 Devam Eden ({dict(nglp_cnt)})")
-            yb = db.query(User).filter(User.username == "yigit.babaoglu").first()
-            yk = db.query(User).filter(User.username.in_(["yigit", "admin"])).first()
-            check(yb is not None and yb.is_active is False and yk is not None and yk.is_active is True,
-                  "Eski ÇY Yiğit Babaoğlu pasif (is_active=False) olarak korundu, aktif SYSADMIN hesabına dokunulmadı")
-            s030 = next(i for i in glp_items if i["study_code"] == "GLP2026-030")
-            s059 = next(i for i in glp_items if i["study_code"] == "GLP2026-059")
-            check(before_030 == [x.id for x in db.query(StudyStep).join(Study).filter(Study.study_code == "GLP2026-030").all()] and s059["scheduled"] and s059["status"] == "EXPECTED",
-                  "Devam eden 030 görevleri korundu; yeni Beklenen 059 taslağı takvimlendi")
-            dl059 = client.get(f"/api/v1/samples/{s059['id']}/study-plan-docx", headers=h_exec)
-            check(dl059.status_code == 200 and dl059.content[:2] == b"PK",
-                  "Beklenen/Planlanan/Devam Eden tüm satırlarda Study Plan İndir (.docx) sorunsuz çalışıyor")
 
             print("\n[16] FAZ 8.4: yigit SYSADMIN Koruması, Test Kısıtlama SYSADMIN Yetkisi, Personel/ÇY Rol Filtresi, Dashboard Erişim Matrisi ve Hızlı Takvim Motoru")
             me_admin = client.get("/api/v1/auth/me", headers=h_admin).json()
@@ -1282,16 +1216,21 @@ def main(_facility_clock):
             print("\n[17] FAZ 9.2: Geçmiş Görevlerin Kapatılması (Referans: 03.11.2026), Çakışma Kategorizasyonu (CONFIRMED vs MISSING_INFO) ve Recompute Motoru")
             from app.models.study_step import StepStatus
             from app.models.sample import SampleRecord
-            # Historical boundary coverage uses explicit pre-existing tasks.
-            # Refresh no longer synthesizes tasks for an ongoing Excel row.
-            st_hist = db.query(Study).filter(Study.study_code == "GLP2026-030").one()
-            if not before_030:
-                for offset, day in enumerate((date(2026,10,30), date(2026,11,2), date(2026,11,3), date(2026,11,4))):
-                    db.add(StudyStep(study_id=st_hist.id, step_order=offset+1, study_day=offset,
-                                     step_name="Historical boundary fixture", status=StepStatus.PENDING,
-                                     planned_start=datetime.combine(day, datetime.min.time()),
-                                     planned_end=datetime.combine(day, datetime.min.time())+timedelta(hours=1)))
-                db.commit()
+            st_hist = Study(
+                study_code="TEST-HIST-ONGOING",
+                title="Historical boundary",
+                test_item_name="Fixture",
+                study_director_id=study72.study_director_id,
+                status=StudyStatus.IN_PROGRESS,
+            )
+            db.add(st_hist)
+            db.flush()
+            db.add(SampleRecord(study_code=st_hist.study_code, stored_status="ONGOING"))
+            for offset, day in enumerate((date(2026, 10, 30), date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 4))):
+                db.add(StudyStep(study_id=st_hist.id, step_order=offset + 1, study_day=offset,
+                                 step_name="Historical boundary fixture", status=StepStatus.PENDING,
+                                 planned_start=datetime.combine(day, datetime.min.time()),
+                                 planned_end=datetime.combine(day, datetime.min.time()) + timedelta(hours=1)))
             completed_fixture = Study(study_code="TEST-HIST-COMPLETED", title="Historical completion fixture",
                                       test_item_name="Fixture", study_director_id=st_hist.study_director_id,
                                       status=StudyStatus.COMPLETED)
@@ -1313,8 +1252,7 @@ def main(_facility_clock):
                   and j92["total_completed_steps"] >= 6 and j92.get("historical_excluded_steps", 0) >= 2,
                   f"Referans tarih 2026-11-03 baz alınarak biten çalışmalar ({j92['completed_studies_count']}) kapatıldı ve devam eden çalışmaların geçmiş adımları ({j92.get('historical_excluded_steps', 0)}) COMPLETED yapılmadan aktif çakışmadan hariç tutuldu")
             # Açıkça COMPLETED (Biten) olan çalışmaların adımları COMPLETED (actual_start/end=None) olmalı;
-            # GLP2026-005 ve GLP2026-030 (Devam Eden) içindeki < 03.11.2026 geçmiş adımlar otomatik COMPLETED yapılmadan
-            # PENDING kalmalı ve aktif çakışmadan hariç tutulmalı
+            # Devam eden çalışmanın geçmiş adımları PENDING kalmalı ve aktif çakışmadan hariç tutulmalı.
             steps_comp = (
                 db.query(StudyStep)
                 .join(StudyStep.study)
@@ -1322,22 +1260,18 @@ def main(_facility_clock):
                 .order_by(StudyStep.id)
                 .all()
             )
-            st005 = db.query(Study).filter(Study.study_code == "GLP2026-005").first()
-            steps005 = db.query(StudyStep).filter(StudyStep.study_id == st005.id).order_by(StudyStep.step_order).all()
-            st030 = db.query(Study).filter(Study.study_code == "GLP2026-030").first()
-            steps030 = db.query(StudyStep).filter(StudyStep.study_id == st030.id).order_by(StudyStep.step_order).all()
+            steps030 = db.query(StudyStep).filter(StudyStep.study_id == st_hist.id).order_by(StudyStep.step_order).all()
             past030 = [s for s in steps030 if s.planned_start.date() < date(2026, 11, 3)]
             fut030 = [s for s in steps030 if s.planned_start.date() >= date(2026, 11, 3)]
             past030_confs = db.query(Conflict).filter(
-                Conflict.study_id == st030.id,
+                Conflict.study_id == st_hist.id,
                 Conflict.step_id.in_([s.id for s in past030]),
                 Conflict.is_resolved == False,  # noqa: E712
             ).count()
             check(len(steps_comp) >= 1 and all(s.status == StepStatus.COMPLETED and s.actual_start is None for s in steps_comp)
-                  and all(s.status == StepStatus.PENDING for s in steps005)
                   and len(past030) >= 2 and all(s.status == StepStatus.PENDING for s in past030) and past030_confs == 0
                   and len(fut030) >= 2 and all(s.status != StepStatus.COMPLETED for s in fut030),
-                  "Biten çalışmaların adımları COMPLETED (uydurma saat yok); GLP2026-005 ve GLP2026-030 (Devam Eden): < 03.11.2026 geçmiş adımlar COMPLETED yapılmadan aktif çakışmadan hariç tutuldu, >= 03.11.2026 gelecekteki adımlar PENDING korundu")
+                  "Biten çalışmaların adımları COMPLETED (uydurma saat yok); Devam eden çalışma: < 03.11.2026 geçmiş adımlar COMPLETED yapılmadan aktif çakışmadan hariç tutuldu, >= 03.11.2026 gelecekteki adımlar PENDING korundu")
             # Aktif görevler filtresi (active_only=true) yalnızca tamamlanmamış ve >= 2026-11-03 adımları döndürmeli
             act_steps = client.get("/api/v1/planning/steps?biological_only=true&active_only=true", headers=h_tfm).json()
             all_steps = client.get("/api/v1/planning/steps?biological_only=true&include_all=true&active_only=false", headers=h_tfm).json()
@@ -1368,13 +1302,18 @@ def main(_facility_clock):
             check(all("MISSING_START_DATE" not in c.get("missing_info_codes", []) for c in c031_list),
                   "Başlangıç tarihi girilip Recompute çalıştırıldığında GLP2026-031 için 'MISSING_START_DATE' eksik bilgi rozeti kalktı")
 
-            print("\n[18] FAZ 9.3: Otomatik GLP Sayacı (GLP2026-083), Devam Eden (11 Sahada / 22 Rapor-QA), Hayvan/Sarf & Sözleşme ve Excel Dışa Aktarım")
+            print("\n[18] FAZ 9.3: Çalışma kodu sayacı, numune durumları, hayvan ve sözleşme tarihleri")
+            db.add_all([
+                SampleRecord(study_code="GLP2026-091", glp_type="GLP"),
+                SampleRecord(study_code="NGLP-2026-011", glp_type="NON-GLP"),
+            ])
+            db.commit()
             nxt93 = client.get("/api/v1/samples/next-code", headers=h_tfm)
             dos93 = client.get("/api/v1/documents/dossier", headers=h_tfm)
             check(nxt93.status_code == 200 and nxt93.json()["next_glp_code"] == "GLP2026-092"
                   and nxt93.json()["next_non_glp_code"] == "NGLP-2026-012"
                   and dos93.json().get("next_glp_code") == "GLP2026-092",
-                  "Otomatik sıradaki çalışma kodu sayacı: korunan 090/091 sonrası GLP2026-092 (GLP) ve NGLP-2026-012 (Non-GLP)")
+                  "Otomatik sıradaki çalışma kodu sayacı: GLP2026-092 (GLP) ve NGLP-2026-012 (Non-GLP)")
             samp93 = client.get("/api/v1/samples", headers=h_tfm).json()
             s93_sum = samp93["summary"]
             s93_items = {it["study_code"]: it for it in samp93["items"]}
@@ -1387,37 +1326,20 @@ def main(_facility_clock):
             psum93 = client.get("/api/v1/planning/summary", headers=h_tfm).json()
             check(all(psum93[key] == s93_sum[key] for key in ("ongoing_in_experiment", "ongoing_in_reporting", "ongoing_overdue_draft")),
                   "Planlama özeti korunan numune operasyon durumlarıyla uyumlu")
-            check(s93_sum["consumables_pending"] == 3 and s93_sum["quarantine_count"] == 10 and s93_sum["animal_reuse_count"] == 6,
-                  "Excel 16. Sütun dağılımı: 3 Sarf Malzeme Bekleniyor, 10 Karantina (+7g), 6 Tekrar Kullanım (Vet/HADYEK)")
-            check(all(s93_items[c]["animal_status_code"] == "CONSUMABLES_PENDING" and s93_items[c]["animal_status_badge"] == "⚠️ Sarf Malzeme Bekleniyor" for c in ("GLP2026-077", "GLP2026-078", "GLP2026-079")),
-                  "GLP2026-077, 078, 079 (DiSERA): '⚠️ Sarf Malzeme Bekleniyor' uyarı rozeti doğrulandı")
+            check(s93_sum["consumables_pending"] == sum(it.get("animal_status_code") == "CONSUMABLES_PENDING" for it in samp93["items"])
+                  and s93_sum["quarantine_count"] == sum(bool(it.get("requires_quarantine")) for it in samp93["items"])
+                  and s93_sum["animal_reuse_count"] == sum(it.get("animal_status_code") == "ANIMAL_REUSE" for it in samp93["items"]),
+                  "Hayvan ve sarf sayaçları numune kayıtlarıyla uyumlu")
             check(s93_items["GLP2026-072"]["requires_quarantine"] is True and s93_items["GLP2026-072"]["quarantine_days"] == 7
                   and s93_items["GLP2026-072"]["animal_status_badge"] == "Karantina (+7g)",
                   "GLP2026-072 (Mevcut Karantina): 'Karantina (+7g)' rozeti ve +7 gün TAT farkı doğrulandı")
-            check(s93_items["GLP2026-038"]["contract_commitment_date"] == "2026-11-10"
-                  and s93_items["GLP2026-029"]["contract_commitment_date"] == "2026-09-30"
-                  and s93_items["GLP2026-072"]["contract_commitment_date"] == "2026-12-26",
-                  "SPONSOR SÖZLŞ.-SPONSOR AGREEM. sekmesinden sözleşme/taahhüt tarihleri ve 'Sözleşme Termini Aşılıyor' uyarısı doğrulandı")
-            # A signed plan is no longer silently moved by import. Exercise the
-            # deadline warning with an explicit late report date instead.
             overdue_sample = db.query(SampleRecord).filter(SampleRecord.study_code == "GLP2026-072").one()
+            overdue_sample.workflow = {**(overdue_sample.workflow or {}), "_contract": {"commitment_date": "2026-12-26"}}
             overdue_sample.final_report_date = date(2027, 1, 1)
             db.commit()
             overdue_rows = client.get("/api/v1/samples", headers=h_tfm).json()["items"]
             check(next(it for it in overdue_rows if it["study_code"] == "GLP2026-072")["is_contract_deadline_exceeded"] is True,
                   "Açık geç rapor tarihi sözleşme termini uyarısı üretiyor")
-            exp_xl = client.get("/api/v1/samples/export-excel", headers=h_tfm)
-            check(exp_xl.status_code == 200
-                  and "spreadsheetml.sheet" in exp_xl.headers.get("content-type", "")
-                  and len(exp_xl.content) > 10000,
-                  f"GET /api/v1/samples/export-excel başarıyla çalıştı ({len(exp_xl.content)} byte .xlsx)")
-            from openpyxl import load_workbook as _lwb93
-            wb93 = _lwb93(io.BytesIO(exp_xl.content), read_only=True)
-            ws93 = wb93.active
-            rows93 = list(ws93.iter_rows(values_only=True))
-            wb93.close()
-            check(len(rows93) == 1 + len(samp93["items"]) and len(rows93[0]) == 23 and rows93[0][0] == "Sıra No" and rows93[0][22] == "11 Adımlı İş Akışı Özeti",
-                  f"İndirilen Excel (.xlsx) dosyası 1 başlık + tüm korunan çalışma satırları ve 23 kurumsal sütun içeriyor")
 
             print("\n[19] FAZ 10: Güvenlik Denetimi (Auth Audit, Brute-Force 429, Şifre Değiştirme, Dosya Güvenliği, WAL Modu & Security Headers)")
             from sqlalchemy import text as _sql_text
@@ -1461,9 +1383,6 @@ def main(_facility_clock):
             check(client.post("/api/v1/documents/upload", headers=h_tfm,
                               files={"file": ("fake.pdf", b"MZ\x90\x00ExecutableDisguisedAsPdf", "application/pdf")}).status_code == 415,
                   "Magic Bytes kontrolü: PDF uzantılı çalıştırılabilir (MZ) sahte dosya reddedildi → 415")
-            check(client.post("/api/v1/samples/import-excel", headers=h_tfm,
-                              files={"file": ("shell.php", b"<?php echo 1; ?>", "application/x-php")}).status_code == 415,
-                  "import-excel: çalıştırılabilir (.php) dosya reddedildi → 415")
 
             # 19e) SQLite WAL Modu & HTTP Security Headers & Production Docs Kapatma
             with engine.connect() as _conn:

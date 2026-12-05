@@ -29,7 +29,7 @@ from app.models.user import User
 from app.models.study_step import StudyStep, StepStatus
 from app.models.conflict import Conflict, ConflictType
 from app.services import sample_service as ss
-from app.services.excel_refresh import SHARED
+from app.services.sample_service import _SAMPLE_TO_STUDY_FIELDS as SHARED
 
 
 def snapshot():
@@ -194,6 +194,56 @@ class SampleStudySync(unittest.TestCase):
                 if n.startswith("word/") and n.endswith(".xml")
             )
         return fields, text
+
+    def test_retired_sample_spreadsheet_routes_cannot_change_records(self):
+        headers = self.login("admin")
+        paths = app.openapi()["paths"]
+        before = snapshot()
+
+        for prefix in ("/api/v1", "/api"):
+            for action in ("import-excel", "export-excel"):
+                self.assertNotIn(f"{prefix}/samples/{action}", paths)
+            response = self.client.post(
+                f"{prefix}/samples/import-excel",
+                headers=headers,
+                files={"file": ("tracking.csv", b"GLP No,Sponsor\nSYNC-A,Overwritten\n", "text/csv")},
+            )
+            self.assertIn(response.status_code, (404, 405))
+            response = self.client.get(f"{prefix}/samples/export-excel", headers=headers)
+            self.assertIn(response.status_code, (404, 422))
+
+        self.assertEqual(before, snapshot())
+
+    def test_new_sample_is_still_created_manually(self):
+        response = self.client.post(
+            "/api/v1/samples",
+            headers=self.headers,
+            json={"study_code": "MANUAL-NEW-SAMPLE", "test_item_name": "New product"},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        row = response.json()
+        self.assertEqual(row["study_code"], "MANUAL-NEW-SAMPLE")
+        self.assertEqual(row["status"], "EXPECTED")
+
+    def test_legacy_workflow_preserves_dates_without_inventing_signatures(self):
+        self.sa.workflow = {
+            "_excel_source": {"stored_status": "ONGOING"},
+            "_legacy_ongoing": True,
+            "_contract": {"agreement_date": "2026-10-15", "commitment_date": "2026-12-29"},
+            "6": {"marker": "+", "source": "excel"},
+        }
+        self.db.commit()
+
+        response = self.client.get(f"/api/v1/samples/{self.sa.id}", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        row = response.json()
+        self.assertEqual(row["contract_commitment_date"], "2026-12-29")
+        self.assertTrue(row["legacy_ongoing"])
+        approval = next(step for step in row["workflow"] if step["no"] == 6)
+        self.assertTrue(approval["done"])
+        self.assertIsNone(approval["done_by"])
+        self.assertIsNone(approval["done_at"])
+        self.assertTrue(all(not signer["signed"] for signer in approval["approvals"]))
 
     def test_shared_values_match_in_sample_study_and_word(self):
         before = operational(snapshot())

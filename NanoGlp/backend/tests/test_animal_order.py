@@ -4,7 +4,6 @@ from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 from lxml import etree
-from openpyxl import Workbook
 
 TMP = tempfile.TemporaryDirectory(prefix="nanoglp_animal_")
 os.environ["DATABASE_URL"] = f"sqlite:///{TMP.name}/test.db"
@@ -157,40 +156,6 @@ class AnimalOrderTests(unittest.TestCase):
         row = next(s for s in data["workflow"] if s["no"] == 3)
         self.assertTrue(row["done"])
         self.assertIsNone(row["animal_order"])
-
-    def test_excel_refresh_preserves_order_and_receipt(self):
-        self.call({"action": "order"})
-        self.call({"action": "receive", "received_date": "2026-11-06"}, user="emine")
-        before = self.state()
-        w = Workbook()
-        s = w.active
-        s.title = "GLP Medikal"
-        s.cell(8, 8, self.sample.study_code)
-        s.cell(8, 3, "Item")
-        s.cell(8, 25, "Planlanan")
-        s.cell(8, 1, 4)
-        s.cell(8, 5, "Company")
-        s.cell(8, 2, "Intracutaneous")
-        wf = w.create_sheet("NUMUNE İŞ AKIŞI")
-        wf.cell(5, 1, "Company")
-        wf.cell(5, 2, "Intracutaneous")
-        wf.cell(5, 5, "-")
-        # Import twice, including explicit workflow source markers using the same refresh implementation.
-        b = io.BytesIO()
-        w.save(b)
-        for _ in range(2):
-            ss.import_study_status_workbook(
-                self.db, b.getvalue(), self.people["emine"], auto_schedule=False
-            )
-            self.db.commit()
-            self.db.expire_all()
-            self.assertEqual(self.state(), before)
-            self.assertEqual(
-                self.sample.workflow["_excel_source"]["workflow_markers"]["3"][
-                    "marker"
-                ],
-                "-",
-            )
 
 
 if __name__ == "__main__":

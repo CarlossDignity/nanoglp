@@ -1021,12 +1021,6 @@ export const EXTRA_EXACT_TR_TO_EN = {
   'Çözüm uygulanırken hata oluştu.': 'Error applying resolution.',
   'Numune ve çalışma kayıtları alınamadı.': 'Failed to load sample and study records.',
   'İş akışı adımı güncellenemedi.': 'Failed to update workflow step.',
-  'Dosya içe aktarılamadı.': 'Failed to import file.',
-  'Excel dosyası indirilemedi.': 'Failed to download Excel file.',
-  'Aktarılmayan satırlar (çalışma kodu beklenen / eksik kayıtlar)':
-    'Skipped rows (awaiting study code / missing records)',
-  'Excel Satırı': 'Excel Row',
-  'Excel değeri': 'Excel value',
   'Eski değer': 'Previous value',
   'Detay alınamadı.': 'Failed to load details.',
   'Alan güncellenemedi.': 'Failed to update field.',
@@ -1519,10 +1513,6 @@ export const EXTRA_REGEX_PATTERNS_TR_TO_EN = [
   [
     /^(\S+) güncellendi; ortak numuneyi kullanan (.+) kayıtları da güncellendi\.?$/i,
     (_, c, rest) => `${c} updated; linked shared-sample records (${rest}) were also updated.`,
-  ],
-  [
-    /^(\d+) çalışmanın güncel takip listesi Excel \(\.xlsx\) olarak indirildi\.?$/i,
-    (_, n) => `Current tracking list of ${n} studies downloaded as Excel (.xlsx).`,
   ],
   [
     /^“(.+?)” aramasıyla eşleşen GLP çalışması bulunamadı\.?$/i,

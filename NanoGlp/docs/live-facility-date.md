@@ -15,7 +15,6 @@ Taban: önceki beş PR'ı içeren main `40bc3070d93812b830878ca0ff89c09f7471533e
 | `scheduling_engine.REFERENCE_DATE`, `is_historical_unverified_step` | Sabit 03.11.2026 |
 | `sync_historical_completion_and_conflicts`, `recompute_all_conflicts` tarihsel kapsamı | Sabit 03.11.2026 |
 | Planlama API'sinin `active_only` tarih filtresi ve tarihsel-belirsiz sayaçları | Sabit 03.11.2026 |
-| `sample_service.REFERENCE_DATE` | Uyumluluk için sabit bırakıldı; canlı hesapta kullanılmaz |
 
 Planlama başlangıç varsayılanları, takvim odak/seçim kuralları ve eski çalışmaların gösterilme kararları korunur. Sabitler topluca bugüne çevrilmez; tarih ilerlediği için 3 Kasım sonrasındaki görevler tarihsel-belirsiz sınıfına girmez.
 

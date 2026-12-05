@@ -9,7 +9,7 @@
 
 Üretim açılışı SQLite dosyası eksik veya boşsa ya da beklenen NanoGLP tabloları yoksa durur. Mevcut bir veritabanına eksik tablo ve SQLite sütunları tek işlemde eklenir. Bir şema adımı başarısız olursa açılış durur ve o işlemin değişiklikleri geri alınır. Açılış kullanıcı, şifre, rol, numune, belge veya kalibrasyon satırlarını yeniden tohumlamaz. Bir sonraki sürüm mevcut ayara kasıtlı olarak dokunacaksa değere ve kapsama özel bir veri geçişi tanımlayın. Geliştirme ortamındaki ayarlar kendiliğinden canlıya aktarılmaz.
 
-İlk kez oluşturulacak bir yerel geliştirme veritabanı için başlangıç varsayılanları ayrı tutulur. Tarihsel Excel dosyası Docker derlemesi veya çalışan uygulamanın açılışı için gerekmez. Kullanıcı tarafından başlatılan Excel içe ve dışa aktarma işlemleri kendi normal yolunda çalışır.
+İlk kez oluşturulacak bir yerel geliştirme veritabanı için başlangıç varsayılanları ayrı tutulur. Tarihsel Excel dosyası Docker derlemesi veya çalışan uygulamanın açılışı için gerekmez. Numune & Çalışma Takip kayıtları uygulama ekranından yönetilir. Önceki Excel aktarımlarından kalan numune kayıtları ve kaynak izleri mevcut veritabanında korunur.
 
 ## Yollar
 

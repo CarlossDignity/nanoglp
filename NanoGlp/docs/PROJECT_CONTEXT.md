@@ -33,7 +33,7 @@ Kısıtlar/çakışmalar başlangıcı otomatik değiştirme gerekçesi değildi
 | Müşteri onayı | İlgili Draft Report sürümüne bağlı müşteri onayı/final serbest bırakma mekanizması henüz yok. İç CY/KG/TBY imzaları bunun yerine sayılmaz. |
 
 Somut inceleme noktaları:
-- `backend/app/services/sample_service.py`: `default_start_for_sample`, `plan_sample`, `auto_schedule_excel_studies`.
+- `backend/app/services/sample_service.py`: `plan_sample`.
 - `backend/app/api/v1/endpoints/samples.py`: isteğe bağlı `PlanIn.start_date` ve Study yokken planlama başlatabilen DOCX yolu.
 - `backend/app/services/scheduling_engine.py`: `schedule_new_study` içindeki `apply_restriction_shift`.
 - `backend/app/services/study_plan_docx.py`: `Study Initiation Date` ve `Experiment Start Date` aynı Gün 0'a bağlanıyor. Tarih anlamları netleşince birlikte düzeltilecek.
@@ -48,7 +48,7 @@ Bu liste bütün uygulamayı yeniden yazma veya ilgisiz modülleri genişletme g
 Öneri: Mevcut ekran korunsun; çalışma listesi, çalışma dosyası, belgeler ve çıktılar için giriş noktası olarak kullanılsın.
 Ekranın kaldırılması veya yeniden tasarlanması bu belgeyle yapılmış değildir.
 Ana kullanıcı yolunun belgeler -> başlangıç -> Schedule/Plan -> raw data -> Draft -> müşteri onayı -> Final olması hedeflenir.
-Excel düğmeleri ve ayrıntılı operasyon alanlarının görünürlüğü ihtiyaç doğrulanınca sadeleştirilebilir; bu, eski kayıtları silme veya mevcut işlevleri hemen kaldırma kararı değildir.
+Numune & Çalışma Takip ekranının Excel/CSV içe ve dışa aktarma işlemleri kaldırıldı. Mevcut numune kayıtlarının görünürlüğü korunur.
 Hayvan siparişi/kabulü, ödeme ve benzeri mevcut alanlar gerekli oldukları yerlerde korunabilir; rapor üretiminin önüne ilgisiz yeni zorunlu girişler eklenmez.
 
 ## 4. Cevap bekleyen sorular
@@ -132,8 +132,7 @@ Kritik sayısal/tarih/kimlik farkları düzeltilmeden aşama kabul edildi denmez
 
 ## 8. Korunacak önceki kararlar
 
-- Study Status Excel isteğe bağlı tarihsel aktarım ve örnek için kullanılabilir. Kurulum, Docker derlemesi ve yeni operasyon için gerekli değildir.
-- Üretilmiş takvimler sonraki örnek Excel yüklemesiyle değiştirilmez veya yeniden planlanmaz.
+- Study Status Excel tarihsel bir referanstır. Uygulama bu dosyayı yükleyerek çalışma, kullanıcı veya takvim güncellemez.
 - 03.11.2026 tarihsel Excel sınırı korunur. Geçmiş çalışmaların görünürlüğü/arşivi hakkında yeni karar verilmemiştir.
 - Gerçekleşme saatleri, ölçümler, imzalar ve onaylar uydurulmaz.
 - Mevcut belge izolasyonu, atomik geri alma ve yürütülmüş çalışma yeniden planlama korumaları korunur.
@@ -300,3 +299,7 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
 ## Canlı Docker sürüm güncellemeleri (05.12.2026)
 
 Canlı Numune & Çalışma Takip kayıtları, kullanıcı parolaları ve mevcut yetkiler yerinde korunur. Aynı SQLite ve uploads disk bağlarıyla yalnız uygulama sürümü ve eksik şema değişiklikleri güncellenir. Tarihsel Excel dosyası zorunlu build girdisi değildir. Güncelleme öncesi canlı disk bağlarının, yedeğin ve yayın sonrasındaki mevcut kayıtların kontrolü [Docker güncelleme yönergesinde](docker-data-migration.md) yer alır. Otomatik doğrulama [pilot taslak PR kontrollerinde](https://github.com/CarlossDignity/nanoglp/pull/21/checks) izlenir. Canlı sunucunun aktif yolları repo verisinden doğrulanamaz.
+
+## Numune & Çalışma Takip Excel aktarımı (05.12.2026)
+
+Excel/CSV ile toplu kayıt ekleme, güncelleme ve Numune & Çalışma Takip listesini Excel'e indirme kaldırıldı. Normal kayıt oluşturma ve düzenleme API'leri, çalışma koduna göre ortak alanları eşlemeye devam eder. Mevcut numune kayıtlarını taşıyan veya yeniden yazan bir geçiş yoktur. Önceki aktarımlardan kalan iş akışı, arşiv ve sözleşme bilgilerinin okunması sürer. Planlama çıktıları kendi uçlarından üretilir. [Otomatik doğrulama](https://github.com/CarlossDignity/nanoglp/pull/21/checks).

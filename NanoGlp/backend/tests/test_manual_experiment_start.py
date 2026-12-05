@@ -61,7 +61,7 @@ class ManualExperimentStartTests(unittest.TestCase):
                 t.select().order_by(*t.primary_key.columns)).mappings()]
                 for t in Base.metadata.sorted_tables}
 
-    def test_missing_start_rejected_without_using_excel_or_today(self):
+    def test_missing_start_rejected_without_using_saved_or_current_date(self):
         before = self.snapshot()
         response = self.client.post(f"/api/v1/samples/{self.sample.id}/plan", json={})
         self.assertEqual(response.status_code, 422, response.text)
@@ -97,6 +97,9 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(study.acclimatization_start_date, START)
         self.assertEqual(study.study_director_id, self.people["ezgi"].id)
         self.assertEqual(study.target_end_date, START + timedelta(days=8))
+        self.db.refresh(self.sample)
+        self.assertEqual(self.sample.planned_end, study.target_end_date)
+        self.assertIsNone(self.sample.experiment_end_date)
         steps = (self.db.query(StudyStep).filter_by(study_id=study.id)
                  .order_by(StudyStep.step_order).all())
         self.assertEqual([s.planned_start.date() for s in steps], [

@@ -182,24 +182,13 @@ class ReplanExecutionGuard(unittest.TestCase):
                     study,
                 )
 
-    def test_plan_sample_rejects_before_field_commit_even_with_allow_non_draft(self):
-        for allow in (False, True):
+    def test_plan_sample_rejects_before_field_commit(self):
+        for study_status in (StudyStatus.DRAFT, StudyStatus.APPROVED):
             for status, actual in CASES:
-                with self.subTest(allow_non_draft=allow, status=status, actual=actual):
-                    study, sample = self.fixture(
-                        status,
-                        actual,
-                        StudyStatus.APPROVED if allow else StudyStatus.DRAFT,
-                    )
+                with self.subTest(study_status=study_status, status=status, actual=actual):
+                    study, sample = self.fixture(status, actual, study_status)
                     self.assert_service_rejected(
-                        lambda: plan_sample(
-                            self.db,
-                            sample,
-                            self.user,
-                            start_date=START,
-                            allow_non_draft=allow,
-                            existing_study=study if allow else None,
-                        ),
+                        lambda: plan_sample(self.db, sample, self.user, start_date=START),
                         study,
                     )
 
@@ -263,7 +252,6 @@ class ReplanExecutionGuard(unittest.TestCase):
         self.assert_api_rejected(response, before, study)
 
     def test_plan_sample_late_engine_rejection_must_not_commit_fields(self):
-        # allow_non_draft must not leave an APPROVED study downgraded to DRAFT.
         study, sample = self.fixture(StepStatus.COMPLETED, None, StudyStatus.APPROVED)
         with patch(
             "app.services.scheduling_engine.schedule_new_study",
@@ -273,7 +261,7 @@ class ReplanExecutionGuard(unittest.TestCase):
         ):
             self.assert_service_rejected(
                 lambda: plan_sample(
-                    self.db, sample, self.user, start_date=START, allow_non_draft=True
+                    self.db, sample, self.user, start_date=START
                 ),
                 study,
             )

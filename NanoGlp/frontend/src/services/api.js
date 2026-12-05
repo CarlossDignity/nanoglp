@@ -328,28 +328,6 @@ export const deleteSample = (id, cascadeStudy = true) =>
 export const planSample = (id, data = {}) => api.post(`/samples/${id}/plan`, data, { timeout: 120000 });
 export const autoScheduleAllSamples = () => api.post('/samples/auto-schedule-all', {}, { timeout: 300000 });
 export const sampleWorkflowAction = (id, step, data) => api.post(`/samples/${id}/workflow/${step}`, data);
-export const importSamplesExcel = (file) => {
-  const form = new FormData();
-  form.append('file', file);
-  return api.post('/samples/import-excel', form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 120000,
-  });
-};
-export const exportSamplesExcel = async () => {
-  const res = await api.get('/samples/export-excel', { responseType: 'blob', timeout: 120000 });
-  const blob = new Blob([res.data], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'NANOLAB_GLP_Calisma_Takip_Listesi.xlsx';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.URL.revokeObjectURL(url);
-};
 export const downloadSampleStudyPlan = async (sampleId, studyCode = '') => {
   const res = await api.get(`/samples/${sampleId}/study-plan-docx`, { responseType: 'blob', timeout: 180000 });
   const blob = new Blob([res.data], {
