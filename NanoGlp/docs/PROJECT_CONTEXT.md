@@ -319,3 +319,7 @@ Yetkili kullanıcı, Kullanıcı Yönetimi ekranında aynı hesaba birden çok r
 Eski hesapların mevcut rolleri korunur. İlave roller başlangıçta boş olan ayrı bir tabloda saklanır. Personelin rol dağılımı Kullanıcı Yönetimi ekranında yetkili kişi tarafından girilir. İlk yerel kabulde geçici bir hesapta Teknisyen ve Çalışma Yöneticisi rollerini birlikte seçin, önizleme ve taslak planı karşılaştırın, ardından Çalışma Yöneticisi rolünü kaldırıp aynı hesabın aday listesini ve ekran erişimini kontrol edin.
 
 İlk izole doğrulama `32e1d211b32cf7ccafa79b157a008edac1816b8e` üzerinde backend ve Docker güncelleme testleri başarılı oldu. Arayüz derlemesi başarılıydı. Numune ekranı testindeki oturum taklidi güncellendi ve kullanıcı kartına rol ekleme ve kaldırma testi eklendi. Son sonuçlar [taslak PR #22 kontrollerinde](https://github.com/CarlossDignity/nanoglp/pull/22/checks) izlenir. Canlı sunucuda çalıştırma veya gerçek kullanıcı ataması yapılmadı.
+
+## Planlamanın başlangıç kaydı
+
+Satış, çalışma kodunu Numune & Çalışma Takip’te açar. Planlama ekranında kullanıcı bu kaydı seçer, salt okunur kodu görür ve yetkisine göre taslak kaydeder veya takvimi onaylar. İlk taslak satış kaydının koduyla oluşturulur. Yeniden planlamada aynı çalışma kullanılır. Takip kaydı bulunmayan eski çalışmalar görüntülenebilir. Planlama bu kayıtlar için taslak açmaz veya onay vermez.

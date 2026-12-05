@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   CalendarPlus,
@@ -133,6 +133,13 @@ function fmtWeekRangeTR(mondayIso) {
   })}`;
 }
 
+function awaitingPlanning(sample) {
+  if (sample.legacy_archive || sample.legacy_ongoing) return false;
+  if (['CANCELLED', 'COMPLETED'].includes(sample.status)) return false;
+  if (sample.study?.status) return sample.study.status === 'DRAFT';
+  return !sample.scheduled && sample.status !== 'ONGOING';
+}
+
 export default function Planning({ onScheduled }) {
   const { isReadOnly, isExecutive, role, hasRole } = useAuth();
   const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
@@ -153,9 +160,11 @@ export default function Planning({ onScheduled }) {
   const [studySearchQuery, setStudySearchQuery] = useState('');
   const [studyStatusFilter, setStudyStatusFilter] = useState('ALL');
   const [studyCode, setStudyCode] = useState(() => location.state?.sampleToPlan?.study_code || prefill?.study_code || '');
-  const [selectedSampleId, setSelectedSampleId] = useState(() => location.state?.sampleToPlan?.id || null);
-  const [manualCodeMode, setManualCodeMode] = useState(false);
-  const [pendingSamples, setPendingSamples] = useState([]);
+  const selectionVersion = useRef(0);
+  const previewRequest = useRef(0);
+  const [trackingSamples, setTrackingSamples] = useState([]);
+  const pendingSamples = useMemo(() => trackingSamples.filter(awaitingPlanning), [trackingSamples]);
+  const selectedSample = trackingSamples.find((sample) => sample.study_code === studyCode);
   const [startDate, setStartDate] = useState(
     () => location.state?.sampleToPlan?.dates?.start || location.state?.sampleToPlan?.planned_start || ''
   );
@@ -177,6 +186,10 @@ export default function Planning({ onScheduled }) {
     default_focus_date: todayISO(),
     default_focus_week: toMondayISO(todayISO()),
   });
+  const formStudy = calendarData.studies.find((study) => study.study_code === studyCode);
+  const selectedSampleId = selectedSample?.id || formStudy?.tracking_sample_id;
+  const canSaveSelection = selectedSample ? awaitingPlanning(selectedSample)
+    : Boolean(selectedSampleId && formStudy?.study_status === 'DRAFT');
   const [loadingCalendar, setLoadingCalendar] = useState(true);
   const [viewMode, setViewMode] = useState('study');
   const [weekStart, setWeekStart] = useState(() => toMondayISO(todayISO()));
@@ -200,6 +213,7 @@ export default function Planning({ onScheduled }) {
 
   const loadCalendar = useCallback(
     async (preferredStudyId = null) => {
+      const version = selectionVersion.current;
       setLoadingCalendar(true);
       try {
         const res = await getCalendar();
@@ -220,7 +234,7 @@ export default function Planning({ onScheduled }) {
         }
 
         const studiesList = data.studies || [];
-        if (studiesList.length > 0) {
+        if (studiesList.length > 0 && selectionVersion.current === version) {
           const searchParams = new URLSearchParams(location.search || window.location.search || '');
           const queryStudyId = searchParams.get('study_id');
           const queryStudyCode = (searchParams.get('study_code') || '').trim().toUpperCase();
@@ -236,17 +250,19 @@ export default function Planning({ onScheduled }) {
               ? studiesList.find((s) => s.study_status === 'DRAFT')?.study_id
               : null);
 
-          const matched =
-            (targetId && studiesList.find((s) => s.study_id === Number(targetId))) ||
-            studiesList.find((s) => s.study_status === 'DRAFT' && s.steps?.length > 0) ||
-            studiesList.find((s) => s.steps?.length > 0) ||
-            studiesList[0];
+          const incomingCode = !preferredStudyId && (location.state?.sampleToPlan?.study_code || prefill?.study_code);
+          const matched = incomingCode
+            ? studiesList.find((s) => s.study_code === incomingCode)
+            : (targetId && studiesList.find((s) => s.study_id === Number(targetId))) ||
+              studiesList.find((s) => s.study_status === 'DRAFT' && s.steps?.length > 0) ||
+              studiesList.find((s) => s.steps?.length > 0) ||
+              studiesList[0];
 
           if (matched) {
             setResult(matched);
             getStudySchedule(matched.study_id)
               .then((detailRes) => {
-                if (detailRes?.data) setResult(detailRes.data);
+                if (detailRes?.data) setResult((current) => current?.study_id === matched.study_id ? detailRes.data : current);
               })
               .catch(() => {});
             if (!prefill) {
@@ -266,24 +282,18 @@ export default function Planning({ onScheduled }) {
         setLoadingCalendar(false);
       }
     },
-    [initialFocusApplied, location.state, result?.study_id]
+    [initialFocusApplied, location.state, location.search, result?.study_id, prefill]
   );
 
   const loadPendingSamples = useCallback(async () => {
     try {
       const res = await getSamples();
       const items = res.data?.items || res.data || [];
-      const waiting = (Array.isArray(items) ? items : []).filter((s) => {
-        const st = String(s.status || '').toUpperCase();
-        const studySt = String(s.study?.status || '').toUpperCase();
-        if (st === 'CANCELLED' || st === 'COMPLETED' || st === 'ONGOING') return false;
-        if (s.legacy_archive || s.legacy_ongoing) return false;
-        if (studySt === 'APPROVED' || studySt === 'IN_PROGRESS' || studySt === 'COMPLETED') return false;
-        return !s.scheduled || studySt === 'DRAFT';
-      });
-      setPendingSamples(waiting);
-      return waiting;
+      const samples = Array.isArray(items) ? items : [];
+      setTrackingSamples(samples);
+      return samples.filter(awaitingPlanning);
     } catch {
+      setTrackingSamples([]);
       return [];
     }
   }, []);
@@ -291,9 +301,18 @@ export default function Planning({ onScheduled }) {
   const selectSampleForPlanning = useCallback(
     (sample, sdsList = activeSds, tplList = templates) => {
       if (!sample) return;
-      setSelectedSampleId(sample.id || null);
-      setStudyCode(sample.study_code || '');
-      setManualCodeMode(false);
+      selectionVersion.current += 1;
+      setStudyCode(sample.study_code);
+      const study = calendarData.studies.find((s) => s.study_code === sample.study_code);
+      setResult(study || null);
+      if (sample.study?.id) {
+        const version = selectionVersion.current;
+        getStudySchedule(sample.study.id).then(({ data }) => {
+          if (data && selectionVersion.current === version) setResult(data);
+        }).catch(() => {});
+      }
+      setLivePreview(null);
+      if (prefill && prefill.study_code !== sample.study_code) setPrefill(null);
       setIsFormOpen(true);
       setViewMode('study');
       setError(null);
@@ -306,9 +325,10 @@ export default function Planning({ onScheduled }) {
       }
       if (sample.dates?.start || sample.planned_start) {
         setStartDate(sample.dates?.start || sample.planned_start);
-      } else if (!startDate) {
-        setStartDate(todayISO());
+      } else {
+        setStartDate('');
       }
+      setSelectedSdId('');
       if (sample.study_director_name && sdsList.length > 0) {
         const target = sample.study_director_name.trim().toLowerCase();
         const matchedSd = sdsList.find(
@@ -319,7 +339,7 @@ export default function Planning({ onScheduled }) {
         if (matchedSd) setSelectedSdId(String(matchedSd.id));
       }
     },
-    [activeSds, templates, startDate]
+    [activeSds, templates, calendarData.studies, prefill]
   );
 
   useEffect(() => {
@@ -345,7 +365,7 @@ export default function Planning({ onScheduled }) {
         }
       }
 
-      if (incomingSample) {
+      if (incomingSample && selectionVersion.current === 0) {
         selectSampleForPlanning(incomingSample, mountedSds, mountedTpls);
       } else if (pendRes.status === 'fulfilled' && (pendRes.value || []).length > 0) {
         setIsFormOpen(true);
@@ -361,8 +381,12 @@ export default function Planning({ onScheduled }) {
         setLivePreview(null);
         return;
       }
+      const request = ++previewRequest.current;
+      const version = selectionVersion.current;
+      const isCurrent = () => request === previewRequest.current && version === selectionVersion.current;
       const targetStart = overrideDate || startDate;
-      if (!templateCode || !targetStart) {
+      if (!selectedSampleId || !templateCode || !targetStart) {
+        setLoadingLivePreview(false);
         setLivePreview(null);
         return;
       }
@@ -381,30 +405,38 @@ export default function Planning({ onScheduled }) {
           ...(selectedSdId ? { study_director_id: parseInt(selectedSdId, 10) } : {}),
           find_clean_suggestion: true,
         });
-        setLivePreview(res.data || null);
+        if (isCurrent()) setLivePreview(res.data || null);
       } catch (err) {
+        if (!isCurrent()) return;
         setLivePreview(null);
         setLivePreviewError(extractError(err, 'Önizleme alınamadı.'));
       } finally {
-        setLoadingLivePreview(false);
+        if (isCurrent()) setLoadingLivePreview(false);
       }
     },
     [templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
   );
 
   useEffect(() => {
-    if (!isFormOpen || !templateCode || !startDate) {
+    if (!isFormOpen || !selectedSampleId || !templateCode || !startDate) {
+      previewRequest.current += 1;
+      setLoadingLivePreview(false);
       setLivePreview(null);
       return;
     }
     const timer = setTimeout(() => {
       runLivePreview();
     }, 220);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      previewRequest.current += 1;
+    };
   }, [isFormOpen, templateCode, startDate, studyCode, selectedSampleId, selectedSdId, runLivePreview]);
 
   const clearPrefill = () => {
     setPrefill(null);
+    selectionVersion.current += 1;
+    setResult(null);
     setStudyCode('');
     setStartDate('');
     setSelectedSdId('');
@@ -469,7 +501,7 @@ export default function Planning({ onScheduled }) {
 
   const commitSchedule = async (autoApprove = false) => {
     if (isReadOnly) return;
-    if (!studyCode.trim() || !startDate || !templateCode || !selectedSdId) return;
+    if (!canDraftPlan || !canSaveSelection || !startDate || !templateCode || !selectedSdId) return;
     setSubmitting(true);
     setError(null);
     setResolutionNotice(null);
@@ -513,8 +545,7 @@ export default function Planning({ onScheduled }) {
           }
         : {};
       const res = await scheduleStudy({
-        study_code: studyCode.trim(),
-        ...(selectedSampleId ? { sample_id: selectedSampleId } : {}),
+        sample_id: selectedSampleId,
         acclimatization_start_date: startDate,
         template_code: templateCode,
         auto_approve: Boolean(autoApprove),
@@ -531,7 +562,6 @@ export default function Planning({ onScheduled }) {
           res.data.approval_message ||
             `'${res.data.study_code}' çalışma planı onaylandı ve Aktif Çalışmalar (APPROVED) listesine alındı.`
         );
-        setSelectedSampleId(null);
         setIsFormOpen(false);
       } else {
         setResolutionNotice(`'${res.data?.study_code || studyCode.trim()}' taslak planı (DRAFT) kaydedildi.`);
@@ -585,7 +615,7 @@ export default function Planning({ onScheduled }) {
         res.data?.approval_message ||
           `'${result.study_code}' çalışma planı onaylandı ve Aktif Çalışmalar (APPROVED) listesine alındı.`
       );
-      await loadCalendar(res.data?.study_id);
+      await Promise.all([loadCalendar(res.data?.study_id), loadPendingSamples()]);
       onScheduled?.();
     } catch (err) {
       setError(extractError(err, 'Çalışma planı onaylanırken hata oluştu.'));
@@ -703,6 +733,9 @@ export default function Planning({ onScheduled }) {
   };
 
   const handleSelectStudyCard = (st) => {
+    selectionVersion.current += 1;
+    setLivePreview(null);
+    if (prefill && prefill.study_code !== st.study_code) setPrefill(null);
     if (st?.study_id !== result?.study_id) {
       setBioRevisionPreview(null);
       setBioRevisionError(null);
@@ -715,7 +748,7 @@ export default function Planning({ onScheduled }) {
     if (st?.study_id) {
       getStudySchedule(st.study_id)
         .then((detailRes) => {
-          if (detailRes?.data) setResult(detailRes.data);
+          if (detailRes?.data) setResult((current) => current?.study_id === st.study_id ? detailRes.data : current);
         })
         .catch(() => {});
     }
@@ -744,7 +777,7 @@ export default function Planning({ onScheduled }) {
   }, [calendarData.studies]);
 
   const handleLoadIntoForm = (st) => {
-    syncFormWithStudy(st);
+    handleSelectStudyCard(st);
     setIsFormOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1289,9 +1322,7 @@ export default function Planning({ onScheduled }) {
           </div>
           <div className="p-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {pendingSamples.map((sm) => {
-              const isSelected =
-                selectedSampleId === sm.id ||
-                (studyCode && (sm.study_code || '').toUpperCase() === studyCode.trim().toUpperCase());
+              const isSelected = selectedSampleId === sm.id;
               return (
                 <button
                   key={sm.id}
@@ -1350,87 +1381,20 @@ export default function Planning({ onScheduled }) {
             <form onSubmit={handleSubmit} className="border-t border-slate-200">
               <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="studyCode" className="block text-xs font-medium text-slate-700">
-                      Seçili Çalışma
-                    </label>
-                    {(pendingSamples.length > 0 || calendarData.studies.some((s) => s.study_status === 'DRAFT')) && (
-                      <button
-                        type="button"
-                        onClick={() => setManualCodeMode((v) => !v)}
-                        className="text-[11px] font-medium text-[#6941C6] hover:underline"
-                      >
-                        {manualCodeMode ? 'Listeden Seç' : 'Farklı / Manuel Kod Gir'}
-                      </button>
-                    )}
-                  </div>
-                  {!manualCodeMode && (pendingSamples.length > 0 || calendarData.studies.some((s) => s.study_status === 'DRAFT')) ? (
-                    <select
-                      id="studyCode"
-                      required
-                      value={studyCode}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const matchedSample = pendingSamples.find((sm) => sm.study_code === val);
-                        if (matchedSample) {
-                          selectSampleForPlanning(matchedSample);
-                          return;
-                        }
-                        setSelectedSampleId(null);
-                        setStudyCode(val);
-                        const existing = calendarData.studies.find(
-                          (s) => (s.study_code || '').toUpperCase() === val.trim().toUpperCase()
-                        );
-                        if (existing) {
-                          if (existing.acclimatization_start_date) setStartDate(existing.acclimatization_start_date);
-                          if (existing.template?.code) setTemplateCode(existing.template.code);
-                          if (existing.study_director_id) setSelectedSdId(String(existing.study_director_id));
-                        }
-                      }}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-white focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
-                    >
-                      <option value="">Seçiniz…</option>
-                      {pendingSamples.map((sm) => (
-                        <option key={`sm-${sm.id}`} value={sm.study_code}>
-                          {sm.study_code} — {sm.test_item_name || sm.requested_analysis || 'Numune'}
-                        </option>
-                      ))}
-                      {calendarData.studies
-                        .filter(
-                          (s) =>
-                            s.study_status === 'DRAFT' &&
-                            !pendingSamples.some((sm) => sm.study_code === s.study_code)
-                        )
-                        .map((s) => (
-                          <option key={`dr-${s.study_id}`} value={s.study_code}>
-                            {s.study_code} (Taslak)
-                          </option>
-                        ))}
-                    </select>
-                  ) : (
-                    <input
-                      id="studyCode"
-                      required
-                      disabled={isReadOnly}
-                      value={studyCode}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSelectedSampleId(null);
-                        setStudyCode(val);
-                        const upper = val.trim().toUpperCase();
-                        if (STUDY_CODE_TEMPLATE_MAP[upper]) {
-                          setTemplateCode(STUDY_CODE_TEMPLATE_MAP[upper]);
-                        }
-                        const existing = calendarData.studies.find(
-                          (s) => (s.study_code || '').toUpperCase() === upper
-                        );
-                        if (existing?.acclimatization_start_date) {
-                          setStartDate(existing.acclimatization_start_date);
-                        }
-                      }}
-                      placeholder="GLP2026-001"
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7F56D9] disabled:bg-slate-100"
-                    />
+                  <label htmlFor="studyCode" className="block mb-1.5 text-xs font-medium text-slate-700">
+                    Seçili Çalışma
+                  </label>
+                  <input
+                    id="studyCode"
+                    readOnly
+                    value={selectedSample || formStudy ? studyCode : ''}
+                    placeholder="Kayıt seçin"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-slate-50"
+                  />
+                  {!selectedSampleId && (
+                    <p className="mt-1.5 text-xs text-slate-600">
+                      Planlamak için Numune &amp; Çalışma Takip’te açılmış, planlamaya uygun bir kayıt seçin.
+                    </p>
                   )}
                 </div>
 
@@ -1506,7 +1470,7 @@ export default function Planning({ onScheduled }) {
                     </div>
                     <button
                       type="submit"
-                      disabled={loadingLivePreview || !templateCode || !startDate}
+                      disabled={loadingLivePreview || !selectedSampleId || !templateCode || !startDate}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
                     >
                       {loadingLivePreview ? (
@@ -1651,7 +1615,7 @@ export default function Planning({ onScheduled }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={!canDraftPlan || submitting || !studyCode.trim() || !templateCode || !startDate || !selectedSdId}
+                      disabled={!canDraftPlan || submitting || !canSaveSelection || !templateCode || !startDate || !selectedSdId}
                       onClick={() => commitSchedule(false)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] disabled:opacity-45 text-[#344054] text-xs font-semibold px-4 py-2.5 transition"
                     >
@@ -1664,7 +1628,7 @@ export default function Planning({ onScheduled }) {
                       disabled={
                         !canDraftPlan ||
                         submitting ||
-                        !studyCode.trim() ||
+                        !canSaveSelection ||
                         !templateCode ||
                         !startDate ||
                         !selectedSdId ||
@@ -1729,7 +1693,7 @@ export default function Planning({ onScheduled }) {
               {result.study_status === 'DRAFT' && canApprovePlan && (
                 <button
                   type="button"
-                  disabled={approving || result.critical_conflicts > 0 || !result.steps?.length}
+                  disabled={approving || !calendarData.studies.some((s) => s.study_id === result.study_id && s.tracking_sample_id) || result.critical_conflicts > 0 || !result.steps?.length}
                   onClick={handleApproveStudy}
                   title={
                     result.critical_conflicts > 0
@@ -2403,7 +2367,7 @@ export default function Planning({ onScheduled }) {
                           onClick={() => {
                             const found = calendarData.studies.find((st) => st.study_id === s.study_id);
                             if (found) {
-                              setResult(found);
+                              handleSelectStudyCard(found);
                               setViewMode('study');
                             }
                           }}
@@ -2523,7 +2487,7 @@ export default function Planning({ onScheduled }) {
                         onClick={() => {
                           const found = calendarData.studies.find((st) => st.study_id === s.study_id);
                           if (found) {
-                            setResult(found);
+                            handleSelectStudyCard(found);
                             setViewMode('study');
                           }
                         }}

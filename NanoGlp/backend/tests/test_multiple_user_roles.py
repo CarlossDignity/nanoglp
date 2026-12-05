@@ -17,6 +17,7 @@ from sqlalchemy import inspect
 from app.database import SessionLocal, engine
 from app.main import _initialize_database, app
 from app.models.audit_log import AuditLog
+from app.models.sample import SampleRecord
 from app.models.study import Study
 from app.models.study_step import StudyStep
 from app.models.user import User, UserRoleMembership
@@ -96,6 +97,7 @@ class MultipleUserRolesTests(unittest.TestCase):
 
     def test_plan_preview_and_saved_plan_use_selected_dual_role_account_once(self):
         with SessionLocal() as db:
+            db.add_all([SampleRecord(study_code="TEST-MULTI-ROLE"), SampleRecord(study_code="TEST-ROL-REVOKED")])
             db.get(User, self.ids["invivo_2"]).is_active = False
             db.commit()
         roles = self.update_roles("invivo_1", ["TECHNICIAN", "STUDY_DIRECTOR"])

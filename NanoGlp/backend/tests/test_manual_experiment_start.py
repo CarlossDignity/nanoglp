@@ -130,7 +130,7 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.restriction()
         before = self.snapshot()
         response = self.client.post("/api/v1/planning/schedule-study", json={
-            "study_code": "MANUAL-NEW", "template_code": "ISO_10993_23_IC",
+            "sample_id": self.sample.id, "template_code": "ISO_10993_23_IC",
             "acclimatization_start_date": START.isoformat(),
             "study_director_id": self.people["ezgi"].id,
         })
@@ -140,11 +140,88 @@ class ManualExperimentStartTests(unittest.TestCase):
     def test_new_planning_study_requires_an_explicit_director(self):
         before = self.snapshot()
         response = self.client.post("/api/v1/planning/schedule-study", json={
-            "study_code": "MANUAL-NEW", "template_code": "ISO_10993_23_IC",
+            "sample_id": self.sample.id, "template_code": "ISO_10993_23_IC",
             "acclimatization_start_date": START.isoformat(),
         })
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.snapshot(), before)
+
+    def test_planning_cannot_create_or_approve_an_untracked_code(self):
+        self.user = self.people["admin"]
+        for auto_approve in (False, True):
+            for identity in (
+                {"study_code": "GLP2026-002"},
+                {"sample_id": self.sample.id, "study_code": "GLP2026-002"},
+                {"sample_id": 99999, "study_code": self.sample.study_code},
+                {"study_id": 99999, "sample_id": self.sample.id},
+            ):
+                with self.subTest(auto_approve=auto_approve, identity=identity):
+                    before = self.snapshot()
+                    response = self.client.post("/api/v1/planning/schedule-study", json={
+                        **identity, "auto_approve": auto_approve,
+                        "acclimatization_start_date": START.isoformat(),
+                        "study_director_id": self.people["ezgi"].id,
+                    })
+                    self.assertIn(response.status_code, (404, 409), response.text)
+                    self.assertEqual(self.snapshot(), before)
+
+    def test_planning_reuses_the_tracking_record_and_protects_unlinked_drafts(self):
+        self.user = self.people["admin"]
+        payload = {"sample_id": self.sample.id, "acclimatization_start_date": START.isoformat(),
+                   "study_director_id": self.people["ezgi"].id}
+        scheduled = self.client.post("/api/v1/planning/schedule-study", json=payload)
+        self.assertEqual(scheduled.status_code, 200, scheduled.text)
+        study_id = scheduled.json()["study_id"]
+        self.assertEqual(scheduled.json()["study_code"], self.sample.study_code)
+        repeated = self.client.post("/api/v1/planning/schedule-study", json=payload)
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(repeated.json()["study_id"], study_id)
+        self.user.allowed_menus = ["samples", "planning"]
+        tracking = self.client.get(f"/api/v1/samples/{self.sample.id}")
+        self.assertEqual(tracking.status_code, 200, tracking.text)
+        self.assertEqual(tracking.json()["study"]["id"], study_id)
+        self.assertEqual(self.db.query(Study).count(), 1)
+
+        orphan = Study(study_code="OLD-ORPHAN", title="Historical", test_item_name="Fixture",
+                       study_director_id=self.people["ezgi"].id)
+        self.db.add(orphan)
+        self.db.commit()
+        before = self.snapshot()
+        mismatched = self.client.post("/api/v1/planning/schedule-study", json={**payload, "study_id": orphan.id})
+        self.assertEqual(mismatched.status_code, 409, mismatched.text)
+        approval = self.client.post(f"/api/v1/planning/studies/{orphan.id}/approve")
+        self.assertEqual(approval.status_code, 404, approval.text)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_sales_intake_to_planner_draft_to_director_approval(self):
+        from app.models.user import User
+        sales = User(username="fixture_sales", full_name="Fixture Sales", role="SALES",
+                     email="sales@example.test", hashed_password="fixture", is_active=True)
+        sales.allowed_menus = ["samples"]
+        self.db.add(sales)
+        self.db.commit()
+        self.user = sales
+        intake = self.client.post("/api/v1/samples", json={"study_code": "TRACKED-INTAKE"})
+        self.assertEqual(intake.status_code, 201, intake.text)
+        sample_id = intake.json()["id"]
+
+        self.user = self.people["koray"]
+        draft = self.client.post("/api/v1/planning/schedule-study", json={
+            "sample_id": sample_id, "acclimatization_start_date": START.isoformat(),
+            "study_director_id": self.people["ezgi"].id,
+        })
+        self.assertEqual(draft.status_code, 200, draft.text)
+        self.assertEqual(draft.json()["study_status"], "DRAFT")
+        study_id = draft.json()["study_id"]
+        self.user = self.people["ezgi"]
+        approved = self.client.post(f"/api/v1/planning/studies/{study_id}/approve")
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.user = sales
+        tracking = self.client.get(f"/api/v1/samples/{sample_id}")
+        self.assertEqual(tracking.status_code, 200, tracking.text)
+        self.assertEqual(tracking.json()["study"]["id"], study_id)
+        self.assertEqual(tracking.json()["study"]["status"], "APPROVED")
+        self.assertEqual(self.db.query(Study).count(), 1)
 
     def test_bulk_endpoint_cannot_bypass_manual_date_selection(self):
         before = self.snapshot()
