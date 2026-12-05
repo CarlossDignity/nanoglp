@@ -55,13 +55,13 @@ class ReplanExecutionGuard(unittest.TestCase):
         reset_schema()
         self.db = SessionLocal()
         self.people = {u.username: u for u in seed_personnel(self.db)}
-        self.user = self.people["emine"]
+        self.user = self.people["koray"]
         self.client = TestClient(app, raise_server_exceptions=False)
         from app.seed import DEFAULT_PASSWORD
 
         login = self.client.post(
             "/api/v1/auth/login",
-            data={"username": "emine", "password": DEFAULT_PASSWORD},
+            data={"username": "koray", "password": DEFAULT_PASSWORD},
         )
         self.assertEqual(login.status_code, 200, login.text)
         self.headers = {"Authorization": "Bearer " + login.json()["access_token"]}

@@ -33,7 +33,7 @@ class ManualExperimentStartTests(unittest.TestCase):
         reset_schema()
         self.db = SessionLocal()
         self.people = {u.username: u for u in seed_personnel(self.db)}
-        self.user = self.people["emine"]
+        self.user = self.people["koray"]
         self.user.allowed_menus = ["samples", "planning"]
         app.dependency_overrides[get_current_user] = lambda: self.user
         self.client = TestClient(app, raise_server_exceptions=False)

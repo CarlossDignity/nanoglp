@@ -20,16 +20,14 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -p test_raw_data_verification.py -v
-      - run: python -m unittest discover -s tests -p test_fm084.py -v
-      - run: python -m unittest discover -s tests -p test_clean_pilot_startup.py -v
-      - run: python -m unittest discover -s tests -p test_sample_study_sync.py -v
-      - run: python -m unittest discover -s tests -p test_manual_experiment_start.py -v
-      - run: python -m unittest discover -s tests -p test_replan_execution_guard.py -v
-      - run: python -m unittest discover -s tests -p test_animal_order.py -v
-      - run: python -m unittest discover -s tests -p test_live_facility_date.py -v
-      - run: python -m unittest discover -s tests -p test_operation_plan_xlsx.py -v
-      - run: python -m py_compile tests/verify_engine.py ../deploy_check.py
+      - name: Run focused backend suites
+        run: |
+          status=0
+          for test in raw_data_verification fm084 clean_pilot_startup sample_study_sync manual_experiment_start replan_execution_guard animal_order live_facility_date operation_plan_xlsx; do
+            python -m unittest discover -s tests -p "test_${test}.py" -v || status=1
+          done
+          python -m py_compile tests/verify_engine.py ../deploy_check.py || status=1
+          exit "$status"
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
