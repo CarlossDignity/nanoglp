@@ -3026,7 +3026,7 @@ def submit_verification_decision(
     row_key: str,
     field_key: str,
     decision: str,
-    reason: str,
+    reason: str = "",
     expected_manual_version_id: int | None = None,
     expected_manual_version: int | None = None,
     expected_scan_page_id: int | None = None,
@@ -3041,10 +3041,6 @@ def submit_verification_decision(
             f"Geçersiz inceleme kararı: {decision}. İzin verilenler: {', '.join(sorted(ALLOWED_DECISIONS))}",
             status_code=422,
         )
-
-    cleaned_reason = str(reason or "").strip()
-    if len(cleaned_reason) < 3:
-        raise VerificationServiceError("İnceleme kararı için en az 3 karakterlik gerekçe zorunludur.", status_code=422)
 
     norm_code = normalize_form_code(form_code)
     workspace = build_verification_workspace(db, study, norm_code)
@@ -3141,6 +3137,12 @@ def submit_verification_decision(
 
     if dec_upper == "RETURN_TO_OPERATOR" and manual_entry is None:
         raise VerificationServiceError("İade edilecek manuel giriş kaydı bulunmuyor.", status_code=422)
+
+    cleaned_reason = str(reason or "").strip()
+    if not cleaned_reason and dec_upper == "VERIFY" and slot_row["comparison_status"] == COMP_MATCHED:
+        cleaned_reason = "Manuel değer ile OCR değeri eşleşti. Kaynak PDF doğrulandı."
+    elif len(cleaned_reason) < 3:
+        raise VerificationServiceError("İnceleme kararı için en az 3 karakterlik gerekçe zorunludur.", status_code=422)
 
     _invalidate_active_verifications(
         db,

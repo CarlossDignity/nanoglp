@@ -24,7 +24,7 @@ os.environ["SEED_DEMO_SAMPLES"] = "false"
 from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models.document import Document as DbDocument
-from app.models.raw_data_verification import RawManualEntry
+from app.models.raw_data_verification import RawFieldVerification, RawManualEntry
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.user import User, UserRole
@@ -351,7 +351,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
 
             # 1) Yalnız P1 taraması yüklenir ve doğrulanır
             pdf_p1 = _make_synthetic_pdf(["SYNTH-F1-003 P1"])
-            self._upload_with_mock_ocr(
+            upload_p1 = self._upload_with_mock_ocr(
                 study_id,
                 pdf_p1,
                 {
@@ -361,12 +361,29 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 },
                 filename="P1.pdf",
             )
+            row = next(r for r in upload_p1.json()["workspace"]["rows"] if r["page_key"] == "FM084-P1")
+            self.assertEqual(row["comparison_status"], svc.COMP_MATCHED)
+            self.assertFalse(row["is_verified"])
             v_p1 = self.client.post(
                 f"/api/v1/studies/{study_id}/raw-verification/reviews",
                 headers=self.sd_headers,
-                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "P1 kâğıtla doğrulandı"},
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "row_key": "ANIMAL-01",
+                    "field_key": "weight_g",
+                    "decision": "VERIFY",
+                    "expected_manual_version_id": row["manual_entry"]["current_version_id"],
+                    "expected_scan_page_id": row["ocr_reading"]["scan_page_id"],
+                },
             )
-            self.assertEqual(v_p1.status_code, 200)
+            self.assertEqual(v_p1.status_code, 200, v_p1.text)
+            with SessionLocal() as db:
+                verification = db.get(RawFieldVerification, v_p1.json()["verification_id"])
+                self.assertEqual(verification.reason, "Manuel değer ile OCR değeri eşleşti. Kaynak PDF doğrulandı.")
+                self.assertEqual(verification.comparison_status_at_decision, svc.COMP_MATCHED)
+                self.assertEqual(verification.manual_entry_version_id, row["manual_entry"]["current_version_id"])
+                self.assertEqual(verification.scan_page_id, row["ocr_reading"]["scan_page_id"])
 
             # 2) P2 ayrı PDF olarak yüklenir -> P1 doğrulaması GEÇERLİ KALIR, hem P1 hem P2 birikir!
             pdf_p2 = _make_synthetic_pdf(["SYNTH-F1-003 P2"])
@@ -535,6 +552,34 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(q["items"][0]["comparison_status"], svc.COMP_MISMATCHED)
             self.assertEqual(q["items"][1]["row_key"], "ANIMAL-02")
             self.assertEqual(q["items"][1]["comparison_status"], svc.COMP_MATCHED)
+
+            review_path = f"/api/v1/studies/{study_id}/raw-verification/reviews"
+            review_slot = {"form_code": "FM084", "page_key": "FM084-P1", "field_key": "weight_g"}
+            without_reason = self.client.post(
+                review_path,
+                headers=self.sd_headers,
+                json={**review_slot, "row_key": "ANIMAL-01", "decision": "VERIFY"},
+            )
+            self.assertEqual(without_reason.status_code, 422)
+            self.assertIn("gerekçe", without_reason.json()["detail"])
+            for decision in ("RETURN_TO_OPERATOR", "REQUEST_RESCAN", "PAPER_CORRECTION_REQUIRED"):
+                with self.subTest(decision=decision):
+                    without_reason = self.client.post(
+                        review_path,
+                        headers=self.sd_headers,
+                        json={**review_slot, "row_key": "ANIMAL-02", "decision": decision},
+                    )
+                    self.assertEqual(without_reason.status_code, 422)
+                    self.assertIn("gerekçe", without_reason.json()["detail"])
+
+            self_match = self.client.post(
+                review_path,
+                headers=self.op_headers,
+                json={**review_slot, "row_key": "ANIMAL-02", "decision": "VERIFY"},
+            )
+            self.assertEqual(self_match.status_code, 403)
+            with SessionLocal() as db:
+                self.assertEqual(db.query(RawFieldVerification).filter_by(study_id=study_id).count(), 0)
 
             # Eski sürüm ID ile karar göndermek 409 Conflict ile reddedilir!
             stale_rev = self.client.post(

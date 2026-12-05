@@ -303,3 +303,7 @@ Canlı Numune & Çalışma Takip kayıtları, kullanıcı parolaları ve mevcut 
 ## Numune & Çalışma Takip Excel aktarımı (05.12.2026)
 
 Excel/CSV ile toplu kayıt ekleme, güncelleme ve Numune & Çalışma Takip listesini Excel'e indirme kaldırıldı. Normal kayıt oluşturma ve düzenleme API'leri, çalışma koduna göre ortak alanları eşlemeye devam eder. Mevcut numune kayıtlarını taşıyan veya yeniden yazan bir geçiş yoktur. Önceki aktarımlardan kalan iş akışı, arşiv ve sözleşme bilgilerinin okunması sürer. Planlama çıktıları kendi uçlarından üretilir. [Otomatik doğrulama](https://github.com/CarlossDignity/nanoglp/pull/21/checks).
+
+## Ham veri inceleme kararları
+
+İkinci kişi kaynak PDF'yi kontrol ettikten sonra eşleşen bir kaydı tek adımda doğrulayabilir. Uygulama kullanılan manuel giriş ve PDF sürümleriyle birlikte standart eşleşme açıklamasını denetim izine ekler. Uyuşmazlık varken doğrulama, dijital kaydı düzeltmeye iade, yeni tarama isteme ve kâğıt kaydın düzeltilmesini isteme için açıklama zorunludur. [Pilot taslak PR kontrolleri](https://github.com/CarlossDignity/nanoglp/pull/21/checks).
