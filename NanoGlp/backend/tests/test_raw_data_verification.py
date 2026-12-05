@@ -1313,5 +1313,94 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         self.assertEqual(matched["FM180-72H-A03"], 3)
 
 
+    def test_14_new_pilot_is_dual_entry_even_before_the_first_measurement(self):
+        response = self.client.post("/api/v1/studies", headers=self.sd_headers, json={
+            "study_code": "SYNTH-2026-PILOT-NEW",
+            "title": "Synthetic new pilot",
+            "test_item_name": "Synthetic sample",
+            "study_director_id": self.reviewer_sd.id,
+            "dossier_metadata": {"raw_data_mode": "LEGACY_PDF_ONLY", "example_key": "preserved"},
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        with SessionLocal() as db:
+            study = db.get(Study, response.json()["id"])
+            self.assertEqual(study.dossier_metadata["raw_data_mode"], "DUAL_ENTRY")
+            self.assertEqual(study.dossier_metadata["example_key"], "preserved")
+            self.assertTrue(svc.is_dual_entry_study(db, study))
+            self.assertEqual(
+                {form["form_code"] for form in svc.list_form_templates(study)},
+                {"FM024", "FM083", "FM084", "FM090", "FM091", "FM180", "FM219", "FM225"},
+            )
+            for code in ("FM090", "FM091"):
+                self.assertEqual({slot["day"] for slot in svc.resolve_expected_slots(db, study, code)}, set(range(-5, 4)))
+            with self.assertRaises(svc.VerificationServiceError) as exc:
+                svc.link_shared_source(db, study, db.get(User, self.reviewer_sd.id), form_code="FM024",
+                                       source_scope="ROOM", source_reference="Reference without a verified value")
+            self.assertEqual(exc.exception.status_code, 422)
+
+    def test_15_verified_fields_from_all_six_forms_feed_the_draft_body(self):
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-MAPPED", {}, extra_meta={"raw_data_mode": "DUAL_ENTRY"})
+        fields = []
+
+        def add(code, row, day, values, verified=True):
+            for field_key, value in values.items():
+                fields.append({
+                    "form_code": code, "row_key": row, "day": day, "field_key": field_key,
+                    "preview_manual_value": value, "report_value": value if verified else "TBD", "verified": verified,
+                    "report_section": "Synthetic", "report_field": field_key,
+                    "manual_entry_id": 1, "manual_entry_version_id": 1, "manual_version": 1,
+                    "verified_by": "Synthetic reviewer", "scan_version": 1,
+                    "scan_filename": "synthetic.pdf", "pdf_page_number": 1,
+                })
+
+        add("FM024", "ROOM-ENV", 0, {
+            "temp_min_c": "20.3", "temp_max_c": "21.2", "humidity_min_pct": "45", "humidity_max_pct": "55",
+        })
+        add("FM083", "DELIVERY-01", -5, {"sex": "Erkek", "animal_count": "3"})
+        for day in range(-5, 4):
+            add("FM090", f"DAY-{day}", day, {"morning_mortality": "H", "evening_mortality": "H", "dead_count": "0"})
+            for animal in ("01", "02", "03"):
+                is_verified = not (day == 2 and animal == "02")
+                add("FM091", f"ANIMAL-{animal}", day, {"clinical_status": "Normal"}, is_verified)
+        add("FM219", "ANIMAL-01", 0, {"dose_volume_ml": "0.22", "injections_per_site": "4"})
+        add("FM219", "ANIMAL-02", 0, {"dose_volume_ml": "0.31"}, verified=False)
+        add("FM225", "SOLVENT-POLAR", -3, {
+            "control_volume_ml": "10.1", "extract_volume_ml": "11.2",
+            "surface_area_cm2": "58.3", "extraction_temp_c": "36.5",
+            "start_date": "2026-11-22", "end_date": "2026-11-25",
+        })
+        add("FM225", "SOLVENT-NONPOLAR", -3, {
+            "control_volume_ml": "10.2", "extract_volume_ml": "11.4",
+            "surface_area_cm2": "62.4", "start_date": "2026-11-23", "end_date": "2026-11-25",
+        })
+
+        from app.services.intracutaneous_report import build_verified_form_summaries
+        summaries = build_verified_form_summaries(fields, 3)
+        self.assertIsNone(summaries["FM225"]["table_rows"][0][2])
+        self.assertEqual(summaries["FM225"]["table_rows"][0][3], "25.11.2026")
+        self.assertNotIn("treatment_sign", summaries["FM091"])
+
+        trace = {"fields": fields, "is_early_preview": True, "blocking_reasons": ["Synthetic incomplete field"]}
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            with patch.object(svc, "get_verified_fm084_rows_for_report", return_value=([], trace)):
+                report = DocxDocument(io.BytesIO(fm084_service.build_draft_report(db, study)))
+
+        self.assertEqual(report.tables[10].rows[5].cells[2].text, "Male")
+        self.assertEqual(report.tables[11].rows[1].cells[2].text, "20.3 – 21.2 °C")
+        self.assertEqual(report.tables[11].rows[2].cells[2].text, "45 – 55 %")
+        self.assertEqual(report.tables[12].rows[1].cells[3].text, "10.2")
+        self.assertEqual(report.tables[12].rows[2].cells[2].text, "62.4")
+        self.assertEqual(report.tables[12].rows[3].cells[3].text, "10.1")
+        self.assertEqual(report.tables[12].rows[4].cells[3].text, "11.2")
+        self.assertEqual(report.tables[14].rows[4].cells[2].text, "0/3")
+        self.assertEqual(report.tables[15].rows[3].cells[1].text, "Normal")
+        self.assertEqual(report.tables[15].rows[4].cells[1].text, "TBD")
+        self.assertEqual(report.tables[16].rows[4].cells[9].text, "TBD")
+        self.assertEqual(report.tables[18].rows[1].cells[3].text, "0.22")
+        self.assertEqual(report.tables[18].rows[1].cells[4].text, "4")
+        self.assertEqual(report.tables[18].rows[5].cells[3].text, "TBD")
+
+
 if __name__ == "__main__":
     unittest.main()

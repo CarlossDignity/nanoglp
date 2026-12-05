@@ -18,6 +18,7 @@ from app.models.study_step import StepStatus, StudyStep
 from app.models.user import UserRole
 from app.services import document_parser as parser
 from app.services import raw_forms
+from app.services.intracutaneous_report import build_verified_form_summaries
 from app.services.study_schedule import INTRACUTANEOUS_APPLICATION_ORDER
 
 DRAFT_REPORT_TEMPLATE_PATH = (
@@ -624,7 +625,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         fm177 = (raw_verification_trace or {}).get("fm177") or {}
         fm180_rows = fm177.get("verified_fm180_rows") or []
         fm177_sum = None
-        fm090_sum = fm091_sum = fm219_sum = fm225_sum = fm083_sum = fm024_sum = None
+        verified = build_verified_form_summaries(
+            (raw_verification_trace or {}).get("fields", []), getattr(study, "animal_count", None)
+        )
+        fm090_sum = verified["FM090"]
+        fm091_sum = verified["FM091"]
+        fm219_sum = verified["FM219"]
+        fm225_sum = verified["FM225"]
+        fm083_sum = verified["FM083"]
+        fm024_sum = verified["FM024"]
 
     if not rows and raw_verification_trace is None:
         fm084_doc = raw_map.get("FM084")
@@ -940,6 +949,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         t10 = doc.tables[10]
         sys_map = {
             "Source": animal_source,
+            "Strain": animal_strain,
             "Body weight range at the time of dosing": weight_range_str,
             "Age": animal_age,
             "Sex": animal_sex,
@@ -1007,7 +1017,12 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     if len(doc.tables) > 12:
         t_ext = doc.tables[12]
-        if fm225_sum:
+        if raw_verification_trace is not None:
+            ext_rows = [tuple(_val(value) for value in row) for row in fm225_sum["table_rows"]]
+            if fm225_sum["conditions_note"]:
+                conditions = doc.add_paragraph(f"Recorded extraction measurements — {fm225_sum['conditions_note']}")
+                t_ext._tbl.addnext(conditions._p)
+        elif fm225_sum:
             s_area = _val(fm225_sum.get("surface_area_cm2"))
             v_ext = _val(fm225_sum.get("extract_volume_ml"))
             v_ctrl = _val(fm225_sum.get("control_volume_ml"))
@@ -1146,9 +1161,17 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         t18 = doc.tables[18]
         vol_val = _val(fm219_sum.get("volume_per_injection_ml") if fm219_sum else None)
         inj_val = _val(fm219_sum.get("injections_per_site") if fm219_sum else None)
+        by_animal = fm219_sum.get("by_animal", {}) if fm219_sum else {}
         for r_idx in range(1, len(t18.rows) - 1):
-            _set_cell_val(t18.rows[r_idx].cells[3], vol_val)
-            _set_cell_val(t18.rows[r_idx].cells[4], inj_val)
+            cells = t18.rows[r_idx].cells
+            if raw_verification_trace is not None:
+                animal = cells[0].text.strip().zfill(2)
+                record = by_animal.get(animal, {})
+                _set_cell_val(cells[3], _val(record.get("dose_volume_ml")))
+                _set_cell_val(cells[4], _val(record.get("injections_per_site")))
+            else:
+                _set_cell_val(cells[3], vol_val)
+                _set_cell_val(cells[4], inj_val)
 
     skin_table_specs = [
         (19, "01", "polar"),
@@ -1609,8 +1632,8 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     if raw_verification_trace is not None:
         doc.add_heading("Raw Data Verification Traceability (All Applicable Forms)", level=2)
         doc.add_paragraph(
-            "Pilot draft: verified FM.084 and FM.180 feed the report tables and FM.177 calculation. "
-            "Other digital form values are listed in this traceability appendix pending mapping to the report body."
+            "Report tables use independently verified digital entries. Missing values are marked TBD. "
+            "A shared source reference is listed as supporting evidence when linked."
         )
         if raw_verification_trace.get("is_early_preview"):
             warn = doc.add_paragraph(

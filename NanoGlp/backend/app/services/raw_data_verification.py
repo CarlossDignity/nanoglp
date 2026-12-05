@@ -143,6 +143,18 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
         "default_animal_count": 3,
         "row_mode": "FIXED_ROWS",
         "pages": [
+            *[
+                {
+                    "page_key": f"FM090-ACCLIM-{abs(day)}",
+                    "page_label": f"Aklimatizasyon Mortalite Kontrolü (Gün {day})",
+                    "day": day,
+                    "step_order": 1,
+                    "day_offset": day + 5,
+                    "days_after_step": day + 5,
+                    "rows": [{"row_key": f"DAY-{day}", "row_label": f"Gün {day} (Aklimatizasyon)"}],
+                }
+                for day in range(-4, 0)
+            ],
             {
                 "page_key": "FM090-P1",
                 "page_label": "Aklimatizasyon Mortalite Kontrolü (Gün -5)",
@@ -225,7 +237,20 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
         "row_mode": "PER_ANIMAL",
         "pages": [
             {"page_key": "FM091-P1", "page_label": "Aklimatizasyon Klinik Gözlem (Gün -5)", "day": -5, "step_order": 1, "day_offset": 0},
+            *[
+                {
+                    "page_key": f"FM091-ACCLIM-{abs(day)}",
+                    "page_label": f"Aklimatizasyon Klinik Gözlem (Gün {day})",
+                    "day": day,
+                    "step_order": 1,
+                    "day_offset": day + 5,
+                    "days_after_step": day + 5,
+                }
+                for day in range(-4, 0)
+            ],
             {"page_key": "FM091-P2", "page_label": "Uygulama Günü Klinik Gözlem (Gün 0)", "day": 0, "step_order": 3, "day_offset": 5},
+            {"page_key": "FM091-DAY-1", "page_label": "24. Saat Klinik Gözlem (Gün 1)", "day": 1, "step_order": 4, "day_offset": 6},
+            {"page_key": "FM091-DAY-2", "page_label": "48. Saat Klinik Gözlem (Gün 2)", "day": 2, "step_order": 5, "day_offset": 7},
             {"page_key": "FM091-P3", "page_label": "72. Saat Klinik Gözlem (Gün 3)", "day": 3, "step_order": 6, "day_offset": 8},
         ],
         "fields": [
@@ -271,13 +296,14 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
             },
             {
                 "field_key": "dose_volume_ml",
-                "label": "Enjeksiyon Hacmi",
+                "label": "Enjeksiyon Başına Hacim",
                 "unit": "mL",
                 "value_type": "number",
                 "case_sensitive": False,
                 "required": True,
                 "allow_negative": False,
             },
+            {"field_key": "injections_per_site", "label": "Bölge Başına Enjeksiyon Sayısı", "unit": "adet", "value_type": "integer", "required": False},
         ],
     },
     "FM180": {
@@ -331,6 +357,13 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
             {"field_key": "solvent_volume_ml", "label": "Çözücü Hacmi", "unit": "mL", "value_type": "number", "required": True, "allow_negative": False},
             {"field_key": "extraction_temp_c", "label": "Sıcaklık", "unit": "°C", "value_type": "number", "required": True, "allow_negative": False},
             {"field_key": "extraction_duration_h", "label": "Süre", "unit": "saat", "value_type": "number", "required": True, "allow_negative": False},
+            {"field_key": "surface_area_cm2", "label": "Test Maddesi Yüzey Alanı", "unit": "cm²", "value_type": "number", "required": False},
+            {"field_key": "extract_volume_ml", "label": "Test Ekstraktı Hacmi", "unit": "mL", "value_type": "number", "required": False},
+            {"field_key": "control_volume_ml", "label": "Kontrol Çözücüsü Hacmi", "unit": "mL", "value_type": "number", "required": False},
+            {"field_key": "start_date", "label": "Ekstraksiyon Başlangıç Tarihi", "unit": None, "value_type": "date_iso", "required": False},
+            {"field_key": "end_date", "label": "Ekstraksiyon Bitiş Tarihi", "unit": None, "value_type": "date_iso", "required": False},
+            {"field_key": "extract_condition", "label": "Test Ekstraktının Görünümü", "unit": None, "value_type": "text", "required": False},
+            {"field_key": "control_condition", "label": "Kontrol Çözücüsünün Görünümü", "unit": None, "value_type": "text", "required": False},
         ],
     },
     "FM024": {
@@ -647,7 +680,7 @@ def resolve_expected_slots(
         step_obj = step_by_order.get(page.get("step_order"))
         exp_date: date | None = None
         if step_obj and step_obj.planned_start:
-            exp_date = step_obj.planned_start.date()
+            exp_date = step_obj.planned_start.date() + timedelta(days=page.get("days_after_step", 0))
         elif base_date is not None:
             exp_date = base_date + timedelta(days=int(page.get("day_offset") or 0))
 
@@ -736,6 +769,17 @@ def parse_strict_value(
     text = str(raw_value).strip()
     vtype = str(field_spec.get("value_type") or "number").lower()
     norm_unit = _normalize_unit(unit)
+
+    if vtype == "date_iso":
+        try:
+            if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", text):
+                day, month, year = map(int, text.split("."))
+                observed_date = date(year, month, day)
+            else:
+                observed_date = date.fromisoformat(text)
+        except ValueError:
+            return ParsedValue(False, True, None, None, norm_unit, "Tarih YYYY-AA-GG veya GG.AA.YYYY biçiminde olmalıdır.")
+        return ParsedValue(True, False, None, observed_date.isoformat(), norm_unit)
 
     if vtype == "site_scores":
         ratings = [rating.strip() for rating in text.split("/")]
@@ -1684,6 +1728,18 @@ def extract_scan_pages(
             "Read the unit from the circled '(g / kg)' header (if 'g' is circled, return 'g'). "
         )
 
+    if norm_code == "FM225":
+        form_ocr_rules = (
+            "Identify the polar and non-polar rows and preserve the distinction between solvent input, "
+            "test extract volume and control solvent volume. Do not assign a shared date to both rows "
+            "unless the source explicitly covers both. Read appearance wording as written. "
+        )
+    if norm_code == "FM024":
+        form_ocr_rules = (
+            "Copy the written temperature and humidity range endpoints for the identified room. "
+            "If the source shows daily measurements without an explicit summary, flag them for human review. "
+            "Never guess the date range or mix room records. "
+        )
     if norm_code == "FM180":
         form_ocr_rules = (
             "For FM.180, transcribe the five separately evidenced site scores in order 1 through 5, "
@@ -2737,7 +2793,8 @@ def build_verification_workspace(
     tpl = get_form_template(norm_code)
     today_local = _server_facility_today()
 
-    shared_link = (
+    manual_pilot = (study.dossier_metadata or {}).get("raw_data_mode") == "DUAL_ENTRY"
+    shared_link = None if manual_pilot else (
         db.query(RawSharedSourceLink)
         .filter(RawSharedSourceLink.study_id == study.id, RawSharedSourceLink.form_code == norm_code)
         .first()
@@ -2900,8 +2957,8 @@ def build_verification_workspace(
             "form_code": tpl["form_code"],
             "short_name": tpl["short_name"],
             "title": tpl["title"],
-            "entry_mode": tpl["entry_mode"],
-            "shared_scope": tpl.get("shared_scope"),
+            "entry_mode": "MANUAL_TASK" if manual_pilot else tpl["entry_mode"],
+            "shared_scope": None if manual_pilot else tpl.get("shared_scope"),
             "report_section": tpl["report_section"],
             "report_section_title": tpl["report_section_title"],
         },
@@ -3180,6 +3237,8 @@ def link_shared_source(
 ) -> RawSharedSourceLink:
     """FM.024 (oda) veya FM.083 (kabul) için doğrulanmış ortak kaynağı çalışmaya bağlar."""
     authorize_study_access(db, study, user, action="LINK_SHARED")
+    if (study.dossier_metadata or {}).get("raw_data_mode") == "DUAL_ENTRY":
+        raise VerificationServiceError("Bu pilot çalışmada manuel giriş, tarama ve bağımsız doğrulama kullanılır.", status_code=422)
     norm_code = normalize_form_code(form_code)
     if norm_code not in ("FM024", "FM083"):
         raise VerificationServiceError("Ortak kaynak bağlantısı yalnızca FM.024 ve FM.083 için desteklenir.", status_code=422)

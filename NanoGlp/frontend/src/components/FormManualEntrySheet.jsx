@@ -212,7 +212,8 @@ export default function FormManualEntrySheet({
         placeholder={
                       sl.value_type === 'site_scores' ? '1–5. bölge: 0/1/0/0/0' :
                         sl.value_type === 'time_hhmm' ? 'HH:MM' :
-                          sl.unit ? `Değer (${sl.unit})` : 'Değer'
+                          sl.value_type === 'date_iso' ? 'GG.AA.YYYY' :
+                            sl.unit ? `Değer (${sl.unit})` : 'Değer'
                     }
         value={val}
         onChange={(e) => setValues((p) => ({ ...p, [k]: e.target.value }))}

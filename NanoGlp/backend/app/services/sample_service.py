@@ -996,6 +996,8 @@ def plan_sample(
     orig_study_status = study.status if study is not None else StudyStatus.DRAFT
     if study is None:
         study = Study(study_code=sample.study_code, study_director_id=sd.id, status=StudyStatus.DRAFT, **fields)
+        if not historical_import:
+            study.dossier_metadata = {"raw_data_mode": "DUAL_ENTRY"}
         db.add(study)
         db.flush()
         db.add(

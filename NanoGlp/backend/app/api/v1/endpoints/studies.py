@@ -64,6 +64,7 @@ def create_study(
                 )
 
     study = Study(**study_in.model_dump())
+    study.dossier_metadata = {**(study.dossier_metadata or {}), "raw_data_mode": "DUAL_ENTRY"}
     db.add(study)
     db.commit()
     db.refresh(study)

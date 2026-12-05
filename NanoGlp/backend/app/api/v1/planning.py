@@ -309,11 +309,18 @@ def _apply_dossier_fields_to_study(study: Study, payload: ScheduleStudyRequest) 
         "animal_count",
         "animal_birth_date",
         "requested_start_period",
-        "dossier_metadata",
     ):
         val = getattr(payload, attr, None)
         if val is not None and val != "":
             setattr(study, attr, val)
+
+    if payload.dossier_metadata is not None:
+        mode = (study.dossier_metadata or {}).get("raw_data_mode")
+        metadata = dict(payload.dossier_metadata)
+        metadata.pop("raw_data_mode", None)
+        if mode:
+            metadata["raw_data_mode"] = mode
+        study.dossier_metadata = metadata
 
 
 def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -> Study:
@@ -391,6 +398,7 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
         status=StudyStatus.DRAFT,
     )
     _apply_dossier_fields_to_study(study, payload)
+    study.dossier_metadata = {**(study.dossier_metadata or {}), "raw_data_mode": "DUAL_ENTRY"}
     db.add(study)
     db.commit()
     db.refresh(study)
