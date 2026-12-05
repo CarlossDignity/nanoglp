@@ -11,7 +11,7 @@ import {
   Table2, Eye,
 } from 'lucide-react';
 import { getDailyWorkload, getWeeklyWorkload, createPersonnel, extractError } from '../services/api';
-import { useAuth } from '../state/AuthContext';
+import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { getActiveLang } from '../i18n/translations';
 import { fmtMinutes, fmtTime, todayISO, ROLE_LABEL } from '../utils/format';
@@ -134,10 +134,10 @@ export default function Personnel({ onChanged }) {
 
   const limit = data?.limit_minutes ?? 540;
   const people = (data?.personnel ?? []).filter(
-    (p) => !EXCLUDED_WORKLOAD_ROLES.has(String(p.role || '').toUpperCase())
+    (p) => getUserRoles(p).some((roleCode) => !EXCLUDED_WORKLOAD_ROLES.has(roleCode))
   );
   const weeklyPeople = (weeklyData?.personnel ?? []).filter(
-    (p) => !EXCLUDED_WORKLOAD_ROLES.has(String(p.role || '').toUpperCase())
+    (p) => getUserRoles(p).some((roleCode) => !EXCLUDED_WORKLOAD_ROLES.has(roleCode))
   );
   const activeDates = data?.active_dates ?? [];
   const activeWeeks = weeklyData?.active_weeks ?? data?.active_weeks ?? [];
@@ -297,7 +297,7 @@ export default function Personnel({ onChanged }) {
                           </span>
                         )}
                       </p>
-                      <p className="text-xs text-slate-500">{ROLE_LABEL[p.role] || p.role}</p>
+                      <p className="text-xs text-slate-500">{getUserRoles(p).map((roleCode) => ROLE_LABEL[roleCode] || roleCode).join(' · ')}</p>
                     </div>
                   </div>
 
@@ -443,7 +443,7 @@ export default function Personnel({ onChanged }) {
                   <tr key={p.personnel_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <p className="font-semibold text-slate-900">{p.full_name}</p>
-                      <p className="text-[11px] text-slate-500">{ROLE_LABEL[p.role] || p.role}</p>
+                      <p className="text-[11px] text-slate-500">{getUserRoles(p).map((roleCode) => ROLE_LABEL[roleCode] || roleCode).join(' · ')}</p>
                     </td>
                     {p.daily.map((cell, idx) => {
                       const hasWork = cell.total_minutes > 0;

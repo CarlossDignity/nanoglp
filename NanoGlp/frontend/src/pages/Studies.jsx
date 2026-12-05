@@ -25,12 +25,11 @@ import {
   extractError,
   extractBlobError,
 } from '../services/api';
-import { useAuth } from '../state/AuthContext';
+import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import StudyRawDataModal from '../components/StudyRawDataModal';
 import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 
-const FORBIDDEN_SD_ROLES = new Set(['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE']);
 
 const STEP_STATUS_BADGE = {
   PENDING: { label: 'Bekliyor', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
@@ -50,7 +49,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const { user, isReadOnly } = useAuth();
   const isYigit =
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
-    String(user?.role || '').trim().toUpperCase() === 'SYSADMIN';
+    getUserRoles(user).includes('SYSADMIN');
   const { formatStatusBadge } = usePreferences();
   const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
@@ -117,8 +116,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
 
   const directors = personnel.filter(
     (p) =>
-      (p.role === 'STUDY_DIRECTOR' || p.role === 'TFM') &&
-      !FORBIDDEN_SD_ROLES.has(String(p.role || '').toUpperCase()) &&
+      getUserRoles(p).includes('STUDY_DIRECTOR') &&
       String(p.username || '').toLowerCase() !== 'yigit' &&
       p.is_active !== false
   );
@@ -613,7 +611,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   <option value="">Seçiniz...</option>
                   {directors.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.full_name} ({p.role})
+                      {p.full_name}
                     </option>
                   ))}
                 </select>

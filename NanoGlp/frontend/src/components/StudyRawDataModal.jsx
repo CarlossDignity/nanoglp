@@ -68,7 +68,7 @@ const REVIEW_ACTION_LABELS = {
 };
 
 export default function StudyRawDataModal({ study, initialView = 'ham_veriler', onClose }) {
-  const { user, isReadOnly } = useAuth();
+  const { user, roles, hasRole, isReadOnly } = useAuth();
   const [activeView, setActiveView] = useState(initialView);
   const [overview, setOverview] = useState(null);
   const [queue, setQueue] = useState(null);
@@ -102,10 +102,10 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const [custRef, setCustRef] = useState('');
   const [custNotes, setCustNotes] = useState('');
 
-  const role = String(user?.role || '').toUpperCase();
-  const canManageReport = ['STUDY_DIRECTOR', 'TFM', 'SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR'].includes(role);
-  const canReview = !['EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(role);
-  const canUploadOrEnter = !isReadOnly && !['QA', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(role);
+  const canManageReport = hasRole('STUDY_DIRECTOR', 'TFM', 'SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
+  const reviewerRoles = roles.filter((code) => !['EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(code));
+  const canReview = reviewerRoles.length > 0;
+  const canUploadOrEnter = !isReadOnly && reviewerRoles.some((code) => code !== 'QA');
 
   const loadAll = useCallback(async () => {
     if (!study?.id) return;

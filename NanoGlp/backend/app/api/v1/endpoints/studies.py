@@ -22,7 +22,7 @@ from app.models.sample import SampleRecord
 from app.models.notifications import RawDataComplianceAlert
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep
-from app.models.user import User
+from app.models.user import User, UserRole, has_role
 from app.schemas.study import StudyOut, StudyCreate
 from app.services.study_plan_docx import generate_study_plan_docx
 from app.utils.security import require_management_read, require_management_write, require_yigit_kadir
@@ -55,13 +55,11 @@ def create_study(
 
     if study_in.study_director_id is not None:
         sd_user = db.query(User).filter(User.id == study_in.study_director_id).first()
-        if sd_user:
-            sd_role = (sd_user.role.value if hasattr(sd_user.role, "value") else str(sd_user.role or "")).strip().upper()
-            if sd_role in {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"} or (sd_user.username or "").lower() == "yigit":
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="SYSADMIN, EXECUTIVE veya SALES rolündeki kullanıcılara Çalışma Yöneticiliği (SD) atanamaz.",
-                )
+        if sd_user is None or not sd_user.is_active or not has_role(sd_user, UserRole.STUDY_DIRECTOR):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Çalışma Yöneticisi ataması için aktif ve Çalışma Yöneticisi rolü olan bir kullanıcı seçin.",
+            )
 
     study = Study(**study_in.model_dump())
     study.dossier_metadata = {**(study.dossier_metadata or {}), "raw_data_mode": "DUAL_ENTRY"}

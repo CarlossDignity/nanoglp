@@ -11,7 +11,7 @@ from app.models.audit_log import AuditLog
 from app.models.sample import APPROVAL_ROLES, WORKFLOW_STEPS, SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StepStatus, StudyStep
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, user_role_codes
 from app.utils.security import is_yigit_kadir
 from app.utils.facility_time import facility_today
 from app.services.capacity_service import get_auto_schedule_notice, require_available_manual_start
@@ -62,7 +62,8 @@ def role_of(user: User) -> str:
 def sample_permissions(user: User) -> Dict[str, Any]:
     """Rol ve ekran bazlı numune ekranı yetkileri (Bölüm A/B/C görünürlük & düzenleme, planlama, belge yükleme, 11 adımlı iş akışı)."""
     r = role_of(user).upper()
-    is_super = r in SUPER_ROLES
+    roles = set(user_role_codes(user))
+    is_super = bool(roles & SUPER_ROLES)
     sp = getattr(user, "screen_permissions", None)
     samples_access = sp.get("samples") if isinstance(sp, dict) else None
 
@@ -84,18 +85,18 @@ def sample_permissions(user: User) -> Dict[str, Any]:
             "approval_roles": [],
         }
 
-    can_view_sales = is_super or r in {"SALES", "TFM"}
-    can_view_trm = is_super or r in TRM_ROLES or r in {"SALES", "TFM"}
+    can_view_sales = is_super or bool(roles & {"SALES", "TFM"})
+    can_view_trm = is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"}))
     planning_access = sp.get("planning") if isinstance(sp, dict) else None
-    can_view_planning = is_super or r in {"SALES", "TFM"} or (
-        r in {"PLANNING_COORDINATOR", "STUDY_DIRECTOR", "QA", "EXECUTIVE"}
+    can_view_planning = is_super or bool(roles & {"SALES", "TFM"}) or (
+        bool(roles & {"PLANNING_COORDINATOR", "STUDY_DIRECTOR", "QA", "EXECUTIVE"})
         and planning_access != "NONE"
     )
 
     # Even when samples screen is READ (e.g. QA), allow that role's own Step 6 / 11 approval signature
     approvals_for_role = [
         k for k, v in APPROVAL_ROLES.items()
-        if is_super or r in v["roles"]
+        if is_super or roles.intersection(v["roles"])
     ]
 
     if samples_access == "READ" and not is_super:
@@ -113,26 +114,26 @@ def sample_permissions(user: User) -> Dict[str, Any]:
             "can_upload_documents": False,
             "can_assign_planning": False,
             "workflow_steps": [],
-            "approval_roles": approvals_for_role if r == "QA" else [],
+            "approval_roles": [key for key in approvals_for_role if "QA" in roles and "QA" in APPROVAL_ROLES[key]["roles"]],
         }
 
     steps_allowed = [
         s["no"] for s in WORKFLOW_STEPS
-        if s["kind"] in ("manual", "auto_or_manual") and (is_super or r in s["roles"])
+        if s["kind"] in ("manual", "auto_or_manual") and (is_super or roles.intersection(s["roles"]))
     ]
     return {
         "role": r,
         "is_read_only": False,
         "can_view_sales": can_view_sales,
-        "can_edit_sales": is_super or r in {"SALES", "TFM"},
+        "can_edit_sales": is_super or bool(roles & {"SALES", "TFM"}),
         "can_view_trm": can_view_trm,
-        "can_edit_trm": is_super or r in TRM_ROLES or r in {"SALES", "TFM"},
+        "can_edit_trm": is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"})),
         "can_view_planning": can_view_planning,
-        "can_plan": is_super or r == "PLANNING_COORDINATOR",
-        "can_create": is_super or r in {"SALES", "TFM"},
+        "can_plan": is_super or "PLANNING_COORDINATOR" in roles,
+        "can_create": is_super or bool(roles & {"SALES", "TFM"}),
         "can_delete": is_yigit_kadir(user),
-        "can_upload_documents": is_super or r in TRM_ROLES or r in {"SALES", "TFM"},
-        "can_assign_planning": is_super or r in {"PLANNING_COORDINATOR", "SALES", "TFM"},
+        "can_upload_documents": is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"})),
+        "can_assign_planning": is_super or bool(roles & {"PLANNING_COORDINATOR", "SALES", "TFM"}),
         "workflow_steps": steps_allowed,
         "approval_roles": approvals_for_role,
     }
@@ -195,13 +196,12 @@ def find_study(db: Session, code: str) -> Optional[Study]:
 
 
 def match_study_director(db: Session, name: Optional[str], include_inactive: bool = False) -> Optional[User]:
-    q = db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.username != "yigit")
+    q = db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), User.username != "yigit")
     if not include_inactive:
         q = q.filter(User.is_active == True)  # noqa: E712
     sds = [
         u for u in q.order_by(User.id).all()
-        if (u.role.value if hasattr(u.role, "value") else str(u.role or "")).strip().upper() == "STUDY_DIRECTOR"
-        and (u.username or "").strip().lower() != "yigit"
+        if (u.username or "").strip().lower() != "yigit"
     ]
     if name:
         key = norm_key(name)

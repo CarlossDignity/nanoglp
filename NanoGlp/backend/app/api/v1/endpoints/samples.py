@@ -12,7 +12,7 @@ from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.sample import APPROVAL_ROLES, WORKFLOW_STEPS, SampleRecord
 from app.models.study import Study, StudyStatus
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, has_role
 from app.config import settings
 from app.models.document import Document
 from app.services import document_ingest as di
@@ -118,7 +118,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
     items = [ss.serialize_sample(db, s, perms, all_samples=samples, detailed=False, today=today) for s in samples]
     db.commit()
     sds = (
-        db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True)  # noqa: E712
+        db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
     )
     return {
@@ -354,7 +354,7 @@ def workflow_action(
             approvals[key] = {"by": current_user.full_name, "by_username": current_user.username, "at": now}
         elif action == "revoke":
             prev = approvals.get(key)
-            if prev and prev.get("by_username") not in (None, current_user.username) and perms["role"] not in ("SYSADMIN", "ADMIN"):
+            if prev and prev.get("by_username") not in (None, current_user.username) and not has_role(current_user, "SYSADMIN", "ADMIN"):
                 raise HTTPException(status_code=403, detail="Onayı yalnızca onaylayan kişi veya SYSADMIN geri alabilir.")
             approvals.pop(key, None)
         else:

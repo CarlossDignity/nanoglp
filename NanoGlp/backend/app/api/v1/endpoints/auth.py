@@ -219,7 +219,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "user": user,
+        "user": UserOut.model_validate(user),
     }
 
 

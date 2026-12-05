@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, has_role, user_role_codes
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.conflict import Conflict, ConflictType, ConflictSeverity
@@ -41,8 +41,7 @@ def is_eligible_lab_personnel(user: Optional[User]) -> bool:
     """SYSADMIN, EXECUTIVE, SALES ve TRM_KABUL/TRM_ACCEPTANCE rollerine SD veya biyolojik adım atanamaz."""
     if user is None:
         return False
-    role_code = (user.role.value if hasattr(user.role, "value") else str(user.role or "")).strip().upper()
-    if role_code in EXCLUDED_WORKLOAD_ROLES:
+    if not set(user_role_codes(user)).difference(EXCLUDED_WORKLOAD_ROLES):
         return False
     if (user.username or "").strip().lower() == "yigit":
         return False
@@ -394,12 +393,15 @@ def _assign_roles(
     unfilled: List[UserRole] = []
     for role in needed:
         if role == UserRole.STUDY_DIRECTOR:
-            sd = study.study_director
-            if sd is not None and sd.is_active and is_eligible_lab_personnel(sd):
-                assignment[role] = sd
+            if study.study_director_id is not None:
+                sd = db.get(User, study.study_director_id)
+                if sd is not None and sd.is_active and has_role(sd, role) and is_eligible_lab_personnel(sd):
+                    assignment[role] = sd
+                else:
+                    unfilled.append(role)
             else:
                 fallback_sds = [
-                    u for u in db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True).order_by(User.id).all()  # noqa: E712
+                    u for u in db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), User.is_active == True).order_by(User.id).all()  # noqa: E712
                     if is_eligible_lab_personnel(u)
                 ]
                 if fallback_sds:
@@ -410,7 +412,7 @@ def _assign_roles(
             continue
 
         candidates = [
-            u for u in db.query(User).filter(User.role == role, User.is_active == True).order_by(User.id).all()  # noqa: E712
+            u for u in db.query(User).filter(User.with_role(role), User.is_active == True).order_by(User.id).all()  # noqa: E712
             if is_eligible_lab_personnel(u)
         ]
         if not candidates:
@@ -658,7 +660,7 @@ def build_conflict_resolutions(
             active_techs
             if active_techs is not None
             else [
-                u for u in db.query(User).filter(User.role == UserRole.TECHNICIAN, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
                 if is_eligible_lab_personnel(u)
             ]
         )
@@ -1269,7 +1271,7 @@ def evaluate_study_conflicts(
                 has_valid_role_assignee = any(
                     getattr(u, "is_active", True)
                     and is_eligible_lab_personnel(u)
-                    and u.role == req_role
+                    and has_role(u, req_role)
                     for u in s.assignees
                 )
                 if not has_valid_role_assignee:
@@ -2031,7 +2033,7 @@ def schedule_new_study(
                 )
                 if has_overlap and r != UserRole.STUDY_DIRECTOR:
                     candidates = [
-                        u for u in db.query(User).filter(User.role == r, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                        u for u in db.query(User).filter(User.with_role(r), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
                         if is_eligible_lab_personnel(u)
                     ]
                     free_candidates = [
@@ -2081,7 +2083,7 @@ def schedule_new_study(
             equipment_id=eq_id,
             status=StepStatus.PENDING,
         )
-        step.assignees = step_assignees
+        step.assignees = list({user.id: user for user in step_assignees}.values())
         db.add(step)
         new_steps.append((ts, step))
     db.flush()
@@ -2348,7 +2350,7 @@ def get_all_studies_calendar_details(
 
     water_bath = seed_default_equipment(db)
     active_techs = [
-        u for u in db.query(User).filter(User.role == UserRole.TECHNICIAN, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+        u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
         if is_eligible_lab_personnel(u)
     ]
     templates_map = {code: get_template(code, db=db) for code in TEMPLATES}
@@ -3080,14 +3082,9 @@ def _check_biological_revision_authorization(study: Study, user: Optional[User])
     if getattr(user, "is_read_only", False):
         raise PermissionError("Salt-okunur (İzleme Modu) kullanıcılar biyolojik plan revizyonu onaylayamaz.")
     role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
-    if role_val == UserRole.STUDY_DIRECTOR.value:
-        if study.study_director_id is None or study.study_director_id != user.id:
-            raise PermissionError(
-                "Yalnızca çalışmanın atanmış Çalışma Yöneticisi (SD) veya yetkili yönetim (TFM/SYSADMIN) "
-                "biyolojik plan revizyonunu onaylayabilir."
-            )
+    if has_role(user, UserRole.TFM, UserRole.SYSADMIN, UserRole.ADMIN):
         return
-    if role_val in (UserRole.TFM.value, UserRole.SYSADMIN.value, UserRole.ADMIN.value):
+    if has_role(user, UserRole.STUDY_DIRECTOR) and study.study_director_id == user.id:
         return
     raise PermissionError(
         f"'{role_val}' rolü biyolojik plan revizyonu onaylama yetkisine sahip değildir. "
@@ -3607,11 +3604,11 @@ def apply_conflict_resolution(
 
         if target_user_id:
             backup = db.query(User).filter(User.id == target_user_id, User.is_active == True).first()  # noqa: E712
-            if backup and not is_eligible_lab_personnel(backup):
+            if backup and not (has_role(backup, UserRole.TECHNICIAN) and is_eligible_lab_personnel(backup)):
                 raise ValueError("SYSADMIN, EXECUTIVE veya SALES rolündeki kullanıcılara biyolojik görev atanamaz.")
         else:
             techs = [
-                u for u in db.query(User).filter(User.role == UserRole.TECHNICIAN, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
                 if is_eligible_lab_personnel(u)
             ]
             candidates = [u for u in techs if u.id not in current_ids] or techs
@@ -3645,11 +3642,17 @@ def apply_conflict_resolution(
         for st in steps_to_update:
             ts_def = ts_by_order.get(st.step_order)
             requires_tech = (ts_def and UserRole.TECHNICIAN in ts_def.roles) or any(
-                u.role == UserRole.TECHNICIAN for u in st.assignees
+                has_role(u, UserRole.TECHNICIAN) for u in st.assignees
             )
             if requires_tech:
-                non_techs = [u for u in st.assignees if u.role != UserRole.TECHNICIAN]
-                st.assignees = non_techs + [backup]
+                retained = [
+                    u for u in st.assignees
+                    if not has_role(u, UserRole.TECHNICIAN)
+                    or (ts_def and any(
+                        role != UserRole.TECHNICIAN and has_role(u, role) for role in ts_def.roles
+                    ))
+                ]
+                st.assignees = list({u.id: u for u in [*retained, backup]}.values())
             if not st.is_biological_fixed_time:
                 dur = int((st.planned_end - st.planned_start).total_seconds() // 60) or 120
                 new_s, new_e = _find_free_slot_for_flexible_step(
@@ -4140,7 +4143,7 @@ def enrich_conflicts_with_category(
     if include_resolutions:
         water_bath = seed_default_equipment(db)
         active_techs = [
-            u for u in db.query(User).filter(User.role == UserRole.TECHNICIAN, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+            u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
             if is_eligible_lab_personnel(u)
         ]
         all_steps_orm = (
@@ -4421,7 +4424,7 @@ def _simulate_schedule_once(
                 )
                 if has_overlap and r != UserRole.STUDY_DIRECTOR:
                     candidates = [
-                        u for u in db.query(User).filter(User.role == r, User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                        u for u in db.query(User).filter(User.with_role(r), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
                         if is_eligible_lab_personnel(u)
                     ]
                     free_candidates = [
@@ -4472,7 +4475,7 @@ def _simulate_schedule_once(
             equipment_id=eq_id,
             status=StepStatus.PENDING,
         )
-        step.assignees = step_assignees
+        step.assignees = list({user.id: user for user in step_assignees}.values())
         new_steps.append((ts, step))
 
     step_objs = [s for _, s in new_steps]

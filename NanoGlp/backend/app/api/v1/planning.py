@@ -9,7 +9,7 @@ from app.database import get_db
 from app.models.conflict import Conflict, ConflictSeverity
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, has_role, user_role_codes
 from app.models.audit_log import AuditLog
 from app.models.document import Document
 from app.models.equipment import Equipment
@@ -356,10 +356,13 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
 
     if payload.study_director_id is not None:
         sd_check = db.query(User).filter(User.id == payload.study_director_id).first()
-        if sd_check and not is_eligible_lab_personnel(sd_check):
+        if (
+            not sd_check or not sd_check.is_active
+            or not has_role(sd_check, UserRole.STUDY_DIRECTOR) or not is_eligible_lab_personnel(sd_check)
+        ):
             raise HTTPException(
                 status_code=400,
-                detail="SYSADMIN, EXECUTIVE veya SALES rolündeki kullanıcılara Çalışma Yöneticiliği (SD) veya görev atanamaz.",
+                detail="Çalışma Yöneticisi ataması için aktif ve Çalışma Yöneticisi rolü olan bir kullanıcı seçin.",
             )
 
     if payload.study_id is not None:
@@ -414,10 +417,6 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     return study
 
 
-def _role_str(user: User) -> str:
-    return (user.role.value if hasattr(user.role, "value") else str(user.role)).strip().upper()
-
-
 @router.post("/preview-schedule", summary="Veritabanına Kaydetmeden Plan & Çakışma Önizlemesi (Salt-Okunur)")
 def api_preview_schedule(
     payload: PreviewScheduleRequest,
@@ -426,7 +425,7 @@ def api_preview_schedule(
 ):
     from app.models.sample import SampleRecord
 
-    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Canlı tarih önizleme yalnızca Test Birim Yöneticisi (TBY) ve Sistem Proje Yöneticisi yetkisindedir.",
@@ -494,13 +493,12 @@ def api_schedule_new_study(
     """
     from app.models.sample import SampleRecord
 
-    caller_role = _role_str(current_user)
-    if caller_role not in ("SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Taslak çalışma planı oluşturma yalnızca Test Birim Yöneticisi (TBY) ve Sistem Proje Yöneticisi yetkisindedir.",
         )
-    if payload.auto_approve and caller_role == "PLANNING_COORDINATOR":
+    if payload.auto_approve and not has_role(current_user, "SYSADMIN", "ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Test Birim Yöneticisi (TBY) çalışmayı yalnızca Taslak (DRAFT) olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
@@ -757,6 +755,7 @@ def api_get_daily_workload(
             "email": u.email,
             "phone": u.phone,
             "role": u.role.value if hasattr(u.role, "value") else str(u.role),
+            "roles": u.roles,
             "qualifications": u.qualifications or [],
         })
         result.append(wl)
@@ -798,6 +797,7 @@ def api_get_weekly_workload(
             "personnel_id": u.id,
             "full_name": u.full_name,
             "role": u.role.value if hasattr(u.role, "value") else str(u.role),
+            "roles": u.roles,
             "qualifications": u.qualifications or [],
             "email": u.email,
             "phone": u.phone,
@@ -984,7 +984,7 @@ def api_approve_study_plan(
     DRAFT durumundaki bir çalışmanın çözülmemiş CRITICAL çakışması yoksa statüsünü APPROVED yapar,
     protocol_approved_at zaman damgasını işler ve GLP AuditLog kaydı oluşturur.
     """
-    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "STUDY_DIRECTOR"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "STUDY_DIRECTOR"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Taslak çalışma planını onaylama yetkisi yalnızca Çalışma Yöneticisi (SD) ve Sistem Proje Yöneticisi rollerindedir.",
@@ -1041,6 +1041,9 @@ def api_approve_study_plan(
             ),
         )
 
+    approval_role = next(
+        role for role in user_role_codes(current_user) if role in {"SYSADMIN", "ADMIN", "STUDY_DIRECTOR"}
+    )
     now = datetime.utcnow()
     open_warnings = (
         db.query(Conflict)
@@ -1073,7 +1076,7 @@ def api_approve_study_plan(
                 "protocol_approved_at": now.isoformat(),
             },
             reason=(
-                f"{current_user.full_name} ({current_user.role.value}) '{study.study_code}' taslak çalışma "
+                f"{current_user.full_name} ({approval_role}) '{study.study_code}' taslak çalışma "
                 f"planını onaylayarak aktif çalışmalara (APPROVED) aldı."
             ),
         )
@@ -1373,7 +1376,7 @@ def api_get_steps(
             StudyStep.planned_end >= start,
             StudyStep.planned_start <= end,
         )
-    if current_user.role == UserRole.TECHNICIAN:
+    if set(user_role_codes(current_user)) <= {"TECHNICIAN", "ANALYST", "TECH", "VET"}:
         q = q.join(StudyStep.assignees).filter(User.id == current_user.id)
     if biological_only:
         q = q.filter(StudyStep.is_biological_fixed_time == True)  # noqa: E712
@@ -1469,7 +1472,7 @@ def api_update_step_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role in (UserRole.QA, UserRole.EXECUTIVE) or getattr(current_user, "is_read_only", False):
+    if set(user_role_codes(current_user)) <= {"QA", "EXECUTIVE"} or getattr(current_user, "is_read_only", False):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Kalite Güvence (QA) ve Üst Yönetim (EXECUTIVE) rolleri SADECE OKUMA yetkisine sahiptir; görev durumu güncelleyemez.",
@@ -1484,7 +1487,7 @@ def api_update_step_status(
     if not step:
         raise HTTPException(status_code=404, detail="Görev adımı bulunamadı.")
 
-    if current_user.role == UserRole.TECHNICIAN and current_user.id not in step.assignee_ids:
+    if set(user_role_codes(current_user)) <= {"TECHNICIAN", "ANALYST", "TECH", "VET", "QA", "EXECUTIVE"} and current_user.id not in step.assignee_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Yalnızca kendinize atanmış görevlerin durumunu güncelleyebilirsiniz.",
@@ -1795,7 +1798,7 @@ def api_recompute_all_conflicts(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "TFM"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "TFM"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Çakışma yeniden hesaplama yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
@@ -1810,7 +1813,7 @@ def api_resolve_conflict(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "TFM"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "TFM"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Çakışma çözme yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
@@ -1848,7 +1851,7 @@ def api_apply_conflict_resolution(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if _role_str(current_user) not in ("SYSADMIN", "ADMIN", "TFM"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "TFM"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Çakışma çözme yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",

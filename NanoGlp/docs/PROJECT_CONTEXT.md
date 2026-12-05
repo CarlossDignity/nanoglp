@@ -311,3 +311,11 @@ Excel/CSV ile toplu kayıt ekleme, güncelleme ve Numune & Çalışma Takip list
 ## Taslak rapor indirme geri bildirimi
 
 Çalışma kartında Word indirme engellenirse sunucunun yapılandırılmış hata mesajı düğmenin altında görünür. Zorunlu ham veri ve PDF koşulları üç rapor indirme yolunda uygulanır. Sentetik yerel kabul senaryosu, yeterli veri olduğunda Hayvan 01 aklimatizasyon ağırlığının (1232 g) Word tablosundaki doğru hücreye aktarıldığını denetler. [Pilot taslak PR kontrolleri](https://github.com/CarlossDignity/nanoglp/pull/21/checks).
+
+## Kullanıcıya birden fazla rol atanması
+
+Yetkili kullanıcı, Kullanıcı Yönetimi ekranında aynı hesaba birden çok rol ekleyebilir ve her rolü kaldırabilir. Ekran erişimi atanmış rollerin en yüksek erişim düzeyinden hesaplanır. Kullanıcıya özel ekran ayarları bu düzeyin üzerine uygulanır. Yeni planlarda atama, seçilen kullanıcının aktifliği ve görev için gereken rol üzerinden değerlendirilir. Bir kişi bir adımda iki rolü karşılarsa o adım kişiye bir kez atanır. Ham veriyi kaydeden kişinin kendi kaydını doğrulamasını engelleyen kullanıcı kimliği denetimi geçerlidir.
+
+Eski hesapların mevcut rolleri korunur. İlave roller başlangıçta boş olan ayrı bir tabloda saklanır. Personelin rol dağılımı Kullanıcı Yönetimi ekranında yetkili kişi tarafından girilir. İlk yerel kabulde geçici bir hesapta Teknisyen ve Çalışma Yöneticisi rollerini birlikte seçin, önizleme ve taslak planı karşılaştırın, ardından Çalışma Yöneticisi rolünü kaldırıp aynı hesabın aday listesini ve ekran erişimini kontrol edin.
+
+İlk izole doğrulama `32e1d211b32cf7ccafa79b157a008edac1816b8e` üzerinde backend ve Docker güncelleme testleri başarılı oldu. Arayüz derlemesi başarılıydı. Numune ekranı testindeki oturum taklidi güncellendi ve kullanıcı kartına rol ekleme ve kaldırma testi eklendi. Son sonuçlar [taslak PR #22 kontrollerinde](https://github.com/CarlossDignity/nanoglp/pull/22/checks) izlenir. Canlı sunucuda çalıştırma veya gerçek kullanıcı ataması yapılmadı.

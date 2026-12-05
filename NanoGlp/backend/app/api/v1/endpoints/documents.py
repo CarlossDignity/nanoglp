@@ -52,7 +52,7 @@ class DocumentOut(BaseModel):
 def _get_active_sds(db: Session) -> List[User]:
     return (
         db.query(User)
-        .filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True)  # noqa: E712
+        .filter(User.with_role(UserRole.STUDY_DIRECTOR), User.is_active == True)  # noqa: E712
         .order_by(User.id.asc())
         .all()
     )

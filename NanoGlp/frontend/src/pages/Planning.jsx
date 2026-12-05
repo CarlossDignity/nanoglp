@@ -45,7 +45,7 @@ import {
   extractBlobError,
   extractError,
 } from '../services/api';
-import { useAuth } from '../state/AuthContext';
+import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { fmtDateTime, fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 import { directorIdFromDocument } from '../utils/planningIdentity';
@@ -134,11 +134,10 @@ function fmtWeekRangeTR(mondayIso) {
 }
 
 export default function Planning({ onScheduled }) {
-  const { isReadOnly, isExecutive, role } = useAuth();
-  const normalizedRole = String(role || '').toUpperCase();
-  const canDraftPlan = !isReadOnly && ['SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR'].includes(normalizedRole);
-  const canApprovePlan = !isReadOnly && ['SYSADMIN', 'ADMIN', 'STUDY_DIRECTOR'].includes(normalizedRole);
-  const canResolveConflicts = !isReadOnly && ['SYSADMIN', 'ADMIN', 'TFM'].includes(normalizedRole);
+  const { isReadOnly, isExecutive, role, hasRole } = useAuth();
+  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
+  const canApprovePlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'STUDY_DIRECTOR');
+  const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const { t, tr, lang, formatStatusBadge } = usePreferences();
   const location = useLocation();
   const navigate = useNavigate();
@@ -340,7 +339,7 @@ export default function Planning({ onScheduled }) {
       }
 
       if (persRes.status === 'fulfilled') {
-        mountedSds = (persRes.value.data || []).filter((p) => p.role === 'STUDY_DIRECTOR' && p.is_active !== false);
+        mountedSds = (persRes.value.data || []).filter((p) => getUserRoles(p).includes('STUDY_DIRECTOR') && p.is_active !== false);
         if (mountedSds.length > 0) {
           setActiveSds(mountedSds);
         }

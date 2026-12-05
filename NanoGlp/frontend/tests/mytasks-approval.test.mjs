@@ -20,6 +20,7 @@ await build({ entryPoints: [join(root, '../src/pages/MyTasks.jsx')], outfile: en
       ? 'export const useAuth = () => globalThis.taskFixture.auth;'
       : `export const getMyTasks = async () => ({data: globalThis.taskFixture.data});
          export const updateStepStatus = async (...args) => { globalThis.taskFixture.calls.push(args); };
+         export const batchSaveManualRawEntries = async () => ({ data: {} });
          export const extractError = (_, fallback) => fallback;` }));
   } }],
 });

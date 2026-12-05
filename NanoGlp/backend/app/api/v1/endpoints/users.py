@@ -15,7 +15,7 @@ from app.models.role_permission import (
     ensure_default_role_permissions,
 )
 from app.models.study import Study
-from app.models.user import User
+from app.models.user import User, has_role, role_code
 from app.schemas.user import (
     RolePermissionCreate,
     RolePermissionOut,
@@ -26,16 +26,34 @@ from app.schemas.user import (
 )
 from app.seed import DEFAULT_PASSWORD
 from app.utils.security import (
+    USER_ADMIN_ROLES,
     enrich_user_with_permissions,
     get_current_user,
     get_password_hash,
     require_sysadmin,
     require_user_admin,
+    require_user_admin_write,
 )
 
 router = APIRouter(prefix="/users", tags=["Kullanıcı ve Rol Yönetimi (SYSADMIN & TFM)"])
 
 VALID_MENU_KEYS = {m["key"] for m in ALL_MENU_KEYS}
+
+
+def _check_role_selection(
+    codes: list[str], available: set[str], actor: User, previous: list[str] | None = None,
+) -> None:
+    old_codes = set(previous or [])
+    unknown_codes = set(codes) - available - old_codes - USER_ADMIN_ROLES
+    if unknown_codes:
+        raise HTTPException(422, f"Tanımsız roller: {', '.join(sorted(unknown_codes))}")
+    if (set(codes) ^ old_codes) & USER_ADMIN_ROLES and not has_role(actor, *USER_ADMIN_ROLES):
+        raise HTTPException(403, "Yönetici rolleri yalnızca yetkili sistem yöneticisi tarafından atanabilir veya kaldırılabilir.")
+
+
+def _protect_admin_account(target: User, actor: User) -> None:
+    if has_role(target, *USER_ADMIN_ROLES) and not has_role(actor, *USER_ADMIN_ROLES):
+        raise HTTPException(403, "Yönetici hesaplarını yalnızca yetkili sistem yöneticisi değiştirebilir.")
 
 
 @router.get("/roles", response_model=List[RolePermissionOut], summary="Tüm Rolleri ve Ekran Yetki Matrisini Listele")
@@ -195,7 +213,7 @@ def delete_role(
     if row.is_system:
         raise HTTPException(status_code=400, detail="Varsayılan sistem rolleri silinemez; ekran yetkilerini düzenleyebilirsiniz.")
 
-    used_count = db.query(User).filter(User.role == code).count()
+    used_count = db.query(User).filter(User.with_role(code)).count()
     if used_count > 0:
         raise HTTPException(
             status_code=400,
@@ -235,9 +253,11 @@ def list_users(
 def create_user(
     user_in: UserCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user_admin),
+    current_user: User = Depends(require_user_admin_write),
 ):
-    ensure_default_role_permissions(db)
+    available_roles = {row.role_code for row in ensure_default_role_permissions(db)}
+    roles = user_in.roles or [role_code(user_in.role)]
+    _check_role_selection(roles, available_roles, current_user)
     if db.query(User).filter(func.lower(User.username) == user_in.username.lower()).first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -263,7 +283,6 @@ def create_user(
         email=email,
         phone=user_in.phone,
         full_name=user_in.full_name.strip(),
-        role=user_in.role,
         department=user_in.department,
         is_active=user_in.is_active,
         qualifications=user_in.qualifications or [],
@@ -271,26 +290,28 @@ def create_user(
         max_daily_hours=user_in.max_daily_hours,
         hashed_password=get_password_hash(raw_password),
     )
+    user.replace_roles(roles)
     db.add(user)
     try:
+        db.flush()
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                entity_name="User",
+                entity_id=user.id,
+                action="CREATE_USER",
+                new_values={
+                    "username": user.username, "full_name": user.full_name,
+                    "role": roles[0], "roles": roles,
+                },
+                reason=f"{current_user.username} tarafından '{user.username}' kullanıcısı oluşturuldu.",
+            )
+        )
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(400, "Kullanıcı adı veya e-posta başka bir kullanıcıda kayıtlı.")
     db.refresh(user)
-
-    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
-    db.add(
-        AuditLog(
-            user_id=current_user.id,
-            entity_name="User",
-            entity_id=user.id,
-            action="CREATE_USER",
-            new_values={"username": user.username, "full_name": user.full_name, "role": role_val},
-            reason=f"{current_user.username} tarafından '{user.username}' kullanıcısı oluşturuldu.",
-        )
-    )
-    db.commit()
     enrich_user_with_permissions(user, db)
     return user
 
@@ -300,18 +321,27 @@ def update_user(
     user_id: int,
     user_in: UserUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user_admin),
+    current_user: User = Depends(require_user_admin_write),
 ):
-    ensure_default_role_permissions(db)
+    available_roles = {row.role_code for row in ensure_default_role_permissions(db)}
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı.")
 
+    _protect_admin_account(user, current_user)
     contact_before = {"email": user.email, "phone": user.phone}
+    previous_roles = user.roles
 
-    is_protected_yigit = (user.username or "").strip().lower() == "yigit"
-    curr_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    is_self_sysadmin = user.id == current_user.id and curr_role.upper() == "SYSADMIN"
+    is_protected_yigit = (user.username or "").strip().lower() in ("yigit", "yigit.kadir")
+    is_self_sysadmin = user.id == current_user.id and has_role(current_user, "SYSADMIN")
+    roles = user_in.roles
+    if roles is None and user_in.role is not None:
+        roles = list(dict.fromkeys([role_code(user_in.role), *previous_roles[1:]]))
+    if roles is not None:
+        _check_role_selection(roles, available_roles, current_user, previous_roles)
+        if (is_protected_yigit or is_self_sysadmin) and "SYSADMIN" not in roles:
+            raise HTTPException(400, "Ana sistem yöneticisinin veya kendi hesabınızın SYSADMIN rolü kaldırılamaz.")
+        user.replace_roles(roles)
 
     if user_in.username is not None and user_in.username.lower() != user.username.lower():
         if is_protected_yigit:
@@ -336,14 +366,6 @@ def update_user(
         user.full_name = user_in.full_name.strip()
     if user_in.department is not None:
         user.department = user_in.department.strip() if user_in.department else None
-    if user_in.role is not None:
-        new_role_str = (user_in.role.value if hasattr(user_in.role, "value") else str(user_in.role)).strip().upper()
-        if (is_protected_yigit or is_self_sysadmin) and new_role_str != "SYSADMIN":
-            raise HTTPException(
-                status_code=400,
-                detail="Ana sistem yöneticisi ('yigit') veya kendi oturumundaki aktif SYSADMIN kullanıcısının rolü SYSADMIN dışına düşürülemez.",
-            )
-        user.role = user_in.role
     if user_in.is_active is not None:
         if (is_protected_yigit or user.id == current_user.id) and not user_in.is_active:
             raise HTTPException(
@@ -366,7 +388,6 @@ def update_user(
     if user_in.password and user_in.password.strip():
         user.hashed_password = get_password_hash(user_in.password.strip())
 
-    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
     db.add(
         AuditLog(
             user_id=current_user.id,
@@ -374,12 +395,12 @@ def update_user(
             entity_id=user.id,
             action="UPDATE_USER",
             old_values={
-                key: value for key, value in contact_before.items()
-                if getattr(user, key) != value
+                **({"roles": previous_roles} if user.roles != previous_roles else {}),
+                **{key: value for key, value in contact_before.items() if getattr(user, key) != value},
             } or None,
             new_values={
                 "username": user.username, "full_name": user.full_name,
-                "role": role_val, "is_active": user.is_active,
+                "role": role_code(user.role), "roles": user.roles, "is_active": user.is_active,
                 **{
                     key: getattr(user, key) for key, value in contact_before.items()
                     if getattr(user, key) != value
@@ -402,12 +423,13 @@ def update_user(
 def delete_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user_admin),
+    current_user: User = Depends(require_user_admin_write),
 ):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı.")
-    if (user.username or "").strip().lower() == "yigit":
+    _protect_admin_account(user, current_user)
+    if (user.username or "").strip().lower() in ("yigit", "yigit.kadir"):
         raise HTTPException(status_code=400, detail="Ana sistem yöneticisi ('yigit') silinemez.")
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Kendi aktif oturum hesabınızı silemezsiniz.")

@@ -17,7 +17,7 @@ import {
   extractError,
   extractBlobError,
 } from '../services/api';
-import { useAuth } from '../state/AuthContext';
+import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 
 
@@ -260,7 +260,7 @@ export default function SampleTracking() {
   const canOpenPlanning = allowedMenus.includes('planning');
   const isYigit =
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
-    String(user?.role || '').trim().toUpperCase() === 'SYSADMIN';
+    getUserRoles(user).includes('SYSADMIN');
   const [deletingRow, setDeletingRow] = useState(null);
   const [resetAllOpen, setResetAllOpen] = useState(false);
 

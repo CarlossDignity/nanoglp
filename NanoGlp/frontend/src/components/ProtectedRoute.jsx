@@ -16,7 +16,7 @@ const MENU_KEY_TO_PATH = {
 };
 
 export default function ProtectedRoute({ allowedRoles, menuKey, sysadminOnly = false, children }) {
-  const { isAuthenticated, authChecking, role, allowedMenus, defaultHomeRoute } = useAuth();
+  const { isAuthenticated, authChecking, role, hasRole, allowedMenus, defaultHomeRoute } = useAuth();
   const location = useLocation();
 
   if (authChecking) {
@@ -34,7 +34,7 @@ export default function ProtectedRoute({ allowedRoles, menuKey, sysadminOnly = f
 
   const firstAllowedPath = defaultHomeRoute || MENU_KEY_TO_PATH[allowedMenus?.[0]] || (role === 'TECHNICIAN' ? '/my-tasks' : '/samples');
 
-  if (sysadminOnly && !['SYSADMIN', 'ADMIN'].includes(role)) {
+  if (sysadminOnly && !hasRole('SYSADMIN', 'ADMIN')) {
     return <Navigate to={firstAllowedPath} replace />;
   }
 
@@ -42,7 +42,7 @@ export default function ProtectedRoute({ allowedRoles, menuKey, sysadminOnly = f
     return <Navigate to={firstAllowedPath} replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(role) && !(menuKey && allowedMenus?.includes(menuKey))) {
+  if (allowedRoles && !hasRole(...allowedRoles) && !(menuKey && allowedMenus?.includes(menuKey))) {
     return <Navigate to={firstAllowedPath} replace />;
   }
 

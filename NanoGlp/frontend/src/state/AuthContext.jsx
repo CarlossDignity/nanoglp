@@ -64,6 +64,10 @@ export function resolveMenuKeyFromPath(pathname) {
   return null;
 }
 
+export function getUserRoles(user) {
+  return user?.roles?.length ? user.roles : [user?.role].filter(Boolean);
+}
+
 export function buildClientScreenPermissions(userObj) {
   const role = userObj?.role || null;
   const fallbackMenus =
@@ -245,6 +249,8 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(() => {
     const role = user?.role || null;
+    const roles = getUserRoles(user);
+    const hasRole = (...codes) => codes.some((code) => roles.includes(code));
     const isAuthenticated = Boolean(token && user);
     const screenPermissions = buildClientScreenPermissions(user);
     const allowedMenus = ALL_SCREEN_KEYS.filter((k) => screenPermissions[k] === 'READ' || screenPermissions[k] === 'WRITE');
@@ -261,9 +267,10 @@ export function AuthProvider({ children }) {
     const isScreenReadOnly = (menuKey) => getScreenAccess(menuKey) === 'READ';
     const canWriteScreen = (menuKey) => getScreenAccess(menuKey) === 'WRITE';
 
-    const isExecutive = role === 'EXECUTIVE';
-    const isSysAdmin = role === 'SYSADMIN' || role === 'ADMIN';
-    const isTechnician = ['TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(role) || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
+    const isExecutive = hasRole('EXECUTIVE');
+    const isSysAdmin = hasRole(...USER_ADMIN_ROLES);
+    const isTechnician = (roles.length === 1 && hasRole('TECHNICIAN', 'TECH', 'VET', 'ANALYST'))
+      || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
     const hasManagementMenu = allowedMenus.some((m) =>
       ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
@@ -271,13 +278,15 @@ export function AuthProvider({ children }) {
     const canWriteManagement = writeMenus.some((m) =>
       ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
     );
-    const canViewManagement = MANAGEMENT_VIEW_ROLES.includes(role) || hasManagementMenu;
-    const canManageUsers = USER_ADMIN_ROLES.includes(role) || allowedMenus.includes('users');
+    const canViewManagement = hasRole(...MANAGEMENT_VIEW_ROLES) || hasManagementMenu;
+    const canManageUsers = isSysAdmin || allowedMenus.includes('users');
 
     return {
       token,
       user,
       role,
+      roles,
+      hasRole,
       roleLabel: user?.role_label || role,
       screenPermissions,
       allowedMenus,

@@ -31,7 +31,7 @@ await build({
       }, args => ({ path: args.path, namespace: 'report-test' }));
       builder.onLoad({ filter: /.*/, namespace: 'report-test' }, ({ path }) => {
         if (path.endsWith('AuthContext')) {
-          return { contents: 'export const useAuth = () => ({ user: { role: "STUDY_DIRECTOR" } });' };
+          return { contents: 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ user: { role: "STUDY_DIRECTOR" } });' };
         }
         if (path.endsWith('PreferencesContext')) {
           return { contents: 'export const usePreferences = () => ({ formatStatusBadge: value => value });' };

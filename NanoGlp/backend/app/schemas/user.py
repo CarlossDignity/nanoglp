@@ -63,7 +63,18 @@ class UserBase(ContactFields):
         return normalize_role_code(v)
 
 
-class UserCreate(UserBase):
+class UserRoleSelection(BaseModel):
+    roles: Optional[List[str]] = Field(None, min_length=1)
+
+    @field_validator("roles")
+    @classmethod
+    def _normalize_roles(cls, values: Optional[List[str]]) -> Optional[List[str]]:
+        if values is None:
+            return None
+        return list(dict.fromkeys(normalize_role_code(value) for value in values))
+
+
+class UserCreate(UserBase, UserRoleSelection):
     password: Optional[str] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
 
@@ -85,7 +96,7 @@ class PersonnelCreate(ContactFields):
         return normalize_role_code(v)
 
 
-class UserUpdate(ContactFields):
+class UserUpdate(ContactFields, UserRoleSelection):
     username: Optional[str] = None
     email: Optional[EmailStr] = None
     full_name: Optional[str] = None
@@ -114,6 +125,7 @@ class UserUpdate(ContactFields):
 
 class UserOut(UserBase):
     id: int
+    roles: List[str] = Field(default_factory=list)
     role_label: Optional[str] = None
     allowed_menus: Optional[List[str]] = None
     read_only_menus: Optional[List[str]] = None

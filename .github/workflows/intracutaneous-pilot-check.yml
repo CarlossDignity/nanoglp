@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - codex/intracutaneous-pilot-stabilization
+      - codex/multi-role-personnel
 permissions:
   contents: read
 jobs:
@@ -23,7 +24,7 @@ jobs:
       - name: Run focused backend suites
         run: |
           status=0
-          for test in raw_data_verification fm084 clean_pilot_startup sample_study_sync manual_experiment_start replan_execution_guard animal_order live_facility_date operation_plan_xlsx; do
+          for test in multiple_user_roles task_execution_approval raw_data_verification fm084 clean_pilot_startup sample_study_sync manual_experiment_start replan_execution_guard animal_order live_facility_date operation_plan_xlsx; do
             python -m unittest discover -s tests -p "test_${test}.py" -v || status=1
           done
           python -m py_compile tests/verify_engine.py ../deploy_check.py || status=1
@@ -43,7 +44,7 @@ jobs:
           node-version: '20'
       - run: npm ci
       - run: npm run build
-      - run: node --test tests/sample-tracking-status.test.mjs tests/planning-export.test.mjs tests/raw-review.test.mjs tests/report-download.test.mjs
+      - run: node --test tests/sample-tracking-status.test.mjs tests/planning-export.test.mjs tests/raw-review.test.mjs tests/report-download.test.mjs tests/personnel-contact.test.mjs tests/access-logs.test.mjs tests/mytasks-approval.test.mjs tests/user-management-roles.test.mjs
   docker-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 15
