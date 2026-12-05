@@ -100,6 +100,7 @@ class Fm084DraftTests(unittest.TestCase):
         study = NS(
             id=5,
             study_code="IC-PILOT",
+            dossier_metadata={"raw_data_mode": "LEGACY_PDF_ONLY"},
             test_item_name="Pilot Syringe",
             sponsor_name="Pilot Bio Ltd.",
             sponsor_contact=None,
