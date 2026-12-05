@@ -31,6 +31,7 @@ from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.user import User
 from app.utils.facility_time import FACILITY_TZ, facility_now, facility_today
+from app.services.templates import DEFAULT_TEMPLATE_CODE, PILOT_TEMPLATE_UNAVAILABLE, is_pilot_template
 
 
 COMP_MATCHED = "MATCHED"
@@ -294,14 +295,14 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
             {"page_key": "FM180-72H", "page_label": "72. Saat Cilt Reaksiyon Skorlaması", "day": 3, "step_order": 6, "day_offset": 8},
         ],
         "fields": [
-            {"field_key": "polar_test_erythema", "label": "Polar Test Eritem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "polar_test_edema", "label": "Polar Test Ödem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "polar_ctrl_erythema", "label": "Polar Kontrol Eritem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "polar_ctrl_edema", "label": "Polar Kontrol Ödem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "nonpolar_test_erythema", "label": "Apolar Test Eritem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "nonpolar_test_edema", "label": "Apolar Test Ödem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "nonpolar_ctrl_erythema", "label": "Apolar Kontrol Eritem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
-            {"field_key": "nonpolar_ctrl_edema", "label": "Apolar Kontrol Ödem", "unit": "skor", "value_type": "score_0_4", "options": ["0", "1", "2", "3", "4"], "required": True},
+            {"field_key": "polar_test_erythema", "label": "Polar Test Eritem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "polar_test_edema", "label": "Polar Test Ödem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "polar_ctrl_erythema", "label": "Polar Kontrol Eritem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "polar_ctrl_edema", "label": "Polar Kontrol Ödem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "nonpolar_test_erythema", "label": "Apolar Test Eritem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "nonpolar_test_edema", "label": "Apolar Test Ödem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "nonpolar_ctrl_erythema", "label": "Apolar Kontrol Eritem", "unit": "skor", "value_type": "site_scores", "required": True},
+            {"field_key": "nonpolar_ctrl_edema", "label": "Apolar Kontrol Ödem", "unit": "skor", "value_type": "site_scores", "required": True},
         ],
     },
     "FM225": {
@@ -384,31 +385,12 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
 }
 
 PROTOCOL_FORM_PROFILES: dict[str, dict[str, list[str]]] = {
-    "ISO_10993_23_IC": {
+    DEFAULT_TEMPLATE_CODE: {
         "manual_forms": ["FM084", "FM090", "FM091", "FM219", "FM180", "FM225"],
         "shared_or_manual_forms": ["FM024", "FM083"],
         "derived_forms": ["FM177"],
         "supporting_docs": ["ANIMAL_ORIGIN", "HADYEK", "STUDY_PLAN"],
     },
-    "ISO_10993_5_CYTO": {
-        "manual_forms": ["FM225"],
-        "shared_or_manual_forms": [],
-        "derived_forms": [],
-        "supporting_docs": ["STUDY_PLAN"],
-    },
-    "ISO_10993_10_SENS": {
-        "manual_forms": ["FM084", "FM090", "FM091", "FM225"],
-        "shared_or_manual_forms": ["FM024", "FM083"],
-        "derived_forms": [],
-        "supporting_docs": ["ANIMAL_ORIGIN", "HADYEK", "STUDY_PLAN"],
-    },
-}
-
-DEFAULT_PROTOCOL_PROFILE = {
-    "manual_forms": ["FM084", "FM090", "FM225"],
-    "shared_or_manual_forms": ["FM024", "FM083"],
-    "derived_forms": [],
-    "supporting_docs": ["STUDY_PLAN"],
 }
 
 
@@ -440,6 +422,9 @@ def _role_str(user: User) -> str:
 
 def get_study_form_profile(study: Study) -> dict[str, list[str]]:
     """Çalışmanın protokolüne (veya çalışmaya özel şablon ayarına) göre gereken form setini döner."""
+    if not is_pilot_template(study.template_code):
+        return {"manual_forms": [], "shared_or_manual_forms": [], "derived_forms": [], "supporting_docs": []}
+
     dmeta = study.dossier_metadata if isinstance(study.dossier_metadata, dict) else {}
     custom_profile = dmeta.get("applicable_raw_forms")
     if isinstance(custom_profile, dict):
@@ -461,8 +446,7 @@ def get_study_form_profile(study: Study) -> dict[str, list[str]]:
                 "supporting_docs": list(dmeta.get("required_supporting_docs", [])),
             }
 
-    tcode = str(study.template_code or "ISO_10993_23_IC")
-    base = PROTOCOL_FORM_PROFILES.get(tcode, DEFAULT_PROTOCOL_PROFILE)
+    base = PROTOCOL_FORM_PROFILES[DEFAULT_TEMPLATE_CODE]
     return {k: list(v) for k, v in base.items()}
 
 
@@ -536,6 +520,9 @@ def authorize_study_access(
 
     if action == "READ":
         return
+
+    if not is_pilot_template(study.template_code):
+        raise VerificationServiceError(PILOT_TEMPLATE_UNAVAILABLE, status_code=422)
 
     if action == "MANUAL_ENTRY":
         if role in NON_OPERATOR_ROLES or getattr(user, "is_read_only", False):
@@ -741,6 +728,12 @@ def parse_strict_value(
     text = str(raw_value).strip()
     vtype = str(field_spec.get("value_type") or "number").lower()
     norm_unit = _normalize_unit(unit)
+
+    if vtype == "site_scores":
+        ratings = [rating.strip() for rating in text.split("/")]
+        if len(ratings) != 5 or any(not re.fullmatch(r"[0-4]", rating) for rating in ratings):
+            return ParsedValue(False, True, None, None, norm_unit, "Beş bölgenin 0–4 skorunu sırayla girin. Örnek: 0/1/0/0/0")
+        return ParsedValue(True, False, None, "/".join(ratings), norm_unit)
 
     if vtype == "text":
         canon = text if field_spec.get("case_sensitive") else text.casefold()
@@ -1665,9 +1658,9 @@ def extract_scan_pages(
     all_pages_out: list[dict[str, Any]] = []
     chunk_size = parser.VISION_CHUNK_SIZE
 
-    fm084_extra = ""
+    form_ocr_rules = ""
     if norm_code == "FM084":
-        fm084_extra = (
+        form_ocr_rules = (
             "FM.084 MULTI-DAY COLUMN RULES: "
             "A single physical FM.084 sheet often has MULTIPLE populated Day columns side by side (e.g., Day 0 and Day 3 on the 'Deney / Test' page, or Day -5 on the 'Aklimatizasyon' page). "
             "Emit ONE reading per populated (animal row × Day column) cell. "
@@ -1681,6 +1674,15 @@ def extract_scan_pages(
             "If a cell has a crossed-out number with a handwritten replacement (e.g. '4201* 4021'), preserve BOTH in ocr_raw_text (e.g. '4201* -> 4021'), "
             "put the replacement in ocr_value only if clearly legible, and set ocr_state='corrected' (or 'ambiguous' if uncertain, 'crossed_out' if no replacement). "
             "Read the unit from the circled '(g / kg)' header (if 'g' is circled, return 'g'). "
+        )
+
+    if norm_code == "FM180":
+        form_ocr_rules = (
+            "For FM.180, transcribe the five separately evidenced site scores in order 1 through 5, "
+            "as a slash-separated string, in each reaction field for that animal and time. "
+            "Use the field and time markers on the actual sheet. The ocr_unit is 'skor'. "
+            "Never repeat a number to fill an unmarked site. If a site value or its location is unclear, "
+            "return null for ocr_value and mark the reading as ambiguous. Preserve the transcription in ocr_raw_text. "
         )
 
     for start_idx in range(0, total_pages, chunk_size):
@@ -1705,7 +1707,7 @@ def extract_scan_pages(
                 "If the study code is missing, blank, or illegible, return null for detected_study_code. "
                 f"Page key legend for {norm_code}:\n{page_legend_str}\n"
                 f"Known row keys: {valid_row_keys}. Known field keys: {valid_field_keys}. "
-                f"{fm084_extra}"
+                f"{form_ocr_rules}"
                 "If a page is blank, set page_state='blank'. If illegible/blurry, set page_state='unreadable'. "
                 "For every cell reading, ALWAYS preserve the raw visible handwriting in ocr_raw_text, provide ocr_value and ocr_unit without guessing, "
                 "and mark ambiguous, unreadable, crossed_out, or corrected cells honestly. Do NOT fabricate confidence scores."
@@ -2491,6 +2493,16 @@ def _compute_slot_view(
         else:
             verif_status = VERIF_PENDING_REVIEW
 
+    manual_format_ready = (
+        slot["value_type"] != "site_scores"
+        or (
+            manual_entry is not None
+            and parse_strict_value(manual_entry.current_value, manual_entry.current_unit, slot).ok
+        )
+    )
+    if not manual_format_ready and verif_status == VERIF_VERIFIED:
+        verif_status = VERIF_STALE
+
     exp_date: date | None = slot.get("expected_date")
     is_future = bool(exp_date is not None and exp_date > today_local)
     overdue_missing = bool(manual_entry is None and exp_date is not None and today_local > exp_date)
@@ -2562,7 +2574,7 @@ def _compute_slot_view(
         "manual_state": manual_state,
         "scan_state": scan_state,
         "has_valid_scan_source": has_valid_scan,
-        "can_verify": bool(manual_entry is not None and has_valid_scan),
+        "can_verify": bool(manual_entry is not None and has_valid_scan and manual_format_ready),
         "comparison_status": comp_status,
         "comparison_detail": comp_detail,
         "verification_status": verif_status,
@@ -3024,6 +3036,8 @@ def submit_verification_decision(
                 "Manuel giriş yapılmamış bir alan doğrulanamaz (iki boş değer doğrulama sayılmaz).",
                 status_code=422,
             )
+        if slot_row["value_type"] == "site_scores" and not slot_row["can_verify"] and matched_page is not None:
+            raise VerificationServiceError("Önce beş ayrı bölge skoru dijital kayda girilmelidir.", status_code=422)
         if matched_batch is None or matched_page is None:
             raise VerificationServiceError(
                 "Benzersiz eşleşmiş kaynak tarama sayfası olmadan doğrulama yapılamaz.",
@@ -3210,39 +3224,35 @@ def build_fm177_reconciliation(db: Session, study: Study) -> dict[str, Any]:
     from app.services import raw_forms
 
     ws180 = build_verification_workspace(db, study, "FM180")
+    report_field_keys = {
+        "polar_test_erythema": "polar_extract_e",
+        "polar_test_edema": "polar_extract_o",
+        "polar_ctrl_erythema": "polar_control_e",
+        "polar_ctrl_edema": "polar_control_o",
+        "nonpolar_test_erythema": "nonpolar_extract_e",
+        "nonpolar_test_edema": "nonpolar_extract_o",
+        "nonpolar_ctrl_erythema": "nonpolar_control_e",
+        "nonpolar_ctrl_edema": "nonpolar_control_o",
+    }
+    time_labels = {"FM180-24H": "24 hours", "FM180-48H": "48 hours", "FM180-72H": "72 hours"}
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for row in ws180["rows"]:
         if not row["is_verified"] or not row["manual_entry"]:
             continue
-        animal_m = re.search(r"(\d+)", row["row_key"])
-        animal = animal_m.group(1).zfill(2) if animal_m else row["row_key"]
-        hour_m = re.search(r"(24|48|72)", row["page_key"])
-        hour = int(hour_m.group(1)) if hour_m else 24
-        rec = grouped.setdefault(
-            (animal, str(hour)),
-            {"animal": animal, "hour": hour, "page": row["ocr_reading"]["pdf_page_number"] if row["ocr_reading"] else 1},
-        )
-        rec[row["field_key"]] = int(Decimal(row["manual_entry"]["value"]))
+        animal_match = re.fullmatch(r"ANIMAL-(\d+)", row["row_key"])
+        time_label = time_labels.get(row["page_key"])
+        field = report_field_keys.get(row["field_key"])
+        if not animal_match or not time_label or not field:
+            continue
+        entry = row["manual_entry"]
+        scores = parse_strict_value(entry["value"], entry.get("unit"), {"value_type": "site_scores"})
+        if not scores.ok:
+            continue
+        animal = animal_match.group(1).zfill(2)
+        report_row = grouped.setdefault((animal, time_label), {"animal": animal, "time_label": time_label})
+        report_row[field] = scores.canonical_text
 
-    fm180_rows_for_calc: list[dict[str, Any]] = []
-    for (animal, _), rec in sorted(grouped.items()):
-        for system_key, prefix in (("polar", "polar"), ("non_polar", "nonpolar")):
-            te = rec.get(f"{prefix}_test_erythema")
-            to = rec.get(f"{prefix}_test_edema")
-            ce = rec.get(f"{prefix}_ctrl_erythema")
-            co = rec.get(f"{prefix}_ctrl_edema")
-            if None not in (te, to, ce, co):
-                fm180_rows_for_calc.append(
-                    {
-                        "animal": animal,
-                        "hour": rec["hour"],
-                        "system": system_key,
-                        "test_erythema": te,
-                        "test_edema": to,
-                        "control_erythema": ce,
-                        "control_edema": co,
-                    }
-                )
+    fm180_rows_for_calc = list(grouped.values())
 
     fm177_doc = (
         db.query(Document)
@@ -3252,21 +3262,27 @@ def build_fm177_reconciliation(db: Session, study: Study) -> dict[str, Any]:
     )
     paper_summary = (fm177_doc.extracted_data or {}).get("summary") if (fm177_doc and isinstance(fm177_doc.extracted_data, dict)) else None
 
-    calculated = raw_forms.compute_skin_scores_from_fm180(fm180_rows_for_calc) if fm180_rows_for_calc else None
-    reconciled = bool(ws180["form_ready"] and calculated is not None)
+    calculated = raw_forms.compute_skin_scores_summary(fm180_rows_for_calc, None) if fm180_rows_for_calc else None
+    reconciled = bool(
+        ws180["form_ready"] and calculated and calculated["polar_complete"] and calculated["nonpolar_complete"]
+    )
     discrepancy_note = None
-    if paper_summary and calculated:
-        p_calc = str(calculated.get("final_polar_score", ""))
-        p_paper = str(paper_summary.get("final_polar_score", ""))
-        np_calc = str(calculated.get("final_nonpolar_score", ""))
-        np_paper = str(paper_summary.get("final_nonpolar_score", ""))
+    if paper_summary and reconciled:
+        p_calc = raw_forms._norm_score_scalar(calculated.get("final_polar_score"))
+        p_paper = raw_forms._norm_score_scalar(paper_summary.get("final_polar_score"))
+        np_calc = raw_forms._norm_score_scalar(calculated.get("final_nonpolar_score"))
+        np_paper = raw_forms._norm_score_scalar(paper_summary.get("final_nonpolar_score"))
         if (p_paper and p_calc and p_paper != p_calc) or (np_paper and np_calc and np_paper != np_calc):
             reconciled = False
             discrepancy_note = f"Kâğıt FM.177 (Polar={p_paper}, Apolar={np_paper}) ile doğrulanmış FM.180 hesabı (Polar={p_calc}, Apolar={np_calc}) uyuşmuyor."
 
+    if ws180["form_ready"] and not reconciled and not discrepancy_note:
+        discrepancy_note = "FM.177 hesabı için her gözlemde beş ayrı doğrulanmış FM.180 bölge skoru gerekir."
+
     return {
         "form_code": "FM177",
         "title": "FM.177 — Deri Reaksiyonları Özet ve Mutabakat",
+        "verified_fm180_rows": fm180_rows_for_calc,
         "source_form": "FM180",
         "fm180_verified": ws180["form_ready"],
         "calculated_summary": calculated,
@@ -3331,6 +3347,9 @@ def check_study_raw_data_and_scan_completeness(
     study: Study,
 ) -> tuple[bool, list[str]]:
     """Çalışmadaki tüm uygulanabilir formlar için zorunlu ham verilerin VE taranmış PDF kaynaklarının eksiksiz olduğunu denetler."""
+    if not is_pilot_template(study.template_code):
+        return False, [PILOT_TEMPLATE_UNAVAILABLE]
+
     prof = get_study_form_profile(study)
     all_entry_codes = prof["manual_forms"] + prof["shared_or_manual_forms"]
     reasons: list[str] = []
@@ -3396,6 +3415,8 @@ def build_study_report_readiness(
     forms_summary: list[dict[str, Any]] = []
     all_trace_fields: list[dict[str, Any]] = []
     blocking_items: list[dict[str, Any]] = []
+    if not is_pilot_template(study.template_code):
+        blocking_items.append({"form_code": None, "section": None, "message": PILOT_TEMPLATE_UNAVAILABLE})
     fingerprint_parts: list[str] = []
 
     for code in all_entry_codes:
@@ -3550,6 +3571,7 @@ def build_study_report_readiness(
         "study_code": study.study_code,
         "study_title": study.title,
         "template_code": study.template_code,
+        "pilot_protocol_supported": is_pilot_template(study.template_code),
         "raw_data_mode": "DUAL_ENTRY" if is_dual_entry_study(db, study) else "LEGACY_PDF_ONLY",
         "draft_fingerprint": draft_fingerprint,
         "raw_data_and_scans_complete": raw_scan_ok,

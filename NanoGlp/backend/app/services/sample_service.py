@@ -17,7 +17,14 @@ from app.models.user import User, UserRole
 from app.utils.security import is_yigit_kadir
 from app.utils.facility_time import facility_today
 from app.services.capacity_service import get_auto_schedule_notice, next_business_day, require_available_manual_start
-from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, get_template, resolve_template_code
+from app.services.templates import (
+    DEFAULT_TEMPLATE_CODE,
+    PILOT_TEMPLATE_UNAVAILABLE,
+    TEMPLATES,
+    get_template,
+    is_pilot_template,
+    resolve_template_code,
+)
 
 SUPER_ROLES = {"SYSADMIN", "ADMIN"}
 PLAN_ROLES = {"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"}
@@ -938,6 +945,11 @@ def plan_sample(
         raise ValueError("Deney başlangıç tarihi seçilmelidir; Excel veya bugünün tarihiyle otomatik belirlenmez.")
 
     tpl_code = resolve_template_code(sample.template_code) or infer_template_code(sample.requested_analysis) or DEFAULT_TEMPLATE_CODE
+    if not historical_import and (
+        not is_pilot_template(tpl_code)
+        or (study is not None and not is_pilot_template(study.template_code))
+    ):
+        raise ValueError(PILOT_TEMPLATE_UNAVAILABLE)
     if tpl_code not in TEMPLATES:
         tpl_code = DEFAULT_TEMPLATE_CODE
     tpl = get_template(tpl_code, db=db)

@@ -6,6 +6,7 @@ from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.audit_log import AuditLog
 from app.models.user import User, UserRole
+from app.services.templates import is_pilot_template
 
 SHARED = {
     "sponsor_name": "sponsor_name",
@@ -437,8 +438,10 @@ def apply_refresh(db, records, markers, user, auto_schedule, skipped_rows=None, 
         if incoming != previous or workflow != (sample.workflow or {}):
             workflow["_excel_source"] = incoming
             sample.workflow = workflow
+        imported_template = ss.resolve_template_code(sample.template_code) or ss.infer_template_code(sample.requested_analysis)
         if (
             auto_schedule
+            and is_pilot_template(imported_template)
             and not protected
             and not steps
             and (new or bool(changed_fields & PLAN_CREATION_INPUTS))

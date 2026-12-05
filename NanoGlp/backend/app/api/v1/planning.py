@@ -49,7 +49,8 @@ from app.services.templates import (
     TEMPLATES,
     DEFAULT_TEMPLATE_CODE,
     ensure_default_calibrations,
-    get_all_templates_calibrated,
+    is_pilot_template,
+    PILOT_TEMPLATE_UNAVAILABLE,
     get_template,
 )
 from app.utils.security import get_current_user, require_management_read, require_management_write
@@ -330,6 +331,15 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
         if not payload.guideline:
             payload.guideline = canon["guideline"]
 
+    if not is_pilot_template(payload.template_code):
+        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+
+    existing = db.get(Study, payload.study_id) if payload.study_id is not None else None
+    if existing is None and code_hint:
+        existing = db.query(Study).filter(Study.study_code == code_hint).first()
+    if existing is not None and not is_pilot_template(existing.template_code):
+        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+
     try:
         template = get_template(payload.template_code, db=db)
     except ValueError as ve:
@@ -439,6 +449,10 @@ def api_preview_schedule(
             if not extraction_non_polar_solvent:
                 extraction_non_polar_solvent = srec.extraction_non_polar_solvent
 
+    existing = db.get(Study, study_id) if study_id is not None else None
+    if not is_pilot_template(template_code) or (existing is not None and not is_pilot_template(existing.template_code)):
+        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+
     try:
         return preview_study_schedule(
             db=db,
@@ -491,6 +505,12 @@ def api_schedule_new_study(
         linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == payload.study_code.strip()).first()
 
     if linked_sample is not None:
+        from app.services.sample_service import infer_template_code
+        from app.services.templates import resolve_template_code
+
+        sample_protocol = resolve_template_code(linked_sample.template_code) or infer_template_code(linked_sample.requested_analysis)
+        if sample_protocol and not is_pilot_template(sample_protocol):
+            raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
         if not payload.study_code:
             payload.study_code = linked_sample.study_code
         if not payload.sponsor_name and (linked_sample.sponsor_name or linked_sample.billing_company):
@@ -1306,7 +1326,7 @@ def api_get_templates(
     """Planlama formunda gösterilecek şablonlar ve veritabanı kalibrasyonuyla güncel gün/adım/rol tanımları."""
     return {
         "default": DEFAULT_TEMPLATE_CODE,
-        "templates": [t.to_dict() for t in get_all_templates_calibrated(db)],
+        "templates": [get_template(DEFAULT_TEMPLATE_CODE, db=db).to_dict()],
     }
 
 

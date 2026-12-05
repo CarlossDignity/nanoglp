@@ -137,7 +137,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
                 "tat_with_quarantine_days": t.tat_with_quarantine_days,
                 "animal_fate_tr": t.animal_fate_tr,
             }
-            for t in ss.TEMPLATES.values()
+            for t in (ss.TEMPLATES[ss.DEFAULT_TEMPLATE_CODE],)
         ],
     }
 

@@ -616,15 +616,15 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     hadyek_sum = _raw_summary("HADYEK")
     plan_sum = _raw_summary("STUDY_PLAN") or {}
 
-    raw_verification_trace: dict | None = None
-    try:
-        from app.services.raw_data_verification import get_verified_fm084_rows_for_report, is_dual_entry_study
+    from app.services.raw_data_verification import get_verified_fm084_rows_for_report, is_dual_entry_study
 
-        if is_dual_entry_study(db, study):
-            verified_manual_rows, raw_verification_trace = get_verified_fm084_rows_for_report(db, study)
-            rows = verified_manual_rows
-    except Exception:
-        raw_verification_trace = None
+    raw_verification_trace: dict | None = None
+    if is_dual_entry_study(db, study):
+        rows, raw_verification_trace = get_verified_fm084_rows_for_report(db, study)
+        fm177 = (raw_verification_trace or {}).get("fm177") or {}
+        fm180_rows = fm177.get("verified_fm180_rows") or []
+        fm177_sum = None
+        fm090_sum = fm091_sum = fm219_sum = fm225_sum = fm083_sum = fm024_sum = None
 
     if not rows and raw_verification_trace is None:
         fm084_doc = raw_map.get("FM084")
@@ -639,7 +639,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     study_code = _val(code)
     test_item_name = _val(sd_val("test_item_name"), value("test_item_name", "test_item_name", "test_item_name"))
-    study_title = f"Intracutaneous Reactivity Test of {test_item_name} Extract in New Zealand White Rabbits"
+    study_title = f"Intracutaneous Reactivity Test (ISO 10993-23) — {test_item_name}"
 
     tiis_spon_name = value("sponsor_name", "sponsor_name", "sponsor_name")
     tiis_spon_addr = _val(dossier_fields.get("sponsor_address"))
@@ -834,6 +834,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         study.animal_birth_date,
         dossier_fields.get("animal_birth_date"),
     )
+    animal_strain = _val(study.animal_species_strain, plan_sum.get("animal_species_strain"))
     animal_count_str = _val(
         fm083_sum.get("animal_count") if fm083_sum else None,
         getattr(study, "animal_count", None),
@@ -1371,7 +1372,9 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         if i == 5 and "GLP2026-041" in txt:
             _replace_text_in_paragraph(p, "GLP2026-041", study_code, count=-1)
         elif txt == "Intracutaneous Reactivity Test of PRP Syringe Extract in New Zealand White Rabbits":
-            _replace_text_in_paragraph(p, "PRP Syringe", test_item_name, count=-1)
+            _replace_text_in_paragraph(p, txt, study_title, count=-1)
+        elif txt.startswith("Species/strain and group size:"):
+            _set_para_text(p, f"Species/strain and group size: {animal_strain}, n = {animal_count_str}.")
         elif i == 14 and "T-LAB" in txt:
             _set_para_text(p, sponsor_name)
         elif i == 15 and "DUMLUPINAR" in txt:
@@ -1605,6 +1608,10 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     if raw_verification_trace is not None:
         doc.add_heading("Raw Data Verification Traceability (All Applicable Forms)", level=2)
+        doc.add_paragraph(
+            "Pilot draft: verified FM.084 and FM.180 feed the report tables and FM.177 calculation. "
+            "Other digital form values are listed in this traceability appendix pending mapping to the report body."
+        )
         if raw_verification_trace.get("is_early_preview"):
             warn = doc.add_paragraph(
                 "EARLY PREVIEW — MISSING OR UNVERIFIED RAW DATA: "

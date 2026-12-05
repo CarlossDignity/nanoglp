@@ -472,6 +472,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
 
   const forms = overview?.forms || [];
   const reviewItems = queue?.items || [];
+  const pilotProtocolUnavailable = overview?.pilot_protocol_supported === false;
 
   const activePageSlots = useMemo(() => {
     if (!entryFormWs || !selectedPageKey) return [];
@@ -576,7 +577,13 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           {notice && <div className="rounded-lg border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-medium text-[#027A48]">{notice}</div>}
 
 
-          {activeView === 'ham_veriler' && (
+          {pilotProtocolUnavailable && (
+            <div role="status" className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] p-3 text-sm text-[#93370D]">
+              Bu test için pilot ham veri ve taslak rapor akışı açılmamıştır.
+            </div>
+          )}
+
+          {!pilotProtocolUnavailable && activeView === 'ham_veriler' && (
             entryFormWs ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -879,7 +886,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           )}
 
 
-          {activeView === 'inceleme' && (
+          {!pilotProtocolUnavailable && activeView === 'inceleme' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-5 space-y-2 max-h-[68vh] overflow-y-auto pr-1">
                 {queue?.unmatched_pages?.length > 0 && (
@@ -1213,7 +1220,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           )}
 
 
-          {activeView === 'sd_alanlari' && canManageReport && (
+          {!pilotProtocolUnavailable && activeView === 'sd_alanlari' && canManageReport && (
             <SdReportWorkspace
               study={study}
               onGoToReport={() => setActiveView('rapor')}
@@ -1221,7 +1228,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             />
           )}
 
-          {activeView === 'rapor' && overview && (
+          {!pilotProtocolUnavailable && activeView === 'rapor' && overview && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>

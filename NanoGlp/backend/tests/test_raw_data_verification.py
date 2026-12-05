@@ -1207,5 +1207,76 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(row_map[("FM084-P3", "ANIMAL-03")]["ocr_reading"]["ocr_raw_text"], "4201* -> 4021")
 
 
+    def test_10_pilot_lists_only_intracutaneous_template_and_keeps_other_studies(self):
+        response = self.client.get("/api/v1/planning/templates", headers=self.sd_headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [template["code"] for template in response.json()["templates"]],
+            ["ISO_10993_23_IC"],
+        )
+
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-SCOPE", {})
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            study.template_code = "ISO_10993_5_CYTO"
+            db.commit()
+            self.assertEqual(svc.list_form_templates(study), [])
+            self.assertFalse(svc.check_study_raw_data_and_scan_completeness(db, study)[0])
+            self.assertEqual(study.template_code, "ISO_10993_5_CYTO")
+
+        draft = self.client.get(
+            f"/api/v1/studies/{study_id}/raw-verification/draft-report",
+            headers=self.sd_headers,
+        )
+        self.assertIn(draft.status_code, (409, 422))
+
+    def test_11_fm180_uses_five_verified_site_scores_without_legacy_scalar_fallback(self):
+        spec = {"value_type": "site_scores"}
+        self.assertFalse(svc.parse_strict_value("1", "skor", spec).ok)
+        self.assertFalse(svc.parse_strict_value("0/0//0/0", "skor", spec).ok)
+        self.assertEqual(
+            svc.parse_strict_value("0 / 1 / 0 / 0 / 0", "skor", spec).canonical_text,
+            "0/1/0/0/0",
+        )
+
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-FM180", {})
+        fields = [spec["field_key"] for spec in svc.FORM_TEMPLATES["FM180"]["fields"]]
+        verified = []
+        for animal in ("01", "02", "03"):
+            for time in ("24H", "48H", "72H"):
+                for field in fields:
+                    scores = "1/2/0/0/2" if field == "polar_test_erythema" else "0/0/0/0/0"
+                    verified.append({
+                        "is_verified": True,
+                        "manual_entry": {"value": scores, "unit": "skor"},
+                        "row_key": f"ANIMAL-{animal}",
+                        "page_key": f"FM180-{time}",
+                        "field_key": field,
+                    })
+
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            with patch.object(svc, "build_verification_workspace", return_value={"form_ready": True, "rows": verified}):
+                complete = svc.build_fm177_reconciliation(db, study)
+                self.assertTrue(complete["reconciled"])
+                self.assertEqual(complete["calculated_summary"]["final_polar_score"], "1")
+                self.assertEqual(complete["calculated_summary"]["final_nonpolar_score"], "0")
+
+                verified[0]["manual_entry"]["value"] = "1"
+                incomplete = svc.build_fm177_reconciliation(db, study)
+                self.assertFalse(incomplete["reconciled"])
+                self.assertEqual(incomplete["calculated_summary"]["final_polar_score"], "TBD")
+
+    def test_12_draft_names_test_separately_from_the_animal_strain(self):
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-TITLE", {})
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            report = DocxDocument(io.BytesIO(fm084_service.build_draft_report(db, study)))
+
+        title = "Intracutaneous Reactivity Test (ISO 10993-23) — Synthetic Test Item"
+        self.assertTrue(any(paragraph.text.strip() == title for paragraph in report.paragraphs))
+        self.assertEqual(report.tables[0].rows[1].cells[2].text, title)
+
+
 if __name__ == "__main__":
     unittest.main()

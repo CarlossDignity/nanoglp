@@ -900,6 +900,7 @@ TEMPLATES: Dict[str, StudyTemplate] = {
     )
 }
 DEFAULT_TEMPLATE_CODE = ISO_10993_23_IC.code
+PILOT_TEMPLATE_UNAVAILABLE = "Bu aşamada yalnızca ISO 10993-23 İntrakütanöz Reaktivite Testi için yeni pilot çalışma yürütülebilir."
 
 TEMPLATE_ALIASES: Dict[str, str] = {
     "ISO_10993_5_CYT": "ISO_10993_5_CYTO",
@@ -913,6 +914,10 @@ def resolve_template_code(code: Optional[str]) -> str:
     """Takma adları (ISO_10993_5_CYT, ISO_10993_11_SYS) kanonik şablon koduna çevirir; 'ALL' aynen döner."""
     c = (code or "").strip().upper()
     return TEMPLATE_ALIASES.get(c, c)
+
+
+def is_pilot_template(code: Optional[str]) -> bool:
+    return resolve_template_code(code) == ISO_10993_23_IC.code
 
 
 def _parse_hhmm(val: str, fallback: time) -> time:

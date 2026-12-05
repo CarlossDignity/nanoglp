@@ -281,3 +281,10 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
   - `fm084.py`, `endpoints/fm084.py` ve `nanolab_ic_draft_report_template.docx`: Onaylanan `FM.084` vücut ağırlığı tablosunu mevcut Nanolab Draft Report Word şablonunun **Bölüm 22.4 (`Body Weight (g)`)** tablosuna yerleştiren, çalışma/plan/numune bilgilerini dolduran ve ham verisi henüz yüklenmemiş bölümleri (`10.3`, `14`, `22.1`, `22.2`, `22.3`, `22.5`, `22.6`, `22.7`) açıkça işaretleyen tam taslak rapor üreticisi devreye alındı.
   - `config.py` ve `document_parser.py`: OCR/AI istemcisi `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` ve `OPENAI_TIMEOUT_SECONDS` ortam değişkenlerine bağlandı.
 
+## 05.12.2026 — Personel pilotu
+
+- Yeni planlama, ham veri doğrulama ve taslak rapor kapsamı ISO 10993-23 İntrakütanöz Reaktivite Testi (in vivo). Diğer protokol tanımları ve tarihsel kayıtlar arşiv ve sonraki faz için saklanır. In vitro sitotoksisite ve indirilebilir Nihai Rapor sonraki fazdır.
+- Pilotun ölçüm kaydı kâğıt form, sisteme manuel giriş, tarama ve bağımsız doğrulamadan oluşur. Bu karar yukarıdaki eski pilot notunun çevrimiçi giriş maddesini günceller.
+- Word'deki test başlığı standardı ve test maddesini gösterir. New Zealand White Rabbit bilgisi çalışma/plan kaynağıyla doğrulanınca hayvan türü/ırkı alanında yer alır.
+- FM.180 için eski tekil dijital puanlar kopyalanmaz. Her zaman/alan için beş bölge değeri kaynaktan ayrı girilir ve doğrulanır. FM.177 ve Word aynı doğrulanmış girdilerden hesaplanır. Diğer dijital form değerleri izlenebilirlik ekinde görünür. Word gövdesi eşleme ve aynı arşiv çalışmasıyla sayısal kabul testleri açıktır.
+- Doğrulama planı: sentetik sıfır olmayan, eksik ve farklı site örnekleri; onaylı aynı çalışma kâğıt FM.180/FM.177, Study Plan ve Draft Report karşılaştırması; eski kayıtların protokol ve onaylarının yerinde kalması. Yerel Windows yürütücüsü 1920 hatası verdiği için bu ortamda Python ve Word kabul testleri çalıştırılamadı.

@@ -19,6 +19,7 @@ from app.services import fm084
 from app.services import raw_forms
 from app.services.document_parser import DocumentParsingError
 from app.services.study_schedule import INTRACUTANEOUS_CODE
+from app.services.templates import PILOT_TEMPLATE_UNAVAILABLE, is_pilot_template
 from app.utils.file_security import validate_and_sanitize_upload
 from app.utils.security import require_management_read, require_management_write
 
@@ -373,6 +374,8 @@ def export_study_draft_report(
     user: User = Depends(require_management_write),
 ):
     study = get_study(db, study_id)
+    if not is_pilot_template(study.template_code):
+        raise HTTPException(422, PILOT_TEMPLATE_UNAVAILABLE)
     from app.services import raw_data_verification as raw_verif
 
     if raw_verif.is_dual_entry_study(db, study):
@@ -575,6 +578,8 @@ def export_fm084(
     user: User = Depends(require_management_write),
 ):
     study = get_study(db, study_id)
+    if not is_pilot_template(study.template_code):
+        raise HTTPException(422, PILOT_TEMPLATE_UNAVAILABLE)
     from app.services import raw_data_verification as raw_verif
 
     source = source_query(db, study_id).filter(Document.id == document_id).first()

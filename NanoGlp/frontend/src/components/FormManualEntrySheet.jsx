@@ -209,7 +209,11 @@ export default function FormManualEntrySheet({
         disabled={isDisabled}
         inputMode={sl.value_type === 'number' || sl.value_type === 'integer' ? 'decimal' : 'text'}
         data-testid={`manual-input-${sl.row_key}-${sl.field_key}`}
-        placeholder={sl.value_type === 'time_hhmm' ? 'HH:MM' : sl.unit ? `Değer (${sl.unit})` : 'Değer'}
+        placeholder={
+                      sl.value_type === 'site_scores' ? '1–5. bölge: 0/1/0/0/0' :
+                        sl.value_type === 'time_hhmm' ? 'HH:MM' :
+                          sl.unit ? `Değer (${sl.unit})` : 'Değer'
+                    }
         value={val}
         onChange={(e) => setValues((p) => ({ ...p, [k]: e.target.value }))}
         className={`${baseCls} font-mono`}
