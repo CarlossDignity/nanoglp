@@ -20,7 +20,7 @@ await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outf
   plugins: [{ name: 'tracking-boundaries', setup(b) {
     b.onResolve({ filter: /services\/api$|state\/AuthContext$|^react-router-dom$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents:
-      path.endsWith('AuthContext') ? 'export const useAuth = () => globalThis.trackingFixture.auth;'
+      path.endsWith('AuthContext') ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => globalThis.trackingFixture.auth;'
         : path === 'react-router-dom' ? `export const useLocation = () => ({});
             export const useNavigate = () => (...args) => globalThis.trackingFixture.routes.push(args);`
         : apiNames.map(name => `export const ${name} = (...args) => globalThis.trackingFixture.request('${name}', args);`).join('\n')

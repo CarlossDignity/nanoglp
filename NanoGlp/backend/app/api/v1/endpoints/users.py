@@ -32,6 +32,7 @@ from app.utils.security import (
     get_password_hash,
     require_sysadmin,
     require_user_admin,
+    require_user_admin_write,
 )
 
 router = APIRouter(prefix="/users", tags=["Kullanıcı ve Rol Yönetimi (SYSADMIN & TFM)"])
@@ -252,7 +253,7 @@ def list_users(
 def create_user(
     user_in: UserCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user_admin),
+    current_user: User = Depends(require_user_admin_write),
 ):
     available_roles = {row.role_code for row in ensure_default_role_permissions(db)}
     roles = user_in.roles or [role_code(user_in.role)]
@@ -320,7 +321,7 @@ def update_user(
     user_id: int,
     user_in: UserUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user_admin),
+    current_user: User = Depends(require_user_admin_write),
 ):
     available_roles = {row.role_code for row in ensure_default_role_permissions(db)}
     user = db.query(User).filter(User.id == user_id).first()
@@ -422,7 +423,7 @@ def update_user(
 def delete_user(
     user_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_user_admin),
+    current_user: User = Depends(require_user_admin_write),
 ):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:

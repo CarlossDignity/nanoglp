@@ -238,6 +238,13 @@ def require_user_admin(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
 
+def require_user_admin_write(current_user: User = Depends(require_user_admin)) -> User:
+    screen_permissions = getattr(current_user, "screen_permissions", None) or {}
+    if not has_role(current_user, *USER_ADMIN_ROLES) and screen_permissions.get("users") != "WRITE":
+        raise HTTPException(403, "Kullanıcı Yönetimi ekranı için düzenleme yetkisi gereklidir.")
+    return current_user
+
+
 def require_yigit_kadir(current_user: User = Depends(get_current_user)) -> User:
     """Yalnızca Sistem Proje Yöneticisi Yiğit Kadir'e (yigit / yigit.kadir + SYSADMIN) veri silme/sıfırlama izni verir."""
     if not is_yigit_kadir(current_user):

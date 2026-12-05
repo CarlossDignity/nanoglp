@@ -1041,6 +1041,9 @@ def api_approve_study_plan(
             ),
         )
 
+    approval_role = next(
+        role for role in user_role_codes(current_user) if role in {"SYSADMIN", "ADMIN", "STUDY_DIRECTOR"}
+    )
     now = datetime.utcnow()
     open_warnings = (
         db.query(Conflict)
@@ -1073,7 +1076,7 @@ def api_approve_study_plan(
                 "protocol_approved_at": now.isoformat(),
             },
             reason=(
-                f"{current_user.full_name} ({current_user.role.value}) '{study.study_code}' taslak çalışma "
+                f"{current_user.full_name} ({approval_role}) '{study.study_code}' taslak çalışma "
                 f"planını onaylayarak aktif çalışmalara (APPROVED) aldı."
             ),
         )

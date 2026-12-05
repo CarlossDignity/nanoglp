@@ -20,7 +20,7 @@ await build({
   plugins: [{ name: 'boundaries', setup(b) {
     b.onResolve({ filter: /services\/api$|state\/AuthContext$|state\/PreferencesContext$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents:
-      path.includes('AuthContext') ? 'export const useAuth=()=>globalThis.contactFixture.auth;' :
+      path.includes('AuthContext') ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth=()=>globalThis.contactFixture.auth;' :
       path.includes('PreferencesContext') ? "export const usePreferences=()=>({t:key=>key,tr:value=>value,lang:'tr'});" :
       `export const getUsers=()=>globalThis.contactFixture.getUsers();
        export const getRoles=()=>globalThis.contactFixture.getRoles();
