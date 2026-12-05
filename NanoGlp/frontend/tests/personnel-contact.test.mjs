@@ -20,7 +20,7 @@ await build({
   plugins: [{ name: 'boundaries', setup(b) {
     b.onResolve({ filter: /services\/api$|state\/AuthContext$|state\/PreferencesContext$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents:
-      path.includes('AuthContext') ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth=()=>globalThis.contactFixture.auth;' :
+      path.includes('AuthContext') ? 'export const USER_ADMIN_ROLES = ["SYSADMIN", "ADMIN"]; export const getUserRoles = user => user.roles || [user.role]; export const useAuth=()=>globalThis.contactFixture.auth;' :
       path.includes('PreferencesContext') ? "export const usePreferences=()=>({t:key=>key,tr:value=>value,lang:'tr'});" :
       `export const getUsers=()=>globalThis.contactFixture.getUsers();
        export const getRoles=()=>globalThis.contactFixture.getRoles();
@@ -33,6 +33,10 @@ await build({
        export const getDailyWorkload=()=>globalThis.contactFixture.daily();
        export const getWeeklyWorkload=()=>globalThis.contactFixture.weekly();
        export const createPersonnel=data=>globalThis.contactFixture.createPersonnel(data);
+       export const getNotificationSettings=async()=>({data:{}});
+       export const updateNotificationSettings=async()=>({data:{}});
+       export const checkNotificationsNow=async()=>({data:{}});
+       export const sendTestNotificationEmail=async()=>({data:{}});
        export const extractError=(_,fallback)=>fallback;`
     }));
   } }],
@@ -105,7 +109,7 @@ test('clearing phone sends null and preserves email, role and password', async (
     await save(view);
     assert.equal(f.calls[0][2].phone, null);
     assert.equal(f.calls[0][2].email, 'old@example.com');
-    assert.equal(f.calls[0][2].role, 'TECHNICIAN');
+    assert.deepEqual(f.calls[0][2].roles, ['TECHNICIAN']);
     assert.equal(Object.hasOwn(f.calls[0][2], 'password'), false);
   } finally { await act(async () => view.unmount()); }
 });

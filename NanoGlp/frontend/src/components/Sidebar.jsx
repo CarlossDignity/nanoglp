@@ -40,7 +40,7 @@ export const ALL_NAV_SECTIONS = [
 ];
 
 export default function Sidebar({ badges = {} }) {
-  const { allowedMenus, isReadOnly, isExecutive, isSysAdmin, getScreenAccess } = useAuth();
+  const { allowedMenus, isReadOnly, isExecutive, isSysAdmin, hasRole, getScreenAccess } = useAuth();
   const { t } = usePreferences();
 
   const sections = ALL_NAV_SECTIONS.map((sec) => ({
@@ -59,7 +59,7 @@ export default function Sidebar({ badges = {} }) {
             <span>
               {isExecutive
                 ? t('Üst Yönetim: Salt Okunur')
-                : role === 'QA'
+                : hasRole('QA')
                 ? t('QA Modu: Salt Okunur')
                 : t('Bu Ekran: Salt Okunur')}
             </span>
