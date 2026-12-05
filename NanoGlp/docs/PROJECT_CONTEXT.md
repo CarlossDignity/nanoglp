@@ -296,3 +296,7 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
 - FM.024, FM.083, FM.090, FM.091, FM.219 ve FM.225 için doğrulanan dijital alanlar mevcut Word tablolarına yazılır. Ölçülmeyen, formda bulunmayan veya doğrulanmayan ayrıntılar TBD kalır. FM.024 dijital formu min–maks özetidir. Günlük kaynak kayıtları dosyada tutulur.
 - FM.090 ve FM.091, referans tablonun −5 ila +3 arası günlerini ayrı gösterir. Bir gün veya hayvan eksikse ilgili dönem normal/sıfır diye özetlenmez. FM.225'te solvent, kontrol ve test ekstraktı hacimleri ayrı tutulur. Birleşik tarih hücreleri yalnızca iki doğrulanmış tarih örtüşünce doldurulur.
 - Sentetik doğrulama testleri Word hücrelerini denetler. Personel kullanımından önce gerçek tarama, düzeltme, bağımsız kontrol ve aynı kayda ait Word çıktısının karşılaştırıldığı uçtan uca prova yapılacaktır.
+
+## Canlı Docker sürüm güncellemeleri (05.12.2026)
+
+Canlı Numune & Çalışma Takip kayıtları, kullanıcı parolaları ve mevcut yetkiler yerinde korunur. Aynı SQLite ve uploads disk bağlarıyla yalnız uygulama sürümü ve eksik şema değişiklikleri güncellenir. Tarihsel Excel dosyası zorunlu build girdisi değildir. Güncelleme öncesi canlı disk bağlarının, yedeğin ve yayın sonrasındaki mevcut kayıtların kontrolü [Docker güncelleme yönergesinde](docker-data-migration.md) yer alır. Otomatik doğrulama [pilot taslak PR kontrollerinde](https://github.com/CarlossDignity/nanoglp/pull/21/checks) izlenir. Canlı sunucunun aktif yolları repo verisinden doğrulanamaz.

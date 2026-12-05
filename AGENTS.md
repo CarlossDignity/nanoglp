@@ -14,6 +14,7 @@ Başlamadan önce [proje bağlamını ve kabul planını](NanoGlp/docs/PROJECT_C
 ## Değişiklik ve doğrulama
 
 - Kullanıcı aksini istemedikçe yeni geliştirmeyi ayrı dal/PR'da yapın. İlgisiz refactor veya yeni modülle kapsamı büyütmeyin.
+- Canlı Docker güncellemesinde mevcut SQLite dosyası ve uploads disk bağları kullanılır. Canlı açılış, eksik veritabanında yeni dosya oluşturmaz ve mevcut kayıtları, hesapları, parolaları, rol ayarlarını veya kalibrasyonları tohumlamaz. Eski Excel dosyası derleme ve açılış için gerekli değildir.
 - Gerçek `nanolab_glp.db`, mevcut uploads ve kullanıcılar üzerinde test, reset, seed, veri temizliği veya geçiş çalıştırmayın. Geçici DB/uploads ve test kullanıcıları kullanın.
 - 03.11.2026 tarihsel sınırını, gerçek kayıtları, onayları ve gerçekleşmeleri koruyun. Bilinmeyen değerleri tahminle doldurmayın.
 - Aynı çalışmaya ait referans belgelerle alan/tarih/sayı karşılaştırması ve gerçek çıktı kontrolü yapın. Taklit AI testini gerçek OCR doğruluğu diye sunmayın.

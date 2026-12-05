@@ -32,9 +32,8 @@ COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r ./backend/requirements.txt
 
-# Backend kaynak kodu ve referans Excel
+# Backend kaynak kodu
 COPY backend/ ./backend/
-COPY ["Study Status last version (2).xlsx", "./Study Status last version (2).xlsx"]
 
 # Derlenmiş Frontend statik dosyalarını (frontend/dist) kopyala
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist

@@ -272,29 +272,8 @@ class RolePermission(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-def _ensure_role_permission_column(db: Session) -> None:
-    from sqlalchemy import inspect, text
-    try:
-        bind = db.get_bind()
-        insp = inspect(bind)
-        if insp.has_table("role_permissions"):
-            cols = {c["name"] for c in insp.get_columns("role_permissions")}
-            if "screen_permissions" not in cols:
-                with bind.begin() as conn:
-                    conn.execute(text("ALTER TABLE role_permissions ADD COLUMN screen_permissions JSON"))
-        if insp.has_table("users"):
-            ucols = {c["name"] for c in insp.get_columns("users")}
-            if "custom_screen_permissions" not in ucols:
-                with bind.begin() as conn:
-                    conn.execute(text("ALTER TABLE users ADD COLUMN custom_screen_permissions JSON"))
-    except Exception:
-        pass
-
-
 def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
-    """Varsayılan rol ve ekran yetkilerini (EXECUTIVE dahil) veritabanında oluşturur."""
-    Base.metadata.create_all(bind=db.get_bind(), tables=[RolePermission.__table__])
-    _ensure_role_permission_column(db)
+    """Eksik varsayılan rolleri ekler. Mevcut yetki matrisi ve kullanıcılar olduğu gibi kalır."""
     existing = {r.role_code: r for r in db.query(RolePermission).all()}
     added = False
     for item in DEFAULT_ROLE_PERMISSIONS:
@@ -317,169 +296,13 @@ def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
             added = True
     if added:
         db.commit()
-    _migrate_add_samples_menu(db)
-    _migrate_faz83_role_menus(db)
-    _migrate_faz84_dashboard_menus(db)
-    _migrate_faz10_role_matrix(db)
-    rows = db.query(RolePermission).order_by(RolePermission.id.asc()).all()
-    dirty = False
-    for r in rows:
-        sp = build_screen_permissions(r.screen_permissions, r.allowed_menus, bool(r.is_read_only))
-        if not isinstance(r.screen_permissions, dict) or r.screen_permissions != sp:
-            r.screen_permissions = sp
-            dirty = True
-    if dirty:
-        db.commit()
-    return rows
-
-
-def _migrate_add_samples_menu(db: Session) -> None:
-    from app.models.audit_log import AuditLog
-
-    marker = (
-        db.query(AuditLog)
-        .filter(AuditLog.entity_name == "RolePermission", AuditLog.action == "MIGRATE_ADD_SAMPLES_MENU")
-        .first()
-    )
-    if marker is not None:
-        return
-    rows = {r.role_code: r for r in db.query(RolePermission).all()}
-    for item in DEFAULT_ROLE_PERMISSIONS:
-        if "samples" in item["allowed_menus"]:
-            row = rows.get(item["role_code"])
-            if row is not None and "samples" not in (row.allowed_menus or []):
-                menus = list(row.allowed_menus or [])
-                menus.insert(1 if menus and menus[0] == "dashboard" else 0, "samples")
-                row.allowed_menus = menus
-    db.add(
-        AuditLog(
-            entity_name="RolePermission",
-            entity_id=0,
-            action="MIGRATE_ADD_SAMPLES_MENU",
-            reason="FAZ 8.1: 'Numune & Çalışma Takip' (samples) ekranı varsayılan rol yetkilerine eklendi.",
-        )
-    )
-    db.commit()
-
-
-def _migrate_faz83_role_menus(db: Session) -> None:
-    from app.models.audit_log import AuditLog
-
-    marker = (
-        db.query(AuditLog)
-        .filter(AuditLog.entity_name == "RolePermission", AuditLog.action == "MIGRATE_FAZ83_ROLE_MENUS")
-        .first()
-    )
-    if marker is not None:
-        return
-    rows = {r.role_code: r for r in db.query(RolePermission).all()}
-    sales_row = rows.get("SALES")
-    if sales_row is not None:
-        menus = list(sales_row.allowed_menus or [])
-        for k in ("samples", "dashboard"):
-            if k not in menus:
-                menus.append(k)
-        sales_row.allowed_menus = menus
-    for trm_code in ("TRM_KABUL", "TRM_ACCEPTANCE"):
-        trm_row = rows.get(trm_code)
-        if trm_row is not None:
-            menus = list(trm_row.allowed_menus or [])
-            for k in ("samples", "upload"):
-                if k not in menus:
-                    menus.append(k)
-            trm_row.allowed_menus = menus
-            trm_row.is_read_only = False
-    db.add(
-        AuditLog(
-            entity_name="RolePermission",
-            entity_id=0,
-            action="MIGRATE_FAZ83_ROLE_MENUS",
-            reason="FAZ 8.3: SALES rolüne ['samples', 'dashboard'] ve TRM_KABUL/TRM_ACCEPTANCE rollerine ['samples', 'upload'] yetkisi tanımlandı.",
-        )
-    )
-    db.commit()
-
-
-def _migrate_faz84_dashboard_menus(db: Session) -> None:
-    from app.models.audit_log import AuditLog
-
-    marker = (
-        db.query(AuditLog)
-        .filter(AuditLog.entity_name == "RolePermission", AuditLog.action == "MIGRATE_FAZ84_DASHBOARD_MENUS")
-        .first()
-    )
-    if marker is not None:
-        return
-    allowed_dashboard_roles = {"SYSADMIN", "EXECUTIVE", "TFM", "ADMIN"}
-    for row in db.query(RolePermission).all():
-        code = (row.role_code or "").strip().upper()
-        menus = list(row.allowed_menus or [])
-        if code not in allowed_dashboard_roles and "dashboard" in menus:
-            menus = [m for m in menus if m != "dashboard"]
-            if not menus:
-                menus = ["my_tasks"] if code in {"TECHNICIAN", "TECH", "VET", "ANALYST"} else ["samples"]
-            row.allowed_menus = menus
-    db.add(
-        AuditLog(
-            entity_name="RolePermission",
-            entity_id=0,
-            action="MIGRATE_FAZ84_DASHBOARD_MENUS",
-            reason="FAZ 8.4: Yönetici Paneli ('dashboard') erişimi yalnızca SYSADMIN, EXECUTIVE ve TFM rollerine sınırlandı.",
-        )
-    )
-    db.commit()
-
-
-def _migrate_faz10_role_matrix(db: Session) -> None:
-    """FAZ 10: TY (TFM), TBY (PLANNING_COORDINATOR), SD, SALES, TRM_KABUL, TECHNICIAN yetki matrisi."""
-    from app.models.audit_log import AuditLog
-    from app.models.user import User
-
-    marker = (
-        db.query(AuditLog)
-        .filter(AuditLog.entity_name == "RolePermission", AuditLog.action == "MIGRATE_FAZ10_ROLE_MATRIX_V1")
-        .first()
-    )
-    if marker is not None:
-        return
-
-    rows = {r.role_code: r for r in db.query(RolePermission).all()}
-    for item in DEFAULT_ROLE_PERMISSIONS:
-        row = rows.get(item["role_code"])
-        if row is None:
-            continue
-        sp = build_screen_permissions(
-            item.get("screen_permissions"),
-            item["allowed_menus"],
-            bool(item["is_read_only"]),
-        )
-        derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
-        row.role_label = item["role_label"]
-        row.screen_permissions = sp
-        row.allowed_menus = derived_menus
-        row.is_read_only = derived_ro
-
-    anoop = db.query(User).filter(User.username == "shivadasan.anoop").first()
-    if anoop is not None:
-        anoop.role = "PLANNING_COORDINATOR"
-        anoop.custom_screen_permissions = None
-
-    emine = db.query(User).filter(User.username == "emine.armutoglu").first()
-    if emine is not None:
-        emine.role = "TFM"
-
-    db.add(
-        AuditLog(
-            entity_name="RolePermission",
-            entity_id=0,
-            action="MIGRATE_FAZ10_ROLE_MATRIX_V1",
-            reason="FAZ 10: TY (Emine), TBY (Anoop), SD, Satış, Numune Kabul ve Teknisyen rol matrisi güncellendi; Kullanıcı Yönetimi ve Sistem Ayarları yalnızca SYSADMIN'e sınırlandı.",
-        )
-    )
-    db.commit()
+    return db.query(RolePermission).order_by(RolePermission.id.asc()).all()
 
 
 def get_role_permission_map(db: Session) -> Dict[str, RolePermission]:
-    rows = ensure_default_role_permissions(db)
-    return {r.role_code: r for r in rows}
-
+    permissions = {row.role_code: row for row in db.query(RolePermission).all()}
+    for default in DEFAULT_ROLE_PERMISSIONS:
+        role_code = default["role_code"]
+        if role_code not in permissions:
+            permissions[role_code] = RolePermission(**default)
+    return permissions

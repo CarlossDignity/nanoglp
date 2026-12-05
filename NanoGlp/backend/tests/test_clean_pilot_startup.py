@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TMP = tempfile.TemporaryDirectory(prefix="nanoglp_clean_startup_")
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(TMP.name).as_posix()}/test_clean_startup.db"
@@ -12,10 +13,11 @@ os.environ["UPLOAD_DIR"] = f"{Path(TMP.name).as_posix()}/uploads"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
 from app.config import settings  # noqa: E402
 from app import database as db_mod  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
-from app.main import _ensure_sqlite_columns, app  # noqa: E402
+from app.main import _initialize_database, app  # noqa: E402
 from app.models.calibration import SystemCalibration  # noqa: E402
 from app.models.conflict import Conflict  # noqa: E402
 from app.models.document import Document  # noqa: E402
@@ -32,7 +34,7 @@ from app.services.sample_service import (  # noqa: E402
     seed_sample_tracking,
     seed_sample_tracking_users,
 )
-from app.utils.security import create_access_token  # noqa: E402
+from app.utils.security import create_access_token, get_password_hash  # noqa: E402
 
 
 class CleanPilotStartupTests(unittest.TestCase):
@@ -41,7 +43,6 @@ class CleanPilotStartupTests(unittest.TestCase):
         cls._orig_db_url = settings.DATABASE_URL
         cls._orig_engine = db_mod.engine
         cls._orig_session_local = db_mod.SessionLocal
-        from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
         cls._tmp_db_url = f"sqlite:///{Path(TMP.name).as_posix()}/test_clean_startup.db"
@@ -79,7 +80,8 @@ class CleanPilotStartupTests(unittest.TestCase):
 
     def test_default_startup_creates_zero_samples_studies_steps_conflicts_or_documents(self):
         self.assertFalse(settings.SEED_DEMO_SAMPLES)
-        _ensure_sqlite_columns()
+        Base.metadata.drop_all(bind=self.engine)
+        _initialize_database()
         self.db.expire_all()
 
         self.assertEqual(self.db.query(SampleRecord).count(), 0)
@@ -94,6 +96,116 @@ class CleanPilotStartupTests(unittest.TestCase):
         self.assertGreater(self.db.query(SystemCalibration).count(), 0)
         self.assertGreaterEqual(self.db.query(RolePermission).count(), 9)
         self.assertGreaterEqual(self.db.query(User).count(), 4)
+
+    def test_production_restarts_upgrade_schema_and_keep_live_values(self):
+        self.db.add_all([
+            User(
+                username="shivadasan.anoop",
+                full_name="Synthetic tracking user",
+                role="SALES",
+                is_active=True,
+                hashed_password=get_password_hash("synthetic-tracking-password"),
+                custom_screen_permissions={"samples": "READ", "planning": "NONE"},
+            ),
+            User(username="yigit", full_name="Inactive synthetic user", role="SALES", is_active=False),
+            RolePermission(
+                role_code="SALES",
+                role_label="Custom sales role",
+                allowed_menus=["samples"],
+                screen_permissions={"samples": "READ", "planning": "NONE"},
+                is_read_only=True,
+            ),
+            SampleRecord(study_code="GLP-KEEP-001", workflow={"1": {"done": True}}),
+            SystemCalibration(
+                template_code="ISO_10993_23_IC", step_order=1, step_name="Custom step",
+                start_time="10:37", duration_minutes=91,
+            ),
+        ])
+        payload = b"historical scan"
+        with tempfile.TemporaryDirectory() as uploads:
+            scan = Path(uploads) / "keep.pdf"
+            scan.write_bytes(payload)
+            self.db.add(Document(
+                original_filename=scan.name,
+                stored_filename=scan.name,
+                size_bytes=len(payload),
+                sha256="0" * 64,
+                dossier_key="KEEP-DOSSIER",
+            ))
+            self.db.commit()
+
+            with self.engine.begin() as conn:
+                expected_rows = {}
+                for table in ("sample_records", "documents", "role_permissions", "system_calibrations"):
+                    expected_rows[table] = conn.execute(text(f"SELECT * FROM {table} ORDER BY id")).all()
+                conn.exec_driver_sql("ALTER TABLE users DROP COLUMN phone")
+                conn.exec_driver_sql("DROP TABLE raw_draft_approvals")
+                users_before = conn.execute(text("SELECT * FROM users ORDER BY id")).all()
+
+            def isolated_db():
+                with self.SessionLocal() as session:
+                    yield session
+
+            app.dependency_overrides[get_db] = isolated_db
+            self.addCleanup(lambda: app.dependency_overrides.pop(get_db, None))
+            with patch.dict(os.environ, {"ENV": "production"}), patch.object(settings, "SEED_DEMO_SAMPLES", True):
+                with TestClient(app) as client:
+                    login = client.post("/api/v1/auth/login", json={
+                        "username": "shivadasan.anoop",
+                        "password": "synthetic-tracking-password",
+                    })
+                    self.assertEqual(login.status_code, 200, login.text)
+                    user = login.json()["user"]
+                    self.assertEqual(user["role"], "SALES")
+                    self.assertEqual(user["allowed_menus"], ["samples"])
+                    self.assertEqual(user["screen_permissions"]["samples"], "READ")
+                    tracking = client.get("/api/v1/samples", headers={
+                        "Authorization": f"Bearer {login.json()['access_token']}",
+                    })
+                    self.assertEqual(tracking.status_code, 200, tracking.text)
+                    self.assertIn("GLP-KEEP-001", tracking.text)
+                _initialize_database()
+
+            schema = inspect(self.engine)
+            self.assertIn("phone", {col["name"] for col in schema.get_columns("users")})
+            self.assertTrue(schema.has_table("raw_draft_approvals"))
+            with self.engine.connect() as conn:
+                columns = ", ".join(col["name"] for col in schema.get_columns("users") if col["name"] != "phone")
+                self.assertEqual(
+                    conn.execute(text(f"SELECT {columns} FROM users ORDER BY id")).all(),
+                    users_before,
+                )
+                for table, rows in expected_rows.items():
+                    self.assertEqual(conn.execute(text(f"SELECT * FROM {table} ORDER BY id")).all(), rows)
+            self.assertEqual(scan.read_bytes(), payload)
+
+    def test_production_missing_database_is_not_created(self):
+        import app.main as main_mod
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "not-mounted.db"
+            bind = create_engine(f"sqlite:///{path.as_posix()}")
+            try:
+                with patch.object(main_mod, "engine", bind), patch.dict(os.environ, {"ENV": "production"}):
+                    with self.assertRaisesRegex(RuntimeError, "bulunamadı veya boş"):
+                        _initialize_database()
+                    self.assertFalse(path.exists())
+                    with bind.begin() as conn:
+                        conn.exec_driver_sql("CREATE TABLE unrelated (id INTEGER)")
+                    with self.assertRaisesRegex(RuntimeError, "NanoGLP kullanıcı ve numune tabloları"):
+                        _initialize_database()
+                    self.assertEqual(inspect(bind).get_table_names(), ["unrelated"])
+            finally:
+                bind.dispose()
+
+    def test_failed_production_schema_upgrade_rolls_back_added_columns(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE users DROP COLUMN phone")
+        with patch.dict(os.environ, {"ENV": "production"}):
+            with patch.object(Base.metadata, "create_all", side_effect=RuntimeError("test migration failure")):
+                with self.assertRaisesRegex(RuntimeError, "test migration failure"):
+                    _initialize_database()
+        self.assertNotIn("phone", {col["name"] for col in inspect(self.engine).get_columns("users")})
 
     def test_user_seeding_and_demo_sample_seeding_are_separated(self):
         users_added = seed_sample_tracking_users(self.db)
@@ -110,7 +222,8 @@ class CleanPilotStartupTests(unittest.TestCase):
         self.assertEqual(seed_demo_samples(self.db), 0)
 
     def test_empty_environment_endpoints_report_zero_and_preserve_user_contacts_across_restart(self):
-        _ensure_sqlite_columns()
+        Base.metadata.drop_all(bind=self.engine)
+        _initialize_database()
         users = seed_personnel(self.db)
         tfm = next(u for u in users if u.username == "emine")
         sd = next(u for u in users if u.username == "ezgi")
@@ -120,7 +233,7 @@ class CleanPilotStartupTests(unittest.TestCase):
         pw_hash = sd.hashed_password
 
         # Repeat startup migration/initialization to simulate server restart on clean pilot DB.
-        _ensure_sqlite_columns()
+        _initialize_database()
         self.db.expire_all()
 
         sd_after = self.db.query(User).filter(User.username == "ezgi").one()
@@ -199,7 +312,8 @@ class CleanPilotStartupTests(unittest.TestCase):
             self.assertNotIn("ELISA TIBBI", pkg_list[0]["dossier_label"])
 
     def _setup_client_with_tfm(self):
-        _ensure_sqlite_columns()
+        Base.metadata.drop_all(bind=self.engine)
+        _initialize_database()
         users = seed_personnel(self.db)
         tfm = next(u for u in users if u.username == "emine")
 
@@ -267,7 +381,7 @@ class CleanPilotStartupTests(unittest.TestCase):
                 files={"file": ("Atama.txt", b"GLP2026-026 SD Atama", "text/plain")},
             )
             self.assertEqual(up_custom.status_code, 200, up_custom.text)
-            _ensure_sqlite_columns()
+            _initialize_database()
             self.db.expire_all()
             saved_custom = self.db.query(Document).filter(Document.id == up_custom.json()["id"]).one()
             self.assertEqual(saved_custom.dossier_key, "DOSSIER-PILOT-A")

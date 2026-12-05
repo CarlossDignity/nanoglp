@@ -22,6 +22,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p test_raw_data_verification.py -v
       - run: python -m unittest discover -s tests -p test_fm084.py -v
+      - run: python -m unittest discover -s tests -p test_clean_pilot_startup.py -v
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -37,3 +38,54 @@ jobs:
           node-version: '20'
       - run: npm ci
       - run: npm run build
+  docker-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: NanoGlp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the production image from the repository
+        run: docker compose build
+      - name: Start and recreate using the same data and uploads
+        run: |
+          set -eu
+          mkdir -p backend/data backend/uploads
+          docker compose run --rm --no-deps -T nanolab-glp python - <<'PY'
+          from app.database import Base, engine
+          import app.models
+
+          Base.metadata.create_all(engine)
+          PY
+          docker compose up -d --wait --wait-timeout 90
+          docker compose exec -T nanolab-glp python - <<'PY'
+          from pathlib import Path
+
+          from app.config import settings
+          from app.database import SessionLocal
+          from app.models.sample import SampleRecord
+
+          with SessionLocal() as db:
+              db.add(SampleRecord(study_code="GLP-DOCKER-KEEP", test_item_name="Written before update"))
+              db.commit()
+          (Path(settings.UPLOAD_DIR) / "keep.pdf").write_bytes(b"synthetic scan")
+          PY
+          docker compose up -d --force-recreate --wait --wait-timeout 90
+          docker compose exec -T nanolab-glp python - <<'PY'
+          from pathlib import Path
+
+          from app.config import settings
+          from app.database import SessionLocal
+          from app.models.sample import SampleRecord
+
+          with SessionLocal() as db:
+              record = db.query(SampleRecord).filter_by(study_code="GLP-DOCKER-KEEP").one()
+              assert record.test_item_name == "Written before update"
+          assert (Path(settings.UPLOAD_DIR) / "keep.pdf").read_bytes() == b"synthetic scan"
+          PY
+      - name: Stop the isolated Compose stack
+        if: always()
+        run: docker compose down
