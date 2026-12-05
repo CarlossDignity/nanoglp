@@ -4,6 +4,7 @@ on:
     branches:
       - codex/intracutaneous-pilot-stabilization
       - codex/multi-role-personnel
+      - codex/tracked-study-planning
 permissions:
   contents: read
 jobs:

@@ -25,6 +25,7 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models.document import Document as DbDocument
 from app.models.raw_data_verification import RawFieldVerification, RawManualEntry
+from app.models.sample import SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.user import User, UserRole
@@ -815,6 +816,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             db.commit()
             db.refresh(tfm)
 
+            db.add(SampleRecord(study_code="GLP2026-001"))
             study = Study(
                 study_code="GLP2026-001",
                 title="ISO 10993-23 Sentetik Pilot Çalışma",

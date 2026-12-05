@@ -3,10 +3,12 @@ from typing import List, Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, model_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models.conflict import Conflict, ConflictSeverity
+from app.models.sample import SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.user import User, UserRole, has_role, user_role_codes
@@ -60,7 +62,7 @@ router = APIRouter(prefix="/planning", tags=["Operasyonel Planlama ve Çakışma
 
 
 class ScheduleStudyRequest(BaseModel):
-    """study_id VEYA study_code verilmelidir. Kod sistemde yoksa DRAFT çalışma açılır."""
+    """Seçilen takip kaydından yeni bir taslak üretir veya mevcut taslağı günceller."""
     study_id: Optional[int] = None
     sample_id: Optional[int] = None
     study_code: Optional[str] = None
@@ -100,8 +102,8 @@ class ScheduleStudyRequest(BaseModel):
 
     @model_validator(mode="after")
     def _require_identifier(self):
-        if self.study_id is None and not (self.study_code and self.study_code.strip()):
-            raise ValueError("study_id veya study_code alanlarından biri zorunludur.")
+        if self.sample_id is None and self.study_id is None and not (self.study_code and self.study_code.strip()):
+            raise ValueError("Numune & Çalışma Takip kaydı seçilmelidir.")
         return self
 
 
@@ -323,12 +325,34 @@ def _apply_dossier_fields_to_study(study: Study, payload: ScheduleStudyRequest) 
         study.dossier_metadata = metadata
 
 
-def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -> Study:
-    code_hint = (payload.study_code or "").strip().upper()
-    if not code_hint and payload.study_id is not None:
-        existing_st = db.query(Study).filter(Study.id == payload.study_id).first()
-        if existing_st and existing_st.study_code:
-            code_hint = existing_st.study_code.strip().upper()
+def _require_tracking_sample(
+    db: Session, sample_id: Optional[int] = None, study_id: Optional[int] = None, study_code: Optional[str] = None,
+) -> SampleRecord:
+    code = (study_code or "").strip()
+    if study_id is not None:
+        study = db.get(Study, study_id)
+        if study is None:
+            raise HTTPException(status_code=404, detail="Seçili çalışma bulunamadı.")
+        if code and code != study.study_code:
+            raise HTTPException(status_code=409, detail="Seçili çalışma ile gönderilen çalışma kodu uyuşmuyor.")
+        code = study.study_code
+
+    if sample_id is not None:
+        sample = db.get(SampleRecord, sample_id)
+    else:
+        sample = db.query(SampleRecord).filter_by(study_code=code).first()
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Numune & Çalışma Takip kaydı bulunamadı. Satışın açtığı kaydı seçin.")
+    if code and code != sample.study_code:
+        raise HTTPException(status_code=409, detail="Seçili numune ile çalışma kodu uyuşmuyor.")
+    return sample
+
+
+def _resolve_or_create_draft_study(
+    db: Session, sample: SampleRecord, payload: ScheduleStudyRequest, actor_id: int,
+) -> Study:
+    code = sample.study_code
+    code_hint = code.upper()
     if code_hint in CANONICAL_STUDY_CODE_MAPPINGS:
         canon = CANONICAL_STUDY_CODE_MAPPINGS[code_hint]
         if payload.template_code == DEFAULT_TEMPLATE_CODE and canon["suggested_template_code"] != DEFAULT_TEMPLATE_CODE:
@@ -341,10 +365,8 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     if not is_pilot_template(payload.template_code):
         raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
 
-    existing = db.get(Study, payload.study_id) if payload.study_id is not None else None
-    if existing is None and code_hint:
-        existing = db.query(Study).filter(Study.study_code == code_hint).first()
-    if existing is not None and not is_pilot_template(existing.template_code):
+    study = db.query(Study).filter_by(study_code=code).first()
+    if study is not None and not is_pilot_template(study.template_code):
         raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
 
     try:
@@ -365,27 +387,13 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
                 detail="Çalışma Yöneticisi ataması için aktif ve Çalışma Yöneticisi rolü olan bir kullanıcı seçin.",
             )
 
-    if payload.study_id is not None:
-        study = db.query(Study).filter(Study.id == payload.study_id).first()
-        if not study:
-            raise HTTPException(status_code=404, detail="GLP çalışması bulunamadı.")
-        ensure_no_execution_for_full_replan(db, study)
-        if study.status == StudyStatus.DRAFT:
-            _apply_dossier_fields_to_study(study, payload)
-            db.commit()
-            db.refresh(study)
-        return study
-
-    code = payload.study_code.strip()
-    study = db.query(Study).filter(Study.study_code == code).first()
     if study:
         ensure_no_execution_for_full_replan(db, study)
         if study.status == StudyStatus.DRAFT:
-            if not payload.title:
+            if payload.study_id is None and not payload.title:
                 study.title = f"{template.standard} {template.title} ({code})"
             _apply_dossier_fields_to_study(study, payload)
-            db.commit()
-            db.refresh(study)
+            db.flush()
         return study
 
     director_id = payload.study_director_id
@@ -403,17 +411,22 @@ def _resolve_or_create_draft_study(db: Session, payload: ScheduleStudyRequest) -
     _apply_dossier_fields_to_study(study, payload)
     study.dossier_metadata = {**(study.dossier_metadata or {}), "raw_data_mode": "DUAL_ENTRY"}
     db.add(study)
-    db.commit()
-    db.refresh(study)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        if db.query(Study).filter_by(study_code=code).first() is None:
+            raise
+        raise HTTPException(status_code=409, detail="Bu kayıt için bir plan oluşturuldu. Planı yeniden açın.")
 
     db.add(AuditLog(
-        user_id=director_id,
+        user_id=actor_id,
         entity_name="Study",
         entity_id=study.id,
         action="CREATE",
-        reason=f"Planlama ekranından '{code}' kodlu DRAFT çalışma oluşturuldu.",
+        reason=f"Numune & Çalışma Takip kaydı '{code}' için taslak plan oluşturuldu.",
     ))
-    db.commit()
+    db.flush()
     return study
 
 
@@ -423,8 +436,6 @@ def api_preview_schedule(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    from app.models.sample import SampleRecord
-
     if not has_role(current_user, "SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -440,21 +451,20 @@ def api_preview_schedule(
     extraction_non_polar_solvent = payload.extraction_non_polar_solvent
 
     if payload.sample_id is not None:
-        srec = db.get(SampleRecord, payload.sample_id)
-        if srec is not None:
-            study_code = study_code or srec.study_code
-            if study_id is None and srec.study_code:
-                matched_st = db.query(Study).filter(Study.study_code == srec.study_code).first()
-                if matched_st is not None:
-                    study_id = matched_st.id
-            if extraction_polar is None:
-                extraction_polar = srec.extraction_polar
-            if not extraction_polar_solvent:
-                extraction_polar_solvent = srec.extraction_polar_solvent
-            if extraction_non_polar is None:
-                extraction_non_polar = srec.extraction_non_polar
-            if not extraction_non_polar_solvent:
-                extraction_non_polar_solvent = srec.extraction_non_polar_solvent
+        srec = _require_tracking_sample(db, payload.sample_id, study_id, study_code)
+        study_code = srec.study_code
+        if study_id is None:
+            matched_st = db.query(Study).filter(Study.study_code == study_code).first()
+            if matched_st is not None:
+                study_id = matched_st.id
+        if extraction_polar is None:
+            extraction_polar = srec.extraction_polar
+        if not extraction_polar_solvent:
+            extraction_polar_solvent = srec.extraction_polar_solvent
+        if extraction_non_polar is None:
+            extraction_non_polar = srec.extraction_non_polar
+        if not extraction_non_polar_solvent:
+            extraction_non_polar_solvent = srec.extraction_non_polar_solvent
 
     existing = db.get(Study, study_id) if study_id is not None else None
     if not is_pilot_template(template_code) or (existing is not None and not is_pilot_template(existing.template_code)):
@@ -480,7 +490,7 @@ def api_preview_schedule(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
 
 
-@router.post("/schedule-study", summary="Yeni Çalışma Ekleme ve Çakışma Analizi (Non-Destructive)")
+@router.post("/schedule-study", summary="Numune Takip kaydının operasyonel planını kaydet")
 def api_schedule_new_study(
     payload: ScheduleStudyRequest,
     db: Session = Depends(get_db),
@@ -491,8 +501,6 @@ def api_schedule_new_study(
     yeni çalışmanın adımlarını ve çakışmalarını (9 saat iş yükü, biyolojik kilitler, kaynak çakışmaları)
     tespit eder ve Conflict tablosuna kaydeder.
     """
-    from app.models.sample import SampleRecord
-
     if not has_role(current_user, "SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -504,44 +512,36 @@ def api_schedule_new_study(
             detail="Test Birim Yöneticisi (TBY) çalışmayı yalnızca Taslak (DRAFT) olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
         )
 
-    linked_sample = None
-    if payload.sample_id is not None:
-        linked_sample = db.get(SampleRecord, payload.sample_id)
-    if linked_sample is None and payload.study_code:
-        linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == payload.study_code.strip()).first()
+    linked_sample = _require_tracking_sample(db, payload.sample_id, payload.study_id, payload.study_code)
+    from app.services.sample_service import infer_template_code
+    from app.services.templates import resolve_template_code
 
-    if linked_sample is not None:
-        from app.services.sample_service import infer_template_code
-        from app.services.templates import resolve_template_code
-
-        sample_protocol = resolve_template_code(linked_sample.template_code) or infer_template_code(linked_sample.requested_analysis)
-        if sample_protocol and not is_pilot_template(sample_protocol):
-            raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
-        if not payload.study_code:
-            payload.study_code = linked_sample.study_code
-        if not payload.sponsor_name and (linked_sample.sponsor_name or linked_sample.billing_company):
-            payload.sponsor_name = linked_sample.sponsor_name or linked_sample.billing_company
-        if not payload.test_item_name and linked_sample.test_item_name:
-            payload.test_item_name = linked_sample.test_item_name
-        if not payload.test_item_batch and linked_sample.lot_no:
-            payload.test_item_batch = linked_sample.lot_no
-        if not payload.expiry_date and linked_sample.expiry_date:
-            payload.expiry_date = linked_sample.expiry_date
-        if not payload.manufacture_date and linked_sample.manufacture_date:
-            payload.manufacture_date = linked_sample.manufacture_date
-        if not payload.test_item_storage_condition and linked_sample.storage_condition:
-            payload.test_item_storage_condition = linked_sample.storage_condition
-        if payload.extraction_polar is None:
-            payload.extraction_polar = linked_sample.extraction_polar
-        if not payload.extraction_polar_solvent and linked_sample.extraction_polar_solvent:
-            payload.extraction_polar_solvent = linked_sample.extraction_polar_solvent
-        if payload.extraction_non_polar is None:
-            payload.extraction_non_polar = linked_sample.extraction_non_polar
-        if not payload.extraction_non_polar_solvent and linked_sample.extraction_non_polar_solvent:
-            payload.extraction_non_polar_solvent = linked_sample.extraction_non_polar_solvent
+    sample_protocol = resolve_template_code(linked_sample.template_code) or infer_template_code(linked_sample.requested_analysis)
+    if sample_protocol and not is_pilot_template(sample_protocol):
+        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    if not payload.sponsor_name and (linked_sample.sponsor_name or linked_sample.billing_company):
+        payload.sponsor_name = linked_sample.sponsor_name or linked_sample.billing_company
+    if not payload.test_item_name and linked_sample.test_item_name:
+        payload.test_item_name = linked_sample.test_item_name
+    if not payload.test_item_batch and linked_sample.lot_no:
+        payload.test_item_batch = linked_sample.lot_no
+    if not payload.expiry_date and linked_sample.expiry_date:
+        payload.expiry_date = linked_sample.expiry_date
+    if not payload.manufacture_date and linked_sample.manufacture_date:
+        payload.manufacture_date = linked_sample.manufacture_date
+    if not payload.test_item_storage_condition and linked_sample.storage_condition:
+        payload.test_item_storage_condition = linked_sample.storage_condition
+    if payload.extraction_polar is None:
+        payload.extraction_polar = linked_sample.extraction_polar
+    if not payload.extraction_polar_solvent and linked_sample.extraction_polar_solvent:
+        payload.extraction_polar_solvent = linked_sample.extraction_polar_solvent
+    if payload.extraction_non_polar is None:
+        payload.extraction_non_polar = linked_sample.extraction_non_polar
+    if not payload.extraction_non_polar_solvent and linked_sample.extraction_non_polar_solvent:
+        payload.extraction_non_polar_solvent = linked_sample.extraction_non_polar_solvent
 
     try:
-        study = _resolve_or_create_draft_study(db, payload)
+        study = _resolve_or_create_draft_study(db, linked_sample, payload, current_user.id)
         result = schedule_new_study(
             db=db,
             study_id=study.id,
@@ -556,29 +556,26 @@ def api_schedule_new_study(
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
-    if linked_sample is None and study.study_code:
-        linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
-    if linked_sample is not None:
-        from app.services.sample_service import classify_animal_consumable_status
+    from app.services.sample_service import classify_animal_consumable_status
 
-        assigned_sd = db.query(User).filter(User.id == study.study_director_id).first() if study.study_director_id else None
-        linked_sample.template_code = study.template_code
-        if assigned_sd and linked_sample.study_director_name != assigned_sd.full_name:
-            linked_sample.study_director_name = assigned_sd.full_name
-        if study.acclimatization_start_date:
-            linked_sample.planned_start = study.acclimatization_start_date
-        if study.target_end_date:
-            linked_sample.planned_end = study.target_end_date
-            anim_meta = classify_animal_consumable_status(linked_sample.animal_consumable_status)
-            q_days = 7 if anim_meta.get("requires_quarantine") else 0
-            linked_sample.draft_report_date = study.target_end_date + timedelta(days=3 + q_days)
-            base_final = study.target_end_date + timedelta(days=7 + q_days)
-            if linked_sample.draft_report_date and base_final < linked_sample.draft_report_date + timedelta(days=4):
-                base_final = linked_sample.draft_report_date + timedelta(days=4)
-            linked_sample.final_report_date = base_final
-        if (linked_sample.stored_status or "").upper() in ("", "EXPECTED"):
-            linked_sample.stored_status = "PLANNED"
-        db.commit()
+    assigned_sd = db.query(User).filter(User.id == study.study_director_id).first() if study.study_director_id else None
+    linked_sample.template_code = study.template_code
+    if assigned_sd and linked_sample.study_director_name != assigned_sd.full_name:
+        linked_sample.study_director_name = assigned_sd.full_name
+    if study.acclimatization_start_date:
+        linked_sample.planned_start = study.acclimatization_start_date
+    if study.target_end_date:
+        linked_sample.planned_end = study.target_end_date
+        anim_meta = classify_animal_consumable_status(linked_sample.animal_consumable_status)
+        q_days = 7 if anim_meta.get("requires_quarantine") else 0
+        linked_sample.draft_report_date = study.target_end_date + timedelta(days=3 + q_days)
+        base_final = study.target_end_date + timedelta(days=7 + q_days)
+        if linked_sample.draft_report_date and base_final < linked_sample.draft_report_date + timedelta(days=4):
+            base_final = linked_sample.draft_report_date + timedelta(days=4)
+        linked_sample.final_report_date = base_final
+    if (linked_sample.stored_status or "").upper() in ("", "EXPECTED"):
+        linked_sample.stored_status = "PLANNED"
+    db.commit()
 
     if payload.former_study_director_name:
         assigned_sd = db.query(User).filter(User.id == study.study_director_id).first()
@@ -997,6 +994,8 @@ def api_approve_study_plan(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"'{study.study_code}' çalışması zaten '{study.status.value}' durumundadır; yalnızca DRAFT çalışmalar onaylanabilir.",
         )
+
+    _require_tracking_sample(db, study_code=study.study_code)
 
     step_count = (
         db.query(StudyStep)
@@ -1694,7 +1693,6 @@ def api_get_summary(
         StudyStep.planned_end >= day_start,
     ).count()
 
-    from app.models.sample import SampleRecord
 
     samples_by_code = {
         (sr.study_code or "").strip().upper(): sr

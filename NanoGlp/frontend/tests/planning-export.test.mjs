@@ -18,7 +18,7 @@ await build({ stdin: { contents: `export { default as Planning } from '../src/pa
   plugins: [{ name: 'planning-boundaries', setup(b) {
     b.onResolve({ filter: /state\/AuthContext$|^react-router-dom$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path.endsWith('AuthContext')
-      ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ isReadOnly: true, role: "QA", isExecutive: false, hasRole: (...roles) => roles.includes("QA") });'
+      ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ isReadOnly: !globalThis.planningAdmin, role: globalThis.planningAdmin ? "ADMIN" : "QA", isExecutive: false, hasRole: (...roles) => roles.includes(globalThis.planningAdmin ? "ADMIN" : "QA") });'
       : 'export const useLocation = () => ({search: "", state: null}); export const useNavigate = () => () => {};' }));
   } }],
 });
@@ -27,7 +27,8 @@ const text = node => node.children.map(c => typeof c === 'string' ? c : text(c))
 const named = (view, label) => view.root.findByProps({ 'aria-label': label });
 const button = (view, fragment) => view.root.findAllByType('button').find(b => text(b).includes(fragment));
 const exporter = (view, mode) => view.root.findByProps({ 'data-testid': `export-operation-${mode}` });
-async function open() {
+async function open({ admin = false, samples = [] } = {}) {
+  globalThis.planningAdmin = admin;
   const f = { calls: [], downloads: [], blobs: [], revoked: [], fail: false, block: null };
   globalThis.localStorage = { getItem: () => 'fixture-token' };
   globalThis.window = { location: { search: '' }, URL: {
@@ -41,9 +42,15 @@ async function open() {
     f.calls.push(config);
     let data;
     let headers = {};
-    if (config.url === '/planning/templates') data = { templates: [] };
-    else if (config.url === '/personnel/') data = [];
-    else if (config.url === '/samples') data = { items: [] };
+    if (config.url === '/planning/templates') data = admin
+      ? { default: 'ISO_10993_23_IC', templates: [{ code: 'ISO_10993_23_IC', title: 'Pilot', steps: [] }] }
+      : { templates: [] };
+    else if (config.url === '/personnel/') data = admin ? [{id: 5, full_name: 'Test Director', role: 'STUDY_DIRECTOR'}] : [];
+    else if (config.url === '/samples') data = { items: samples };
+    else if (config.url === '/planning/schedule-study' || config.url === '/planning/preview-schedule') {
+      // Capture the request without changing the selected study in this UI fixture.
+      throw {response: { data: { detail: 'Fixture boundary' } }};
+    }
     else if (config.url === '/planning/studies/1/schedule') data = {study_id: 1, study_code: 'XLS-A', study_status: 'DRAFT', steps: [], conflicts: []};
     else if (config.url === '/planning/calendar') data = {
       studies: [{study_id: 1, study_code: 'XLS-A', study_status: 'DRAFT', steps: []},
@@ -120,4 +127,33 @@ test('download is disabled in flight and errors remain visible without mutation 
     assert.equal(exporter(view, 'daily').props.disabled, true);
     onlyReads(f);
   } finally { view.unmount(); }
+});
+
+test('planning only submits the selected tracking record and never exposes a code editor', async () => {
+  const {view, f} = await open({ admin: true, samples: [{
+    id: 32, study_code: 'TRACKED-32', study_director_name: 'Test Director',
+    dates: {start: '2029-01-06'}, template_code: 'ISO_10993_23_IC',
+  }] });
+  try {
+    const code = () => view.root.findByProps({ id: 'studyCode' });
+    const save = () => button(view, 'Taslak Olarak Kaydet');
+    assert.equal(code().props.value, 'XLS-A');
+    assert.equal(code().props.readOnly, true);
+    assert.equal(code().props.onChange, undefined);
+    assert.equal(Boolean(save().props.disabled), true);
+    assert.doesNotMatch(text(view.root), /Manuel Kod Gir/);
+
+    await act(async () => { button(view, 'TRACKED-32').props.onClick(); });
+    assert.equal(code().props.value, 'TRACKED-32');
+    assert.equal(Boolean(save().props.disabled), false);
+    await act(async () => { await save().props.onClick(); });
+    await act(async () => { await button(view, 'Operasyonel Takvimi Kaydet & Onayla').props.onClick(); });
+    const writes = f.calls.filter(c => c.url === '/planning/schedule-study').map(c => JSON.parse(c.data));
+    assert.deepEqual(writes.map(p => [p.sample_id, p.auto_approve]), [[32, false], [32, true]]);
+    assert.ok(writes.every(p => !('study_code' in p)));
+
+    await act(async () => { view.root.findByProps({'data-testid': 'study-card-XLS-B'}).props.onClick(); });
+    assert.equal(code().props.value, 'XLS-B');
+    assert.equal(Boolean(save().props.disabled), true);
+  } finally { await act(async () => { view.unmount(); }); }
 });
