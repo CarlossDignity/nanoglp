@@ -176,8 +176,10 @@ class ManualExperimentStartTests(unittest.TestCase):
         repeated = self.client.post("/api/v1/planning/schedule-study", json=payload)
         self.assertEqual(repeated.status_code, 200, repeated.text)
         self.assertEqual(repeated.json()["study_id"], study_id)
-        tracking = self.client.get(f"/api/v1/samples/{self.sample.id}").json()
-        self.assertEqual(tracking["study"]["id"], study_id)
+        self.user.allowed_menus = ["samples", "planning"]
+        tracking = self.client.get(f"/api/v1/samples/{self.sample.id}")
+        self.assertEqual(tracking.status_code, 200, tracking.text)
+        self.assertEqual(tracking.json()["study"]["id"], study_id)
         self.assertEqual(self.db.query(Study).count(), 1)
 
         orphan = Study(study_code="OLD-ORPHAN", title="Historical", test_item_name="Fixture",
@@ -194,8 +196,8 @@ class ManualExperimentStartTests(unittest.TestCase):
     def test_sales_intake_to_planner_draft_to_director_approval(self):
         from app.models.user import User, UserRole
         sales = User(username="fixture_sales", full_name="Fixture Sales", role=UserRole.SALES,
-                     email="sales@example.test", hashed_password="fixture", is_active=True,
-                     allowed_menus=["samples"])
+                     email="sales@example.test", hashed_password="fixture", is_active=True)
+        sales.allowed_menus = ["samples"]
         self.db.add(sales)
         self.db.commit()
         self.user = sales

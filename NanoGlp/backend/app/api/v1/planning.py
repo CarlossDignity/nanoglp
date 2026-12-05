@@ -863,6 +863,11 @@ def api_get_master_calendar(
         .all()
     )
     study_details = get_all_studies_calendar_details(db, studies, steps)
+    tracking_ids = dict(db.query(SampleRecord.study_code, SampleRecord.id).join(
+        Study, Study.study_code == SampleRecord.study_code
+    ).filter(Study.status != StudyStatus.CANCELLED).all())
+    for detail in study_details:
+        detail["tracking_sample_id"] = tracking_ids.get(detail["study_code"])
 
     conflict_step_ids = {
         sid

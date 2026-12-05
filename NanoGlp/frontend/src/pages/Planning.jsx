@@ -165,8 +165,6 @@ export default function Planning({ onScheduled }) {
   const [trackingSamples, setTrackingSamples] = useState([]);
   const pendingSamples = useMemo(() => trackingSamples.filter(awaitingPlanning), [trackingSamples]);
   const selectedSample = trackingSamples.find((sample) => sample.study_code === studyCode);
-  const selectedSampleId = selectedSample?.id;
-  const canSaveSelection = Boolean(selectedSample && awaitingPlanning(selectedSample));
   const [startDate, setStartDate] = useState(
     () => location.state?.sampleToPlan?.dates?.start || location.state?.sampleToPlan?.planned_start || ''
   );
@@ -188,6 +186,10 @@ export default function Planning({ onScheduled }) {
     default_focus_date: todayISO(),
     default_focus_week: toMondayISO(todayISO()),
   });
+  const formStudy = calendarData.studies.find((study) => study.study_code === studyCode);
+  const selectedSampleId = selectedSample?.id || formStudy?.tracking_sample_id;
+  const canSaveSelection = selectedSample ? awaitingPlanning(selectedSample)
+    : Boolean(selectedSampleId && formStudy?.study_status === 'DRAFT');
   const [loadingCalendar, setLoadingCalendar] = useState(true);
   const [viewMode, setViewMode] = useState('study');
   const [weekStart, setWeekStart] = useState(() => toMondayISO(todayISO()));
@@ -1385,7 +1387,7 @@ export default function Planning({ onScheduled }) {
                   <input
                     id="studyCode"
                     readOnly
-                    value={selectedSample || calendarData.studies.some((s) => s.study_code === studyCode) ? studyCode : ''}
+                    value={selectedSample || formStudy ? studyCode : ''}
                     placeholder="Kayıt seçin"
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-slate-50"
                   />
@@ -1691,7 +1693,7 @@ export default function Planning({ onScheduled }) {
               {result.study_status === 'DRAFT' && canApprovePlan && (
                 <button
                   type="button"
-                  disabled={approving || !trackingSamples.some((s) => s.study_code === result.study_code) || result.critical_conflicts > 0 || !result.steps?.length}
+                  disabled={approving || !calendarData.studies.some((s) => s.study_id === result.study_id && s.tracking_sample_id) || result.critical_conflicts > 0 || !result.steps?.length}
                   onClick={handleApproveStudy}
                   title={
                     result.critical_conflicts > 0
