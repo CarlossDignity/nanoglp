@@ -111,7 +111,7 @@ class ReplanExecutionGuard(unittest.TestCase):
             lot_no="Replacement lot",
             sponsor_name="Replacement sponsor",
             study_director_name=self.people["ezgi"].full_name,
-            template_code="ISO_10993_6_IMP",
+            template_code="ISO_10993_23_IC",
             planned_start=date(2028, 12, 4),
             stored_status="PLANNED",
             workflow={
@@ -177,7 +177,7 @@ class ReplanExecutionGuard(unittest.TestCase):
                 study, _ = self.fixture(status, actual)
                 self.assert_service_rejected(
                     lambda: schedule_new_study(
-                        self.db, study.id, START, template_code="ISO_10993_6_IMP"
+                        self.db, study.id, START, template_code="ISO_10993_23_IC"
                     ),
                     study,
                 )
@@ -206,12 +206,12 @@ class ReplanExecutionGuard(unittest.TestCase):
                                 study.id if selector == "study_id" else study.study_code
                             ),
                             "acclimatization_start_date": START.isoformat(),
-                            "template_code": "ISO_10993_6_IMP",
+                            "template_code": "ISO_10993_23_IC",
                             "title": "Replacement title",
                             "test_item_name": "Replacement item",
                             "test_item_batch": "Replacement lot",
                             "sponsor_name": "Replacement sponsor",
-                            "study_director_id": self.user.id,
+                            "study_director_id": self.people["ezgi"].id,
                             "dossier_metadata": {"replacement": True},
                         },
                     )
