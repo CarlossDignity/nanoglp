@@ -1,0 +1,3 @@
+# Local agent plugin checkouts (installed via scripts/setup-superpowers.sh)
+.agents/plugins/superpowers/
+.DS_Store
