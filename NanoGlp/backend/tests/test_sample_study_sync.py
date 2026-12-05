@@ -467,14 +467,21 @@ class SampleStudySync(unittest.TestCase):
             role="TRM_KABUL",
             hashed_password=self.people["emine"].hashed_password,
         )
-        self.db.add_all([sales, trm])
-        self.db.commit()
-        sales_headers, trm_headers = self.login(sales.username), self.login(
-            trm.username
+        read_only = User(
+            username="sync_read_only",
+            full_name="Tracking reader",
+            role="SALES",
+            hashed_password=sales.hashed_password,
+            custom_screen_permissions={"samples": "READ"},
         )
+        self.db.add_all([sales, trm, read_only])
+        self.db.commit()
+        sales_headers = self.login(sales.username)
+        trm_headers = self.login(trm.username)
+        read_only_headers = self.login(read_only.username)
         before = snapshot()
         for headers, payload in (
-            (sales_headers, {"lot_no": "DENIED"}),
+            (read_only_headers, {"lot_no": "DENIED"}),
             (trm_headers, {"sponsor_name": "DENIED"}),
         ):
             response = self.put(payload, headers=headers)
