@@ -76,7 +76,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             )
             cls.reviewer_sd = User(
                 username="synth_sd1",
-                email="sd1@synth.test",
+                email="synth-sd1@example.com",
                 full_name="Sentetik Çalışma Direktörü",
                 hashed_password=get_password_hash("Test1234!"),
                 role=UserRole.STUDY_DIRECTOR,
