@@ -302,14 +302,7 @@ class CleanPilotStartupTests(unittest.TestCase):
             dossiers = client.get("/api/v1/documents/dossiers", headers=headers)
             self.assertEqual(dossiers.status_code, 200)
             self.assertEqual(dossiers.json()["default_dossier_key"], "DOSSIER-DEFAULT")
-            pkg_list = dossiers.json()["dossiers"]
-            self.assertEqual(len(pkg_list), 1)
-            self.assertEqual(pkg_list[0]["dossier_key"], "DOSSIER-DEFAULT")
-            self.assertEqual(pkg_list[0]["document_count"], 0)
-            self.assertEqual(pkg_list[0]["study_codes"], [])
-            self.assertEqual(pkg_list[0]["dossier_label"], "Varsayılan Çalışma Klasörü")
-            self.assertNotIn("ELISA", pkg_list[0]["dossier_key"])
-            self.assertNotIn("ELISA TIBBI", pkg_list[0]["dossier_label"])
+            self.assertEqual(dossiers.json()["dossiers"], [])
 
     def _setup_client_with_tfm(self):
         Base.metadata.drop_all(bind=self.engine)

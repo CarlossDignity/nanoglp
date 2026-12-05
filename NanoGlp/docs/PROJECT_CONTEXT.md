@@ -132,7 +132,7 @@ Kritik sayısal/tarih/kimlik farkları düzeltilmeden aşama kabul edildi denmez
 
 ## 8. Korunacak önceki kararlar
 
-- Study Status Excel ilk kurulum/örnek/tarihsel kaynaktır; yeni operasyonun ana kaynağı değildir.
+- Study Status Excel isteğe bağlı tarihsel aktarım ve örnek için kullanılabilir. Kurulum, Docker derlemesi ve yeni operasyon için gerekli değildir.
 - Üretilmiş takvimler sonraki örnek Excel yüklemesiyle değiştirilmez veya yeniden planlanmaz.
 - 03.11.2026 tarihsel Excel sınırı korunur. Geçmiş çalışmaların görünürlüğü/arşivi hakkında yeni karar verilmemiştir.
 - Gerçekleşme saatleri, ölçümler, imzalar ve onaylar uydurulmaz.
