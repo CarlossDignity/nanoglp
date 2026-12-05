@@ -194,8 +194,8 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_sales_intake_to_planner_draft_to_director_approval(self):
-        from app.models.user import User, UserRole
-        sales = User(username="fixture_sales", full_name="Fixture Sales", role=UserRole.SALES,
+        from app.models.user import User
+        sales = User(username="fixture_sales", full_name="Fixture Sales", role="SALES",
                      email="sales@example.test", hashed_password="fixture", is_active=True)
         sales.allowed_menus = ["samples"]
         self.db.add(sales)
