@@ -14,7 +14,7 @@ from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.document import Document
 from app.models.study import Study
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, has_role
 from app.services import fm084
 from app.services import raw_forms
 from app.services.document_parser import DocumentParsingError
@@ -262,8 +262,8 @@ def save_study_sd_workspace(
     user: User = Depends(require_management_read),
 ):
     study = get_study(db, study_id)
-    is_assigned_sd = bool(study.study_director_id and user.id == study.study_director_id)
-    is_test_sysadmin = user.role == UserRole.SYSADMIN
+    is_assigned_sd = has_role(user, UserRole.STUDY_DIRECTOR) and study.study_director_id == user.id
+    is_test_sysadmin = has_role(user, UserRole.SYSADMIN)
     if not (is_assigned_sd or is_test_sysadmin):
         raise HTTPException(
             403,
@@ -283,7 +283,7 @@ def save_study_sd_workspace(
     ws = dict(dmeta.get("sd_workspace") or {})
     fields = dict(ws.get("fields") or {})
     now_iso = datetime.now(timezone.utc).isoformat()
-    role_str = user.role.value if hasattr(user.role, "value") else str(user.role)
+    role_str = UserRole.STUDY_DIRECTOR.value if is_assigned_sd else UserRole.SYSADMIN.value
     saved_keys: list[str] = []
 
     for item in payload.entries:

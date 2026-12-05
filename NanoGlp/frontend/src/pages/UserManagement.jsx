@@ -30,8 +30,8 @@ import {
   deleteRole,
   extractError,
 } from '../services/api';
-import { useAuth } from '../state/AuthContext';
-import { ROLE_LABEL, ROLE_SHORT } from '../utils/format';
+import { getUserRoles, useAuth, USER_ADMIN_ROLES } from '../state/AuthContext';
+import { ROLE_LABEL } from '../utils/format';
 
 export const MENU_DEFINITIONS = [
   { key: 'dashboard', label: 'Yönetici Paneli' },
@@ -106,7 +106,7 @@ const EMPTY_FORM = {
   full_name: '',
   email: '',
   phone: '',
-  role: 'TECHNICIAN',
+  roles: ['TECHNICIAN'],
   password: '',
   max_daily_hours: 9,
   is_active: true,
@@ -203,7 +203,7 @@ export default function UserManagement({ onChanged }) {
       full_name: u.full_name,
       email: u.email || '',
       phone: u.phone || '',
-      role: u.role,
+      roles: getUserRoles(u),
       password: '',
       max_daily_hours: u.max_daily_hours ?? 9,
       is_active: u.is_active !== false,
@@ -224,6 +224,10 @@ export default function UserManagement({ onChanged }) {
     }
     if (!cleanFullName) {
       setFormError('Ad Soyad (Görünecek İsim) alanı zorunludur.');
+      return;
+    }
+    if (!form.roles.length) {
+      setFormError('En az bir rol seçin.');
       return;
     }
     if (!editingUser && !form.password.trim()) {
@@ -248,7 +252,7 @@ export default function UserManagement({ onChanged }) {
         full_name: cleanFullName,
         email: form.email.trim() || null,
         phone: form.phone.trim() || null,
-        role: form.role,
+        roles: form.roles,
         max_daily_hours: Number(form.max_daily_hours) || 9,
         is_active: Boolean(form.is_active),
         custom_screen_permissions: cleanCustomPerms,
@@ -440,8 +444,18 @@ export default function UserManagement({ onChanged }) {
   };
 
   const roleOptions = roles.length ? roles : DEFAULT_ROLE_OPTIONS;
-  const selectedRoleForForm = roleOptions.find((r) => r.role_code === form.role);
-  const selectedRoleScreenMap = buildRoleScreenMap(selectedRoleForForm);
+  const assignableRoles = [
+    ...roleOptions,
+    ...form.roles.filter((code) => !roleOptions.some((role) => role.role_code === code))
+      .map((code) => ({ role_code: code, role_label: ROLE_LABEL[code] || code })),
+  ];
+  const selectedRoleMaps = assignableRoles
+    .filter((role) => form.roles.includes(role.role_code))
+    .map(buildRoleScreenMap);
+  const selectedRoleScreenMap = Object.fromEntries(MENU_DEFINITIONS.map(({ key }) => [
+    key,
+    ['WRITE', 'READ'].find((level) => selectedRoleMaps.some((permissions) => permissions[key] === level)) || 'NONE',
+  ]));
 
   return (
     <div className="space-y-6">
@@ -583,7 +597,6 @@ export default function UserManagement({ onChanged }) {
                   users.map((u) => {
                     const isSelf = u.id === currentUser?.id;
                     const rInfo = roleOptions.find((r) => r.role_code === u.role);
-                    const displayLabel = u.role_label || rInfo?.role_label || ROLE_LABEL[u.role] || u.role;
                     const sp = u.screen_permissions || buildRoleScreenMap(rInfo);
                     const writeCount = MENU_DEFINITIONS.filter((m) => sp[m.key] === 'WRITE').length;
                     const readCount = MENU_DEFINITIONS.filter((m) => sp[m.key] === 'READ').length;
@@ -613,10 +626,12 @@ export default function UserManagement({ onChanged }) {
                         </td>
                         <td className="px-5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
-                              <Shield className="w-3 h-3" />
-                              {ROLE_SHORT[u.role] || u.role} · {displayLabel}
-                            </span>
+                            {getUserRoles(u).map((code) => (
+                              <span key={code} className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                                <Shield className="w-3 h-3" />
+                                {roleOptions.find((item) => item.role_code === code)?.role_label || ROLE_LABEL[code] || code}
+                              </span>
+                            ))}
                             {customCount > 0 && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
                                 Özel Yetki ({customCount} ekran)
@@ -892,20 +907,33 @@ export default function UserManagement({ onChanged }) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Sistem Rolü *</label>
-                <select
-                  value={form.role}
-                  onChange={(e) => setForm({ ...form, role: e.target.value })}
-                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {roleOptions.map((r) => (
-                    <option key={r.role_code} value={r.role_code}>
-                      {r.role_label} ({r.role_code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <fieldset>
+                <legend className="mb-1 text-xs font-medium text-slate-700">Sistem Rolleri *</legend>
+                <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-slate-300 p-2">
+                  {assignableRoles.map(({ role_code: code, role_label: label }) => {
+                    const protectedAdminRole = code === 'SYSADMIN' && (
+                      editingUser?.id === currentUser?.id || ['yigit', 'yigit.kadir'].includes(editingUser?.username)
+                    ) && getUserRoles(editingUser).includes(code);
+                    return (
+                      <label key={code} className="flex items-center gap-2 rounded px-1.5 py-1 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={form.roles.includes(code)}
+                          disabled={protectedAdminRole || (!isSysAdmin && USER_ADMIN_ROLES.includes(code))}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setForm((previous) => ({
+                              ...previous,
+                              roles: checked ? [...previous.roles, code] : previous.roles.filter((role) => role !== code),
+                            }));
+                          }}
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">

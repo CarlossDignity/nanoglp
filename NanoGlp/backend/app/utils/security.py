@@ -15,7 +15,7 @@ from app.models.role_permission import (
     derive_menus_from_screen_permissions,
     get_role_permission_map,
 )
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, has_role, user_role_codes
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -62,8 +62,7 @@ def is_yigit_kadir(user: Optional[User]) -> bool:
     if user is None:
         return False
     uname = (getattr(user, "username", "") or "").strip().lower()
-    role = user.role.value if hasattr(user.role, "value") else str(user.role or "")
-    return uname in YIGIT_USERNAMES and role.strip().upper() == "SYSADMIN"
+    return uname in YIGIT_USERNAMES and has_role(user, "SYSADMIN")
 
 MANAGEMENT_MENU_KEYS = {"dashboard", "samples", "upload", "planning", "personnel", "studies", "conflicts", "settings"}
 
@@ -111,57 +110,45 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 
 def enrich_user_with_permissions(user: User, db: Session) -> User:
-    """User nesnesine veritabanındaki aktif RolePermission ve kullanıcıya özel ekran yetkilerini (NONE | READ | WRITE) ekler."""
-    try:
-        role_code = user.role.value if hasattr(user.role, "value") else str(user.role)
-        perm_map = get_role_permission_map(db)
-        rp = perm_map.get(role_code)
-        if rp is not None:
-            user.role_label = rp.role_label
-            base_sp = build_screen_permissions(rp.screen_permissions, rp.allowed_menus, bool(rp.is_read_only))
+    """Birden fazla rolün ekran erişimini birleştirir ve kullanıcıya özel ayarı uygular."""
+    levels = {"NONE": 0, "READ": 1, "WRITE": 2}
+    codes = user_role_codes(user)
+    perm_map = get_role_permission_map(db)
+    effective_sp = build_screen_permissions(None, [], False)
+    labels = []
+    for code in codes:
+        role = perm_map.get(code)
+        if role is not None:
+            labels.append(role.role_label)
+            role_permissions = build_screen_permissions(role.screen_permissions, role.allowed_menus, bool(role.is_read_only))
         else:
-            user.role_label = role_code
+            labels.append(code)
             default_menus = (
                 ["my_tasks"]
-                if role_code in ("TECHNICIAN", "ANALYST")
+                if code in ("TECHNICIAN", "ANALYST")
                 else ["dashboard", "samples", "planning", "personnel", "studies", "conflicts"]
             )
-            default_ro = role_code in ("QA", "EXECUTIVE")
-            base_sp = build_screen_permissions(None, default_menus, default_ro)
+            role_permissions = build_screen_permissions(None, default_menus, code in ("QA", "EXECUTIVE"))
+        for menu, access in role_permissions.items():
+            effective_sp[menu] = max(effective_sp[menu], access, key=levels.__getitem__)
 
-        effective_sp = dict(base_sp)
-        custom_sp = getattr(user, "custom_screen_permissions", None)
-        if isinstance(custom_sp, dict):
-            for k, v in custom_sp.items():
-                lvl = str(v or "").strip().upper()
-                if k in effective_sp and lvl in VALID_ACCESS_LEVELS:
-                    effective_sp[k] = lvl
+    custom_sp = getattr(user, "custom_screen_permissions", None)
+    if isinstance(custom_sp, dict):
+        for menu, value in custom_sp.items():
+            access = str(value or "").strip().upper()
+            if menu in effective_sp and access in VALID_ACCESS_LEVELS:
+                effective_sp[menu] = access
 
-        if role_code == "SYSADMIN" or (getattr(user, "username", "") or "").strip().lower() == "yigit":
-            effective_sp["users"] = "WRITE"
+    if "SYSADMIN" in codes:
+        effective_sp["users"] = "WRITE"
 
-        allowed_menus, read_only_menus, write_menus, is_ro = derive_menus_from_screen_permissions(effective_sp)
-        user.screen_permissions = effective_sp
-        user.allowed_menus = allowed_menus
-        user.read_only_menus = read_only_menus
-        user.write_menus = write_menus
-        user.is_read_only = is_ro
-    except Exception:
-        role_code = user.role.value if hasattr(user.role, "value") else str(user.role)
-        user.role_label = role_code
-        default_menus = (
-            ["my_tasks"]
-            if role_code in ("TECHNICIAN", "ANALYST")
-            else ["dashboard", "samples", "planning", "personnel", "studies", "conflicts"]
-        )
-        default_ro = role_code in ("QA", "EXECUTIVE")
-        effective_sp = build_screen_permissions(None, default_menus, default_ro)
-        allowed_menus, read_only_menus, write_menus, is_ro = derive_menus_from_screen_permissions(effective_sp)
-        user.screen_permissions = effective_sp
-        user.allowed_menus = allowed_menus
-        user.read_only_menus = read_only_menus
-        user.write_menus = write_menus
-        user.is_read_only = is_ro
+    allowed_menus, read_only_menus, write_menus, is_read_only = derive_menus_from_screen_permissions(effective_sp)
+    user.role_label = " · ".join(labels)
+    user.screen_permissions = effective_sp
+    user.allowed_menus = allowed_menus
+    user.read_only_menus = read_only_menus
+    user.write_menus = write_menus
+    user.is_read_only = is_read_only
     return user
 
 
@@ -193,11 +180,10 @@ def get_current_user(
 
 def require_management_read(current_user: User = Depends(get_current_user)) -> User:
     """SYSADMIN, EXECUTIVE (GM/GMY), TFM, SD, PLANNING_COORDINATOR, ADMIN ve QA (salt okunur) erişebilir; TECHNICIAN erişemez."""
-    role_code = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
     allowed_menus = set(getattr(current_user, "allowed_menus", None) or [])
     has_dynamic_mgmt_menu = bool(allowed_menus & MANAGEMENT_MENU_KEYS)
 
-    if role_code not in MANAGEMENT_READ_ROLES and not has_dynamic_mgmt_menu:
+    if not has_role(current_user, *MANAGEMENT_READ_ROLES) and not has_dynamic_mgmt_menu:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Bu ekrana/veriye erişim yetkiniz bulunmamaktadır. Teknisyen rolü yalnızca kendi görevlerini görüntüleyebilir.",
@@ -210,7 +196,6 @@ def require_management_write(
     request: Request = None,
 ) -> User:
     """Ekran bazlı WRITE yetkisi olan kullanıcıların kayıt oluşturmasına veya güncellemesine izin verir; READ veya NONE engellenir."""
-    role_code = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
     screen_perms = getattr(current_user, "screen_permissions", None)
     if isinstance(screen_perms, dict) and request is not None:
         target_keys = _infer_target_menu_keys(str(getattr(request.url, "path", "")))
@@ -227,14 +212,14 @@ def require_management_write(
     if write_menus & MANAGEMENT_MENU_KEYS:
         return current_user
 
-    if role_code in ("QA", "EXECUTIVE") or is_ro:
+    if is_ro or set(user_role_codes(current_user)) <= {"QA", "EXECUTIVE"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Salt Okunur (İzleme Modu — QA / Üst Yönetim) rolü yalnızca izleme ve rapor indirme yetkisine sahiptir. Form gönderemez ve kayıt değiştiremez.",
         )
     allowed_menus = set(getattr(current_user, "allowed_menus", None) or [])
     has_dynamic_write = bool(allowed_menus & MANAGEMENT_MENU_KEYS) and not is_ro
-    if role_code not in MANAGEMENT_WRITE_ROLES and not has_dynamic_write:
+    if not has_role(current_user, *MANAGEMENT_WRITE_ROLES) and not has_dynamic_write:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Bu işlem için yönetim yazma yetkisi (SYSADMIN, TFM, Çalışma Yöneticisi veya Planlama Koordinatörü) gereklidir.",
@@ -244,9 +229,8 @@ def require_management_write(
 
 def require_user_admin(current_user: User = Depends(get_current_user)) -> User:
     """Yalnızca SYSADMIN (veya users menüsü açık yönetici) kullanıcı yönetimi (/api/v1/users) işlemlerini yapabilir."""
-    role_code = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
     allowed_menus = set(getattr(current_user, "allowed_menus", None) or [])
-    if role_code not in ("SYSADMIN", "ADMIN") and "users" not in allowed_menus:
+    if not has_role(current_user, *USER_ADMIN_ROLES) and "users" not in allowed_menus:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Kullanıcı yönetimi işlemlerine yalnızca Sistem Proje Yöneticisi (SYSADMIN) erişebilir.",
@@ -266,8 +250,7 @@ def require_yigit_kadir(current_user: User = Depends(get_current_user)) -> User:
 
 def require_sysadmin(current_user: User = Depends(get_current_user)) -> User:
     """Yalnızca SYSADMIN rol ve ekran yetki matrisini değiştirebilir."""
-    role_code = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    if role_code not in ("SYSADMIN", "ADMIN"):
+    if not has_role(current_user, *USER_ADMIN_ROLES):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Rol ve ekran yetki matrisi yönetimi yalnızca Sistem Yöneticisi (SYSADMIN) yetkisindedir.",

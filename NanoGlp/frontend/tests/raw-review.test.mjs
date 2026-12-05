@@ -33,7 +33,7 @@ await build({
       }, args => ({ path: args.path, namespace: 'raw-review' }));
       builder.onLoad({ filter: /.*/, namespace: 'raw-review' }, ({ path }) => {
         if (path.endsWith('AuthContext')) {
-          return { contents: 'export const useAuth = () => ({ user: { role: "STUDY_DIRECTOR" } });' };
+          return { contents: 'export const useAuth = () => ({ user: { role: "STUDY_DIRECTOR" }, roles: ["STUDY_DIRECTOR"], hasRole: (...roles) => roles.includes("STUDY_DIRECTOR") });' };
         }
         if (!path.endsWith('/api')) {
           return { contents: 'export default function UnusedView() { return null; }' };

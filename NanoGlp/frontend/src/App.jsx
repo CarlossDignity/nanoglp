@@ -28,8 +28,8 @@ import {
 
 function ConflictsPage({ conflicts, onRefresh }) {
   const { t } = usePreferences();
-  const { isReadOnly, role } = useAuth();
-  const canResolveConflicts = !isReadOnly && ['SYSADMIN', 'ADMIN', 'TFM'].includes(String(role || '').toUpperCase());
+  const { isReadOnly, hasRole } = useAuth();
+  const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const [activeTab, setActiveTab] = useState('CONFIRMED');
   const [reasonFilter, setReasonFilter] = useState('ALL');
   const [recomputing, setRecomputing] = useState(false);

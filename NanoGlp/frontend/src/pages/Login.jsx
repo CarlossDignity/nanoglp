@@ -6,7 +6,7 @@ import { ThemeLanguageControls, usePreferences } from '../state/PreferencesConte
 import { extractError } from '../services/api';
 
 export default function Login() {
-  const { isAuthenticated, role, login, defaultHomeRoute } = useAuth();
+  const { isAuthenticated, isTechnician, login, defaultHomeRoute } = useAuth();
   const { theme, t, syncUserLanguagePreference } = usePreferences();
   const navigate = useNavigate();
   const location = useLocation();
@@ -18,7 +18,7 @@ export default function Login() {
   const [error, setError] = useState(null);
 
   if (isAuthenticated) {
-    const target = role === 'TECHNICIAN' ? '/my-tasks' : defaultHomeRoute || '/';
+    const target = isTechnician ? '/my-tasks' : defaultHomeRoute || '/';
     return <Navigate to={target} replace />;
   }
 
@@ -33,7 +33,7 @@ export default function Login() {
       if (loggedUser?.username) {
         syncUserLanguagePreference(loggedUser.username);
       }
-      if (loggedUser.role === 'TECHNICIAN') {
+      if (loggedUser.allowed_menus?.length === 1 && loggedUser.allowed_menus[0] === 'my_tasks') {
         navigate('/my-tasks', { replace: true });
       } else {
         const fromPath = location.state?.from?.pathname;

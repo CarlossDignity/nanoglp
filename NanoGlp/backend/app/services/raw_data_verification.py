@@ -29,7 +29,7 @@ from app.models.raw_data_verification import (
 )
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
-from app.models.user import User
+from app.models.user import User, user_role_codes
 from app.utils.facility_time import FACILITY_TZ, facility_now, facility_today
 from app.services.templates import DEFAULT_TEMPLATE_CODE, PILOT_TEMPLATE_UNAVAILABLE, is_pilot_template
 
@@ -530,8 +530,9 @@ def authorize_study_access(
     step_id: int | None = None,
 ) -> None:
     """Rolün yanında kullanıcının ilgili çalışma ve göreve yetkisini sunucuda doğrular."""
-    role = _role_str(user)
-    is_mgmt = role in MANAGEMENT_WIDE_ROLES
+    roles = set(user_role_codes(user))
+    operator_roles = roles - NON_OPERATOR_ROLES
+    is_mgmt = bool(roles & MANAGEMENT_WIDE_ROLES)
 
     user_assigned_steps = (
         db.query(StudyStep)
@@ -540,9 +541,12 @@ def authorize_study_access(
         .all()
     )
     assigned_step_ids = {s.id for s in user_assigned_steps}
-    is_assigned_sd = study.study_director_id is not None and int(study.study_director_id) == int(user.id)
+    is_assigned_sd = "STUDY_DIRECTOR" in roles and study.study_director_id == user.id
+    if not is_assigned_sd:
+        operator_roles.discard("STUDY_DIRECTOR")
+    assigned_operator_only = operator_roles <= {"TECHNICIAN", "ANALYST", "TECH", "VET"}
     is_assigned_qa = (
-        role == "QA"
+        "QA" in roles
         and (study.qa_officer_id is None or int(study.qa_officer_id) == int(user.id))
     )
 
@@ -560,9 +564,9 @@ def authorize_study_access(
         raise VerificationServiceError(PILOT_TEMPLATE_UNAVAILABLE, status_code=422)
 
     if action == "MANUAL_ENTRY":
-        if role in NON_OPERATOR_ROLES or getattr(user, "is_read_only", False):
+        if not operator_roles or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol manuel ham veri girişi veya düzeltmesi yapamaz.", status_code=403)
-        if role in ("TECHNICIAN", "ANALYST"):
+        if assigned_operator_only:
             if step_id is not None and step_id not in assigned_step_ids:
                 raise VerificationServiceError(
                     "Yalnızca size atanmış görev adımlarına ait formlarda veri girişi yapabilirsiniz.",
@@ -573,14 +577,14 @@ def authorize_study_access(
         return
 
     if action == "SCAN_UPLOAD":
-        if role in NON_OPERATOR_ROLES or getattr(user, "is_read_only", False):
+        if not operator_roles or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol tarama yükleyemez.", status_code=403)
-        if role in ("TECHNICIAN", "ANALYST") and not assigned_step_ids:
+        if assigned_operator_only and not assigned_step_ids:
             raise VerificationServiceError("Yalnızca görevli olduğunuz çalışmalara tarama yükleyebilirsiniz.", status_code=403)
         return
 
     if action == "REVIEW":
-        if role in NON_REVIEWER_ROLES:
+        if not roles.difference(NON_REVIEWER_ROLES):
             raise VerificationServiceError("Bu rol ikinci kişi veri doğrulama veya inceleme yapamaz.", status_code=403)
         return
 

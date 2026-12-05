@@ -18,7 +18,7 @@ await build({ stdin: { contents: `export { default as Planning } from '../src/pa
   plugins: [{ name: 'planning-boundaries', setup(b) {
     b.onResolve({ filter: /state\/AuthContext$|^react-router-dom$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path.endsWith('AuthContext')
-      ? 'export const useAuth = () => ({ isReadOnly: true, role: "QA", isExecutive: false });'
+      ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ isReadOnly: true, role: "QA", isExecutive: false, hasRole: (...roles) => roles.includes("QA") });'
       : 'export const useLocation = () => ({search: "", state: null}); export const useNavigate = () => () => {};' }));
   } }],
 });

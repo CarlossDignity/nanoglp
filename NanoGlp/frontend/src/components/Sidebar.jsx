@@ -40,13 +40,13 @@ export const ALL_NAV_SECTIONS = [
 ];
 
 export default function Sidebar({ badges = {} }) {
-  const { allowedMenus, isReadOnly, isExecutive, role, getScreenAccess } = useAuth();
+  const { allowedMenus, isReadOnly, isExecutive, isSysAdmin, getScreenAccess } = useAuth();
   const { t } = usePreferences();
 
   const sections = ALL_NAV_SECTIONS.map((sec) => ({
     ...sec,
     items: sec.items.filter((item) =>
-      item.sysadminOnly ? ['SYSADMIN', 'ADMIN'].includes(role) : allowedMenus.includes(item.menuKey)
+      item.sysadminOnly ? isSysAdmin : allowedMenus.includes(item.menuKey)
     ),
   })).filter((sec) => sec.items.length > 0);
 

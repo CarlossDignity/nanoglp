@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models.user import User
+from app.models.user import User, user_role_codes
 from app.schemas.user import UserOut, PersonnelCreate, PersonnelContactUpdate, validate_username_format
 from app.models.audit_log import AuditLog
 from sqlalchemy.exc import IntegrityError
@@ -15,10 +15,6 @@ router = APIRouter(prefix="/personnel", tags=["Personel Yönetimi"])
 
 _TR_MAP = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 EXCLUDED_PERSONNEL_ROLES = {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
-
-
-def _role_str(user: User) -> str:
-    return (user.role.value if hasattr(user.role, "value") else str(user.role or "")).strip().upper()
 
 
 def _derive_unique_username(db: Session, full_name: str) -> str:
@@ -40,7 +36,7 @@ def get_all_personnel(
     rows = db.query(User).order_by(User.id).all()
     return [
         u for u in rows
-        if _role_str(u) not in EXCLUDED_PERSONNEL_ROLES and (u.username or "").strip().lower() != "yigit"
+        if set(user_role_codes(u)) - EXCLUDED_PERSONNEL_ROLES and (u.username or "").strip().lower() != "yigit"
     ]
 
 
@@ -103,7 +99,7 @@ def update_personnel_contact(
     current_user: User = Depends(require_management_write),
 ):
     user = db.get(User, user_id)
-    if user is None or _role_str(user) in EXCLUDED_PERSONNEL_ROLES:
+    if user is None or not set(user_role_codes(user)).difference(EXCLUDED_PERSONNEL_ROLES):
         raise HTTPException(status_code=404, detail="Personel bulunamadı.")
     values = payload.model_dump(exclude_unset=True)
     if values.get("email"):
