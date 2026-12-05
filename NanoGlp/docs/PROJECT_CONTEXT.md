@@ -307,3 +307,7 @@ Excel/CSV ile toplu kayıt ekleme, güncelleme ve Numune & Çalışma Takip list
 ## Ham veri inceleme kararları
 
 İkinci kişi kaynak PDF'yi kontrol ettikten sonra eşleşen bir kaydı tek adımda doğrulayabilir. Uygulama kullanılan manuel giriş ve PDF sürümleriyle birlikte standart eşleşme açıklamasını denetim izine ekler. Uyuşmazlık varken doğrulama, dijital kaydı düzeltmeye iade, yeni tarama isteme ve kâğıt kaydın düzeltilmesini isteme için açıklama zorunludur. [Pilot taslak PR kontrolleri](https://github.com/CarlossDignity/nanoglp/pull/21/checks).
+
+## Taslak rapor indirme geri bildirimi
+
+Çalışma kartında Word indirme engellenirse sunucunun yapılandırılmış hata mesajı düğmenin altında görünür. Zorunlu ham veri ve PDF koşulları üç rapor indirme yolunda uygulanır. Sentetik yerel kabul senaryosu, yeterli veri olduğunda Hayvan 01 aklimatizasyon ağırlığının (1232 g) Word tablosundaki doğru hücreye aktarıldığını denetler. [Pilot taslak PR kontrolleri](https://github.com/CarlossDignity/nanoglp/pull/21/checks).

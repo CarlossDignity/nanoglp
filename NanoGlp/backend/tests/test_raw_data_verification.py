@@ -644,7 +644,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         today = date(2026, 11, 25)
         raw_tpls = {
             "FM084": [
-                {"page_key": "FM084-P1", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
             ],
             "FM090": [
                 {"page_key": "FM090-P1", "day": 0, "row_key": "DAY-0", "field_key": "morning_mortality", "step_order": 1, "expected_date": today.isoformat()},
@@ -680,16 +680,16 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             db.close()
 
         with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 14, 0)):
-            # Yalnız FM.084 tamamlanır ve doğrulanır (3520 g)
+            # Yalnız FM.084 tamamlanır ve doğrulanır (1232 g)
             self.client.post(
                 f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
                 headers=self.op_headers,
-                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3520", "step_id": steps[1]},
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "1232", "step_id": steps[1]},
             )
             self._upload_with_mock_ocr(
                 study_id,
-                _make_synthetic_pdf(["SYNTH-F1-006 FM084=3520"]),
-                {"page_count": 1, "ocr_status": "COMPLETED", "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-006", "detected_page_key": "FM084-P1", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3520", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}]},
+                _make_synthetic_pdf(["SYNTH-F1-006 FM084=1232"]),
+                {"page_count": 1, "ocr_status": "COMPLETED", "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-006", "detected_page_key": "FM084-P1", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "1232", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}]},
                 form_code="FM084",
                 filename="fm084.pdf",
             )
@@ -698,6 +698,18 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 headers=self.sd_headers,
                 json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "FM.084 doğrulandı"},
             )
+
+            draft_paths = (
+                (f"/api/v1/studies/{study_id}/raw-verification/draft-report", "GET"),
+                (f"/api/v1/studies/{study_id}/fm084/draft", "GET"),
+                (f"/api/v1/studies/{study_id}/fm084/{legacy_doc_id}/draft", "POST"),
+            )
+            for url, method in draft_paths:
+                response = self.client.request(method, url, headers=self.sd_headers)
+                self.assertEqual(response.status_code, 409, f"{method} {url}: {response.text}")
+                detail = response.json()["detail"]
+                self.assertEqual(detail["code"], "MISSING_RAW_DATA_OR_SCAN")
+                self.assertTrue(any("FM090" in reason for reason in detail["blocking_reasons"]))
 
             # FM.084 tamam, FM.090 eksikken final onay 409 ile engellenir!
             blocked = self.client.post(
@@ -758,19 +770,18 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(rel.status_code, 200, rel.text)
             self.assertEqual(rel.json()["draft_approval_id"], draft_app_id)
 
-            # ÜÇ GÖRÜNÜR WORD İNDİRME YOLUNUN TAMAMI eski 9999 yerine doğrulanmış 3520 değerini ve izlenebilirliği üretir!
-            for url, method in (
-                (f"/api/v1/studies/{study_id}/raw-verification/draft-report", "GET"),
-                (f"/api/v1/studies/{study_id}/fm084/draft", "GET"),
-                (f"/api/v1/studies/{study_id}/fm084/{legacy_doc_id}/draft", "POST"),
-            ):
+            # ÜÇ GÖRÜNÜR WORD İNDİRME YOLUNUN TAMAMI eski 9999 yerine doğrulanmış 1232 değerini ve izlenebilirliği üretir!
+            for url, method in draft_paths:
                 resp = self.client.request(method, url, headers=self.sd_headers)
                 self.assertEqual(resp.status_code, 200, f"{method} {url}: {resp.text}")
                 docx_obj = DocxDocument(io.BytesIO(resp.content))
+                first_animal = docx_obj.tables[17].rows[1].cells
+                self.assertEqual(first_animal[0].text, "01")
+                self.assertEqual(first_animal[2].text, "1232 g")
                 full_txt = "\n".join(p.text for p in docx_obj.paragraphs)
                 table_txt = "\n".join(c.text for t in docx_obj.tables for r in t.rows for c in r.cells)
                 combined = full_txt + "\n" + table_txt
-                self.assertIn("3520", combined, f"{url} doğrulanmış 3520 değerini içermeli")
+                self.assertIn("1232", combined, f"{url} doğrulanmış 1232 değerini içermeli")
                 self.assertNotIn("9999", combined, f"{url} eski 9999 değerini sessizce kullanmamalı!")
                 self.assertIn("Manual Entry #", full_txt)
                 self.assertIn("RABBIT-ROOM-2026-11", full_txt)

@@ -27,7 +27,6 @@ import {
 } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
-import { translateText } from '../i18n/translations';
 import StudyRawDataModal from '../components/StudyRawDataModal';
 import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 
@@ -62,7 +61,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const [actionNotice, setActionNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
-  const [downloadingReportId, setDownloadingReportId] = useState(null);
+  const [reportDownloads, setReportDownloads] = useState({});
   const [fm084Study, setFm084Study] = useState(null);
   const [fm084InitialTab, setFm084InitialTab] = useState('FM084');
   const [scheduleModalStudy, setScheduleModalStudy] = useState(null);
@@ -412,26 +411,32 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               </div>
               <button
                 type="button"
-                disabled={downloadingReportId === study.id}
+                disabled={reportDownloads[study.id]?.pending}
                 onClick={async () => {
-                  setDownloadingReportId(study.id);
+                  setReportDownloads(current => ({ ...current, [study.id]: { pending: true } }));
+                  let error = '';
                   try {
                     await downloadStudyReportDocx(study.id, study.study_code);
                   } catch (err) {
-                    window.alert(translateText(await extractBlobError(err, 'Study Report indirilemedi.')));
+                    error = await extractBlobError(err, 'Taslak rapor indirilemedi.');
                   } finally {
-                    setDownloadingReportId(null);
+                    setReportDownloads(current => ({ ...current, [study.id]: { pending: false, error } }));
                   }
                 }}
                 className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg px-3 py-2 transition disabled:opacity-50"
               >
-                {downloadingReportId === study.id ? (
+                {reportDownloads[study.id]?.pending ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>Study Report İndir (.docx)</span>
               </button>
+              {reportDownloads[study.id]?.error && (
+                <p role="alert" className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
+                  {reportDownloads[study.id].error}
+                </p>
+              )}
               {isYigit && (
                 <button
                   type="button"

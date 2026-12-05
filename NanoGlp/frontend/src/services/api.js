@@ -360,12 +360,12 @@ export const extractBlobError = async (err, fallback = 'İşlem başarısız.') 
   if (data instanceof Blob) {
     try {
       const parsed = JSON.parse(await data.text());
-      if (typeof parsed?.detail === 'string') return parsed.detail;
+      return extractError({ response: { data: parsed } }, fallback);
     } catch {
-
+      return fallback;
     }
   }
-  return err?.response?.data?.detail && typeof err.response.data.detail === 'string' ? err.response.data.detail : fallback;
+  return extractError(err, fallback);
 };
 
 
@@ -374,7 +374,7 @@ export const extractError = (err, fallback = 'Beklenmeyen bir hata oluştu.') =>
   if (!detail) return err?.message === 'Network Error' ? 'Backend servisine ulaşılamıyor (localhost:8000).' : fallback;
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail)) return detail.map((d) => d.msg).join(' • ');
-  if (typeof detail === 'object' && detail.message) return detail.message;
+  if (typeof detail === 'object' && typeof detail.message === 'string') return detail.message;
   return fallback;
 };
 

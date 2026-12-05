@@ -43,7 +43,7 @@ jobs:
           node-version: '20'
       - run: npm ci
       - run: npm run build
-      - run: node --test tests/sample-tracking-status.test.mjs tests/planning-export.test.mjs tests/raw-review.test.mjs
+      - run: node --test tests/sample-tracking-status.test.mjs tests/planning-export.test.mjs tests/raw-review.test.mjs tests/report-download.test.mjs
   docker-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 15
