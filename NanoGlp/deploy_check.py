@@ -76,7 +76,6 @@ def main() -> None:
             "/api/v1/samples",
             "/api/samples",
             "/api/v1/samples/next-code",
-            "/api/v1/samples/export-excel",
             "/api/v1/planning/summary",
             "/api/v1/planning/calendar",
             "/api/v1/planning/workload",
@@ -136,10 +135,6 @@ def main() -> None:
             "username": "u_test", "full_name": "Test", "role": "TECHNICIAN", "password": "Password123!"
         }).status_code == 403, "QA POST /users → 403")
         ok(client.delete("/api/v1/samples/1", headers=h_qa).status_code == 403, "QA DELETE /samples/{id} → 403")
-        ok(client.post("/api/v1/samples/import-excel", headers=h_tech,
-                       files={"file": ("test.csv", b"GLP No\nGLP1\n", "text/csv")}).status_code == 403,
-           "Teknisyen POST /samples/import-excel → 403")
-
         print("\n[2] BRUTE-FORCE (RATE LIMITING -> HTTP 429) VE ŞİFRE DEĞİŞTİRME TESTİ")
         attacker_ip = "203.0.113.99"
         for i in range(5):
@@ -201,7 +196,7 @@ def main() -> None:
                                files={"file": ("sahte_belge.pdf", b"MZ\x90\x00WindowsExecutableDisguisedAsPdf", "application/pdf")})
         ok(fake_pdf.status_code == 415, "PDF uzantılı çalıştırılabilir (MZ magic bytes) sahte dosya reddedildi → 415")
 
-        fake_xlsx = client.post("/api/v1/samples/import-excel", headers=h_tfm,
+        fake_xlsx = client.post("/api/v1/documents/upload", headers=h_tfm,
                                 files={"file": ("sahte_tablo.xlsx", b"NOT_A_VALID_ZIP_OR_XLSX_HEADER", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
         ok(fake_xlsx.status_code == 415, "Geçersiz başlığa sahip sahte .xlsx dosyası reddedildi → 415")
 

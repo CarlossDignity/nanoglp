@@ -72,7 +72,7 @@ class ReviewDecisionInput(BaseModel):
     row_key: str = Field(..., min_length=1, max_length=80)
     field_key: str = Field(..., min_length=1, max_length=80)
     decision: str = Field(..., min_length=3, max_length=40)
-    reason: str = Field(..., min_length=3, max_length=1000)
+    reason: str = Field("", max_length=1000)
     expected_manual_version_id: Optional[int] = None
     expected_manual_version: Optional[int] = Field(None, ge=1)
     expected_scan_page_id: Optional[int] = None

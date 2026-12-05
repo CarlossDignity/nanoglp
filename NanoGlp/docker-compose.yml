@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   nanolab-glp:
     build:
@@ -17,10 +15,17 @@ services:
       - DATABASE_URL=sqlite:////app/backend/data/nanolab_glp.db
       - UPLOAD_DIR=/app/backend/uploads
     volumes:
-      # Mevcut veriler için önce docs/docker-data-migration.md yönergesini izleyin.
-      # SQLite WAL veritabanı ve yüklenen PDF/Excel belgeleri için kalıcı (persistent) disk alanları
-      - ./backend/data:/app/backend/data
-      - ./backend/uploads:/app/backend/uploads
+      # Mevcut disk bağlarını koru. Yanlış veya eksik host yolu boş dizin oluşturmamalı.
+      - type: bind
+        source: ./backend/data
+        target: /app/backend/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backend/uploads
+        target: /app/backend/uploads
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/v1/health"]
       interval: 30s

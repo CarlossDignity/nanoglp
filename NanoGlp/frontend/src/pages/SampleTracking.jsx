@@ -10,8 +10,6 @@ import {
   deleteSample,
   resetAllOperationalData,
   planSample,
-  importSamplesExcel,
-  exportSamplesExcel,
   sampleWorkflowAction,
   downloadSampleStudyPlan,
   getSampleDocuments,
@@ -270,8 +268,6 @@ export default function SampleTracking() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [importResult, setImportResult] = useState(null);
-  const [bulkResult, setBulkResult] = useState(null);
   const [busy, setBusy] = useState({});
   const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', overdue: false, subPhase: 'ALL' });
 
@@ -288,7 +284,6 @@ export default function SampleTracking() {
   const [docBusy, setDocBusy] = useState(false);
   const [docResult, setDocResult] = useState(null);
   const [docList, setDocList] = useState([]);
-  const fileRef = useRef(null);
 
   const perms = data?.permissions || {};
 
@@ -624,49 +619,6 @@ export default function SampleTracking() {
     }
   };
 
-  const handleImport = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setError(null);
-    setNotice(null);
-    setImportResult(null);
-    setBusyKey('import', true);
-    try {
-      const res = await importSamplesExcel(file);
-      setData(res.data.data);
-      const r = res.data;
-      setImportResult(r);
-      const processedCount = r.processed_rows ?? ((r.created ?? 0) + (r.updated ?? 0) + (r.unchanged ?? 0));
-      const skippedRows = r.skipped_rows || [];
-      const skippedCount = r.skipped ?? skippedRows.length;
-      const failedCount = r.failed ?? r.errors?.length ?? 0;
-      const skippedSummary = skippedRows.length
-        ? ` Aktarılmayan satırlar: ${skippedRows
-            .slice(0, 3)
-            .map((sr) => `${sr.sheet} satır ${sr.row} (${sr.raw_code}): ${sr.reason}`)
-            .join(' • ')}${skippedRows.length > 3 ? ' …' : ''}`
-        : '';
-      if (skippedCount > 0 || failedCount > 0) {
-        setNotice(
-          `Kısmi aktarım (${file.name}): ${processedCount} işlenen (${r.created} yeni, ${r.updated} değişen, ${r.unchanged ?? 0} değişmeyen), ${skippedCount} aktarılmayan` +
-            (failedCount ? `, ${failedCount} hatalı` : '') +
-            `, ${r.review_required ?? 0} inceleme gerektiren kayıt.` +
-            skippedSummary +
-            (r.errors?.length ? ` Uyarılar: ${r.errors.slice(0, 3).join(' • ')}${r.errors.length > 3 ? ' …' : ''}` : '')
-        );
-      } else {
-        setNotice(
-          `${file.name}: ${processedCount} işlenen (${r.created} yeni, ${r.updated} değişen, ${r.unchanged ?? 0} değişmeyen), 0 aktarılmayan, ${r.review_required ?? 0} inceleme gerektiren kayıt.`
-        );
-      }
-    } catch (err) {
-      setError(extractError(err, 'Dosya içe aktarılamadı.'));
-    } finally {
-      setBusyKey('import', false);
-    }
-  };
-
   const handleConfirmDeleteRow = async () => {
     if (!deletingRow) return;
     setError(null);
@@ -704,24 +656,6 @@ export default function SampleTracking() {
     }
   };
 
-  const handleExportExcel = async () => {
-    setError(null);
-    setBusyKey('export', true);
-    try {
-      await exportSamplesExcel();
-      setNotice(
-        t(
-          `${items.length} çalışmanın güncel takip listesi Excel (.xlsx) olarak indirildi.`,
-          `Current tracking list of ${items.length} studies downloaded as Excel (.xlsx).`
-        )
-      );
-    } catch (err) {
-      setError(await extractBlobError(err, t('Excel dosyası indirilemedi.', 'Excel file could not be downloaded.')));
-    } finally {
-      setBusyKey('export', false);
-    }
-  };
-
   /* ---------------- Render ---------------- */
   const ghostBtn =
     'inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white rounded px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap';
@@ -741,19 +675,6 @@ export default function SampleTracking() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={handleImport} />
-          {isYigit && (
-            <button type="button" className={ghostBtn} disabled={busy.export} onClick={handleExportExcel}>
-              {busy.export && <Loader2 className="w-3 h-3 animate-spin" />}
-              Excel (.xlsx) İndir
-            </button>
-          )}
-          {isYigit && perms.can_excel_import && !isReadOnly && (
-            <button type="button" className={ghostBtn} disabled={busy.import} onClick={() => fileRef.current?.click()}>
-              {busy.import && <Loader2 className="w-3 h-3 animate-spin" />}
-              Excel (.xlsx / .csv) İçe Aktar
-            </button>
-          )}
           {isYigit && (
             <button
               type="button"
@@ -764,7 +685,7 @@ export default function SampleTracking() {
               <Trash2 className="w-3.5 h-3.5" /> Tüm Verileri Sıfırla
             </button>
           )}
-          {perms.can_import && !isReadOnly && (
+          {perms.can_create && !isReadOnly && (
             <button type="button" className={ghostBtn} onClick={() => openDrawer('new')}>
               <Plus className="w-3 h-3" /> Yeni Kayıt
             </button>
@@ -774,99 +695,11 @@ export default function SampleTracking() {
 
       {error && <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 rounded">{error}</div>}
       {notice && (
-        <div
-          data-testid="import-notice-banner"
-          className={`border px-3 py-2 text-xs rounded flex items-start justify-between gap-3 ${
-            importResult && ((importResult.skipped ?? importResult.skipped_rows?.length ?? 0) > 0 || (importResult.failed ?? importResult.errors?.length ?? 0) > 0)
-              ? 'border-amber-300 bg-amber-50 text-amber-900'
-              : 'border-slate-200 bg-white text-slate-700'
-          }`}
-        >
+        <div className="border border-slate-200 bg-white text-slate-700 px-3 py-2 text-xs rounded flex items-start justify-between gap-3">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} className="text-slate-400 hover:text-slate-700" aria-label="Kapat">
             <X className="w-3.5 h-3.5" />
           </button>
-        </div>
-      )}
-      {importResult && (importResult.skipped_rows?.length > 0 || (importResult.skipped ?? 0) > 0) && (
-        <div data-testid="import-skipped-rows" className="border border-amber-300 bg-amber-50/70 rounded p-3 text-xs text-amber-950 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
-            <span>Aktarılmayan satırlar (çalışma kodu beklenen / eksik kayıtlar)</span>
-            <span>
-              İşlenen satır: {importResult.processed_rows ?? ((importResult.created ?? 0) + (importResult.updated ?? 0) + (importResult.unchanged ?? 0))} · Aktarılmayan satır: {importResult.skipped ?? importResult.skipped_rows?.length ?? 0}
-            </span>
-          </div>
-          {importResult.skipped_rows?.length > 0 && (
-            <div className="overflow-auto max-h-60">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-amber-200 text-amber-900">
-                    <th className="py-1 pr-3">Sekme</th>
-                    <th className="py-1 pr-3">Excel Satırı</th>
-                    <th className="py-1 pr-3">Ham Kod</th>
-                    <th className="py-1">Gerekçe</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importResult.skipped_rows.map((row, idx) => (
-                    <tr key={`${row.sheet}-${row.row}-${idx}`} className="border-t border-amber-200/70">
-                      <td className="py-1 pr-3">{row.sheet}</td>
-                      <td className="py-1 pr-3 font-mono">
-                        Satır {row.row}
-                        {row.serial_no != null ? ` (Sıra No ${row.serial_no})` : ''}
-                      </td>
-                      <td className="py-1 pr-3 font-mono font-semibold">{row.raw_code}</td>
-                      <td className="py-1">{row.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-      {importResult && (
-        <details className="border rounded p-3 text-xs bg-white">
-          <summary>
-            Excel aktarım farkları ve inceleme notları (İşlenen: {importResult.processed_rows ?? ((importResult.created ?? 0) + (importResult.updated ?? 0) + (importResult.unchanged ?? 0))}, Aktarılmayan: {importResult.skipped ?? importResult.skipped_rows?.length ?? 0})
-          </summary>
-          <div className="overflow-auto max-h-96">
-            <table className="w-full text-left mt-2">
-              <thead><tr><th>Çalışma</th><th>Alan / kayıt</th><th>Eski değer</th><th>Excel değeri</th><th>Sonuç</th></tr></thead>
-              <tbody>{[...(importResult.changes || []), ...(importResult.reviews || [])].map((row, i) => (
-                <tr key={i} className="border-t">
-                  <td>{row.study_code}</td><td>{row.field} ({row.target})</td>
-                  <td className="break-all">{JSON.stringify(row.old_value)}</td>
-                  <td className="break-all">{JSON.stringify(row.excel_value)}</td>
-                  <td>{row.reason || 'Güncellendi'}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-            {(importResult.scheduling || []).map(row => <p key={row.study_code}>{row.study_code}: {row.reason}</p>)}
-            {(importResult.errors || []).map((error, i) => <p key={i} className="text-red-700">{error}</p>)}
-          </div>
-        </details>
-      )}
-      {bulkResult?.results?.length > 0 && (
-        <div className="border border-slate-200 bg-white rounded text-xs divide-y divide-slate-100">
-          {bulkResult.results.map((r) => (
-            <div key={r.study_code} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-mono font-semibold text-slate-900">{r.study_code}</span>
-              {r.ok ? (
-                <>
-                  <span className="font-mono tabular-nums text-slate-600">
-                    {fmtD(r.start)} → {fmtD(r.end)}
-                  </span>
-                  <span className="text-slate-500">
-                    {r.critical_conflicts ? `${r.critical_conflicts} kritik` : '0 kritik'} · {r.warning_conflicts || 0} uyarı
-                  </span>
-                  {r.auto_schedule_notice?.text && <span className="text-amber-800">{r.auto_schedule_notice.text}</span>}
-                </>
-              ) : (
-                <span className="text-red-700">{r.error}</span>
-              )}
-            </div>
-          ))}
         </div>
       )}
 

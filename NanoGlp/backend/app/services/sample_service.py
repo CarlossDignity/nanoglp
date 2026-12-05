@@ -1,11 +1,9 @@
 # Developer & Designer: Vioniqa
 import copy
-import csv
-import io
 import re
 import unicodedata
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -16,8 +14,15 @@ from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User, UserRole
 from app.utils.security import is_yigit_kadir
 from app.utils.facility_time import facility_today
-from app.services.capacity_service import get_auto_schedule_notice, next_business_day, require_available_manual_start
-from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, get_template, resolve_template_code
+from app.services.capacity_service import get_auto_schedule_notice, require_available_manual_start
+from app.services.templates import (
+    DEFAULT_TEMPLATE_CODE,
+    PILOT_TEMPLATE_UNAVAILABLE,
+    TEMPLATES,
+    get_template,
+    is_pilot_template,
+    resolve_template_code,
+)
 
 SUPER_ROLES = {"SYSADMIN", "ADMIN"}
 PLAN_ROLES = {"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"}
@@ -71,8 +76,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
             "can_edit_trm": False,
             "can_view_planning": False,
             "can_plan": False,
-            "can_import": False,
-            "can_excel_import": False,
+            "can_create": False,
             "can_delete": False,
             "can_upload_documents": False,
             "can_assign_planning": False,
@@ -104,8 +108,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
             "can_edit_trm": False,
             "can_view_planning": can_view_planning,
             "can_plan": False,
-            "can_import": False,
-            "can_excel_import": False,
+            "can_create": False,
             "can_delete": False,
             "can_upload_documents": False,
             "can_assign_planning": False,
@@ -126,8 +129,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "can_edit_trm": is_super or r in TRM_ROLES or r in {"SALES", "TFM"},
         "can_view_planning": can_view_planning,
         "can_plan": is_super or r == "PLANNING_COORDINATOR",
-        "can_import": is_super or r in {"SALES", "TFM"},
-        "can_excel_import": is_yigit_kadir(user),
+        "can_create": is_super or r in {"SALES", "TFM"},
         "can_delete": is_yigit_kadir(user),
         "can_upload_documents": is_super or r in TRM_ROLES or r in {"SALES", "TFM"},
         "can_assign_planning": is_super or r in {"PLANNING_COORDINATOR", "SALES", "TFM"},
@@ -146,23 +148,13 @@ def norm_key(s: Any) -> str:
     return re.sub(r"[^a-z0-9]+", " ", _ascii(s).lower()).strip()
 
 
-def parse_date_any(v: Any, epoch: Any = None) -> Optional[date]:
+def parse_date_any(v: Any) -> Optional[date]:
     if v is None or v == "" or isinstance(v, bool):
         return None
     if isinstance(v, datetime):
         return v.date()
     if isinstance(v, date):
         return v
-    if isinstance(v, (int, float)):
-        if 1 <= float(v) <= 2958465:
-            from openpyxl.utils.datetime import WINDOWS_EPOCH, from_excel
-
-            dt = from_excel(v, epoch=epoch or WINDOWS_EPOCH)
-            if isinstance(dt, datetime):
-                return dt.date()
-            if isinstance(dt, date):
-                return dt
-        return None
     s = re.sub(r"\s+", " ", str(v)).strip()
     if not s or s == "-" or norm_key(s) in ("baslandi", "baslanmadi", "planning", "beklemede"):
         return None
@@ -254,8 +246,6 @@ def _approvals_done(state: Dict[str, Any]) -> bool:
     ap = state.get("approvals") or {}
     return all(k in ap for k in APPROVAL_ROLES)
 
-
-REFERENCE_DATE = date(2026, 11, 3)
 
 SPONSOR_AGREEMENT_CATALOG: Dict[str, Dict[str, Any]] = {
     "toxlab": {
@@ -399,8 +389,41 @@ def classify_animal_consumable_status(raw_status: Optional[str]) -> Dict[str, An
     }
 
 
+def _legacy_sponsor_category(f: Any) -> str:
+    k = norm_key(f)
+    for token, cat in (
+        ("db medikal", "db"),
+        ("disera", "disera"),
+        ("saniter", "saniter"),
+        ("inceler", "saniter"),
+        ("alkan", "alkan"),
+        ("medfors", "medfors"),
+        ("inovabella", "inovabella"),
+        ("elisa", "elisa"),
+        ("toxlab", "toxlab"),
+        ("t lab", "toxlab"),
+        ("plasti", "plastimed"),
+        ("meditera", "meditera"),
+        ("forenscope", "forenscope"),
+        ("acto", "acto"),
+        ("merken", "merken"),
+        ("turkuaz", "turkuaz"),
+        ("burak", "burak"),
+        ("global", "global"),
+        ("biomeks", "biomeks"),
+        ("inter", "inter"),
+        ("tria", "tria"),
+        ("sonomed", "sonomed"),
+        ("aksu", "aksu"),
+        ("ortosem", "ortosem"),
+    ):
+        if token in k:
+            return cat
+    return k.split()[0] if k else ""
+
+
 def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
-    """Use study-level contract data, with legacy lookup only for Excel imports."""
+    """Read saved contracts and retain historical deadlines on previously imported records."""
     wf = dict(sample.workflow or {})
     stored_contract = wf.get("_contract") or {}
     ag_date = sample.study_agreement_date or parse_date_any(stored_contract.get("agreement_date"))
@@ -412,7 +435,7 @@ def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
     fk = None
     if wf.get("_excel_source"):
         for cand in (sample.billing_company, sample.sponsor_name):
-            c_fk = _wf_firm_cat(cand)
+            c_fk = _legacy_sponsor_category(cand)
             if c_fk in SPONSOR_AGREEMENT_CATALOG:
                 fk = c_fk
                 break
@@ -873,21 +896,33 @@ def apply_field_updates(sample: SampleRecord, payload: Dict[str, Any], fields: T
     return changed
 
 
+_SAMPLE_TO_STUDY_FIELDS = {
+    "sponsor_name": "sponsor_name",
+    "test_item_name": "test_item_name",
+    "lot_no": "test_item_batch",
+    "expiry_date": "expiry_date",
+    "manufacture_date": "manufacture_date",
+    "storage_condition": "test_item_storage_condition",
+    "requested_analysis": "test_type",
+}
+
+
 def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_fields) -> List[str]:
     """Sync only submitted shared facts; never create a Study or touch its plan.
 
-    Manual empty values explicitly clear nullable fields, unlike ambiguous blank
-    Excel cells. A linked Study's mandatory product name cannot be cleared.
-    The caller owns the transaction for this sample and all related records.
+    Manual empty values can clear nullable fields. A linked Study's product name
+    remains required. The caller owns the transaction for all affected records.
     """
-    from app.services.excel_refresh import SHARED
-
-    fields = set(submitted_fields) & (set(SHARED) | {"contacts"})
+    fields = set(submitted_fields) & (set(_SAMPLE_TO_STUDY_FIELDS) | {"contacts"})
     if not fields:
         return []
-    code = _clean_code(sample.study_code, 0)
-    matches = [study for study in db.query(Study).all()
-               if _clean_code(study.study_code, 0) == code] if code else []
+    code = re.sub(r"\s+", "", sample.study_code or "").upper()
+    matches = []
+    if code:
+        matches = [
+            study for study in db.query(Study).all()
+            if re.sub(r"\s+", "", study.study_code or "").upper() == code
+        ]
     if len(matches) > 1:
         raise ValueError(f"{code}: birden fazla Study kaydı eşleşiyor; ortak alanlar güncellenemedi.")
     if not matches:
@@ -903,7 +938,7 @@ def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_field
             target = "sponsor_contact"
         else:
             value = getattr(sample, source)
-            target = SHARED[source]
+            target = _SAMPLE_TO_STUDY_FIELDS[source]
         if target == "test_item_name" and not value:
             raise ValueError(f"{code}: bağlı çalışmanın zorunlu test maddesi / ürün adı boşaltılamaz.")
         if getattr(study, target) != value:
@@ -912,51 +947,40 @@ def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_field
     return changed
 
 
-def default_start_for_sample(sample: SampleRecord) -> date:
-    today = date.today()
-    arrival = sample.lab_arrival_date or sample.expected_arrival_date or today
-    return next_business_day(max(today + timedelta(days=1), arrival))
-
-
 def plan_sample(
     db: Session,
     sample: SampleRecord,
     user: User,
     start_date: Optional[date] = None,
-    preserve_status: bool = False,
-    allow_non_draft: bool = False,
-    existing_study: Optional[Study] = None,
-    historical_import: bool = False,
 ) -> Dict[str, Any]:
     from app.services.scheduling_engine import ensure_no_execution_for_full_replan, schedule_new_study
 
-    study = existing_study if existing_study is not None else find_study(db, sample.study_code)
+    study = find_study(db, sample.study_code)
     if study is not None:
         ensure_no_execution_for_full_replan(db, study)
 
-    if not historical_import and start_date is None:
-        raise ValueError("Deney başlangıç tarihi seçilmelidir; Excel veya bugünün tarihiyle otomatik belirlenmez.")
+    if start_date is None:
+        raise ValueError("Deney başlangıç tarihi seçilmelidir.")
 
     tpl_code = resolve_template_code(sample.template_code) or infer_template_code(sample.requested_analysis) or DEFAULT_TEMPLATE_CODE
+    if (
+        not is_pilot_template(tpl_code)
+        or (study is not None and not is_pilot_template(study.template_code))
+    ):
+        raise ValueError(PILOT_TEMPLATE_UNAVAILABLE)
     if tpl_code not in TEMPLATES:
         tpl_code = DEFAULT_TEMPLATE_CODE
     tpl = get_template(tpl_code, db=db)
 
-    if not historical_import:
-        require_available_manual_start(db, tpl.code, start_date)
+    require_available_manual_start(db, tpl.code, start_date)
 
-    if study is not None and study.status != StudyStatus.DRAFT and not allow_non_draft:
+    if study is not None and study.status != StudyStatus.DRAFT:
         raise PermissionError(
             f"'{sample.study_code}' çalışması {study.status.value} durumundadır; onaylı çalışmaların takvimi "
             f"otomatik değiştirilmez. Takvimi Planlama ekranından görüntüleyebilirsiniz."
         )
 
     sd = match_study_director(db, sample.study_director_name)
-    if sd is None and historical_import:
-        sd = (
-            db.query(User).filter(User.role == UserRole.STUDY_DIRECTOR, User.is_active == True)  # noqa: E712
-            .order_by(User.id).first()
-        )
     if sd is None and (study is None or sample.study_director_name):
         raise ValueError("Atama yazısındaki Çalışma Yöneticisi aktif bir SD hesabıyla eşleştirilmelidir; otomatik kişi atanmaz.")
 
@@ -981,9 +1005,9 @@ def plan_sample(
         extraction_non_polar=sample.extraction_non_polar,
         extraction_non_polar_solvent=sample.extraction_non_polar_solvent,
     )
-    orig_study_status = study.status if study is not None else StudyStatus.DRAFT
     if study is None:
         study = Study(study_code=sample.study_code, study_director_id=sd.id, status=StudyStatus.DRAFT, **fields)
+        study.dossier_metadata = {"raw_data_mode": "DUAL_ENTRY"}
         db.add(study)
         db.flush()
         db.add(
@@ -998,17 +1022,11 @@ def plan_sample(
                 setattr(study, k, v)
         if sd is not None and sample.study_director_name:
             study.study_director_id = sd.id
-        if allow_non_draft and study.status != StudyStatus.DRAFT:
-            study.status = StudyStatus.DRAFT
     db.commit()
 
-    g0 = start_date or sample.planned_start or default_start_for_sample(sample)
-    result = schedule_new_study(db, study.id, g0, template_code=tpl.code,
-                                apply_restrictions=historical_import)
+    result = schedule_new_study(db, study.id, start_date, template_code=tpl.code, apply_restrictions=False)
 
     db.refresh(study)
-    if allow_non_draft and orig_study_status != StudyStatus.DRAFT:
-        study.status = orig_study_status
     sample.template_code = tpl.code
     sample.planned_start = study.acclimatization_start_date
     sample.planned_end = study.target_end_date
@@ -1023,7 +1041,7 @@ def plan_sample(
         sample.final_report_date = base_final
     if not sample.study_director_name and study.study_director:
         sample.study_director_name = study.study_director.full_name
-    if not preserve_status and not sample.raw_status_text and (sample.stored_status or "").upper() in ("", "EXPECTED"):
+    if not sample.raw_status_text and (sample.stored_status or "").upper() in ("", "EXPECTED"):
         sample.stored_status = "PLANNED"
     notice = result.get("auto_schedule_notice") or {}
     sample.auto_schedule_notice = notice.get("text") if notice else None
@@ -1052,148 +1070,6 @@ def plan_sample(
         "auto_schedule_notice": result.get("auto_schedule_notice"),
         "capacity_info": result.get("capacity_info"),
     }
-
-
-_COLUMN_SYNONYMS: Dict[str, Tuple[str, ...]] = {
-    "study_code": ("glp no", "glp", "glp kodu", "calisma kodu", "calisma no", "study code", "study no", "study", "glp calisma no"),
-    "requested_analysis": ("talep edilen analiz", "analiz", "test", "test adi", "talep edilen test", "analiz adi"),
-    "test_item_name": ("test maddesinin adi", "test maddesi", "test maddesi adi", "numune adi", "urun adi", "urun", "test item"),
-    "billing_company": ("fatura edilecek firma", "fatura firma", "fatura edilecek firma unvani", "fatura unvani"),
-    "sponsor_name": ("sponsor", "firma", "musteri", "sponsor firma", "firma unvani"),
-    "contacts": ("ilgili kisiler", "ilgili kisi", "iletisim", "e posta", "email", "eposta", "mail", "yetkili"),
-    "quote_no": ("teklif no", "teklif numarasi", "teklif", "quote no"),
-    "sales_manager": ("satis yoneticisi", "satis temsilcisi", "satis sorumlusu", "satis"),
-    "expected_arrival_date": ("beklenen gelis tarihi", "beklenen tarih", "beklenen numune gelis tarihi", "tahmini gelis"),
-    "sample_status": ("numune durumu", "durum", "kabul durumu"),
-    "test_item_code": ("test madde kodu", "test maddesi kodu", "ti no", "ti kodu", "ti", "trm kodu", "test item code"),
-    "istanbul_arrival_date": ("istanbula gelis tarihi", "istanbul gelis tarihi", "istanbul gelis"),
-    "lab_arrival_date": ("laboratuvara gelis tarihi", "laboratuvar gelis tarihi", "lab gelis tarihi", "lab gelis", "edirne gelis tarihi"),
-    "received_quantity": ("teslim alinan miktar", "miktar", "adet", "teslim miktari"),
-    "lot_no": ("lot", "lot no", "seri no", "lot seri no", "lot numarasi", "batch"),
-    "expiry_date": ("skt", "son kullanma tarihi", "son kullanim tarihi", "expiry"),
-    "storage_condition": ("saklama kosulu", "saklama kosullari", "saklama"),
-    "sample_note": ("numune notu", "not", "notlar", "aciklama"),
-    "study_director_name": ("calisma yoneticisi", "calisma direktoru", "cy", "sd", "study director"),
-}
-_HEADER_LOOKUP = {norm_key(s): field for field, syns in _COLUMN_SYNONYMS.items() for s in syns}
-_HEADER_LOOKUP.update({norm_key(f): f for f in _COLUMN_SYNONYMS})
-
-
-def _parse_contacts(raw: Any) -> List[Dict[str, str]]:
-    if raw is None or str(raw).strip() == "":
-        return []
-    contacts: List[Dict[str, str]] = []
-    for part in re.split(r"[;\n]+", str(raw)):
-        part = part.strip()
-        if not part:
-            continue
-        m = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", part)
-        email = m.group(0) if m else ""
-        name = re.sub(r"[<>(),]", " ", part.replace(email, "")).strip() if email else part
-        contacts.append({"name": name, "email": email})
-    return contacts
-
-
-def read_tabular_file(filename: str, content: bytes) -> List[Dict[str, Any]]:
-    """`.xlsx` (openpyxl) veya `.csv` dosyasından başlık satırını otomatik bulup sözlük listesi döner."""
-    ext = (filename or "").lower().rsplit(".", 1)[-1]
-    rows: List[List[Any]] = []
-    if ext in ("xlsx", "xlsm"):
-        from openpyxl import load_workbook
-
-        wb = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
-        ws = wb.worksheets[0]
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
-        wb.close()
-    elif ext in ("csv", "txt"):
-        text = None
-        for enc in ("utf-8-sig", "cp1254", "latin-1"):
-            try:
-                text = content.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        text = text or ""
-        try:
-            dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
-        except csv.Error:
-            class _Fallback(csv.excel):
-                delimiter = ";" if text.count(";") > text.count(",") else ","
-
-            dialect = _Fallback
-        rows = [list(r) for r in csv.reader(io.StringIO(text), dialect)]
-    else:
-        raise ValueError("Yalnızca .xlsx veya .csv dosyaları içe aktarılabilir.")
-
-    header_idx, header_map = None, {}
-    for idx, row in enumerate(rows[:15]):
-        mapping = {}
-        for ci, cell in enumerate(row):
-            field = _HEADER_LOOKUP.get(norm_key(cell))
-            if field and field not in mapping.values():
-                mapping[ci] = field
-        if len(mapping) >= 2 and "study_code" in mapping.values():
-            header_idx, header_map = idx, mapping
-            break
-    if header_idx is None:
-        raise ValueError(
-            "Başlık satırı tanınamadı. En az 'GLP No / Çalışma Kodu' sütunu ve bir veri sütunu içeren başlık satırı gerekir."
-        )
-    out = []
-    for row in rows[header_idx + 1:]:
-        rec = {field: (row[ci] if ci < len(row) else None) for ci, field in header_map.items()}
-        if any(v not in (None, "") for v in rec.values()):
-            out.append(rec)
-    return out
-
-
-def import_rows(db: Session, records: List[Dict[str, Any]], user: User) -> Dict[str, Any]:
-    created = updated = skipped = 0
-    errors: List[str] = []
-    for n, rec in enumerate(records, start=1):
-        code = str(rec.get("study_code") or "").strip().upper().replace(" ", "")
-        if not code:
-            skipped += 1
-            errors.append(f"Satır {n}: çalışma kodu (GLP No) boş — atlandı.")
-            continue
-        sample = db.query(SampleRecord).filter(SampleRecord.study_code == code).first()
-        is_new = sample is None
-        if is_new:
-            sample = SampleRecord(study_code=code, workflow={})
-            db.add(sample)
-        payload: Dict[str, Any] = {}
-        for k, v in rec.items():
-            if k == "study_code" or v is None or (isinstance(v, str) and not v.strip()):
-                continue
-            if k == "contacts":
-                payload[k] = _parse_contacts(v)
-            elif k in DATE_FIELDS:
-                pd = parse_date_any(v)
-                if pd is None:
-                    errors.append(f"Satır {n} ({code}): '{k}' tarihi anlaşılamadı: {v!r}")
-                    continue
-                payload[k] = pd
-            else:
-                payload[k] = str(v).strip() if not isinstance(v, (int, float)) else str(v)
-        if is_new or "template_code" not in payload:
-            inferred = infer_template_code(payload.get("requested_analysis") or sample.requested_analysis)
-            if inferred and not sample.template_code:
-                payload["template_code"] = inferred
-        apply_field_updates(sample, payload, SALES_FIELDS + TRM_FIELDS + PLANNING_FIELDS)
-        if is_new:
-            sample.stored_status = "PLANNED" if sample.lab_arrival_date else "EXPECTED"
-            created += 1
-        else:
-            updated += 1
-    db.add(
-        AuditLog(
-            user_id=user.id, entity_name="SampleRecord", entity_id=0, action="SAMPLE_EXCEL_IMPORT",
-            new_values={"created": created, "updated": updated, "skipped": skipped},
-            reason=f"{user.username}: Excel/CSV içe aktarma — {created} yeni, {updated} güncellenen, {skipped} atlanan kayıt.",
-        )
-    )
-    db.commit()
-    return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50], "total_rows": len(records)}
 
 
 SEED_USERS = (
@@ -1323,1090 +1199,3 @@ def seed_sample_tracking(db: Session, include_samples: bool = True) -> Dict[str,
     new_samples = seed_demo_samples(db, commit=False) if include_samples else 0
     db.commit()
     return {"users": new_users, "samples": new_samples}
-
-
-EXCEL_PERSONNEL_ACCOUNTS: Tuple[Tuple[str, str, str, bool], ...] = (
-    ("ezgi.nur", "Ezgi Nur AKIN", "STUDY_DIRECTOR", True),
-    ("ayse.ozgur", "Ayşe Özgür", "STUDY_DIRECTOR", True),
-    ("burcu.diger", "Burcu DİGER KULAKSIZ", "STUDY_DIRECTOR", True),
-    ("ceyla.abay", "Ceyla Abay", "STUDY_DIRECTOR", True),
-    ("yigit.babaoglu", "Yiğit Babaoğlu", "STUDY_DIRECTOR", False),
-    ("shivadasan.anoop", "Dr. Shivadasan Anoop", "PLANNING_COORDINATOR", True),
-    ("ozkan.bey", "Özkan Bey", "EXECUTIVE", True),
-    ("ilknur.toklu", "İlknur Toklu", "SALES", True),
-    ("aysenur.dural", "Ayşenur Dural", "SALES", True),
-    ("tugrul.tuzlali", "Tuğrul Tuzlalı", "SALES", True),
-    ("nil.discioglu", "Nil Dişçioğlu", "SALES", True),
-    ("alp.soganci", "Alp Soğancı", "SALES", True),
-    ("trm_kabul", "TRM Kabul", "TRM_KABUL", True),
-    ("trm.acceptance", "TRM Acceptance", "TRM_ACCEPTANCE", True),
-    ("selin.bolcan", "Selin Bolcan", "QA", True),
-    ("emine.armutoglu", "Emine ARMUTOĞLU", "TFM", True),
-)
-
-
-def normalize_sales_manager(raw: Optional[str]) -> Optional[str]:
-    if not raw or not str(raw).strip():
-        return None
-    s = str(raw).strip()
-    k = norm_key(s)
-    if "ilknur" in k:
-        return "İlknur Toklu"
-    if "aysenur" in k or "ayse nur" in k:
-        return "Ayşenur Dural"
-    if "tugrul" in k:
-        return "Tuğrul Tuzlalı"
-    if "nil" in k:
-        return "Nil Dişçioğlu"
-    if "alp" in k:
-        return "Alp Soğancı"
-    return s
-
-
-def normalize_study_director_name(raw: Optional[str]) -> Optional[str]:
-    if not raw or not str(raw).strip():
-        return None
-    s = str(raw).strip()
-    k = norm_key(s)
-    if "ezgi" in k:
-        return "Ezgi Nur AKIN"
-    if "ayse" in k:
-        return "Ayşe Özgür"
-    if "burcu" in k:
-        return "Burcu DİGER KULAKSIZ"
-    if "ceyla" in k:
-        return "Ceyla Abay"
-    if "yigit" in k:
-        return "Yiğit Babaoğlu"
-    return s
-
-
-def ensure_excel_personnel_users(db: Session, commit: bool = True) -> Dict[str, Any]:
-    """Excel'deki tüm personel için kullanıcı hesaplarını (varsayılan şifre NanoLab2026!) oluşturur/günceller."""
-    from app.models.role_permission import ensure_default_role_permissions
-    from app.utils.security import get_password_hash
-
-    ensure_default_role_permissions(db)
-    hashed = get_password_hash("NanoLab2026!")
-    created: List[str] = []
-    updated: List[str] = []
-    for username, full_name, role, is_active in EXCEL_PERSONNEL_ACCOUNTS:
-        u = db.query(User).filter(User.username == username).first()
-        if u is None:
-            u = User(
-                username=username,
-                full_name=full_name,
-                role=role,
-                is_active=is_active,
-                max_daily_hours=9,
-                qualifications=[],
-                hashed_password=hashed,
-            )
-            db.add(u)
-            created.append(username)
-        else:
-            changed = False
-            if username == "burcu.diger" and u.full_name != "Burcu DİGER KULAKSIZ":
-                u.full_name = "Burcu DİGER KULAKSIZ"
-                changed = True
-            if username == "yigit.babaoglu" and u.is_active != False:  # noqa: E712
-                u.is_active = False
-                changed = True
-            if not u.hashed_password:
-                u.hashed_password = hashed
-                changed = True
-            if changed:
-                updated.append(username)
-    if commit:
-        db.commit()
-    else:
-        db.flush()
-    return {"created": created, "updated": updated}
-
-
-def is_study_status_workbook(filename: str, content: bytes) -> bool:
-    ext = (filename or "").lower().rsplit(".", 1)[-1]
-    if ext not in ("xlsx", "xlsm"):
-        return False
-    try:
-        from openpyxl import load_workbook
-
-        wb = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
-        names = [norm_key(n) for n in wb.sheetnames]
-        wb.close()
-        return any("glp medikal" in n for n in names)
-    except Exception:
-        return False
-
-
-def _wf_firm_cat(f: Any) -> str:
-    k = norm_key(f)
-    for token, cat in (
-        ("db medikal", "db"),
-        ("disera", "disera"),
-        ("saniter", "saniter"),
-        ("inceler", "saniter"),
-        ("alkan", "alkan"),
-        ("medfors", "medfors"),
-        ("inovabella", "inovabella"),
-        ("elisa", "elisa"),
-        ("toxlab", "toxlab"),
-        ("t lab", "toxlab"),
-        ("plasti", "plastimed"),
-        ("meditera", "meditera"),
-        ("forenscope", "forenscope"),
-        ("acto", "acto"),
-        ("merken", "merken"),
-        ("turkuaz", "turkuaz"),
-        ("burak", "burak"),
-        ("global", "global"),
-        ("biomeks", "biomeks"),
-        ("inter", "inter"),
-        ("tria", "tria"),
-        ("sonomed", "sonomed"),
-        ("aksu", "aksu"),
-        ("ortosem", "ortosem"),
-    ):
-        if token in k:
-            return cat
-    return k.split()[0] if k else ""
-
-
-def _wf_test_cat(t: Any) -> str:
-    k = norm_key(t)
-    if "implant" in k:
-        return "imp"
-    if "sitotok" in k or "cytotox" in k:
-        return "cyto"
-    if "sensit" in k or "hassas" in k:
-        return "sens"
-    if "irrit" in k or "intrakut" in k or "intracut" in k or "intradermal" in k or "oral" in k or "okuler" in k or "ocular" in k:
-        return "irr"
-    if re.search(r"\b(akut|acute)\b|vivoacute|sistemik|systemic", k):
-        return "acute"
-    if "subakut" in k or "subacute" in k:
-        return "subacute"
-    if "subkronik" in k or "subchronic" in k:
-        return "subchronic"
-    if "pirojen" in k or "pyrogen" in k:
-        return "pyro"
-    if "hemol" in k:
-        return "hemo"
-    return k
-
-
-def _marker_str(val: Any) -> str:
-    s = str(val or "").strip()
-    if not s:
-        return "-"
-    low = norm_key(s)
-    if "yurt" in low:
-        return "yurt dışı"
-    if "+" in s:
-        return "+"
-    return "-"
-
-
-def _build_workflow_from_markers(
-    markers: List[str],
-    sd_name: Optional[str],
-    sales_name: Optional[str],
-    agreement_dt: Optional[date],
-    arrival_dt: Optional[date],
-    start_dt: Optional[date],
-    end_dt: Optional[date],
-    draft_dt: Optional[date],
-    final_dt: Optional[date],
-) -> Dict[str, Any]:
-    return {str(i): {"done": m == "+", "marker": m, "source": "excel",
-                     **({"abroad": True} if m == "yurt dışı" else {})}
-            for i, m in enumerate(markers, 1)}
-
-
-def _build_default_workflow_for_status(
-    stored_status: str,
-    sd_name: Optional[str],
-    sales_name: Optional[str],
-    agreement_dt: Optional[date],
-    arrival_dt: Optional[date],
-    start_dt: Optional[date],
-    end_dt: Optional[date],
-    draft_dt: Optional[date],
-    final_dt: Optional[date],
-    payment_status: Optional[str],
-) -> Dict[str, Any]:
-    paid = "yapildi" in norm_key(payment_status) and "yapilmadi" not in norm_key(payment_status)
-    if stored_status == "COMPLETED":
-        markers = ["+"] * 11
-    elif stored_status == "ONGOING":
-        markers = [
-            "+", "+", "+", "+", "+", "+", "+",
-            "+" if end_dt else "-",
-            "+" if draft_dt else "-",
-            "+" if paid else "-",
-            "-",
-        ]
-    elif stored_status == "PLANNED":
-        markers = [
-            "+",
-            "+",
-            "-",
-            "+" if arrival_dt else "-",
-            "-", "-", "-", "-", "-",
-            "+" if paid else "-",
-            "-",
-        ]
-    else:
-        markers = ["+", "-", "-", "-", "-", "-", "-", "-", "-", "+" if paid else "-", "-"]
-    return _build_workflow_from_markers(
-        markers, sd_name, sales_name, agreement_dt, arrival_dt, start_dt, end_dt, draft_dt, final_dt
-    )
-
-
-def _is_missing_study_code(code: Any) -> bool:
-    text = str(code).strip() if code is not None else ""
-    return not text or text in {"-", "–", "—"}
-
-
-def _is_placeholder_study_code(code: Any) -> bool:
-    cleaned = re.sub(r"\s+", "", str(code or "")).upper()
-    if not cleaned:
-        return False
-    return bool(
-        re.search(r"(^|[-_/])X{2,}$", cleaned)
-        or cleaned in {"XXX", "XX", "TBD", "PENDING", "BEKLEMEDE"}
-    )
-
-
-def _validate_import_study_code(code: Any, location: str) -> None:
-    if _is_missing_study_code(code) or _is_placeholder_study_code(code):
-        raise ValueError(
-            f"{location}: Çalışma Kodu boş veya yer tutucu. "
-            "Gerçek çalışma kodunu doldurun; bu dosyanın aktarımı yapılmadı."
-        )
-
-
-def _is_abroad_lab(lab_value: Any) -> bool:
-    k = norm_key(lab_value)
-    return "yurt disi" in k or "abroad" in k
-
-
-def _is_historical_abroad_sample(sample: SampleRecord) -> bool:
-    code = str(sample.study_code or "").strip().upper()
-    return (
-        code.startswith("GLP2026-YD")
-        or _is_abroad_lab(sample.test_laboratory)
-        or "yurt disi calismasi" in norm_key(sample.sample_note)
-    )
-
-
-def _clean_match_text(raw: Any) -> Optional[str]:
-    if raw is None:
-        return None
-    s = re.sub(r"\s+", " ", str(raw)).strip()
-    if not s or s in {"-", "–", "—"}:
-        return None
-    return s
-
-
-def _clean_quote_no(raw: Any) -> Optional[str]:
-    s = _clean_match_text(raw)
-    if not s or norm_key(s) in ("beklemede", "waiting", "pending", "yok"):
-        return None
-    return s
-
-
-def _abroad_match_key(
-    ti_code: Any,
-    quote_no: Any,
-    test_item_name: Any,
-    requested_analysis: Any,
-) -> Optional[Tuple[str, str, str, str]]:
-    cleaned_ti = _clean_ti_code(ti_code)
-    cleaned_quote = _clean_quote_no(quote_no)
-    cleaned_item = _clean_match_text(test_item_name)
-    cleaned_analysis = _clean_match_text(requested_analysis)
-    if not (cleaned_ti and cleaned_quote and cleaned_item and cleaned_analysis):
-        return None
-    return (
-        re.sub(r"\s+", "", cleaned_ti).upper(),
-        re.sub(r"\s+", "", cleaned_quote).upper(),
-        cleaned_item.casefold(),
-        cleaned_analysis.casefold(),
-    )
-
-
-def _clean_code(raw: Any, sira_no: int) -> str:
-    s = str(raw or "").strip()
-    if norm_key(s) == "yurt disi":
-        return f"GLP2026-YD{sira_no:02d}"
-    return re.sub(r"\s+", "", s).upper()
-
-
-def _clean_ti_code(raw: Any) -> Optional[str]:
-    if raw is None:
-        return None
-    s = re.sub(r"\s+", " ", str(raw)).strip()
-    if not s or norm_key(s) in ("beklemede", "waiting", "pending", "-", "yok"):
-        return None
-    return s
-
-
-def _map_status(raw_status: Optional[str], has_arrival: bool) -> str:
-    k = norm_key(raw_status)
-    if "biten" in k or "finished" in k or "completed" in k:
-        return "COMPLETED"
-    if "devem" in k or "devam" in k or "on going" in k or "ongoing" in k:
-        return "ONGOING"
-    if "planlanan" in k or "planning" in k or "planned" in k:
-        return "PLANNED"
-    if "beklenen" in k or "expected" in k:
-        return "EXPECTED"
-    return "PLANNED" if has_arrival else "EXPECTED"
-
-
-def _import_study_status_workbook(
-    db: Session,
-    content: bytes,
-    user: User,
-    auto_schedule: bool = True,
-    prune_non_excel: bool = True,
-) -> Dict[str, Any]:
-    """
-    `Study Status last version (2).xlsx` çok sekmeli çalışma dosyasını (88 GLP + 5 Non-GLP + 47 Numune İş Akışı)
-    tam olarak içe aktarır, personel hesaplarını tamamlar ve bekleyen/planlanan çalışmaları otomatik takvimler.
-    """
-    from openpyxl import load_workbook
-
-    wb = load_workbook(io.BytesIO(content), data_only=True)
-    wb_epoch = getattr(wb, "epoch", None)
-
-    ws_glp = next((wb[n] for n in wb.sheetnames if "glp medikal" in norm_key(n)), None)
-    ws_nglp = next((wb[n] for n in wb.sheetnames if "non glp" in norm_key(n)), None)
-    ws_wf = next((wb[n] for n in wb.sheetnames if "is akisi" in norm_key(n)), None)
-    ws_sp = next((wb[n] for n in wb.sheetnames if "sponsor" in norm_key(n)), None)
-    if ws_glp is None:
-        wb.close()
-        raise ValueError("'GLP Medikal' sekmesi bulunamadı.")
-
-    from app.services.excel_refresh import SheetColumns
-    ws_glp = SheetColumns(ws_glp, 7, "glp")
-    if ws_nglp is not None:
-        ws_nglp = SheetColumns(ws_nglp, 6, "non_glp")
-
-    existing_abroad_samples: List[SampleRecord] = []
-    existing_codes: Set[str] = {
-        _clean_code(row.study_code, 0)
-        for model in (SampleRecord, Study)
-        for row in db.query(model).all()
-        if row.study_code
-    }
-    historical_abroad_by_key: Dict[Tuple[str, str, str, str], List[SampleRecord]] = {}
-    for existing_sample in db.query(SampleRecord).order_by(SampleRecord.id.asc()).all():
-        if not _is_historical_abroad_sample(existing_sample):
-            continue
-        existing_abroad_samples.append(existing_sample)
-        m_key = _abroad_match_key(
-            existing_sample.test_item_code,
-            existing_sample.quote_no,
-            existing_sample.test_item_name,
-            existing_sample.requested_analysis,
-        )
-        if m_key is not None:
-            historical_abroad_by_key.setdefault(m_key, []).append(existing_sample)
-
-    sponsor_lookup: Dict[str, Dict[str, Any]] = {}
-    if ws_sp is not None:
-        for r in range(4, ws_sp.max_row + 1):
-            firm = ws_sp.cell(r, 2).value
-            sp_col = ws_sp.cell(r, 3).value
-            if not firm and not sp_col:
-                continue
-            fk = _wf_firm_cat(firm or sp_col)
-            person = ws_sp.cell(r, 5).value
-            mail = ws_sp.cell(r, 6).value
-            ag_date = parse_date_any(ws_sp.cell(r, 12).value, epoch=wb_epoch)
-            if fk and fk not in sponsor_lookup and (person or mail or ag_date):
-                sponsor_lookup[fk] = {
-                    "person": str(person).strip() if person else "",
-                    "email": str(mail).strip() if mail else "",
-                    "agreement_date": ag_date,
-                }
-
-    wf_rows: List[Dict[str, Any]] = []
-    if ws_wf is not None:
-        for r in range(5, ws_wf.max_row + 1):
-            firm = ws_wf.cell(r, 1).value
-            test_name = ws_wf.cell(r, 2).value
-            if not firm and not test_name:
-                continue
-            m1_5 = [_marker_str(ws_wf.cell(r, c).value) for c in range(3, 8)]
-            m6 = _marker_str(ws_wf.cell(r, 8).value or ws_wf.cell(r, 9).value or ws_wf.cell(r, 10).value)
-            m7_10 = [_marker_str(ws_wf.cell(r, c).value) for c in range(11, 15)]
-            m11 = _marker_str(ws_wf.cell(r, 15).value or ws_wf.cell(r, 16).value or ws_wf.cell(r, 17).value)
-            markers = m1_5 + [m6] + m7_10 + [m11]
-            wf_rows.append(
-                {
-                    "row": r,
-                    "firm": str(firm or "").strip(),
-                    "test": str(test_name or "").strip(),
-                    "firm_cat": _wf_firm_cat(firm),
-                    "test_cat": _wf_test_cat(test_name),
-                    "markers": markers,
-                }
-            )
-
-    glp_parsed: List[Dict[str, Any]] = []
-    skipped_rows: List[Dict[str, Any]] = []
-    initial_abroad_created = False
-    glp_sheet_title = ws_glp.sheet.title.strip() or "GLP Medikal"
-    for r in range(8, ws_glp.max_row + 1):
-        sira_raw = ws_glp.cell(r, 1).value
-        raw_code = ws_glp.cell(r, 8).value
-        req_analysis = re.sub(r"\s+", " ", str(ws_glp.cell(r, 2).value or "")).strip() or None
-        test_item = re.sub(r"\s+", " ", str(ws_glp.cell(r, 3).value or "")).strip() or None
-        if (
-            (sira_raw is None or str(sira_raw).strip() == "")
-            and (raw_code is None or str(raw_code).strip() == "")
-            and not req_analysis
-            and not test_item
-        ):
-            continue
-        if sira_raw is None or str(sira_raw).strip() == "":
-            sira_no = r - 7
-        else:
-            try:
-                sira_no = int(float(str(sira_raw).strip()))
-            except ValueError:
-                continue
-        sd_name = normalize_study_director_name(ws_glp.cell(r, 4).value)
-        billing = re.sub(r"\s+", " ", str(ws_glp.cell(r, 5).value or "")).strip() or None
-        raw_sp = re.sub(r"\s+", " ", str(ws_glp.cell(r, 6).value or "")).strip()
-        sponsor = raw_sp if (raw_sp and raw_sp != "-") else None
-        person_mail_raw = str(ws_glp.cell(r, 7).value or "").strip()
-        sales_mgr = normalize_sales_manager(ws_glp.cell(r, 9).value)
-        quote_no = re.sub(r"\s+", " ", str(ws_glp.cell(r, 10).value or "")).strip() or None
-        if quote_no == "-":
-            quote_no = None
-        ist_date = parse_date_any(ws_glp.cell(r, 11).value, epoch=wb_epoch)
-        lab_date = parse_date_any(ws_glp.cell(r, 12).value, epoch=wb_epoch)
-        ti_code = _clean_ti_code(ws_glp.cell(r, 13).value)
-        lab_type = str(ws_glp.cell(r, 14).value or "").strip() or None
-        qty_val = ws_glp.cell(r, 15).value
-        qty_str = str(int(qty_val)) if isinstance(qty_val, float) and qty_val.is_integer() else (str(qty_val).strip() if qty_val is not None else None)
-        if qty_str == "-":
-            qty_str = None
-        anim_status = re.sub(r"\s+", " ", str(ws_glp.cell(r, 16).value or "")).strip() or None
-        if anim_status == "-":
-            anim_status = None
-        anim_date = parse_date_any(ws_glp.cell(r, 17).value, epoch=wb_epoch)
-        plan_st = parse_date_any(ws_glp.cell(r, 18).value, epoch=wb_epoch)
-        exp_st = parse_date_any(ws_glp.cell(r, 19).value, epoch=wb_epoch)
-        exp_end = parse_date_any(ws_glp.cell(r, 20).value, epoch=wb_epoch)
-        draft_dt = parse_date_any(ws_glp.cell(r, 21).value, epoch=wb_epoch)
-        pay_status = re.sub(r"\s+", " ", str(ws_glp.cell(r, 22).value or "")).strip() or None
-        if pay_status == "-":
-            pay_status = None
-        final_dt = parse_date_any(ws_glp.cell(r, 23).value, epoch=wb_epoch)
-        raw_status = re.sub(r"\s+", " ", str(ws_glp.cell(r, 25).value or "")).strip() or None
-        notes_parts = [
-            re.sub(r"\s+", " ", str(ws_glp.cell(r, c).value or "")).strip()
-            for c in (26, 27)
-            if ws_glp.cell(r, c).value and str(ws_glp.cell(r, c).value).strip() != "-"
-        ]
-        note_col = " | ".join(notes_parts) if notes_parts else None
-
-        raw_code_display = str(raw_code).strip() if raw_code is not None and str(raw_code).strip() else "-"
-        if _is_placeholder_study_code(raw_code):
-            skipped_rows.append(
-                {
-                    "sheet": glp_sheet_title,
-                    "row": r,
-                    "serial_no": sira_no,
-                    "raw_code": raw_code_display,
-                    "reason": "Çalışma kodu bekleniyor — aktarılmadı",
-                }
-            )
-            continue
-
-        matched_abroad_sample: Optional[SampleRecord] = None
-        is_explicit_abroad_code = norm_key(raw_code) == "yurt disi"
-        if _is_missing_study_code(raw_code) or is_explicit_abroad_code:
-            if is_explicit_abroad_code or _is_abroad_lab(lab_type):
-                match_key = _abroad_match_key(ti_code, quote_no, test_item, req_analysis)
-                if match_key is None:
-                    skipped_rows.append(
-                        {
-                            "sheet": glp_sheet_title,
-                            "row": r,
-                            "serial_no": sira_no,
-                            "raw_code": raw_code_display,
-                            "reason": "Çalışma kodu bekleniyor — yurt dışı eşleştirmesi için TI kodu, teklif no, test maddesi ve analiz alanları eksik olduğundan aktarılmadı",
-                        }
-                    )
-                    continue
-                candidates = historical_abroad_by_key.get(match_key, [])
-                if len(candidates) > 1:
-                    wb.close()
-                    raise ValueError(
-                        f"{glp_sheet_title} satır {r} (Sıra No {sira_no}): Kodu eksik yurt dışı satırı için "
-                        f"birden fazla mevcut yurt dışı kaydı eşleşiyor ({', '.join(c.study_code for c in candidates)}). "
-                        "Dosya reddedildi; hiçbir değişiklik yapılmadı."
-                    )
-                if len(candidates) == 1:
-                    matched_abroad_sample = candidates[0]
-                    study_code = _clean_code(matched_abroad_sample.study_code, 0)
-                elif (
-                    is_explicit_abroad_code
-                    and not existing_abroad_samples
-                    and not initial_abroad_created
-                    and _clean_code(raw_code, sira_no) not in existing_codes
-                ):
-                    study_code = _clean_code(raw_code, sira_no)
-                    initial_abroad_created = True
-                else:
-                    skipped_rows.append(
-                        {
-                            "sheet": glp_sheet_title,
-                            "row": r,
-                            "serial_no": sira_no,
-                            "raw_code": raw_code_display,
-                            "reason": "Çalışma kodu bekleniyor — eşleşen mevcut yurt dışı kaydı bulunamadı, aktarılmadı",
-                        }
-                    )
-                    continue
-            else:
-                skipped_rows.append(
-                    {
-                        "sheet": glp_sheet_title,
-                        "row": r,
-                        "serial_no": sira_no,
-                        "raw_code": raw_code_display,
-                        "reason": "Çalışma kodu bekleniyor — aktarılmadı",
-                    }
-                )
-                continue
-        else:
-            study_code = _clean_code(raw_code, sira_no)
-
-        _validate_import_study_code(
-            study_code, f"{glp_sheet_title} satır {r} (Sıra No {sira_no})"
-        )
-        if norm_key(raw_code) == "yurt disi":
-            note_col = f"Yurt dışı çalışması ({note_col})" if note_col else "Yurt dışı çalışması (Excel çalışma kodu: yurt dışı)"
-        elif matched_abroad_sample is not None and not note_col and matched_abroad_sample.sample_note == "Yurt dışı çalışması (Excel çalışma kodu: yurt dışı)":
-            note_col = matched_abroad_sample.sample_note
-
-        fk = _wf_firm_cat(sponsor or billing)
-        sp_fallback = sponsor_lookup.get(fk, {})
-        ag_date = sp_fallback.get("agreement_date")
-        if (not person_mail_raw or person_mail_raw == "-") and (sp_fallback.get("person") or sp_fallback.get("email")):
-            person_mail_raw = f"{sp_fallback.get('person', '')} / {sp_fallback.get('email', '')}".strip(" /")
-
-        contacts: List[Dict[str, str]] = []
-        if person_mail_raw and person_mail_raw != "-":
-            emails = re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", person_mail_raw)
-            name_part = person_mail_raw.split("/")[0].strip() if "/" in person_mail_raw else re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "", person_mail_raw).strip()
-            contacts.append({"name": name_part or (emails[0] if emails else person_mail_raw), "email": ", ".join(emails)})
-
-        stored_status = _map_status(raw_status, bool(lab_date or ist_date))
-        glp_parsed.append(
-            {
-                "_excel_row": r,
-                "serial_no": sira_no,
-                "glp_type": "GLP",
-                "study_code": study_code,
-                "test_laboratory": lab_type,
-                "requested_analysis": req_analysis,
-                "test_item_name": test_item,
-                "study_director_name": sd_name,
-                "billing_company": billing,
-                "sponsor_name": sponsor,
-                "contacts": contacts,
-                "sales_manager": sales_mgr,
-                "quote_no": quote_no,
-                "study_agreement_date": ag_date,
-                "test_item_code": ti_code,
-                "istanbul_arrival_date": ist_date,
-                "lab_arrival_date": lab_date,
-                "received_quantity": qty_str,
-                "animal_consumable_status": anim_status,
-                "animal_procurement_date": anim_date,
-                "planned_start": plan_st or exp_st,
-                "experiment_start_date": exp_st,
-                "experiment_end_date": exp_end,
-                "planned_end": exp_end,
-                "draft_report_date": draft_dt,
-                "payment_status": pay_status,
-                "final_report_date": final_dt,
-                "raw_status_text": raw_status,
-                "sample_note": note_col,
-                "stored_status": stored_status,
-                "sample_status": "Bekleniyor" if stored_status == "EXPECTED" else "Kabul edildi",
-                "template_code": (infer_template_code(req_analysis) or DEFAULT_TEMPLATE_CODE) if req_analysis else None,
-            }
-        )
-
-    sira_pool = sorted([row for row in glp_parsed if 4 <= row["serial_no"] <= 50], key=lambda x: x["serial_no"])
-    used_codes = set()
-    wf_by_code: Dict[str, List[str]] = {}
-    for wr in wf_rows:
-        matched = None
-        for cand in sira_pool:
-            if cand["study_code"] in used_codes:
-                continue
-            if wr["firm_cat"] in (_wf_firm_cat(cand["billing_company"]), _wf_firm_cat(cand["sponsor_name"])) and _wf_test_cat(cand["requested_analysis"]) == wr["test_cat"]:
-                matched = cand
-                break
-        if matched is None:
-            for cand in sira_pool:
-                if cand["study_code"] not in used_codes and wr["firm_cat"] in (_wf_firm_cat(cand["billing_company"]), _wf_firm_cat(cand["sponsor_name"])):
-                    matched = cand
-                    break
-        if matched is not None:
-            used_codes.add(matched["study_code"])
-            wf_by_code[matched["study_code"]] = wr["markers"]
-
-    nglp_parsed: List[Dict[str, Any]] = []
-    if ws_nglp is not None:
-        nglp_sheet_title = ws_nglp.sheet.title.strip() or "Fiziksel Kimyasal Non-GLP"
-        for r in range(7, ws_nglp.max_row + 1):
-            raw_code = ws_nglp.cell(r, 14).value
-            sira_raw = ws_nglp.cell(r, 1).value
-            firm_raw = ws_nglp.cell(r, 2).value
-            proj_raw = ws_nglp.cell(r, 6).value
-            if (
-                (raw_code is None or not str(raw_code).strip())
-                and (sira_raw is None or not str(sira_raw).strip())
-                and not firm_raw
-                and not proj_raw
-            ):
-                continue
-            try:
-                sira_no = int(float(str(sira_raw).strip()))
-            except Exception:
-                sira_no = r - 6
-            if _is_missing_study_code(raw_code) or _is_placeholder_study_code(raw_code):
-                raw_code_display = str(raw_code).strip() if raw_code is not None and str(raw_code).strip() else "-"
-                skipped_rows.append(
-                    {
-                        "sheet": nglp_sheet_title,
-                        "row": r,
-                        "serial_no": sira_no,
-                        "raw_code": raw_code_display,
-                        "reason": "Çalışma kodu bekleniyor — aktarılmadı",
-                    }
-                )
-                continue
-            study_code = re.sub(r"\s+", "", str(raw_code)).upper()
-            _validate_import_study_code(
-                study_code, f"Non-GLP satır {r} (Sıra No {sira_no})"
-            )
-            billing = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 2).value or "")).strip() or None
-            sponsor = billing
-            person_mail_raw = str(ws_nglp.cell(r, 3).value or "").strip()
-            quote_no = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 4).value or "")).strip() or None
-            sales_mgr = normalize_sales_manager(ws_nglp.cell(r, 5).value)
-            proj_name = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 6).value or "")).strip()
-            anal_name = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 8).value or "")).strip()
-            req_analysis = f"{proj_name} — {anal_name}".strip(" —") or "FİZİKSEL-KİMYASAL Monogram Testler"
-            lab_type = str(ws_nglp.cell(r, 9).value or "Edirne Lab").strip()
-            sd_name = normalize_study_director_name(ws_nglp.cell(r, 10).value) or "Burcu DİGER KULAKSIZ"
-            ag_date = parse_date_any(ws_nglp.cell(r, 11).value, epoch=wb_epoch)
-            test_item = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 12).value or "")).strip() or None
-            qty_val = ws_nglp.cell(r, 13).value
-            qty_str = str(qty_val).strip() if qty_val is not None else None
-            lab_date = parse_date_any(ws_nglp.cell(r, 15).value, epoch=wb_epoch)
-            plan_st = parse_date_any(ws_nglp.cell(r, 16).value, epoch=wb_epoch) or parse_date_any(ws_nglp.cell(r, 18).value, epoch=wb_epoch)
-            exp_st = parse_date_any(ws_nglp.cell(r, 19).value, epoch=wb_epoch) or parse_date_any(ws_nglp.cell(r, 17).value, epoch=wb_epoch)
-            exp_end = parse_date_any(ws_nglp.cell(r, 21).value, epoch=wb_epoch) or parse_date_any(ws_nglp.cell(r, 20).value, epoch=wb_epoch)
-            draft_dt = None
-            final_dt = parse_date_any(ws_nglp.cell(r, 24).value, epoch=wb_epoch)
-            col17_str = str(ws_nglp.cell(r, 17).value or "").strip()
-            col20_str = str(ws_nglp.cell(r, 20).value or "").strip()
-            col23_str = str(ws_nglp.cell(r, 23).value or "").strip()
-            note_col = re.sub(r"\s+", " ", str(ws_nglp.cell(r, 25).value or ws_nglp.cell(r, 20).value or "")).strip() or None
-            fill_rgb = ""
-            try:
-                fg = ws_nglp.cell(r, 14).fill.fgColor
-                if fg and isinstance(fg.rgb, str):
-                    fill_rgb = fg.rgb.upper()
-            except Exception:
-                fill_rgb = ""
-            note_norm = norm_key(note_col or col20_str)
-            if (
-                fill_rgb.endswith("00B050")
-                or "musteriye iletildi" in note_norm
-                or "rapor gonderildi" in note_norm
-                or "tamamlandi" in note_norm
-                or "biten" in note_norm
-            ):
-                stored_status = "COMPLETED"
-                raw_status = "Biten/Finished"
-            elif (
-                "bekleniyor" in note_norm
-                or "standardi gerekli" in note_norm
-                or "temini icin" in note_norm
-                or "plan" in norm_key(col23_str)
-                or "baslanmadi" in norm_key(col17_str)
-            ):
-                stored_status = "EXPECTED" if ("bekleniyor" in note_norm or "standardi gerekli" in note_norm) else "PLANNED"
-                raw_status = "Beklenen/Expected" if stored_status == "EXPECTED" else "Planlanan/Planning"
-            else:
-                stored_status = "ONGOING"
-                raw_status = "Devem eden/On going"
-            contacts = []
-            if person_mail_raw:
-                emails = re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]+", person_mail_raw)
-                name_part = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "", person_mail_raw).strip()
-                contacts.append({"name": name_part or (emails[0] if emails else person_mail_raw), "email": ", ".join(emails)})
-            nglp_parsed.append(
-                {
-                    "_excel_row": r,
-                    "serial_no": sira_no,
-                    "glp_type": "NON-GLP",
-                    "study_code": study_code,
-                    "test_laboratory": lab_type,
-                    "requested_analysis": req_analysis,
-                    "test_item_name": test_item,
-                    "study_director_name": sd_name,
-                    "billing_company": billing,
-                    "sponsor_name": sponsor,
-                    "contacts": contacts,
-                    "sales_manager": sales_mgr,
-                    "quote_no": quote_no,
-                    "study_agreement_date": ag_date,
-                    "test_item_code": None,
-                    "istanbul_arrival_date": lab_date,
-                    "lab_arrival_date": lab_date,
-                    "received_quantity": qty_str,
-                    "animal_consumable_status": None,
-                    "animal_procurement_date": None,
-                    "planned_start": plan_st or exp_st,
-                    "experiment_start_date": exp_st,
-                    "experiment_end_date": exp_end,
-                    "planned_end": exp_end,
-                    "draft_report_date": draft_dt,
-                    "payment_status": None,
-                    "final_report_date": final_dt,
-                    "raw_status_text": raw_status,
-                    "sample_note": note_col,
-                    "stored_status": stored_status,
-                    "sample_status": "Kabul edildi" if lab_date else "Bekleniyor",
-                    "template_code": "PHYS_CHEM_MONO",
-                }
-            )
-    for sheet, records, start in ((ws_glp, glp_parsed, 8), (ws_nglp, nglp_parsed, 7)):
-        if sheet is not None:
-            for rec in records:
-                excel_row = rec.pop("_excel_row", None)
-                row_extras = (
-                    sheet.extras_by_row.get(excel_row)
-                    if excel_row is not None and hasattr(sheet, "extras_by_row")
-                    else sheet.extras.get(rec["study_code"], {})
-                )
-                rec.update(row_extras or {})
-    wb.close()
-
-    all_parsed = glp_parsed + nglp_parsed
-    from app.services.excel_refresh import apply_refresh
-    return apply_refresh(
-        db,
-        all_parsed,
-        wf_by_code,
-        user,
-        auto_schedule,
-        skipped_rows=skipped_rows,
-        glp_count=len(glp_parsed),
-        non_glp_count=len(nglp_parsed),
-    )
-
-
-class _ExcelTransactionSession(Session):
-    """Legacy planning helpers may flush, but only the import boundary commits."""
-    def commit(self):
-        self.flush()
-
-
-def import_study_status_workbook(db, content, user, auto_schedule=True, prune_non_excel=False):
-    worker = _ExcelTransactionSession(bind=db.connection(), join_transaction_mode="rollback_only")
-    try:
-        actor = worker.get(User, user.id)
-        result = _import_study_status_workbook(worker, content, actor, auto_schedule, False)
-        worker.flush()
-        db.commit()
-        db.expire_all()
-        return result
-    except Exception:
-        db.rollback()
-        db.expire_all()
-        raise
-    finally:
-        worker.close()
-
-
-def auto_schedule_excel_studies(
-    db: Session,
-    user: User,
-    target_study_codes: Optional[Set[str]] = None,
-) -> Dict[str, Any]:
-    samples = (
-        db.query(SampleRecord)
-        .order_by(SampleRecord.serial_no.asc().nullslast(), SampleRecord.study_code.asc())
-        .all()
-    )
-    normalized_targets = {str(c).strip().upper() for c in target_study_codes if c} if target_study_codes is not None else None
-    cursor_by_tpl: Dict[str, date] = {}
-    base_cursor = next_business_day(max(date.today() + timedelta(days=2), date(2026, 11, 9)))
-    results: List[Dict[str, Any]] = []
-
-    for s in samples:
-        if normalized_targets is not None and str(s.study_code or "").strip().upper() not in normalized_targets:
-            continue
-        st = (s.stored_status or "").upper()
-        needs_schedule = False
-        if st in ("PLANNED", "EXPECTED"):
-            needs_schedule = True
-        elif st == "ONGOING" and (s.planned_end is None or not _study_has_steps(db, find_study(db, s.study_code))):
-            needs_schedule = True
-        if not needs_schedule:
-            continue
-
-        tpl_code = resolve_template_code(s.template_code) or infer_template_code(s.requested_analysis) or DEFAULT_TEMPLATE_CODE
-        if s.planned_start is not None:
-            g0 = s.planned_start
-        else:
-            prev = cursor_by_tpl.get(tpl_code, base_cursor)
-            if st == "EXPECTED":
-                prev = max(prev, next_business_day(base_cursor + timedelta(days=10)))
-            g0 = next_business_day(prev)
-            cursor_by_tpl[tpl_code] = next_business_day(g0 + timedelta(days=2))
-
-        try:
-            plan = plan_sample(
-                db,
-                s,
-                user,
-                start_date=g0,
-                preserve_status=True,
-                allow_non_draft=(st == "ONGOING"),
-                historical_import=True,
-            )
-            results.append({"study_code": s.study_code, "ok": True, **plan})
-        except Exception as exc:
-            db.rollback()
-            results.append({"study_code": s.study_code, "ok": False, "error": str(exc)})
-
-    return {
-        "scheduled": sum(1 for r in results if r["ok"]),
-        "failed": sum(1 for r in results if not r["ok"]),
-        "results": results,
-    }
-
-
-def sync_faz_9_3_sample_fields(db: Session) -> Dict[str, Any]:
-    pruned_test_codes: List[str] = []
-    updated_contracts = 0
-    updated_quarantine_dates = 0
-    for s in db.query(SampleRecord).all():
-        if (s.glp_type or "GLP").upper() != "GLP" and s.draft_report_date is not None and s.draft_report_date == s.final_report_date:
-            s.draft_report_date = None
-
-        sp_info = resolve_sponsor_agreement_info(s)
-        if any(sp_info.values()):
-            if not s.study_agreement_date and sp_info.get("agreement_date"):
-                s.study_agreement_date = sp_info["agreement_date"]
-            if not s.contacts and (sp_info.get("person") or sp_info.get("email")):
-                s.contacts = [{"name": sp_info.get("person") or "", "email": sp_info.get("email") or ""}]
-            wf = copy.deepcopy(s.workflow or {})
-            wf["_contract"] = {
-                "agreement_date": (s.study_agreement_date or sp_info.get("agreement_date")).isoformat()
-                if (s.study_agreement_date or sp_info.get("agreement_date"))
-                else None,
-                "commitment_date": sp_info["commitment_date"].isoformat() if sp_info.get("commitment_date") else None,
-                "commitment_note": sp_info.get("commitment_note"),
-            }
-            s.workflow = wf
-            updated_contracts += 1
-
-        anim_meta = classify_animal_consumable_status(s.animal_consumable_status)
-        end_ref = s.experiment_end_date or s.planned_end
-        st_code = (s.stored_status or "").upper()
-        if anim_meta["requires_quarantine"] and st_code in ("PLANNED", "EXPECTED") and end_ref:
-            min_draft = end_ref + timedelta(days=10)
-            min_final = end_ref + timedelta(days=14)
-            if not s.draft_report_date or s.draft_report_date < min_draft:
-                s.draft_report_date = min_draft
-                updated_quarantine_dates += 1
-            if not s.final_report_date or s.final_report_date < min_final:
-                s.final_report_date = min_final
-        elif s.draft_report_date and s.final_report_date and s.final_report_date < s.draft_report_date:
-            s.final_report_date = s.draft_report_date + timedelta(days=4)
-
-    db.commit()
-    codes = compute_next_study_codes(db)
-    return {
-        "pruned_test_codes": pruned_test_codes,
-        "updated_contracts": updated_contracts,
-        "updated_quarantine_dates": updated_quarantine_dates,
-        **codes,
-    }
-
-
-def export_samples_workbook_bytes(db: Session, perms: Dict[str, Any]) -> bytes:
-    """
-    Tüm çalışmaları (93 çalışma: 88 GLP + 5 Non-GLP) kurumsal başlıklar, renk kodlu durum hücreleri
-    ve 11 Adımlı Numune İş Akışı özetiyle birlikte Excel (.xlsx) olarak dışa aktarır.
-    """
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    from openpyxl.utils import get_column_letter
-
-    samples = (
-        db.query(SampleRecord)
-        .order_by(
-            SampleRecord.glp_type.asc(),
-            SampleRecord.serial_no.asc().nullslast(),
-            SampleRecord.study_code.asc(),
-        )
-        .all()
-    )
-    today = facility_today()
-    rows = [serialize_sample(db, s, perms, today=today) for s in samples]
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Çalışma Takip Listesi"
-
-    headers = [
-        "Sıra No",
-        "GLP / Non-GLP Türü",
-        "Çalışma Kodu",
-        "TRM Kodu",
-        "Talep Edilen Analiz",
-        "Test Maddesi",
-        "Sponsor",
-        "Fatura Edilecek Firma",
-        "Çalışma Yöneticisi (SD)",
-        "Satış Yöneticisi",
-        "Teklif No",
-        "Sözleşme Tarihi",
-        "Müşteri Taahhüt Tarihi",
-        "Hayvan / Sarf Durumu",
-        "Numune Geliş Tarihi",
-        "Planlanan Başlangıç",
-        "Deney Başlangıç",
-        "Deney Bitiş",
-        "Taslak Rapor Tarihi",
-        "Final Rapor Tarihi",
-        "Ödeme Durumu",
-        "Genel Durum",
-        "11 Adımlı İş Akışı Özeti",
-    ]
-
-    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
-    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    thin_border = Border(
-        left=Side(style="thin", color="CBD5E1"),
-        right=Side(style="thin", color="CBD5E1"),
-        top=Side(style="thin", color="CBD5E1"),
-        bottom=Side(style="thin", color="CBD5E1"),
-    )
-
-    status_fills = {
-        "COMPLETED": PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
-        "ONGOING": PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
-        "PLANNED": PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid"),
-        "EXPECTED": PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid"),
-    }
-    warn_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
-
-    def _fmt_dt(iso_str: Optional[str]) -> str:
-        if not iso_str:
-            return "-"
-        try:
-            d = date.fromisoformat(str(iso_str)[:10])
-            return d.strftime("%d.%m.%Y")
-        except Exception:
-            return str(iso_str)
-
-    ws.append(headers)
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=1, column=col_idx)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = thin_border
-    ws.row_dimensions[1].height = 28
-
-    for r_idx, r in enumerate(rows, start=2):
-        stepper = r.get("stepper") or []
-        done_cnt = sum(1 for st in stepper if st.get("done"))
-        wf_parts = [f"A{st['index']}:{'+' if st.get('done') else (st.get('marker') or '-')}" for st in stepper]
-        wf_summary = f"{done_cnt}/11 Tamamlandı ({' '.join(wf_parts)})"
-
-        status_lbl = r.get("status_label") or r.get("status") or "-"
-        if r.get("status") == "ONGOING" and r.get("ongoing_phase_label"):
-            status_lbl = f"{status_lbl} ({r['ongoing_phase_label']})"
-
-        commit_txt = _fmt_dt(r.get("contract_commitment_date"))
-        if r.get("is_contract_deadline_exceeded"):
-            commit_txt = f"{commit_txt} (Sözleşme Termini Aşılıyor!)"
-
-        anim_txt = r.get("animal_consumable_status") or "-"
-        if r.get("requires_quarantine"):
-            anim_txt = f"{anim_txt} (+7g Karantina TAT)"
-
-        row_vals = [
-            r.get("serial_no") or (r_idx - 1),
-            r.get("glp_type") or "GLP",
-            r.get("study_code") or "-",
-            r.get("test_item_code") or "Beklemede",
-            r.get("requested_analysis") or "-",
-            r.get("test_item_name") or "-",
-            r.get("sponsor_name") or "-",
-            r.get("billing_company") or "-",
-            r.get("study_director_name") or "-",
-            r.get("sales_manager") or "-",
-            r.get("quote_no") or "-",
-            _fmt_dt(r.get("study_agreement_date")),
-            commit_txt,
-            anim_txt,
-            _fmt_dt(r.get("lab_arrival_date") or r.get("istanbul_arrival_date") or r.get("expected_arrival_date")),
-            _fmt_dt(r.get("planned_start")),
-            _fmt_dt(r.get("experiment_start_date") or r.get("planned_start")),
-            _fmt_dt(r.get("experiment_end_date") or r.get("planned_end")),
-            _fmt_dt(r.get("draft_report_date")),
-            _fmt_dt(r.get("final_report_date")),
-            r.get("payment_status") or "-",
-            status_lbl,
-            wf_summary,
-        ]
-        ws.append(row_vals)
-        ws.row_dimensions[r_idx].height = 21
-        st_code = r.get("status") or "EXPECTED"
-        for col_idx in range(1, len(headers) + 1):
-            c = ws.cell(row=r_idx, column=col_idx)
-            c.font = Font(name="Calibri", size=10)
-            c.border = thin_border
-            c.alignment = Alignment(vertical="center", wrap_text=(col_idx in (5, 6, 7, 8, 23)))
-            if col_idx == 22 and st_code in status_fills:
-                c.fill = status_fills[st_code]
-                c.font = Font(name="Calibri", size=10, bold=True)
-            elif col_idx == 13 and r.get("is_contract_deadline_exceeded"):
-                c.fill = warn_fill
-                c.font = Font(name="Calibri", size=10, bold=True, color="991B1B")
-            elif col_idx == 14 and r.get("animal_status_code") == "CONSUMABLES_PENDING":
-                c.fill = warn_fill
-                c.font = Font(name="Calibri", size=10, bold=True, color="92400E")
-
-    widths = [8, 14, 16, 15, 36, 28, 26, 26, 22, 18, 18, 15, 24, 26, 16, 16, 16, 16, 16, 16, 18, 28, 48]
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[get_column_letter(i)].width = w
-    ws.freeze_panes = "D2"
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    wb.close()
-    return buf.getvalue()
-

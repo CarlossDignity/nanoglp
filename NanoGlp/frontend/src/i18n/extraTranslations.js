@@ -416,6 +416,10 @@ export const EXTRA_EXACT_TR_TO_EN = {
     'You cannot verify your own entry; you may return for correction or request rescan',
   'Kâğıt Taramadan Doğrula (VERIFY)': 'Verify from Paper Scan (VERIFY)',
   'Düzeltmeye İade Et': 'Return for Correction',
+  'Dijital Girişi Düzeltmeye İade Et': 'Return Digital Entry for Correction',
+  'Yeni Tarama İste': 'Request a New Scan',
+  'Kâğıt Düzeltmesi İste': 'Request Paper Correction',
+  'Kaynak PDF’deki değeri kontrol edip doğrulayın.': 'Check the value in the source PDF before verifying.',
   'Düzeltmeye İade Edildi': 'Returned for Correction',
   'Operatöre İade Et (Düzeltme Gerekli)': 'Return to Operator (Correction Needed)',
   'Operatöre İade Edildi': 'Returned to Operator',
@@ -1021,12 +1025,6 @@ export const EXTRA_EXACT_TR_TO_EN = {
   'Çözüm uygulanırken hata oluştu.': 'Error applying resolution.',
   'Numune ve çalışma kayıtları alınamadı.': 'Failed to load sample and study records.',
   'İş akışı adımı güncellenemedi.': 'Failed to update workflow step.',
-  'Dosya içe aktarılamadı.': 'Failed to import file.',
-  'Excel dosyası indirilemedi.': 'Failed to download Excel file.',
-  'Aktarılmayan satırlar (çalışma kodu beklenen / eksik kayıtlar)':
-    'Skipped rows (awaiting study code / missing records)',
-  'Excel Satırı': 'Excel Row',
-  'Excel değeri': 'Excel value',
   'Eski değer': 'Previous value',
   'Detay alınamadı.': 'Failed to load details.',
   'Alan güncellenemedi.': 'Failed to update field.',
@@ -1519,10 +1517,6 @@ export const EXTRA_REGEX_PATTERNS_TR_TO_EN = [
   [
     /^(\S+) güncellendi; ortak numuneyi kullanan (.+) kayıtları da güncellendi\.?$/i,
     (_, c, rest) => `${c} updated; linked shared-sample records (${rest}) were also updated.`,
-  ],
-  [
-    /^(\d+) çalışmanın güncel takip listesi Excel \(\.xlsx\) olarak indirildi\.?$/i,
-    (_, n) => `Current tracking list of ${n} studies downloaded as Excel (.xlsx).`,
   ],
   [
     /^“(.+?)” aramasıyla eşleşen GLP çalışması bulunamadı\.?$/i,

@@ -4,7 +4,6 @@ from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 from lxml import etree
-from openpyxl import Workbook
 
 TMP = tempfile.TemporaryDirectory(prefix="nanoglp_animal_")
 os.environ["DATABASE_URL"] = f"sqlite:///{TMP.name}/test.db"
@@ -50,7 +49,7 @@ class AnimalOrderTests(unittest.TestCase):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         self.h = {}
-        for name in ("ezgi", "emine", "qa_user"):
+        for name in ("ezgi", "admin", "qa_user"):
             r = self.client.post(
                 "/api/v1/auth/login",
                 json={"username": name, "password": DEFAULT_PASSWORD},
@@ -103,16 +102,16 @@ class AnimalOrderTests(unittest.TestCase):
         self.assertEqual(state["order_date"], "2026-11-06")
         self.assertEqual(state["expected_delivery_date"], "2026-11-21")
         self.assertFalse(state["done"])
-        self.call({"action": "order"}, user="emine")
+        self.call({"action": "order"}, user="admin")
         self.assertEqual(self.state(), state)
         self.call({"action": "order", "estimated_delivery_days": 2}, code=409)
         self.call({"action": "complete"}, code=409)
         r = self.call(
-            {"action": "receive", "received_date": "2026-11-06"}, user="emine"
+            {"action": "receive", "received_date": "2026-11-06"}, user="admin"
         )
         state = self.state()
         self.assertEqual(state["ordered_by_id"], self.people["ezgi"].id)
-        self.assertEqual(state["received_by_id"], self.people["emine"].id)
+        self.assertEqual(state["received_by_id"], self.people["admin"].id)
         row = next(s for s in r.json()["workflow"] if s["no"] == 3)
         self.assertTrue(row["done"])
         self.assertEqual(len(r.json()["workflow"]), 11)
@@ -157,40 +156,6 @@ class AnimalOrderTests(unittest.TestCase):
         row = next(s for s in data["workflow"] if s["no"] == 3)
         self.assertTrue(row["done"])
         self.assertIsNone(row["animal_order"])
-
-    def test_excel_refresh_preserves_order_and_receipt(self):
-        self.call({"action": "order"})
-        self.call({"action": "receive", "received_date": "2026-11-06"}, user="emine")
-        before = self.state()
-        w = Workbook()
-        s = w.active
-        s.title = "GLP Medikal"
-        s.cell(8, 8, self.sample.study_code)
-        s.cell(8, 3, "Item")
-        s.cell(8, 25, "Planlanan")
-        s.cell(8, 1, 4)
-        s.cell(8, 5, "Company")
-        s.cell(8, 2, "Intracutaneous")
-        wf = w.create_sheet("NUMUNE İŞ AKIŞI")
-        wf.cell(5, 1, "Company")
-        wf.cell(5, 2, "Intracutaneous")
-        wf.cell(5, 5, "-")
-        # Import twice, including explicit workflow source markers using the same refresh implementation.
-        b = io.BytesIO()
-        w.save(b)
-        for _ in range(2):
-            ss.import_study_status_workbook(
-                self.db, b.getvalue(), self.people["emine"], auto_schedule=False
-            )
-            self.db.commit()
-            self.db.expire_all()
-            self.assertEqual(self.state(), before)
-            self.assertEqual(
-                self.sample.workflow["_excel_source"]["workflow_markers"]["3"][
-                    "marker"
-                ],
-                "-",
-            )
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ Taban: PR #1–3 düzeltmelerini içeren main `61ab957d8700cbeea2a61fb6456065bcd
 
 Yalnız istekteki alanlar ele alınır; her hedefte değer farklıysa yazılır. Numune zaten gönderilen değeri içeriyor fakat Study eski kalmışsa, aynı alan Study üzerinde düzeltilir. Gönderilmeyen diğer farklar kendiliğinden eşitlenmez. Tekrar aynı değeri kaydetmek ek güncelleme veya planlama üretmez.
 
-Çalışma kodu mevcut `_clean_code` kuralıyla (boşlukları kaldırma/büyük harf) eşleştirilir. TI kodu Study ilişkilendirmesinde kullanılmaz. Study yoksa yalnız numune değişir; çalışma/takvim oluşturulmaz. Birden fazla normalize Study eşleşmesi varsa belirsiz işlem 422 ile reddedilir.
+Çalışma kodu boşluklar kaldırılıp büyük harfe dönüştürülerek eşleştirilir. TI kodu Study ilişkilendirmesinde kullanılmaz. Study yoksa yalnız numune değişir; çalışma/takvim oluşturulmaz. Birden fazla normalize Study eşleşmesi varsa belirsiz işlem 422 ile reddedilir.
 
 Manuel istekteki açık null/boş metin, mevcut numune alan kurallarıyla nullable alanları boşaltır; boş contacts listesi sponsor_contact'u boşaltır. Bu, Excel'deki anlamı belirsiz boş hücreleri koruma kuralından farklı bir kullanıcı eylemidir. Bağlı Study'nin zorunlu test_item_name alanını boşaltma isteği açıklayıcı 422 üretir; isteğin diğer değişiklikleri de geri alınır. Study bulunmayan numunede mevcut nullable ürün adı davranışı sürer.
 

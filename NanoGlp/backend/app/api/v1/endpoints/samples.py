@@ -137,7 +137,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
                 "tat_with_quarantine_days": t.tat_with_quarantine_days,
                 "animal_fate_tr": t.animal_fate_tr,
             }
-            for t in ss.TEMPLATES.values()
+            for t in (ss.TEMPLATES[ss.DEFAULT_TEMPLATE_CODE],)
         ],
     }
 
@@ -152,7 +152,7 @@ def list_samples(db: Session = Depends(get_db), current_user: User = Depends(req
 @router.post("/", status_code=status.HTTP_201_CREATED, include_in_schema=False)
 def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     perms = ss.sample_permissions(current_user)
-    if not perms["can_import"]:
+    if not perms["can_create"]:
         raise HTTPException(status_code=403, detail="Yeni numune kaydı oluşturma yetkiniz yok.")
     code = re.sub(r"\s+", "", (payload.study_code or "").upper())
     if not code:
@@ -180,53 +180,6 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     return ss.serialize_sample(db, sample, perms)
 
 
-@router.post("/import-excel", summary="Excel (.xlsx) / CSV İçe Aktarma — Sütunlar Otomatik Eşlenir")
-async def import_excel(
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_samples_access),
-):
-    from app.utils.security import is_yigit_kadir
-
-    perms = ss.sample_permissions(current_user)
-    if not is_yigit_kadir(current_user):
-        raise HTTPException(
-            status_code=403,
-            detail="Excel içe aktarma yetkisi yalnızca Sistem Proje Yöneticisi (Yiğit Kadir) hesabına tanımlıdır.",
-        )
-    limit = settings.MAX_UPLOAD_MB * 1024 * 1024
-    content = await file.read(limit + 1)
-    if not content:
-        raise HTTPException(status_code=400, detail="Dosya boş.")
-    clean_filename, _ext = validate_and_sanitize_upload(
-        raw_filename=file.filename or "",
-        content=content,
-        allowed_extensions={"xlsx", "xls", "csv"},
-        max_mb=settings.MAX_UPLOAD_MB,
-    )
-    if ss.is_study_status_workbook(clean_filename, content):
-        try:
-            result = ss.import_study_status_workbook(db, content, current_user, auto_schedule=False, prune_non_excel=False)
-        except ValueError as ve:
-            raise HTTPException(status_code=422, detail=str(ve))
-        except Exception:
-            raise HTTPException(
-                status_code=422,
-                detail="Study Status Excel aktarımı tamamlanamadı. Dosya biçimini ve çalışma kodlarını kontrol edin.",
-            )
-        result["data"] = _list_payload(db, perms)
-        return result
-    try:
-        records = ss.read_tabular_file(clean_filename, content)
-    except ValueError as ve:
-        raise HTTPException(status_code=422, detail=str(ve))
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Dosya okunamadı: {exc}")
-    result = ss.import_rows(db, records, current_user)
-    result["data"] = _list_payload(db, perms)
-    return result
-
-
 @router.post("/auto-schedule-all", summary="Planlanan (takvimi çıkmamış) Tüm Numuneleri Otomatik Takvimle")
 def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     perms = ss.sample_permissions(current_user)
@@ -238,18 +191,6 @@ def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depend
 @router.get("/next-code", summary="Sıradaki Önerilen GLP ve Non-GLP Çalışma Kodu (FAZ 9.3)")
 def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     return ss.compute_next_study_codes(db)
-
-
-@router.get("/export-excel", summary="Güncel Çalışma Takip Listesini Excel (.xlsx) Olarak İndir (FAZ 9.3)")
-def export_samples_excel(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
-    perms = ss.sample_permissions(current_user)
-    xlsx_bytes = ss.export_samples_workbook_bytes(db, perms)
-    filename = "NANOLAB_GLP_Calisma_Takip_Listesi.xlsx"
-    return Response(
-        content=xlsx_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
 
 
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")

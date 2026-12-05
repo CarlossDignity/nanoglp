@@ -55,13 +55,13 @@ class ReplanExecutionGuard(unittest.TestCase):
         reset_schema()
         self.db = SessionLocal()
         self.people = {u.username: u for u in seed_personnel(self.db)}
-        self.user = self.people["emine"]
+        self.user = self.people["koray"]
         self.client = TestClient(app, raise_server_exceptions=False)
         from app.seed import DEFAULT_PASSWORD
 
         login = self.client.post(
             "/api/v1/auth/login",
-            data={"username": "emine", "password": DEFAULT_PASSWORD},
+            data={"username": "koray", "password": DEFAULT_PASSWORD},
         )
         self.assertEqual(login.status_code, 200, login.text)
         self.headers = {"Authorization": "Bearer " + login.json()["access_token"]}
@@ -111,7 +111,7 @@ class ReplanExecutionGuard(unittest.TestCase):
             lot_no="Replacement lot",
             sponsor_name="Replacement sponsor",
             study_director_name=self.people["ezgi"].full_name,
-            template_code="ISO_10993_6_IMP",
+            template_code="ISO_10993_23_IC",
             planned_start=date(2028, 12, 4),
             stored_status="PLANNED",
             workflow={
@@ -177,29 +177,18 @@ class ReplanExecutionGuard(unittest.TestCase):
                 study, _ = self.fixture(status, actual)
                 self.assert_service_rejected(
                     lambda: schedule_new_study(
-                        self.db, study.id, START, template_code="ISO_10993_6_IMP"
+                        self.db, study.id, START, template_code="ISO_10993_23_IC"
                     ),
                     study,
                 )
 
-    def test_plan_sample_rejects_before_field_commit_even_with_allow_non_draft(self):
-        for allow in (False, True):
+    def test_plan_sample_rejects_before_field_commit(self):
+        for study_status in (StudyStatus.DRAFT, StudyStatus.APPROVED):
             for status, actual in CASES:
-                with self.subTest(allow_non_draft=allow, status=status, actual=actual):
-                    study, sample = self.fixture(
-                        status,
-                        actual,
-                        StudyStatus.APPROVED if allow else StudyStatus.DRAFT,
-                    )
+                with self.subTest(study_status=study_status, status=status, actual=actual):
+                    study, sample = self.fixture(status, actual, study_status)
                     self.assert_service_rejected(
-                        lambda: plan_sample(
-                            self.db,
-                            sample,
-                            self.user,
-                            start_date=START,
-                            allow_non_draft=allow,
-                            existing_study=study if allow else None,
-                        ),
+                        lambda: plan_sample(self.db, sample, self.user, start_date=START),
                         study,
                     )
 
@@ -217,12 +206,12 @@ class ReplanExecutionGuard(unittest.TestCase):
                                 study.id if selector == "study_id" else study.study_code
                             ),
                             "acclimatization_start_date": START.isoformat(),
-                            "template_code": "ISO_10993_6_IMP",
+                            "template_code": "ISO_10993_23_IC",
                             "title": "Replacement title",
                             "test_item_name": "Replacement item",
                             "test_item_batch": "Replacement lot",
                             "sponsor_name": "Replacement sponsor",
-                            "study_director_id": self.user.id,
+                            "study_director_id": self.people["ezgi"].id,
                             "dossier_metadata": {"replacement": True},
                         },
                     )
@@ -263,7 +252,6 @@ class ReplanExecutionGuard(unittest.TestCase):
         self.assert_api_rejected(response, before, study)
 
     def test_plan_sample_late_engine_rejection_must_not_commit_fields(self):
-        # allow_non_draft must not leave an APPROVED study downgraded to DRAFT.
         study, sample = self.fixture(StepStatus.COMPLETED, None, StudyStatus.APPROVED)
         with patch(
             "app.services.scheduling_engine.schedule_new_study",
@@ -273,7 +261,7 @@ class ReplanExecutionGuard(unittest.TestCase):
         ):
             self.assert_service_rejected(
                 lambda: plan_sample(
-                    self.db, sample, self.user, start_date=START, allow_non_draft=True
+                    self.db, sample, self.user, start_date=START
                 ),
                 study,
             )

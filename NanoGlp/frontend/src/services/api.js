@@ -328,28 +328,6 @@ export const deleteSample = (id, cascadeStudy = true) =>
 export const planSample = (id, data = {}) => api.post(`/samples/${id}/plan`, data, { timeout: 120000 });
 export const autoScheduleAllSamples = () => api.post('/samples/auto-schedule-all', {}, { timeout: 300000 });
 export const sampleWorkflowAction = (id, step, data) => api.post(`/samples/${id}/workflow/${step}`, data);
-export const importSamplesExcel = (file) => {
-  const form = new FormData();
-  form.append('file', file);
-  return api.post('/samples/import-excel', form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 120000,
-  });
-};
-export const exportSamplesExcel = async () => {
-  const res = await api.get('/samples/export-excel', { responseType: 'blob', timeout: 120000 });
-  const blob = new Blob([res.data], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'NANOLAB_GLP_Calisma_Takip_Listesi.xlsx';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.URL.revokeObjectURL(url);
-};
 export const downloadSampleStudyPlan = async (sampleId, studyCode = '') => {
   const res = await api.get(`/samples/${sampleId}/study-plan-docx`, { responseType: 'blob', timeout: 180000 });
   const blob = new Blob([res.data], {
@@ -382,12 +360,12 @@ export const extractBlobError = async (err, fallback = 'İşlem başarısız.') 
   if (data instanceof Blob) {
     try {
       const parsed = JSON.parse(await data.text());
-      if (typeof parsed?.detail === 'string') return parsed.detail;
+      return extractError({ response: { data: parsed } }, fallback);
     } catch {
-
+      return fallback;
     }
   }
-  return err?.response?.data?.detail && typeof err.response.data.detail === 'string' ? err.response.data.detail : fallback;
+  return extractError(err, fallback);
 };
 
 
@@ -396,7 +374,7 @@ export const extractError = (err, fallback = 'Beklenmeyen bir hata oluştu.') =>
   if (!detail) return err?.message === 'Network Error' ? 'Backend servisine ulaşılamıyor (localhost:8000).' : fallback;
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail)) return detail.map((d) => d.msg).join(' • ');
-  if (typeof detail === 'object' && detail.message) return detail.message;
+  if (typeof detail === 'object' && typeof detail.message === 'string') return detail.message;
   return fallback;
 };
 

@@ -43,6 +43,7 @@ async function open() {
     let headers = {};
     if (config.url === '/planning/templates') data = { templates: [] };
     else if (config.url === '/personnel/') data = [];
+    else if (config.url === '/samples') data = { items: [] };
     else if (config.url === '/planning/studies/1/schedule') data = {study_id: 1, study_code: 'XLS-A', study_status: 'DRAFT', steps: [], conflicts: []};
     else if (config.url === '/planning/calendar') data = {
       studies: [{study_id: 1, study_code: 'XLS-A', study_status: 'DRAFT', steps: []},
@@ -65,7 +66,7 @@ async function open() {
 }
 function onlyReads(f) {
   assert.ok(f.calls.every(c => c.method === 'get'));
-  assert.ok(f.calls.every(c => ['/planning/templates', '/personnel/', '/planning/calendar', '/planning/studies/1/schedule', '/planning/export-excel'].includes(c.url)));
+  assert.ok(f.calls.every(c => ['/planning/templates', '/personnel/', '/samples', '/planning/calendar', '/planning/studies/1/schedule', '/planning/export-excel'].includes(c.url)));
 }
 
 test('weekly download normalizes Sunday to Monday and sends selected study; QA can download', async () => {

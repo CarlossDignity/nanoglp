@@ -33,7 +33,7 @@ Kısıtlar/çakışmalar başlangıcı otomatik değiştirme gerekçesi değildi
 | Müşteri onayı | İlgili Draft Report sürümüne bağlı müşteri onayı/final serbest bırakma mekanizması henüz yok. İç CY/KG/TBY imzaları bunun yerine sayılmaz. |
 
 Somut inceleme noktaları:
-- `backend/app/services/sample_service.py`: `default_start_for_sample`, `plan_sample`, `auto_schedule_excel_studies`.
+- `backend/app/services/sample_service.py`: `plan_sample`.
 - `backend/app/api/v1/endpoints/samples.py`: isteğe bağlı `PlanIn.start_date` ve Study yokken planlama başlatabilen DOCX yolu.
 - `backend/app/services/scheduling_engine.py`: `schedule_new_study` içindeki `apply_restriction_shift`.
 - `backend/app/services/study_plan_docx.py`: `Study Initiation Date` ve `Experiment Start Date` aynı Gün 0'a bağlanıyor. Tarih anlamları netleşince birlikte düzeltilecek.
@@ -48,7 +48,7 @@ Bu liste bütün uygulamayı yeniden yazma veya ilgisiz modülleri genişletme g
 Öneri: Mevcut ekran korunsun; çalışma listesi, çalışma dosyası, belgeler ve çıktılar için giriş noktası olarak kullanılsın.
 Ekranın kaldırılması veya yeniden tasarlanması bu belgeyle yapılmış değildir.
 Ana kullanıcı yolunun belgeler -> başlangıç -> Schedule/Plan -> raw data -> Draft -> müşteri onayı -> Final olması hedeflenir.
-Excel düğmeleri ve ayrıntılı operasyon alanlarının görünürlüğü ihtiyaç doğrulanınca sadeleştirilebilir; bu, eski kayıtları silme veya mevcut işlevleri hemen kaldırma kararı değildir.
+Numune & Çalışma Takip ekranının Excel/CSV içe ve dışa aktarma işlemleri kaldırıldı. Mevcut numune kayıtlarının görünürlüğü korunur.
 Hayvan siparişi/kabulü, ödeme ve benzeri mevcut alanlar gerekli oldukları yerlerde korunabilir; rapor üretiminin önüne ilgisiz yeni zorunlu girişler eklenmez.
 
 ## 4. Cevap bekleyen sorular
@@ -132,8 +132,7 @@ Kritik sayısal/tarih/kimlik farkları düzeltilmeden aşama kabul edildi denmez
 
 ## 8. Korunacak önceki kararlar
 
-- Study Status Excel ilk kurulum/örnek/tarihsel kaynaktır; yeni operasyonun ana kaynağı değildir.
-- Üretilmiş takvimler sonraki örnek Excel yüklemesiyle değiştirilmez veya yeniden planlanmaz.
+- Study Status Excel tarihsel bir referanstır. Uygulama bu dosyayı yükleyerek çalışma, kullanıcı veya takvim güncellemez.
 - 03.11.2026 tarihsel Excel sınırı korunur. Geçmiş çalışmaların görünürlüğü/arşivi hakkında yeni karar verilmemiştir.
 - Gerçekleşme saatleri, ölçümler, imzalar ve onaylar uydurulmaz.
 - Mevcut belge izolasyonu, atomik geri alma ve yürütülmüş çalışma yeniden planlama korumaları korunur.
@@ -281,3 +280,34 @@ Kullanıcının Anoop'tan aldığı, sonuçları doldurulmuş 36 sayfalık intra
   - `fm084.py`, `endpoints/fm084.py` ve `nanolab_ic_draft_report_template.docx`: Onaylanan `FM.084` vücut ağırlığı tablosunu mevcut Nanolab Draft Report Word şablonunun **Bölüm 22.4 (`Body Weight (g)`)** tablosuna yerleştiren, çalışma/plan/numune bilgilerini dolduran ve ham verisi henüz yüklenmemiş bölümleri (`10.3`, `14`, `22.1`, `22.2`, `22.3`, `22.5`, `22.6`, `22.7`) açıkça işaretleyen tam taslak rapor üreticisi devreye alındı.
   - `config.py` ve `document_parser.py`: OCR/AI istemcisi `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` ve `OPENAI_TIMEOUT_SECONDS` ortam değişkenlerine bağlandı.
 
+## 05.12.2026 — Personel pilotu
+
+- Yeni planlama, ham veri doğrulama ve taslak rapor kapsamı ISO 10993-23 İntrakütanöz Reaktivite Testi (in vivo). Diğer protokol tanımları ve tarihsel kayıtlar arşiv ve sonraki faz için saklanır. In vitro sitotoksisite ve indirilebilir Nihai Rapor sonraki fazdır.
+- Pilotun ölçüm kaydı kâğıt form, sisteme manuel giriş, tarama ve bağımsız doğrulamadan oluşur. Bu karar yukarıdaki eski pilot notunun çevrimiçi giriş maddesini günceller.
+- Word'deki test başlığı standardı ve test maddesini gösterir. New Zealand White Rabbit bilgisi çalışma/plan kaynağıyla doğrulanınca hayvan türü/ırkı alanında yer alır.
+- FM.180 için eski tekil dijital puanlar kopyalanmaz. Her zaman/alan için beş bölge değeri kaynaktan ayrı girilir ve doğrulanır. FM.177 ve Word aynı doğrulanmış girdilerden hesaplanır. Diğer dijital form değerleri izlenebilirlik ekinde görünür. Word gövdesi eşleme ve aynı arşiv çalışmasıyla sayısal kabul testleri açıktır.
+- Arşiv karşılaştırma tablosunda 3 hayvana ait 480 ayrı FM.180 gözlem hücresi, dört zaman noktası ve iki nihai sıfır skor kontrol edildi. İlk gözlem ayrı dijital kayıt ve rapor satırıdır. Mevcut nihai ortalama 24/48/72 saat kayıtlarından hesaplanır. Arşiv verileri test dalına veya çalıştırma kayıtlarına aktarılmadı.
+- Doğrulama planı: sentetik sıfır olmayan, eksik ve farklı site örnekleri; onaylı aynı çalışma kâğıt FM.180/FM.177, Study Plan ve Draft Report karşılaştırması; eski kayıtların protokol ve onaylarının yerinde kalması. Yerel Windows yürütücüsü 1920 hatası verdiği için bu ortamda Python ve Word kabul testleri çalıştırılamadı.
+
+## 05.12.2026 — Pilot Word taslağının doğrulanmış veri kaynakları
+
+- Yeni planlama ve numune kayıtlarından oluşturulan çalışmalar çift kayıt modunda başlar. Sonradan gönderilen planlama metadatası bu çalışma modunu değiştirmez. Eski PDF arşivi korunur. Yeni pilotta oda ve hayvan kabulü de manuel giriş, eşlenmiş tarama ve ikinci kişi doğrulamasından geçer.
+- FM.024, FM.083, FM.090, FM.091, FM.219 ve FM.225 için doğrulanan dijital alanlar mevcut Word tablolarına yazılır. Ölçülmeyen, formda bulunmayan veya doğrulanmayan ayrıntılar TBD kalır. FM.024 dijital formu min–maks özetidir. Günlük kaynak kayıtları dosyada tutulur.
+- FM.090 ve FM.091, referans tablonun −5 ila +3 arası günlerini ayrı gösterir. Bir gün veya hayvan eksikse ilgili dönem normal/sıfır diye özetlenmez. FM.225'te solvent, kontrol ve test ekstraktı hacimleri ayrı tutulur. Birleşik tarih hücreleri yalnızca iki doğrulanmış tarih örtüşünce doldurulur.
+- Sentetik doğrulama testleri Word hücrelerini denetler. Personel kullanımından önce gerçek tarama, düzeltme, bağımsız kontrol ve aynı kayda ait Word çıktısının karşılaştırıldığı uçtan uca prova yapılacaktır.
+
+## Canlı Docker sürüm güncellemeleri (05.12.2026)
+
+Canlı Numune & Çalışma Takip kayıtları, kullanıcı parolaları ve mevcut yetkiler yerinde korunur. Aynı SQLite ve uploads disk bağlarıyla yalnız uygulama sürümü ve eksik şema değişiklikleri güncellenir. Tarihsel Excel dosyası zorunlu build girdisi değildir. Güncelleme öncesi canlı disk bağlarının, yedeğin ve yayın sonrasındaki mevcut kayıtların kontrolü [Docker güncelleme yönergesinde](docker-data-migration.md) yer alır. Otomatik doğrulama [pilot taslak PR kontrollerinde](https://github.com/CarlossDignity/nanoglp/pull/21/checks) izlenir. Canlı sunucunun aktif yolları repo verisinden doğrulanamaz.
+
+## Numune & Çalışma Takip Excel aktarımı (05.12.2026)
+
+Excel/CSV ile toplu kayıt ekleme, güncelleme ve Numune & Çalışma Takip listesini Excel'e indirme kaldırıldı. Normal kayıt oluşturma ve düzenleme API'leri, çalışma koduna göre ortak alanları eşlemeye devam eder. Mevcut numune kayıtlarını taşıyan veya yeniden yazan bir geçiş yoktur. Önceki aktarımlardan kalan iş akışı, arşiv ve sözleşme bilgilerinin okunması sürer. Planlama çıktıları kendi uçlarından üretilir. [Otomatik doğrulama](https://github.com/CarlossDignity/nanoglp/pull/21/checks).
+
+## Ham veri inceleme kararları
+
+İkinci kişi kaynak PDF'yi kontrol ettikten sonra eşleşen bir kaydı tek adımda doğrulayabilir. Uygulama kullanılan manuel giriş ve PDF sürümleriyle birlikte standart eşleşme açıklamasını denetim izine ekler. Uyuşmazlık varken doğrulama, dijital kaydı düzeltmeye iade, yeni tarama isteme ve kâğıt kaydın düzeltilmesini isteme için açıklama zorunludur. [Pilot taslak PR kontrolleri](https://github.com/CarlossDignity/nanoglp/pull/21/checks).
+
+## Taslak rapor indirme geri bildirimi
+
+Çalışma kartında Word indirme engellenirse sunucunun yapılandırılmış hata mesajı düğmenin altında görünür. Zorunlu ham veri ve PDF koşulları üç rapor indirme yolunda uygulanır. Sentetik yerel kabul senaryosu, yeterli veri olduğunda Hayvan 01 aklimatizasyon ağırlığının (1232 g) Word tablosundaki doğru hücreye aktarıldığını denetler. [Pilot taslak PR kontrolleri](https://github.com/CarlossDignity/nanoglp/pull/21/checks).

@@ -60,6 +60,13 @@ const COMP_LABEL = {
   BOTH_MISSING: 'Eksik Kayıt',
 };
 
+const REVIEW_ACTION_LABELS = {
+  VERIFY: 'Doğrula',
+  RETURN_TO_OPERATOR: 'Dijital Girişi Düzeltmeye İade Et',
+  REQUEST_RESCAN: 'Yeni Tarama İste',
+  PAPER_CORRECTION_REQUIRED: 'Kâğıt Düzeltmesi İste',
+};
+
 export default function StudyRawDataModal({ study, initialView = 'ham_veriler', onClose }) {
   const { user, isReadOnly } = useAuth();
   const [activeView, setActiveView] = useState(initialView);
@@ -85,6 +92,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
 
   const [selectedReviewItem, setSelectedReviewItem] = useState(null);
   const [selectedUnmatchedPage, setSelectedUnmatchedPage] = useState(null);
+  const [reviewDecision, setReviewDecision] = useState(null);
   const [reviewReason, setReviewReason] = useState('');
   const [previewImg, setPreviewImg] = useState({ key: '', url: '', loading: false, error: '' });
   const [expandedDetailKey, setExpandedDetailKey] = useState('');
@@ -123,6 +131,11 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
       setLoading(false);
     }
   }, [study?.id, canReview]);
+
+  useEffect(() => {
+    setReviewDecision(null);
+    setReviewReason('');
+  }, [selectedReviewItem]);
 
   const hasUnsavedChanges = Boolean(
     entrySheetDirty ||
@@ -336,12 +349,8 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     setActiveView('inceleme');
   };
 
-  const handleReviewDecision = async (decision) => {
+  const saveReviewDecision = async (decision, reason = '') => {
     if (!selectedReviewItem || busy) return;
-    if (reviewReason.trim().length < 3) {
-      setError('Lütfen inceleme kararı için en az 3 karakterlik gerekçe yazın.');
-      return;
-    }
     setBusy('İnceleme kararı kaydediliyor…');
     setError('');
     setNotice('');
@@ -352,10 +361,11 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
         row_key: selectedReviewItem.row_key,
         field_key: selectedReviewItem.field_key,
         decision,
-        reason: reviewReason.trim(),
+        reason,
         expected_manual_version_id: selectedReviewItem.manual_entry?.current_version_id ?? null,
         expected_scan_page_id: selectedReviewItem.ocr_reading?.scan_page_id ?? null,
       });
+      setReviewDecision(null);
       setReviewReason('');
       setNotice('İnceleme kararı kaydedildi.');
       const qRes = await getRawReviewQueue(study.id);
@@ -367,6 +377,32 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     } finally {
       setBusy('');
     }
+  };
+
+  const handleReviewDecision = (decision) => {
+    if (!selectedReviewItem || busy) return;
+    if (decision === 'VERIFY' && selectedReviewItem.comparison_status === 'MATCHED') {
+      return saveReviewDecision(decision);
+    }
+    setError('');
+    setReviewReason('');
+    setReviewDecision(decision);
+  };
+
+  const submitReviewReason = (event) => {
+    event.preventDefault();
+    const reason = reviewReason.trim();
+    if (reason.length < 3) {
+      setError('Lütfen inceleme kararı için en az 3 karakterlik gerekçe yazın.');
+      return;
+    }
+    return saveReviewDecision(reviewDecision, reason);
+  };
+
+  const cancelReviewReason = () => {
+    setReviewDecision(null);
+    setReviewReason('');
+    setError('');
   };
 
   const handleLinkShared = async (e) => {
@@ -472,6 +508,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
 
   const forms = overview?.forms || [];
   const reviewItems = queue?.items || [];
+  const pilotProtocolUnavailable = overview?.pilot_protocol_supported === false;
 
   const activePageSlots = useMemo(() => {
     if (!entryFormWs || !selectedPageKey) return [];
@@ -576,7 +613,13 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           {notice && <div className="rounded-lg border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-medium text-[#027A48]">{notice}</div>}
 
 
-          {activeView === 'ham_veriler' && (
+          {pilotProtocolUnavailable && (
+            <div role="status" className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] p-3 text-sm text-[#93370D]">
+              Bu test için pilot ham veri ve taslak rapor akışı açılmamıştır.
+            </div>
+          )}
+
+          {!pilotProtocolUnavailable && activeView === 'ham_veriler' && (
             entryFormWs ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -879,7 +922,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           )}
 
 
-          {activeView === 'inceleme' && (
+          {!pilotProtocolUnavailable && activeView === 'inceleme' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-5 space-y-2 max-h-[68vh] overflow-y-auto pr-1">
                 {queue?.unmatched_pages?.length > 0 && (
@@ -1110,60 +1153,89 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
 
 
                     <div className="space-y-2.5 rounded-lg border border-[#EAECF0] bg-[#FCFCFD] p-3.5">
-                      <label className="block text-xs font-medium text-[#344054]">
-                        İnceleme Gerekçesi (Zorunlu)
-                        <input
-                          type="text"
-                          value={reviewReason}
-                          onChange={(e) => setReviewReason(e.target.value)}
-                          placeholder="Örn: Kâğıt kaynakta değer 7 g olarak teyit edildi."
-                          className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs focus:border-[#7F56D9] focus:outline-none"
-                        />
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {selectedReviewItem.can_verify ? (
-                          <button
-                            type="button"
-                            disabled={Boolean(busy)}
-                            onClick={() => handleReviewDecision('VERIFY')}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#027A48] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#05603A] disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Doğrula
-                          </button>
-                        ) : (
-                          <span className="text-xs font-medium text-[#B54708]">
-                            Eşleşen kaynak tarama sayfası olmadan doğrulama yapılamaz.
-                          </span>
-                        )}
-                        {selectedReviewItem.manual_entry && (
-                          <button
-                            type="button"
-                            disabled={Boolean(busy)}
-                            onClick={() => handleReviewDecision('RETURN_TO_OPERATOR')}
-                            className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs font-semibold text-[#B42318] hover:bg-[#FEE4E2]"
-                          >
-                            Düzeltmeye İade Et
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={Boolean(busy)}
-                          onClick={() => handleReviewDecision('REQUEST_RESCAN')}
-                          className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3 py-2 text-xs font-semibold text-[#B54708]"
-                        >
-                          Yeniden Tara
-                        </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(busy)}
-                          onClick={() => handleReviewDecision('PAPER_CORRECTION_REQUIRED')}
-                          className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-medium text-[#344054]"
-                        >
-                          Kâğıt Düzeltme
-                        </button>
-                      </div>
+                      {reviewDecision ? (
+                        <form className="space-y-2.5" onSubmit={submitReviewReason}>
+                          <div className="text-xs font-semibold text-[#101828]">
+                            {REVIEW_ACTION_LABELS[reviewDecision]}
+                          </div>
+                          <label className="block text-xs font-medium text-[#344054]">
+                            İnceleme Gerekçesi (Zorunlu)
+                            <input
+                              type="text"
+                              value={reviewReason}
+                              onChange={(e) => setReviewReason(e.target.value)}
+                              maxLength={1000}
+                              className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs focus:border-[#7F56D9] focus:outline-none"
+                            />
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="submit"
+                              disabled={Boolean(busy)}
+                              className="rounded-lg bg-[#6941C6] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#53389E] disabled:opacity-50"
+                            >
+                              Kararı Kaydet
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busy)}
+                              onClick={cancelReviewReason}
+                              className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs text-[#344054] hover:bg-[#F9FAFB]"
+                            >
+                              Vazgeç
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          {selectedReviewItem.can_verify && selectedReviewItem.comparison_status === 'MATCHED' && (
+                            <p className="text-xs text-[#475467]">Kaynak PDF’deki değeri kontrol edip doğrulayın.</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {selectedReviewItem.can_verify ? (
+                              <button
+                                type="button"
+                                disabled={Boolean(busy)}
+                                onClick={() => handleReviewDecision('VERIFY')}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#027A48] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#05603A] disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" /> {REVIEW_ACTION_LABELS.VERIFY}
+                              </button>
+                            ) : (
+                              <span className="text-xs font-medium text-[#B54708]">
+                                Eşleşen kaynak tarama sayfası olmadan doğrulama yapılamaz.
+                              </span>
+                            )}
+                            {selectedReviewItem.manual_entry && (
+                              <button
+                                type="button"
+                                disabled={Boolean(busy)}
+                                onClick={() => handleReviewDecision('RETURN_TO_OPERATOR')}
+                                className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs font-semibold text-[#B42318] hover:bg-[#FEE4E2]"
+                              >
+                                {REVIEW_ACTION_LABELS.RETURN_TO_OPERATOR}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={Boolean(busy)}
+                              onClick={() => handleReviewDecision('REQUEST_RESCAN')}
+                              className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3 py-2 text-xs font-semibold text-[#B54708]"
+                            >
+                              {REVIEW_ACTION_LABELS.REQUEST_RESCAN}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busy)}
+                              onClick={() => handleReviewDecision('PAPER_CORRECTION_REQUIRED')}
+                              className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-medium text-[#344054]"
+                            >
+                              {REVIEW_ACTION_LABELS.PAPER_CORRECTION_REQUIRED}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
-
 
                     <div className="rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-3">
                       <div className="text-xs font-semibold text-[#344054] mb-2">Kaynak PDF Sayfası</div>
@@ -1213,7 +1285,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           )}
 
 
-          {activeView === 'sd_alanlari' && canManageReport && (
+          {!pilotProtocolUnavailable && activeView === 'sd_alanlari' && canManageReport && (
             <SdReportWorkspace
               study={study}
               onGoToReport={() => setActiveView('rapor')}
@@ -1221,7 +1293,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             />
           )}
 
-          {activeView === 'rapor' && overview && (
+          {!pilotProtocolUnavailable && activeView === 'rapor' && overview && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[#EAECF0] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>

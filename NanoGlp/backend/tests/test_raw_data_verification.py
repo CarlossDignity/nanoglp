@@ -24,7 +24,7 @@ os.environ["SEED_DEMO_SAMPLES"] = "false"
 from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models.document import Document as DbDocument
-from app.models.raw_data_verification import RawManualEntry
+from app.models.raw_data_verification import RawFieldVerification, RawManualEntry
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StudyStep, StepStatus
 from app.models.user import User, UserRole
@@ -76,7 +76,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             )
             cls.reviewer_sd = User(
                 username="synth_sd1",
-                email="sd1@synth.test",
+                email="synth-sd1@example.com",
                 full_name="Sentetik Çalışma Direktörü",
                 hashed_password=get_password_hash("Test1234!"),
                 role=UserRole.STUDY_DIRECTOR,
@@ -351,7 +351,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
 
             # 1) Yalnız P1 taraması yüklenir ve doğrulanır
             pdf_p1 = _make_synthetic_pdf(["SYNTH-F1-003 P1"])
-            self._upload_with_mock_ocr(
+            upload_p1 = self._upload_with_mock_ocr(
                 study_id,
                 pdf_p1,
                 {
@@ -361,12 +361,29 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 },
                 filename="P1.pdf",
             )
+            row = next(r for r in upload_p1.json()["workspace"]["rows"] if r["page_key"] == "FM084-P1")
+            self.assertEqual(row["comparison_status"], svc.COMP_MATCHED)
+            self.assertFalse(row["is_verified"])
             v_p1 = self.client.post(
                 f"/api/v1/studies/{study_id}/raw-verification/reviews",
                 headers=self.sd_headers,
-                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "P1 kâğıtla doğrulandı"},
+                json={
+                    "form_code": "FM084",
+                    "page_key": "FM084-P1",
+                    "row_key": "ANIMAL-01",
+                    "field_key": "weight_g",
+                    "decision": "VERIFY",
+                    "expected_manual_version_id": row["manual_entry"]["current_version_id"],
+                    "expected_scan_page_id": row["ocr_reading"]["scan_page_id"],
+                },
             )
-            self.assertEqual(v_p1.status_code, 200)
+            self.assertEqual(v_p1.status_code, 200, v_p1.text)
+            with SessionLocal() as db:
+                verification = db.get(RawFieldVerification, v_p1.json()["verification_id"])
+                self.assertEqual(verification.reason, "Manuel değer ile OCR değeri eşleşti. Kaynak PDF doğrulandı.")
+                self.assertEqual(verification.comparison_status_at_decision, svc.COMP_MATCHED)
+                self.assertEqual(verification.manual_entry_version_id, row["manual_entry"]["current_version_id"])
+                self.assertEqual(verification.scan_page_id, row["ocr_reading"]["scan_page_id"])
 
             # 2) P2 ayrı PDF olarak yüklenir -> P1 doğrulaması GEÇERLİ KALIR, hem P1 hem P2 birikir!
             pdf_p2 = _make_synthetic_pdf(["SYNTH-F1-003 P2"])
@@ -536,6 +553,34 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(q["items"][1]["row_key"], "ANIMAL-02")
             self.assertEqual(q["items"][1]["comparison_status"], svc.COMP_MATCHED)
 
+            review_path = f"/api/v1/studies/{study_id}/raw-verification/reviews"
+            review_slot = {"form_code": "FM084", "page_key": "FM084-P1", "field_key": "weight_g"}
+            without_reason = self.client.post(
+                review_path,
+                headers=self.sd_headers,
+                json={**review_slot, "row_key": "ANIMAL-01", "decision": "VERIFY"},
+            )
+            self.assertEqual(without_reason.status_code, 422)
+            self.assertIn("gerekçe", without_reason.json()["detail"])
+            for decision in ("RETURN_TO_OPERATOR", "REQUEST_RESCAN", "PAPER_CORRECTION_REQUIRED"):
+                with self.subTest(decision=decision):
+                    without_reason = self.client.post(
+                        review_path,
+                        headers=self.sd_headers,
+                        json={**review_slot, "row_key": "ANIMAL-02", "decision": decision},
+                    )
+                    self.assertEqual(without_reason.status_code, 422)
+                    self.assertIn("gerekçe", without_reason.json()["detail"])
+
+            self_match = self.client.post(
+                review_path,
+                headers=self.op_headers,
+                json={**review_slot, "row_key": "ANIMAL-02", "decision": "VERIFY"},
+            )
+            self.assertEqual(self_match.status_code, 403)
+            with SessionLocal() as db:
+                self.assertEqual(db.query(RawFieldVerification).filter_by(study_id=study_id).count(), 0)
+
             # Eski sürüm ID ile karar göndermek 409 Conflict ile reddedilir!
             stale_rev = self.client.post(
                 f"/api/v1/studies/{study_id}/raw-verification/reviews",
@@ -599,7 +644,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         today = date(2026, 11, 25)
         raw_tpls = {
             "FM084": [
-                {"page_key": "FM084-P1", "day": 0, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
+                {"page_key": "FM084-P1", "day": -5, "row_key": "ANIMAL-01", "field_key": "weight_g", "unit": "g", "step_order": 1, "expected_date": today.isoformat()},
             ],
             "FM090": [
                 {"page_key": "FM090-P1", "day": 0, "row_key": "DAY-0", "field_key": "morning_mortality", "step_order": 1, "expected_date": today.isoformat()},
@@ -635,16 +680,16 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             db.close()
 
         with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 11, 25, 14, 0)):
-            # Yalnız FM.084 tamamlanır ve doğrulanır (3520 g)
+            # Yalnız FM.084 tamamlanır ve doğrulanır (1232 g)
             self.client.post(
                 f"/api/v1/studies/{study_id}/raw-verification/manual-entries",
                 headers=self.op_headers,
-                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "3520", "step_id": steps[1]},
+                json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "raw_value": "1232", "step_id": steps[1]},
             )
             self._upload_with_mock_ocr(
                 study_id,
-                _make_synthetic_pdf(["SYNTH-F1-006 FM084=3520"]),
-                {"page_count": 1, "ocr_status": "COMPLETED", "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-006", "detected_page_key": "FM084-P1", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "3520", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}]},
+                _make_synthetic_pdf(["SYNTH-F1-006 FM084=1232"]),
+                {"page_count": 1, "ocr_status": "COMPLETED", "pages": [{"pdf_page_number": 1, "detected_study_code": "SYNTH-F1-006", "detected_page_key": "FM084-P1", "readings": [{"row_key": "ANIMAL-01", "field_key": "weight_g", "ocr_value": "1232", "ocr_unit": "g", "confidence": None, "ocr_state": "readable"}]}]},
                 form_code="FM084",
                 filename="fm084.pdf",
             )
@@ -653,6 +698,18 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 headers=self.sd_headers,
                 json={"form_code": "FM084", "page_key": "FM084-P1", "row_key": "ANIMAL-01", "field_key": "weight_g", "decision": "VERIFY", "reason": "FM.084 doğrulandı"},
             )
+
+            draft_paths = (
+                (f"/api/v1/studies/{study_id}/raw-verification/draft-report", "GET"),
+                (f"/api/v1/studies/{study_id}/fm084/draft", "GET"),
+                (f"/api/v1/studies/{study_id}/fm084/{legacy_doc_id}/draft", "POST"),
+            )
+            for url, method in draft_paths:
+                response = self.client.request(method, url, headers=self.sd_headers)
+                self.assertEqual(response.status_code, 409, f"{method} {url}: {response.text}")
+                detail = response.json()["detail"]
+                self.assertEqual(detail["code"], "MISSING_RAW_DATA_OR_SCAN")
+                self.assertTrue(any("FM090" in reason for reason in detail["blocking_reasons"]))
 
             # FM.084 tamam, FM.090 eksikken final onay 409 ile engellenir!
             blocked = self.client.post(
@@ -713,19 +770,18 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(rel.status_code, 200, rel.text)
             self.assertEqual(rel.json()["draft_approval_id"], draft_app_id)
 
-            # ÜÇ GÖRÜNÜR WORD İNDİRME YOLUNUN TAMAMI eski 9999 yerine doğrulanmış 3520 değerini ve izlenebilirliği üretir!
-            for url, method in (
-                (f"/api/v1/studies/{study_id}/raw-verification/draft-report", "GET"),
-                (f"/api/v1/studies/{study_id}/fm084/draft", "GET"),
-                (f"/api/v1/studies/{study_id}/fm084/{legacy_doc_id}/draft", "POST"),
-            ):
+            # ÜÇ GÖRÜNÜR WORD İNDİRME YOLUNUN TAMAMI eski 9999 yerine doğrulanmış 1232 değerini ve izlenebilirliği üretir!
+            for url, method in draft_paths:
                 resp = self.client.request(method, url, headers=self.sd_headers)
                 self.assertEqual(resp.status_code, 200, f"{method} {url}: {resp.text}")
                 docx_obj = DocxDocument(io.BytesIO(resp.content))
+                first_animal = docx_obj.tables[17].rows[1].cells
+                self.assertEqual(first_animal[0].text, "01")
+                self.assertEqual(first_animal[2].text, "1232 g")
                 full_txt = "\n".join(p.text for p in docx_obj.paragraphs)
                 table_txt = "\n".join(c.text for t in docx_obj.tables for r in t.rows for c in r.cells)
                 combined = full_txt + "\n" + table_txt
-                self.assertIn("3520", combined, f"{url} doğrulanmış 3520 değerini içermeli")
+                self.assertIn("1232", combined, f"{url} doğrulanmış 1232 değerini içermeli")
                 self.assertNotIn("9999", combined, f"{url} eski 9999 değerini sessizce kullanmamalı!")
                 self.assertIn("Manual Entry #", full_txt)
                 self.assertIn("RABBIT-ROOM-2026-11", full_txt)
@@ -1205,6 +1261,201 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(row_map[("FM084-P3", "ANIMAL-02")]["ocr_reading"]["ocr_raw_text"], "392.6?")
             self.assertEqual(row_map[("FM084-P3", "ANIMAL-03")]["comparison_status"], svc.COMP_UNREADABLE)
             self.assertEqual(row_map[("FM084-P3", "ANIMAL-03")]["ocr_reading"]["ocr_raw_text"], "4201* -> 4021")
+
+
+    def test_10_pilot_lists_only_intracutaneous_template_and_keeps_other_studies(self):
+        response = self.client.get("/api/v1/planning/templates", headers=self.sd_headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [template["code"] for template in response.json()["templates"]],
+            ["ISO_10993_23_IC"],
+        )
+
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-SCOPE", {})
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            study.template_code = "ISO_10993_5_CYTO"
+            db.commit()
+            self.assertEqual(svc.list_form_templates(study), [])
+            self.assertFalse(svc.check_study_raw_data_and_scan_completeness(db, study)[0])
+            self.assertEqual(study.template_code, "ISO_10993_5_CYTO")
+
+        draft = self.client.get(
+            f"/api/v1/studies/{study_id}/raw-verification/draft-report",
+            headers=self.sd_headers,
+        )
+        self.assertIn(draft.status_code, (409, 422))
+
+    def test_11_fm180_uses_five_verified_site_scores_without_legacy_scalar_fallback(self):
+        spec = {"value_type": "site_scores"}
+        self.assertFalse(svc.parse_strict_value("1", "skor", spec).ok)
+        self.assertFalse(svc.parse_strict_value("0/0//0/0", "skor", spec).ok)
+        self.assertEqual(
+            svc.parse_strict_value("0 / 1 / 0 / 0 / 0", "skor", spec).canonical_text,
+            "0/1/0/0/0",
+        )
+
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-FM180", {})
+        fields = [spec["field_key"] for spec in svc.FORM_TEMPLATES["FM180"]["fields"]]
+        verified = []
+        for animal in ("01", "02", "03"):
+            for time in ("INITIAL", "24H", "48H", "72H"):
+                for field in fields:
+                    scores = "0/0/0/0/0"
+                    if field == "polar_test_erythema":
+                        scores = "4/4/4/4/4" if time == "INITIAL" else "1/2/0/0/2"
+                    verified.append({
+                        "is_verified": True,
+                        "manual_entry": {"value": scores, "unit": "skor"},
+                        "row_key": f"ANIMAL-{animal}",
+                        "page_key": f"FM180-{time}-A{animal}",
+                        "field_key": field,
+                    })
+
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            with patch.object(svc, "build_verification_workspace", return_value={"form_ready": True, "rows": verified}):
+                complete = svc.build_fm177_reconciliation(db, study)
+                self.assertTrue(complete["reconciled"])
+                self.assertEqual(complete["calculated_summary"]["final_polar_score"], "1")
+                self.assertEqual(complete["calculated_summary"]["final_nonpolar_score"], "0")
+
+                self.assertEqual(len(complete["verified_fm180_rows"]), 12)
+                verified[len(fields)]["manual_entry"]["value"] = "1"
+                incomplete = svc.build_fm177_reconciliation(db, study)
+                self.assertFalse(incomplete["reconciled"])
+                self.assertEqual(incomplete["calculated_summary"]["final_polar_score"], "TBD")
+
+    def test_12_draft_names_test_separately_from_the_animal_strain(self):
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-TITLE", {})
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            report = DocxDocument(io.BytesIO(fm084_service.build_draft_report(db, study)))
+
+        title = "Intracutaneous Reactivity Test (ISO 10993-23) — Synthetic Test Item"
+        self.assertTrue(any(paragraph.text.strip() == title for paragraph in report.paragraphs))
+        self.assertEqual(report.tables[0].rows[1].cells[2].text, title)
+
+
+    def test_13_fm180_scans_attach_each_animals_time_blocks_to_its_own_page(self):
+        code = "SYNTH-2026-PILOT-FM180-SHEETS"
+        study_id, _ = self._create_study(code, {})
+        pages = []
+        for page_no, animal in enumerate(("01", "02", "03"), 1):
+            readings = [
+                {
+                    "page_key": f"FM180-{time}-A{animal}",
+                    "row_key": f"ANIMAL-{animal}",
+                    "field_key": "polar_test_erythema",
+                    "ocr_value": "0/0/0/0/0",
+                    "ocr_unit": "skor",
+                    "ocr_state": "readable",
+                }
+                for time in ("INITIAL", "24H", "48H", "72H")
+            ]
+            pages.append({"pdf_page_number": page_no, "detected_study_code": code, "readings": readings})
+        response = self._upload_with_mock_ocr(
+            study_id,
+            _make_synthetic_pdf(["Synthetic animal 01", "Synthetic animal 02", "Synthetic animal 03"]),
+            {"ocr_status": "COMPLETED", "page_count": 3, "pages": pages},
+            form_code="FM180",
+        )
+        self.assertIn(response.status_code, (200, 201), response.text)
+        workspace = response.json()["workspace"]
+        matched = {row["page_key"]: row["ocr_reading"]["pdf_page_number"] for row in workspace["rows"] if row["ocr_reading"]}
+        self.assertEqual(len(matched), 12)
+        self.assertEqual(matched["FM180-INITIAL-A01"], 1)
+        self.assertEqual(matched["FM180-24H-A02"], 2)
+        self.assertEqual(matched["FM180-72H-A03"], 3)
+
+
+    def test_14_new_pilot_is_dual_entry_even_before_the_first_measurement(self):
+        response = self.client.post("/api/v1/studies", headers=self.sd_headers, json={
+            "study_code": "SYNTH-2026-PILOT-NEW",
+            "title": "Synthetic new pilot",
+            "test_item_name": "Synthetic sample",
+            "study_director_id": self.reviewer_sd.id,
+            "dossier_metadata": {"raw_data_mode": "LEGACY_PDF_ONLY", "example_key": "preserved"},
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        with SessionLocal() as db:
+            study = db.get(Study, response.json()["id"])
+            self.assertEqual(study.dossier_metadata["raw_data_mode"], "DUAL_ENTRY")
+            self.assertEqual(study.dossier_metadata["example_key"], "preserved")
+            self.assertTrue(svc.is_dual_entry_study(db, study))
+            self.assertEqual(
+                {form["form_code"] for form in svc.list_form_templates(study)},
+                {"FM024", "FM083", "FM084", "FM090", "FM091", "FM180", "FM219", "FM225"},
+            )
+            for code in ("FM090", "FM091"):
+                self.assertEqual({slot["day"] for slot in svc.resolve_expected_slots(db, study, code)}, set(range(-5, 4)))
+            with self.assertRaises(svc.VerificationServiceError) as exc:
+                svc.link_shared_source(db, study, db.get(User, self.reviewer_sd.id), form_code="FM024",
+                                       source_scope="ROOM", source_reference="Reference without a verified value")
+            self.assertEqual(exc.exception.status_code, 422)
+
+    def test_15_verified_fields_from_all_six_forms_feed_the_draft_body(self):
+        study_id, _ = self._create_study("SYNTH-2026-PILOT-MAPPED", {}, extra_meta={"raw_data_mode": "DUAL_ENTRY"})
+        fields = []
+
+        def add(code, row, day, values, verified=True):
+            for field_key, value in values.items():
+                fields.append({
+                    "form_code": code, "row_key": row, "day": day, "field_key": field_key,
+                    "preview_manual_value": value, "report_value": value if verified else "TBD", "verified": verified,
+                    "report_section": "Synthetic", "report_field": field_key,
+                    "manual_entry_id": 1, "manual_entry_version_id": 1, "manual_version": 1,
+                    "verified_by": "Synthetic reviewer", "scan_version": 1,
+                    "scan_filename": "synthetic.pdf", "pdf_page_number": 1,
+                })
+
+        add("FM024", "ROOM-ENV", 0, {
+            "temp_min_c": "20.3", "temp_max_c": "21.2", "humidity_min_pct": "45", "humidity_max_pct": "55",
+        })
+        add("FM083", "DELIVERY-01", -5, {"sex": "Erkek", "animal_count": "3"})
+        for day in range(-5, 4):
+            add("FM090", f"DAY-{day}", day, {"morning_mortality": "H", "evening_mortality": "H", "dead_count": "0"})
+            for animal in ("01", "02", "03"):
+                is_verified = not (day == 2 and animal == "02")
+                add("FM091", f"ANIMAL-{animal}", day, {"clinical_status": "Normal"}, is_verified)
+        add("FM219", "ANIMAL-01", 0, {"dose_volume_ml": "0.22", "injections_per_site": "4"})
+        add("FM219", "ANIMAL-02", 0, {"dose_volume_ml": "0.31"}, verified=False)
+        add("FM225", "SOLVENT-POLAR", -3, {
+            "control_volume_ml": "10.1", "extract_volume_ml": "11.2",
+            "surface_area_cm2": "58.3", "extraction_temp_c": "36.5",
+            "start_date": "2026-11-22", "end_date": "2026-11-25",
+        })
+        add("FM225", "SOLVENT-NONPOLAR", -3, {
+            "control_volume_ml": "10.2", "extract_volume_ml": "11.4",
+            "surface_area_cm2": "62.4", "start_date": "2026-11-23", "end_date": "2026-11-25",
+        })
+
+        from app.services.intracutaneous_report import build_verified_form_summaries
+        summaries = build_verified_form_summaries(fields, 3)
+        self.assertIsNone(summaries["FM225"]["table_rows"][0][2])
+        self.assertEqual(summaries["FM225"]["table_rows"][0][3], "25.11.2026")
+        self.assertNotIn("treatment_sign", summaries["FM091"])
+
+        trace = {"fields": fields, "is_early_preview": True, "blocking_reasons": ["Synthetic incomplete field"]}
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            with patch.object(svc, "get_verified_fm084_rows_for_report", return_value=([], trace)):
+                report = DocxDocument(io.BytesIO(fm084_service.build_draft_report(db, study)))
+
+        self.assertEqual(report.tables[10].rows[5].cells[2].text, "Male")
+        self.assertEqual(report.tables[11].rows[1].cells[2].text, "20.3 – 21.2 °C")
+        self.assertEqual(report.tables[11].rows[2].cells[2].text, "45 – 55 %")
+        self.assertEqual(report.tables[12].rows[1].cells[3].text, "10.2")
+        self.assertEqual(report.tables[12].rows[2].cells[2].text, "62.4")
+        self.assertEqual(report.tables[12].rows[3].cells[3].text, "10.1")
+        self.assertEqual(report.tables[12].rows[4].cells[3].text, "11.2")
+        self.assertEqual(report.tables[14].rows[4].cells[2].text, "0/3")
+        self.assertEqual(report.tables[15].rows[3].cells[1].text, "Normal")
+        self.assertEqual(report.tables[15].rows[4].cells[1].text, "TBD")
+        self.assertEqual(report.tables[16].rows[4].cells[9].text, "TBD")
+        self.assertEqual(report.tables[18].rows[1].cells[3].text, "0.22")
+        self.assertEqual(report.tables[18].rows[1].cells[4].text, "4")
+        self.assertEqual(report.tables[18].rows[5].cells[3].text, "TBD")
 
 
 if __name__ == "__main__":

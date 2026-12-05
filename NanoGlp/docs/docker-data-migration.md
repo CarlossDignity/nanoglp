@@ -1,5 +1,16 @@
 # Docker SQLite verisi ve yüklenen belgeler
 
+## Mevcut canlı kurulumu güncelleme
+
+1. Canlı container'ın kullandığı SQLite dosyasını ve uploads dizinini doğrulayın. Aynı sunucu klasöründen ve aynı Compose yapılandırmasıyla ilerleyin. Eski kurulum farklı bir bağ kullanıyorsa aşağıdaki geçiş bölümünü uygulayın.
+2. Güncellemeden önce SQLite için WAL ile tutarlı bir yedek ve uploads kopyası alın. Bakım aralığında son yazımdan sonra yedek alınacaksa SQLite'a yazan süreçleri durdurun. Eski container yalnız kendi katmanında veri tutuyorsa yedek tamamlanana kadar onu silmeyin ya da değiştirmeyin.
+3. Disk bağları ile yedek doğrulandıktan sonra onaylı sürümü aynı Compose projesinde `docker compose up -d --build` ile yükleyin. Mevcut disk bağlarını kullanın. Güncelleme sırasında reset, personel tohumlama veya tarihsel Excel içe aktarımı çalıştırmayın.
+4. Sağlığı, mevcut bir hesabın girişini, Numune & Çalışma Takip ekranındaki önceki bir kaydı ve daha önce yüklenmiş bir belgeyi doğrulayın.
+
+Üretim açılışı SQLite dosyası eksik veya boşsa ya da beklenen NanoGLP tabloları yoksa durur. Mevcut bir veritabanına eksik tablo ve SQLite sütunları tek işlemde eklenir. Bir şema adımı başarısız olursa açılış durur ve o işlemin değişiklikleri geri alınır. Açılış kullanıcı, şifre, rol, numune, belge veya kalibrasyon satırlarını yeniden tohumlamaz. Bir sonraki sürüm mevcut ayara kasıtlı olarak dokunacaksa değere ve kapsama özel bir veri geçişi tanımlayın. Geliştirme ortamındaki ayarlar kendiliğinden canlıya aktarılmaz.
+
+İlk kez oluşturulacak bir yerel geliştirme veritabanı için başlangıç varsayılanları ayrı tutulur. Tarihsel Excel dosyası Docker derlemesi veya çalışan uygulamanın açılışı için gerekmez. Numune & Çalışma Takip kayıtları uygulama ekranından yönetilir. Önceki Excel aktarımlarından kalan numune kayıtları ve kaynak izleri mevcut veritabanında korunur.
+
 ## Yollar
 
 Compose'u `NanoGlp` dizininden kullanırken:
@@ -12,7 +23,7 @@ Compose'u `NanoGlp` dizininden kullanırken:
 
 Dockerfile iki dizini oluşturur; Dockerfile ve Compose `DATABASE_URL=sqlite:////app/backend/data/nanolab_glp.db` ve `UPLOAD_DIR=/app/backend/uploads` kullanır. Veritabanı dizini bütünüyle bağlanır: `.db`, `-wal` ve `-shm` aynı kalıcı disktedir. Container yeniden oluşturulurken bu iki host dizinini koruyun. Yalnız `.db` dosyasını bağlamayın.
 
-`.dockerignore`, eski/yeni veritabanını ve yüklemeleri image'dan dışlar. **Yeni `backend/data` dizini eski verileri kendiliğinden içermez.** Geçiş yapılmadan boş dizinle başlatılan uygulama eski kurulumun devamı değildir. Yerel Docker dışı varsayılan `backend/nanolab_glp.db` ve `.env` davranışı değişmez; bu dosya taşınmaz veya silinmez.
+`.dockerignore`, eski/yeni veritabanını ve yüklemeleri image'dan dışlar. Compose eksik host dizinlerini kendiliğinden oluşturmaz. Daha önce kullanılan dosya bu bağın dışında kalıyorsa bu belgedeki kontrollü geçişi kullanın. Yerel Docker dışı varsayılan `backend/nanolab_glp.db` ve `.env` davranışı değişmez; bu dosya taşınmaz veya silinmez.
 
 ## Mevcut kurulumdan geçiş (operatör yönergesi; otomatik çalışmaz)
 
@@ -74,4 +85,3 @@ PY
 5. `backend/uploads` zaten doğrulanmış mevcut host diziniyse yerinde bırakın. Belgeler container katmanından/başka bir konumdan kurtarıldıysa yedekteki uploads dizinini **boş/yeni** `backend/uploads` hedefine kopyalayın; mevcut farklı belgelerin üzerine yazmayın. DB içindeki belge yollarını kontrol edin: container'da `/app/backend/uploads` yolu korunur, başka ortamlara ait mutlak yolların kendiliğinden değişmesi beklenmez. Her iki host dizini container kullanıcısınca yazılabilir olmalıdır.
 6. Dosya bütünlüğünü, beklenen kayıt sayılarını ve belge örneklerini kontrol ettikten sonra yeni Compose ile başlatın. Kayıtları ve belgeleri uygulamadan doğrulayın. Sorun varsa yazmaları durdurun, ham yedeği koruyun ve doğrulanmış eski kurulum/veri kaynağına dönün. Yeni düzende yazılmış kayıtlar varsa eski kopyaya körlemesine dönmeyin. Yedekleri doğrulama tamamlanmadan silmeyin.
 
-Bu PR geçişi, canlı container yeniden oluşturmasını veya yayınlamayı çalıştırmaz.
