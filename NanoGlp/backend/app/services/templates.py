@@ -123,7 +123,7 @@ ISO_10993_23_IC = StudyTemplate(
         ),
         TemplateStep(
             order=3, day=5,
-            name="Tüy Kesimi, İntradermal Uygulama (Polar/Non-Polar) ve 1. Saat Gözlemi",
+            name="Tüy Kesimi, İntradermal Uygulama (Polar/Non-Polar) ve İlk Cilt Gözlemi",
             step_type="Uygulama",
             start=time(9, 0), duration_minutes=180,
             roles=(UserRole.STUDY_DIRECTOR, UserRole.TECHNICIAN),

@@ -1243,14 +1243,16 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         fields = [spec["field_key"] for spec in svc.FORM_TEMPLATES["FM180"]["fields"]]
         verified = []
         for animal in ("01", "02", "03"):
-            for time in ("24H", "48H", "72H"):
+            for time in ("INITIAL", "24H", "48H", "72H"):
                 for field in fields:
-                    scores = "1/2/0/0/2" if field == "polar_test_erythema" else "0/0/0/0/0"
+                    scores = "0/0/0/0/0"
+                    if field == "polar_test_erythema":
+                        scores = "4/4/4/4/4" if time == "INITIAL" else "1/2/0/0/2"
                     verified.append({
                         "is_verified": True,
                         "manual_entry": {"value": scores, "unit": "skor"},
                         "row_key": f"ANIMAL-{animal}",
-                        "page_key": f"FM180-{time}",
+                        "page_key": f"FM180-{time}-A{animal}",
                         "field_key": field,
                     })
 
@@ -1262,7 +1264,8 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 self.assertEqual(complete["calculated_summary"]["final_polar_score"], "1")
                 self.assertEqual(complete["calculated_summary"]["final_nonpolar_score"], "0")
 
-                verified[0]["manual_entry"]["value"] = "1"
+                self.assertEqual(len(complete["verified_fm180_rows"]), 12)
+                verified[len(fields)]["manual_entry"]["value"] = "1"
                 incomplete = svc.build_fm177_reconciliation(db, study)
                 self.assertFalse(incomplete["reconciled"])
                 self.assertEqual(incomplete["calculated_summary"]["final_polar_score"], "TBD")
@@ -1276,6 +1279,38 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         title = "Intracutaneous Reactivity Test (ISO 10993-23) — Synthetic Test Item"
         self.assertTrue(any(paragraph.text.strip() == title for paragraph in report.paragraphs))
         self.assertEqual(report.tables[0].rows[1].cells[2].text, title)
+
+
+    def test_13_fm180_scans_attach_each_animals_time_blocks_to_its_own_page(self):
+        code = "SYNTH-2026-PILOT-FM180-SHEETS"
+        study_id, _ = self._create_study(code, {})
+        pages = []
+        for page_no, animal in enumerate(("01", "02", "03"), 1):
+            readings = [
+                {
+                    "page_key": f"FM180-{time}-A{animal}",
+                    "row_key": f"ANIMAL-{animal}",
+                    "field_key": "polar_test_erythema",
+                    "ocr_value": "0/0/0/0/0",
+                    "ocr_unit": "skor",
+                    "ocr_state": "readable",
+                }
+                for time in ("INITIAL", "24H", "48H", "72H")
+            ]
+            pages.append({"pdf_page_number": page_no, "detected_study_code": code, "readings": readings})
+        response = self._upload_with_mock_ocr(
+            study_id,
+            _make_synthetic_pdf(["Synthetic animal 01", "Synthetic animal 02", "Synthetic animal 03"]),
+            {"ocr_status": "COMPLETED", "page_count": 3, "pages": pages},
+            form_code="FM180",
+        )
+        self.assertIn(response.status_code, (200, 201), response.text)
+        workspace = response.json()["workspace"]
+        matched = {row["page_key"]: row["ocr_reading"]["pdf_page_number"] for row in workspace["rows"] if row["ocr_reading"]}
+        self.assertEqual(len(matched), 12)
+        self.assertEqual(matched["FM180-INITIAL-A01"], 1)
+        self.assertEqual(matched["FM180-24H-A02"], 2)
+        self.assertEqual(matched["FM180-72H-A03"], 3)
 
 
 if __name__ == "__main__":

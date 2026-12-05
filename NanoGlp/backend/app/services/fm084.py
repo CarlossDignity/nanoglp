@@ -834,7 +834,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         study.animal_birth_date,
         dossier_fields.get("animal_birth_date"),
     )
-    animal_strain = _val(study.animal_species_strain, plan_sum.get("animal_species_strain"))
+    animal_strain = _val(getattr(study, "animal_species_strain", None), plan_sum.get("animal_species_strain"))
     animal_count_str = _val(
         fm083_sum.get("animal_count") if fm083_sum else None,
         getattr(study, "animal_count", None),

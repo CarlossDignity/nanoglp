@@ -290,6 +290,7 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
         "default_animal_count": 3,
         "row_mode": "PER_ANIMAL",
         "pages": [
+            {"page_key": "FM180-INITIAL", "page_label": "İlk Cilt Reaksiyonu Gözlemi", "day": 0, "step_order": 3, "day_offset": 5},
             {"page_key": "FM180-24H", "page_label": "24. Saat Cilt Reaksiyon Skorlaması", "day": 1, "step_order": 4, "day_offset": 6},
             {"page_key": "FM180-48H", "page_label": "48. Saat Cilt Reaksiyon Skorlaması", "day": 2, "step_order": 5, "day_offset": 7},
             {"page_key": "FM180-72H", "page_label": "72. Saat Cilt Reaksiyon Skorlaması", "day": 3, "step_order": 6, "day_offset": 8},
@@ -471,7 +472,8 @@ def list_form_templates(study: Study | None = None) -> list[dict[str, Any]]:
 
 def is_dual_entry_study(db: Session, study: Study) -> bool:
     """Çalışma aktif çift kayıt (manuel + tarama doğrulama) akışında mı?"""
-    dmeta = study.dossier_metadata if isinstance(study.dossier_metadata, dict) else {}
+    metadata = getattr(study, "dossier_metadata", None)
+    dmeta = metadata if isinstance(metadata, dict) else {}
     if dmeta.get("raw_data_mode") == "DUAL_ENTRY":
         return True
     if dmeta.get("raw_data_mode") == "LEGACY_PDF_ONLY":
@@ -658,14 +660,20 @@ def resolve_expected_slots(
             ]
 
         for rdef in page_rows:
+            page_key = page["page_key"]
+            page_label = page["page_label"]
+            if norm_code == "FM180":
+                animal = rdef["row_key"].removeprefix("ANIMAL-")
+                page_key = f"{page_key}-A{animal}"
+                page_label = f"{page_label} · {rdef['row_label']}"
             for field in tpl["fields"]:
                 slots.append(
                     {
                         "slot_index": idx,
                         "form_code": norm_code,
                         "form_title": tpl["title"],
-                        "page_key": page["page_key"],
-                        "page_label": page["page_label"],
+                        "page_key": page_key,
+                        "page_label": page_label,
                         "day": page.get("day"),
                         "row_key": rdef["row_key"],
                         "row_label": rdef["row_label"],
@@ -1680,7 +1688,10 @@ def extract_scan_pages(
         form_ocr_rules = (
             "For FM.180, transcribe the five separately evidenced site scores in order 1 through 5, "
             "as a slash-separated string, in each reaction field for that animal and time. "
-            "Use the field and time markers on the actual sheet. The ocr_unit is 'skor'. "
+            "Use the exact animal and time written on the sheet. A single animal sheet may carry all four observations. "
+            "For example, animal 01 at 24 hours maps to FM180-24H-A01; its first observation maps to FM180-INITIAL-A01. "
+            "Set a page_key on every reading from those two verified markers. Do not infer the animal from page order. "
+            "Do not supply column_day for FM.180. The ocr_unit is 'skor'. "
             "Never repeat a number to fill an unmarked site. If a site value or its location is unclear, "
             "return null for ocr_value and mark the reading as ambiguous. Preserve the transcription in ocr_raw_text. "
         )
@@ -1731,7 +1742,11 @@ def extract_scan_pages(
             for rd in pg.get("readings") or []:
                 col_day = rd.get("column_day")
                 rd_pk = str(rd.get("page_key")).strip() if rd.get("page_key") else None
-                if (not rd_pk or rd_pk not in valid_page_keys) and isinstance(col_day, int) and col_day in day_to_page_key:
+                if norm_code == "FM180":
+                    if not rd_pk or not rd.get("row_key") or not rd_pk.endswith(f"-A{str(rd['row_key']).removeprefix('ANIMAL-')}"):
+                        rd_pk = None
+                    col_day = None
+                elif (not rd_pk or rd_pk not in valid_page_keys) and isinstance(col_day, int) and col_day in day_to_page_key:
                     rd_pk = day_to_page_key[col_day]
                 readings_clean.append(
                     {
@@ -1865,10 +1880,19 @@ def _persist_scan_batch_pages(
 
     valid_page_keys = {s["page_key"] for s in expected_slots}
     valid_row_keys = {s["row_key"] for s in expected_slots}
+    allowed_page_rows = {(s["page_key"], s["row_key"]) for s in expected_slots}
     day_to_page_key: dict[int, str] = {}
-    for s in expected_slots:
-        if s.get("day") is not None and isinstance(s.get("day"), int):
-            day_to_page_key.setdefault(int(s["day"]), s["page_key"])
+    if norm_code != "FM180":
+        for s in expected_slots:
+            if s.get("day") is not None and isinstance(s.get("day"), int):
+                day_to_page_key.setdefault(int(s["day"]), s["page_key"])
+
+    def reading_page_key(reading: dict[str, Any], fallback: str | None = None) -> str | None:
+        if norm_code == "FM180":
+            key = str(reading.get("page_key") or "").strip()
+            row = str(reading.get("row_key") or "").strip()
+            return key if (key, row) in allowed_page_rows else None
+        return _resolve_reading_page_key(reading, valid_page_keys, day_to_page_key, fallback)
 
     target_study_norm = normalize_study_code(study.study_code)
 
@@ -1882,14 +1906,14 @@ def _persist_scan_batch_pages(
 
         rd_keys_set: set[str] = set()
         for rd in rp.get("readings") or []:
-            rpk = _resolve_reading_page_key(rd, valid_page_keys, day_to_page_key, None)
+            rpk = reading_page_key(rd)
             if rpk:
                 rd_keys_set.add(rpk)
         resolved_from_readings = bool(rd_keys_set)
 
         if rd_keys_set:
             resolved_keys = sorted(rd_keys_set)
-        elif det_pk and det_pk in valid_page_keys and len(candidates) <= 1:
+        elif norm_code != "FM180" and det_pk and det_pk in valid_page_keys and len(candidates) <= 1:
             resolved_keys = [det_pk]
         else:
             resolved_keys = []
@@ -1977,7 +2001,7 @@ def _persist_scan_batch_pages(
         bind_readings = m_status == PAGE_MATCHED_UNIQUE
         for rd in rp.get("readings") or []:
             if bind_readings:
-                rd_pk = _resolve_reading_page_key(rd, valid_page_keys, day_to_page_key, stored_det_pk)
+                rd_pk = reading_page_key(rd, stored_det_pk)
                 norm_rk = _normalize_reading_row_key(str(rd.get("row_key") or ""), valid_row_keys)
             else:
                 rd_pk = None
@@ -3234,21 +3258,29 @@ def build_fm177_reconciliation(db: Session, study: Study) -> dict[str, Any]:
         "nonpolar_ctrl_erythema": "nonpolar_control_e",
         "nonpolar_ctrl_edema": "nonpolar_control_o",
     }
-    time_labels = {"FM180-24H": "24 hours", "FM180-48H": "48 hours", "FM180-72H": "72 hours"}
+    time_labels = {
+        "FM180-INITIAL": "Within 30 min*",
+        "FM180-24H": "24 hours",
+        "FM180-48H": "48 hours",
+        "FM180-72H": "72 hours",
+    }
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for row in ws180["rows"]:
         if not row["is_verified"] or not row["manual_entry"]:
             continue
         animal_match = re.fullmatch(r"ANIMAL-(\d+)", row["row_key"])
-        time_label = time_labels.get(row["page_key"])
+        if not animal_match:
+            continue
+        animal = animal_match.group(1).zfill(2)
+        suffix = f"-A{animal}"
+        time_label = time_labels.get(row["page_key"].removesuffix(suffix)) if row["page_key"].endswith(suffix) else None
         field = report_field_keys.get(row["field_key"])
-        if not animal_match or not time_label or not field:
+        if not time_label or not field:
             continue
         entry = row["manual_entry"]
         scores = parse_strict_value(entry["value"], entry.get("unit"), {"value_type": "site_scores"})
         if not scores.ok:
             continue
-        animal = animal_match.group(1).zfill(2)
         report_row = grouped.setdefault((animal, time_label), {"animal": animal, "time_label": time_label})
         report_row[field] = scores.canonical_text
 
