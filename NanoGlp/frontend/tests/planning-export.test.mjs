@@ -133,6 +133,8 @@ test('planning only submits the selected tracking record and never exposes a cod
   const {view, f} = await open({ admin: true, samples: [{
     id: 32, study_code: 'TRACKED-32', study_director_name: 'Test Director',
     dates: {start: '2029-01-06'}, template_code: 'ISO_10993_23_IC',
+  }, {
+    id: 41, study_code: 'XLS-B', scheduled: true, study: {id: 2, status: 'APPROVED'},
   }] });
   try {
     const code = () => view.root.findByProps({ id: 'studyCode' });

@@ -191,6 +191,36 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(approval.status_code, 404, approval.text)
         self.assertEqual(self.snapshot(), before)
 
+    def test_sales_intake_to_planner_draft_to_director_approval(self):
+        from app.models.user import User, UserRole
+        sales = User(username="fixture_sales", full_name="Fixture Sales", role=UserRole.SALES,
+                     email="sales@example.test", hashed_password="fixture", is_active=True,
+                     allowed_menus=["samples"])
+        self.db.add(sales)
+        self.db.commit()
+        self.user = sales
+        intake = self.client.post("/api/v1/samples", json={"study_code": "TRACKED-INTAKE"})
+        self.assertEqual(intake.status_code, 201, intake.text)
+        sample_id = intake.json()["id"]
+
+        self.user = self.people["koray"]
+        draft = self.client.post("/api/v1/planning/schedule-study", json={
+            "sample_id": sample_id, "acclimatization_start_date": START.isoformat(),
+            "study_director_id": self.people["ezgi"].id,
+        })
+        self.assertEqual(draft.status_code, 200, draft.text)
+        self.assertEqual(draft.json()["study_status"], "DRAFT")
+        study_id = draft.json()["study_id"]
+        self.user = self.people["ezgi"]
+        approved = self.client.post(f"/api/v1/planning/studies/{study_id}/approve")
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.user = sales
+        tracking = self.client.get(f"/api/v1/samples/{sample_id}")
+        self.assertEqual(tracking.status_code, 200, tracking.text)
+        self.assertEqual(tracking.json()["study"]["id"], study_id)
+        self.assertEqual(tracking.json()["study"]["status"], "APPROVED")
+        self.assertEqual(self.db.query(Study).count(), 1)
+
     def test_bulk_endpoint_cannot_bypass_manual_date_selection(self):
         before = self.snapshot()
         response = self.client.post("/api/v1/samples/auto-schedule-all")

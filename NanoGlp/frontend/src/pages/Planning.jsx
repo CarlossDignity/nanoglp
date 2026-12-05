@@ -133,6 +133,13 @@ function fmtWeekRangeTR(mondayIso) {
   })}`;
 }
 
+function awaitingPlanning(sample) {
+  if (sample.legacy_archive || sample.legacy_ongoing) return false;
+  if (['CANCELLED', 'COMPLETED'].includes(sample.status)) return false;
+  if (sample.study?.status) return sample.study.status === 'DRAFT';
+  return !sample.scheduled && sample.status !== 'ONGOING';
+}
+
 export default function Planning({ onScheduled }) {
   const { isReadOnly, isExecutive, role, hasRole } = useAuth();
   const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
@@ -155,8 +162,11 @@ export default function Planning({ onScheduled }) {
   const [studyCode, setStudyCode] = useState(() => location.state?.sampleToPlan?.study_code || prefill?.study_code || '');
   const selectionVersion = useRef(0);
   const previewRequest = useRef(0);
-  const [pendingSamples, setPendingSamples] = useState([]);
-  const selectedSampleId = pendingSamples.find((sample) => sample.study_code === studyCode)?.id;
+  const [trackingSamples, setTrackingSamples] = useState([]);
+  const pendingSamples = useMemo(() => trackingSamples.filter(awaitingPlanning), [trackingSamples]);
+  const selectedSample = trackingSamples.find((sample) => sample.study_code === studyCode);
+  const selectedSampleId = selectedSample?.id;
+  const canSaveSelection = Boolean(selectedSample && awaitingPlanning(selectedSample));
   const [startDate, setStartDate] = useState(
     () => location.state?.sampleToPlan?.dates?.start || location.state?.sampleToPlan?.planned_start || ''
   );
@@ -277,18 +287,11 @@ export default function Planning({ onScheduled }) {
     try {
       const res = await getSamples();
       const items = res.data?.items || res.data || [];
-      const waiting = (Array.isArray(items) ? items : []).filter((s) => {
-        const st = String(s.status || '').toUpperCase();
-        const studySt = String(s.study?.status || '').toUpperCase();
-        if (st === 'CANCELLED' || st === 'COMPLETED') return false;
-        if (st === 'ONGOING' && studySt !== 'DRAFT') return false;
-        if (s.legacy_archive || s.legacy_ongoing) return false;
-        if (studySt && studySt !== 'DRAFT') return false;
-        return !s.scheduled || studySt === 'DRAFT';
-      });
-      setPendingSamples(waiting);
-      return waiting;
+      const samples = Array.isArray(items) ? items : [];
+      setTrackingSamples(samples);
+      return samples.filter(awaitingPlanning);
     } catch {
+      setTrackingSamples([]);
       return [];
     }
   }, []);
@@ -496,7 +499,7 @@ export default function Planning({ onScheduled }) {
 
   const commitSchedule = async (autoApprove = false) => {
     if (isReadOnly) return;
-    if (!canDraftPlan || !selectedSampleId || !startDate || !templateCode || !selectedSdId) return;
+    if (!canDraftPlan || !canSaveSelection || !startDate || !templateCode || !selectedSdId) return;
     setSubmitting(true);
     setError(null);
     setResolutionNotice(null);
@@ -1382,7 +1385,7 @@ export default function Planning({ onScheduled }) {
                   <input
                     id="studyCode"
                     readOnly
-                    value={studyCode}
+                    value={selectedSample || calendarData.studies.some((s) => s.study_code === studyCode) ? studyCode : ''}
                     placeholder="Kayıt seçin"
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-slate-50"
                   />
@@ -1610,7 +1613,7 @@ export default function Planning({ onScheduled }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={!canDraftPlan || submitting || !selectedSampleId || !templateCode || !startDate || !selectedSdId}
+                      disabled={!canDraftPlan || submitting || !canSaveSelection || !templateCode || !startDate || !selectedSdId}
                       onClick={() => commitSchedule(false)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] disabled:opacity-45 text-[#344054] text-xs font-semibold px-4 py-2.5 transition"
                     >
@@ -1623,7 +1626,7 @@ export default function Planning({ onScheduled }) {
                       disabled={
                         !canDraftPlan ||
                         submitting ||
-                        !selectedSampleId ||
+                        !canSaveSelection ||
                         !templateCode ||
                         !startDate ||
                         !selectedSdId ||
@@ -1688,7 +1691,7 @@ export default function Planning({ onScheduled }) {
               {result.study_status === 'DRAFT' && canApprovePlan && (
                 <button
                   type="button"
-                  disabled={approving || !pendingSamples.some((s) => s.study_code === result.study_code) || result.critical_conflicts > 0 || !result.steps?.length}
+                  disabled={approving || !trackingSamples.some((s) => s.study_code === result.study_code) || result.critical_conflicts > 0 || !result.steps?.length}
                   onClick={handleApproveStudy}
                   title={
                     result.critical_conflicts > 0
