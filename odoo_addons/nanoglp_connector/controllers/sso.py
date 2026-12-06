@@ -114,7 +114,17 @@ class NanoGlpSsoController(http.Controller):
                 headers={"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"},
             )
 
-        odoo_session_hash = _sha256_hex(request.session.sid)
+        odoo_session_hash = (
+            request.env["nanoglp.sso.session"]
+            .sudo()
+            .register_session(user, request.session.sid, request.session.db)
+        )
+        if not odoo_session_hash:
+            return Response(
+                "Odoo oturumu doğrulanamadı.",
+                status=401,
+                headers={"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"},
+            )
         raw_code, raw_state, raw_binding, _ = (
             request.env["nanoglp.sso.code"]
             .sudo()
@@ -240,19 +250,19 @@ class NanoGlpSsoController(http.Controller):
                 return _json_response({"error": "invalid_odoo_user_id"}, status=422)
 
             odoo_session_hash = (body_json.get("odoo_session_hash") or "").strip() if isinstance(body_json, dict) else ""
-            session_revoked = bool(
-                odoo_session_hash
-                and env["nanoglp.sso.revoked.session"].sudo().is_session_revoked(odoo_session_hash)
+            is_active, _reason = (
+                env["nanoglp.sso.session"]
+                .sudo()
+                .validate_live_odoo_session(odoo_uid, odoo_session_hash, requested_db)
             )
-            user = env["res.users"].sudo().with_context(active_test=False).browse(odoo_uid)
-            is_active = bool(not session_revoked and user.exists() and launcher.user_has_nanoglp_access(user))
+            cr.commit()
             return _signed_json_response(
                 launcher,
                 {
                     "odoo_instance_uuid": launcher.get_odoo_instance_uuid(),
                     "odoo_db": requested_db,
                     "odoo_user_id": odoo_uid,
-                    "active": is_active,
+                    "active": bool(is_active),
                     "checked_at": int(time.time()),
                 },
                 method="POST",
@@ -425,6 +435,7 @@ class NanoGlpSessionLogout(Session):
                     launcher = env["nanoglp.launcher"].sudo()
                     response.delete_cookie(SSO_BINDING_COOKIE, path=launcher.get_sso_binding_cookie_path())
                     if odoo_session_hash:
+                        env["nanoglp.sso.session"].sudo().revoke_session(odoo_session_hash)
                         env["nanoglp.sso.revoked.session"].sudo().record_logout(odoo_session_hash, user_id=uid)
                         env["nanoglp.sso.code"].sudo().purge_session_codes(odoo_session_hash)
                     launcher.notify_nanoglp_revoke(

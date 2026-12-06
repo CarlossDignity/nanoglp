@@ -109,14 +109,19 @@ class _FakeHttpResponse:
 def _valid_odoo_payload(
     odoo_user_id: int,
     login: str = "user@example.com",
-    odoo_session_hash: str = "odoo_sid_hash_device_1",
+    odoo_session_hash: str = "1" * 64,
 ) -> dict:
+    clean_hash = (
+        hashlib.sha256(odoo_session_hash.encode("utf-8")).hexdigest()
+        if odoo_session_hash and len(odoo_session_hash) < 32
+        else odoo_session_hash
+    )
     return {
         "verified": True,
         "odoo_instance_uuid": TEST_UUID,
         "odoo_db": TEST_DB,
         "odoo_user_id": odoo_user_id,
-        "odoo_session_hash": odoo_session_hash,
+        "odoo_session_hash": clean_hash,
         "odoo_login": login,
         "odoo_name": "Odoo User",
         "odoo_active": True,
@@ -388,7 +393,7 @@ class TestOdooSsoIntegration(unittest.TestCase):
                 "odoo_instance_uuid": TEST_UUID,
                 "odoo_db": TEST_DB,
                 "odoo_user_id": 102,
-                "odoo_session_hash": "hash_device_1",
+                "odoo_session_hash": hashlib.sha256(b"hash_device_1").hexdigest(),
                 "revoked_at": int(time.time()),
             },
             separators=(",", ":"),
@@ -838,7 +843,7 @@ class TestOdooSsoIntegration(unittest.TestCase):
             r_ref = self.client.post("/api/v1/auth/sso/odoo/refresh", headers={"Authorization": f"Bearer {tok}"})
         self.assertEqual(r_ref.status_code, 200)
         self.assertIn("no-store", (r_ref.headers.get("Cache-Control") or "").lower())
-        self.assertEqual(seen_payloads[-1].get("odoo_session_hash"), "refresh_hash_1")
+        self.assertEqual(seen_payloads[-1].get("odoo_session_hash"), hashlib.sha256(b"refresh_hash_1").hexdigest())
         refreshed_tok = r_ref.json()["access_token"]
 
         # 2) Odoo unreachable -> fail-closed 503 (never extends offline!)
@@ -1029,6 +1034,52 @@ class TestOdooSsoIntegration(unittest.TestCase):
             self.assertTrue(ana.sso_enabled)
         finally:
             db.close()
+
+    def test_odoo_only_missing_sso_config_blocks_existing_tokens_and_missing_session_hash(self):
+        # 1) Issue a valid SSO token under AUTH_MODE=odoo_only
+        with patch.dict(os.environ, {"AUTH_MODE": "odoo_only"}):
+            with _mock_odoo_verify(_valid_odoo_payload(102, odoo_session_hash="valid_hash_odoo_only_1234567890")):
+                tok = self._exchange("code_odoo_only_existing_tok_1234").json()["access_token"]
+            self.assertEqual(
+                self.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code,
+                200,
+            )
+
+            # 2) If SSO configuration becomes incomplete in odoo_only mode, EXISTING tokens MUST fail-closed (401)!
+            with patch.object(settings, "ODOO_SSO_SHARED_SECRET", None):
+                self.assertEqual(
+                    self.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code,
+                    401,
+                )
+            with patch.object(settings, "ODOO_SSO_VERIFY_URL", None):
+                self.assertEqual(
+                    self.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code,
+                    401,
+                )
+
+        # 3) An SSO session missing odoo_session_hash MUST NEVER be accepted as valid (401 on /me and /refresh)
+        db = SessionLocal()
+        try:
+            sess = db.query(SsoSession).first()
+            sess.odoo_session_hash = None
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(
+            self.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post("/api/v1/auth/sso/odoo/refresh", headers={"Authorization": f"Bearer {tok}"}).status_code,
+            401,
+        )
+
+        # 4) Exchange response from Odoo without odoo_session_hash MUST fail-closed (401)
+        payload_no_sid = _valid_odoo_payload(102)
+        payload_no_sid["odoo_session_hash"] = ""
+        with _mock_odoo_verify(payload_no_sid):
+            r_no_sid = self._exchange("code_missing_sid_from_odoo_12345")
+        self.assertEqual(r_no_sid.status_code, 401)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Odoo 19 Community için taşınabilir, sürüm kontrollü NanoGLP SSO ve erişim
    - İmza kapsamı: `timestamp.nonce.METHOD.PATH.body` (yanıtlarda `timestamp.resp_nonce.req_nonce.METHOD.PATH.body` + `X-SSO-Request-Nonce`).
    - Sıfır kesintili anahtar rotasyonu: `NANOGLP_SSO_SHARED_SECRET` (birincil imzalama ve doğrulama) + opsiyonel `NANOGLP_SSO_SHARED_SECRET_PREVIOUS` (ikincil doğrulama).
    - `POST /nanoglp/sso/verify`: Authorization code + state + tarayıcı binding hash doğrulaması.
-   - `POST /nanoglp/sso/session-check`: Odoo kullanıcısının aktiflik, `group_nanoglp_user` ve `nanoglp.sso.revoked.session` (çıkış yapılmış oturum) kontrolü.
+   - `POST /nanoglp/sso/session-check`: Gerçek Odoo 19 oturum doğrulaması — `odoo_session_hash` zorunludur (eksik veya doğrulanamazsa `active: False`); `nanoglp.sso.session` (Fernet ile şifrelenmiş dahili `sid`, NanoGLP'ye asla gönderilmez) üzerinden `http.root.session_store` (`FilesystemSessionStore`) dosya varlığı, `http.SESSION_LIFETIME` süre aşımı, `res.device.log` cihaz iptali, `odoo.service.security.check_session` (parola değişikliği / güvenlik geçersizleştirmesi), kullanıcı aktifliği, `group_nanoglp_user` ve `nanoglp.sso.revoked.session` denetimi yapar.
    - `POST /nanoglp/sso/users`: NanoGLP yöneticileri için aktif dahili Odoo kullanıcı dizini.
    - `POST /nanoglp/sso/access-sync`: NanoGLP'den gelen yetki değişikliklerine göre `nanoglp_connector.group_nanoglp_user` grup senkronizasyonu.
    - `nanoglp.sso.nonce` tablosu ile PostgreSQL `ON CONFLICT DO NOTHING` atomik replay koruması.

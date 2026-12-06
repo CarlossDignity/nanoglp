@@ -10,7 +10,13 @@ import {
   TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
 } from '../services/api';
-import { decodeJwtPayload } from '../utils/unsavedWorkGuard';
+import {
+  clearAllSessionDrafts,
+  clearAllUnsavedWork,
+  clearOtherUserSessionDrafts,
+  decodeJwtPayload,
+  getTokenUserId,
+} from '../utils/unsavedWorkGuard';
 
 import {
   ACTIVITY_STORAGE_KEY, activityId, ensureActivitySession,
@@ -129,6 +135,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => readStoredUser());
   const [authChecking, setAuthChecking] = useState(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
   const [sessionExpiredOverlay, setSessionExpiredOverlay] = useState(false);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   const [reauthMeta, setReauthMeta] = useState({
     sso_start_url: '/nanoglp/sso/start',
     local_login_enabled: true,
@@ -138,9 +145,21 @@ export function AuthProvider({ children }) {
   const activityTracker = useRef(null);
   const activityOpening = useRef(null);
   const silentRefreshedTokenRef = useRef(null);
+  const sessionUserIdRef = useRef(
+    (() => {
+      const initTok = localStorage.getItem(TOKEN_STORAGE_KEY);
+      const tokSub = getTokenUserId(initTok);
+      if (tokSub) return tokSub;
+      const initUser = readStoredUser();
+      return initUser?.id != null ? String(initUser.id) : null;
+    })()
+  );
 
   const clearSession = useCallback(() => {
     activityTracker.current?.stop();
+    clearAllUnsavedWork();
+    clearAllSessionDrafts();
+    sessionUserIdRef.current = null;
     localStorage.removeItem(ACTIVITY_STORAGE_KEY);
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(USER_STORAGE_KEY);
@@ -155,7 +174,13 @@ export function AuthProvider({ children }) {
     const onTokenRefreshed = (ev) => {
       const nextToken = ev?.detail?.token || localStorage.getItem(TOKEN_STORAGE_KEY);
       const nextUser = ev?.detail?.user;
-      if (!nextToken) return;
+      if (!nextToken || localStorage.getItem(TOKEN_STORAGE_KEY) !== nextToken) return;
+      const ownerId = sessionUserIdRef.current;
+      const nextSub = getTokenUserId(nextToken);
+      const nextUid = nextUser?.id != null ? String(nextUser.id) : nextSub;
+      if (ownerId && ((nextSub && nextSub !== ownerId) || (nextUid && nextUid !== ownerId))) {
+        return;
+      }
       silentRefreshedTokenRef.current = nextToken;
       setToken(nextToken);
       if (nextUser) setUser(nextUser);
@@ -186,22 +211,73 @@ export function AuthProvider({ children }) {
   }, [clearSession]);
 
   useEffect(() => {
-    const syncAuth = event => {
+    const syncAuth = (event) => {
       if (event.key !== TOKEN_STORAGE_KEY && event.key !== null) return;
       const nextToken = localStorage.getItem(TOKEN_STORAGE_KEY);
       if (nextToken === token) return;
-      if (nextToken && sessionExpiredOverlay) {
+      const ownerId = sessionUserIdRef.current;
+      const stored = nextToken ? readStoredUser() : null;
+      const storedId = stored?.id != null ? String(stored.id) : null;
+      const nextSub = getTokenUserId(nextToken);
+      const resolvedNextId = nextSub || storedId;
+      const isSameUser = Boolean(
+        nextToken
+        && ownerId
+        && resolvedNextId
+        && resolvedNextId === ownerId
+        && (!nextSub || !storedId || nextSub === storedId)
+      );
+
+      if (nextToken && sessionExpiredOverlay && isSameUser) {
         silentRefreshedTokenRef.current = nextToken;
         setToken(nextToken);
-        const stored = readStoredUser();
-        if (stored) setUser(stored);
+        if (stored && storedId === ownerId) setUser(stored);
         setSessionExpiredOverlay(false);
         setAuthChecking(false);
+        // Arka planda sunucudan kullanıcı kimliğini teyit et; uyuşmazsa eski formu kapat.
+        getMe()
+          .then((res) => {
+            if (localStorage.getItem(TOKEN_STORAGE_KEY) !== nextToken) return;
+            const serverId = res?.data?.id != null ? String(res.data.id) : null;
+            if (serverId && serverId !== ownerId) {
+              clearAllUnsavedWork();
+              clearOtherUserSessionDrafts(serverId);
+              sessionUserIdRef.current = serverId;
+              setSessionEpoch((e) => e + 1);
+              setUser(res.data);
+              localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.data));
+              return;
+            }
+            setUser(res.data);
+            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.data));
+          })
+          .catch(() => {});
         return;
       }
+
       activityTracker.current?.stop();
-      setAuthChecking(Boolean(nextToken));
-      setUser(nextToken ? readStoredUser() : null);
+      setSessionExpiredOverlay(false);
+
+      if (!nextToken) {
+        clearAllUnsavedWork();
+        sessionUserIdRef.current = null;
+        setAuthChecking(false);
+        setUser(null);
+        setToken(null);
+        return;
+      }
+
+      if (ownerId && resolvedNextId !== ownerId) {
+        // Farklı kullanıcı oturum açtı: açık formları güvenli şekilde kapat ve eski taslakları temizle.
+        clearAllUnsavedWork();
+        clearOtherUserSessionDrafts(resolvedNextId);
+        setSessionEpoch((e) => e + 1);
+      } else if (resolvedNextId) {
+        clearOtherUserSessionDrafts(resolvedNextId);
+      }
+      sessionUserIdRef.current = resolvedNextId;
+      setAuthChecking(true);
+      setUser(stored && (!nextSub || storedId === nextSub) ? stored : null);
       setToken(nextToken);
     };
     window.addEventListener('storage', syncAuth);
@@ -212,9 +288,10 @@ export function AuthProvider({ children }) {
     if (!token || sessionExpiredOverlay) return;
     const claims = decodeJwtPayload(token);
     if (claims?.auth_source !== 'odoo_sso') return;
+    const ownerId = sessionUserIdRef.current;
     const checkAndRefresh = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      apiModule.ensureFreshSsoToken?.(600);
+      apiModule.ensureFreshSsoToken?.(600, ownerId);
     };
     const timer = window.setInterval(checkAndRefresh, 60000);
     window.addEventListener('focus', checkAndRefresh);
@@ -267,14 +344,24 @@ export function AuthProvider({ children }) {
       return;
     }
     let active = true;
+    const requestToken = token;
     getMe()
       .then((res) => {
-        if (!active) return;
+        if (!active || localStorage.getItem(TOKEN_STORAGE_KEY) !== requestToken) return;
+        const verifiedId = res?.data?.id != null ? String(res.data.id) : null;
+        if (verifiedId) {
+          if (sessionUserIdRef.current && sessionUserIdRef.current !== verifiedId) {
+            clearAllUnsavedWork();
+            setSessionEpoch((e) => e + 1);
+          }
+          clearOtherUserSessionDrafts(verifiedId);
+          sessionUserIdRef.current = verifiedId;
+        }
         setUser(res.data);
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.data));
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || localStorage.getItem(TOKEN_STORAGE_KEY) !== requestToken) return;
         clearSession();
       })
       .finally(() => {
@@ -286,11 +373,21 @@ export function AuthProvider({ children }) {
   }, [token, clearSession]);
 
   const loginWithSession = useCallback((newToken, loggedUser) => {
+    const nextUid = loggedUser?.id != null ? String(loggedUser.id) : getTokenUserId(newToken);
+    if (sessionUserIdRef.current && nextUid && sessionUserIdRef.current !== nextUid) {
+      clearAllUnsavedWork();
+      setSessionEpoch((e) => e + 1);
+    }
+    if (nextUid) {
+      clearOtherUserSessionDrafts(nextUid);
+      sessionUserIdRef.current = nextUid;
+    }
     newActivitySession(loggedUser.id);
     localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(loggedUser));
     setToken(newToken);
     setUser(loggedUser);
+    setSessionExpiredOverlay(false);
     setAuthChecking(false);
     return loggedUser;
   }, []);
@@ -396,7 +493,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider value={value}>
-      {children}
+      <React.Fragment key={sessionEpoch}>{children}</React.Fragment>
       {sessionExpiredOverlay && (
         <div
           role="dialog"
@@ -440,4 +537,8 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
+}
+
+export function useOptionalAuth() {
+  return useContext(AuthContext);
 }

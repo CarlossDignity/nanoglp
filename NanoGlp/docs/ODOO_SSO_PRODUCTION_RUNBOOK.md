@@ -19,9 +19,9 @@ Bu doküman, NanoGLP'nin **iki ayrı fiziksel sunuculu** production mimarisinde 
   - `AUTH_MODE=standalone` (**varsayılan**): Mevcut canlı NanoGLP Odoo geçişine kadar kesintisiz çalışmaya devam eder (`ENV=production` olsa dahi yerel giriş ve parola yönetimi açık kalır).
   - `AUTH_MODE=odoo_only`: Bağımsız `/api/v1/auth/login`, `/api/v1/auth/change-password`, kullanıcı oluşturma/güncellemede parola tanımlama (`403`) ve yerel (`auth_source != "odoo_sso"`) JWT'ler (`401`) kesinlikle kapatılır. Odoo SSO yapılandırması eksik veya `AUTH_MODE` değeri hatalıysa sistem **fail-closed** (`503`/`403`) davranır; asla standalone moda düşmez.
 - **Sıfır Iframe:** NanoGLP aynı sekmede tam ekran açılır, `X-Frame-Options: DENY` korunur; kullanıcı üst menüdeki **Odoo'ya Dön** düğmesi ile `/odoo` ekranına döner.
-- **Aynı Origin Güven Sınırı (Odoo `/` ve NanoGLP `/glp/`):**
+- **Aynı Origin Güven Sınırı ve Reverse Proxy Çerez İzolasyonu (Odoo `/` ve NanoGLP `/glp/`):**
   - Her iki uygulama `https://odoo.nano-lab.com.tr` origin'ini paylaştığından tarayıcı tarafında aynı origin sınırındadır (Odoo'daki olası bir XSS `localStorage`'ı, NanoGLP'deki olası bir XSS ise aynı origin Odoo uçlarını etkileyebilir).
-  - Önlemler: NanoGLP React kod tabanında sıfır `dangerouslySetInnerHTML`/`innerHTML`/`eval` kullanımı; Nginx `/glp/` üzerinde sıkı `Content-Security-Policy` (`script-src 'self'; object-src 'none'; frame-ancestors 'none'`); `nanoglp_sso_bind` HttpOnly çerezinin `Path=/glp/api/v1/auth/sso/odoo/exchange` olarak tek uç noktaya daraltılması; GLP API'lerinin çerez yerine `Authorization: Bearer` kullanması.
+  - Önlemler: NanoGLP React kod tabanında sıfır `dangerouslySetInnerHTML`/`innerHTML`/`eval` kullanımı; Nginx `/glp/` üzerinde sıkı `Content-Security-Policy` (`script-src 'self'; object-src 'none'; frame-ancestors 'none'`); `nanoglp_sso_bind` HttpOnly çerezinin `Path=/glp/api/v1/auth/sso/odoo/exchange` olarak tek uç noktaya daraltılması; Nginx katmanında `/glp/` ve `/glp/sso/odoo/callback` isteklerinde `proxy_set_header Cookie "";` ile **tüm çerezlerin soyulması** ve yalnızca `/glp/api/v1/auth/sso/odoo/exchange` ucunda `map $cookie_nanoglp_sso_bind` üzerinden sadece `nanoglp_sso_bind` çerezinin iletilmesi (Odoo `session_id` çerezi NanoGLP sunucusuna ASLA aktarılmaz); GLP API'lerinin çerez yerine `Authorization: Bearer` kullanması.
 - **Kısa Ömürlü SSO Token + Güvenli Yenileme + FM.084 Taslak Koruması:**
   - Her SSO JWT en fazla `ODOO_SSO_TOKEN_MAX_MINUTES=60` dk geçerlidir.
   - Aktif kullanıcıda süre dolmadan ~10 dk önce ve FM.084/SD kayıt tuşundan önce `POST /api/v1/auth/sso/odoo/refresh` çağrılır; bu uç nokta canlı Odoo `/nanoglp/sso/session-check` (`active`, `group_nanoglp_user` ve `nanoglp.sso.revoked.session`) doğrulaması yapar (Odoo kapalıysa fail-closed, asla çevrimdışı uzatmaz) ve toplam oturumu `ODOO_SSO_SESSION_MAX_HOURS=12` saatlik vardiya üst sınırıyla kısıtlar.
@@ -117,6 +117,13 @@ ODOO_SSO_SESSION_MAX_HOURS=12
 log_format nanoglp_no_query '$remote_addr - $remote_user [$time_local] '
                             '"$request_method $uri $server_protocol" $status $body_bytes_sent '
                             '"$http_referer" "$http_user_agent"';
+
+# Reverse proxy çerez izolasyonu: yalnızca SSO exchange için nanoglp_sso_bind iletilir;
+# Odoo session_id ve diğer çerezler Sunucu B (NanoGLP) backend'ine ASLA aktarılmaz.
+map $cookie_nanoglp_sso_bind $nanoglp_bind_cookie_header {
+    ""      "";
+    default "nanoglp_sso_bind=$cookie_nanoglp_sso_bind";
+}
 ```
 
 ```nginx
@@ -160,7 +167,20 @@ server {
         return 403;
     }
 
-    # 2) SSO Callback: query string (?code=&state=) loglara ASLA yazılmaz
+    # 2) SSO Exchange: yalnızca nanoglp_sso_bind çerezi iletilir; Odoo session_id aktarılmaz
+    location = /glp/api/v1/auth/sso/odoo/exchange {
+        proxy_pass http://nanoglp_app/api/v1/auth/sso/odoo/exchange;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix /glp;
+        proxy_set_header Cookie $nanoglp_bind_cookie_header;
+        add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+    }
+
+    # 3) SSO Callback: query string (?code=&state=) loglara ASLA yazılmaz; çerez iletilmez
     location = /glp/sso/odoo/callback {
         access_log /var/log/nginx/nanoglp_sso_callback.log nanoglp_no_query;
         proxy_pass http://nanoglp_app/sso/odoo/callback;
@@ -170,17 +190,18 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Prefix /glp;
+        proxy_set_header Cookie "";
         add_header Cache-Control "no-store, no-cache, must-revalidate" always;
         add_header Referrer-Policy "no-referrer" always;
         add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" always;
     }
 
-    # 3) /glp -> /glp/ yönlendirmesi
+    # 4) /glp -> /glp/ yönlendirmesi
     location = /glp {
         return 301 /glp/;
     }
 
-    # 4) NanoGLP alt dizini (/glp/ -> Sunucu B)
+    # 5) NanoGLP alt dizini (/glp/ -> Sunucu B, tüm çerezler soyulur)
     location /glp/ {
         proxy_pass http://nanoglp_app/;
         proxy_http_version 1.1;
@@ -189,12 +210,13 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Prefix /glp;
+        proxy_set_header Cookie "";
         add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" always;
         proxy_redirect off;
         proxy_buffering off;
     }
 
-    # 5) Odoo 19 (varsayılan)
+    # 6) Odoo 19 (varsayılan)
     location / {
         proxy_pass http://odoo_app;
         proxy_http_version 1.1;

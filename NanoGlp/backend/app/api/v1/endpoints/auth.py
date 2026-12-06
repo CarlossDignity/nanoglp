@@ -500,6 +500,24 @@ def odoo_sso_exchange(
     odoo_uid = identity["odoo_user_id"]
     odoo_uuid = identity["odoo_instance_uuid"]
     odoo_db = identity["odoo_db"]
+    odoo_session_hash = (identity.get("odoo_session_hash") or "").strip()
+    if len(odoo_session_hash) < 32:
+        record_access(db, request, "LOGIN_FAILED", None, "odoo_sso:missing_odoo_session_hash")
+        db.add(
+            AuditLog(
+                user_id=None,
+                entity_name="AuthSecurity",
+                entity_id=0,
+                action="SSO_LOGIN_FAILED",
+                new_values={"client_ip": ip, "error_code": "missing_odoo_session_hash"},
+                reason="Odoo doğrulama yanıtında geçerli oturum kimliği özeti bulunamadığı için giriş reddedildi.",
+            )
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Odoo oturum kimliği doğrulanamadı. Lütfen Odoo üzerinden yeniden giriş yapın.",
+        )
     attempt_tag = f"odoo:{odoo_db}:{odoo_uid}"
 
     user = find_mapped_user(db, odoo_uuid, odoo_db, odoo_uid)
@@ -644,10 +662,10 @@ def odoo_sso_refresh(
         if sso_sid
         else None
     )
-    if sso_row is None or sso_row.expires_at <= now_utc:
+    if sso_row is None or sso_row.expires_at <= now_utc or len((sso_row.odoo_session_hash or "").strip()) < 32:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="SSO oturumunuz sona ermiş. Lütfen Odoo üzerinden yeniden giriş yapın.",
+            detail="SSO oturumunuz sona ermiş veya doğrulanamıyor. Lütfen Odoo üzerinden yeniden giriş yapın.",
         )
 
     max_hours = max(1, min(int(settings.ODOO_SSO_SESSION_MAX_HOURS or 12), 24))

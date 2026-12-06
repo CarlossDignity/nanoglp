@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Clock, Save, ArrowLeft, Lock } from 'lucide-react';
 import * as apiModule from '../services/api';
 import { batchSaveManualRawEntries, extractError } from '../services/api';
+import * as authModule from '../state/AuthContext';
 import {
   clearSessionDraft,
+  getTokenUserId,
   readSessionDraft,
   saveSessionDraft,
   setUnsavedWork,
@@ -53,7 +55,11 @@ export default function FormManualEntrySheet({
 
   }, [slotsSignature]);
 
-  const draftKey = `nanoglp_draft_manual:${studyId}:${formCode}:${pageKey}`;
+  const authCtx = authModule.useOptionalAuth ? authModule.useOptionalAuth() : null;
+  const authUserId = authCtx?.user?.id ?? null;
+  const draftKey = authUserId != null && studyId
+    ? `nanoglp_draft_manual:u${authUserId}:${studyId}:${formCode}:${pageKey}`
+    : '';
   const [values, setValues] = useState(initialValues);
   const [reasons, setReasons] = useState({});
   const [draftRestored, setDraftRestored] = useState(false);
@@ -62,7 +68,7 @@ export default function FormManualEntrySheet({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const saved = readSessionDraft(draftKey);
+    const saved = draftKey && authUserId != null ? readSessionDraft(draftKey, authUserId) : null;
     if (saved && saved.values && typeof saved.values === 'object') {
       setValues({ ...initialValues, ...saved.values });
       setReasons(saved.reasons && typeof saved.reasons === 'object' ? saved.reasons : {});
@@ -72,7 +78,7 @@ export default function FormManualEntrySheet({
       setReasons({});
       setDraftRestored(false);
     }
-  }, [slotsSignature, initialValues, draftKey]);
+  }, [slotsSignature, initialValues, draftKey, authUserId]);
 
   const isDirty = useMemo(() => {
     for (const s of slots) {
@@ -89,18 +95,19 @@ export default function FormManualEntrySheet({
 
   useEffect(() => {
     if (onDirtyChange) onDirtyChange(isDirty);
+    if (!draftKey || authUserId == null) return;
     setUnsavedWork(draftKey, isDirty);
     if (isDirty) {
-      saveSessionDraft(draftKey, { values, reasons });
+      saveSessionDraft(draftKey, { values, reasons }, authUserId);
     } else {
       clearSessionDraft(draftKey);
     }
-  }, [isDirty, onDirtyChange, draftKey, values, reasons]);
+  }, [isDirty, onDirtyChange, draftKey, authUserId, values, reasons]);
 
   useEffect(() => {
     return () => {
       if (onDirtyChange) onDirtyChange(false);
-      setUnsavedWork(draftKey, false);
+      if (draftKey) setUnsavedWork(draftKey, false);
     };
   }, [onDirtyChange, draftKey]);
 
@@ -162,7 +169,14 @@ export default function FormManualEntrySheet({
     setError('');
     setResult(null);
     try {
-      await apiModule.ensureFreshSsoToken?.(300);
+      if (authUserId != null && typeof localStorage !== 'undefined') {
+        const activeSub = getTokenUserId(localStorage.getItem(apiModule.TOKEN_STORAGE_KEY || 'nanolab_glp_jwt'));
+        if (activeSub && activeSub !== String(authUserId)) {
+          setError('Aktif oturum başka bir kullanıcıya geçtiği için kayıt güvenlik nedeniyle durduruldu.');
+          return;
+        }
+      }
+      await apiModule.ensureFreshSsoToken?.(300, authUserId);
       const items = slots.map((sl) => {
         const k = `${sl.row_key}::${sl.field_key}`;
         return {
@@ -175,15 +189,21 @@ export default function FormManualEntrySheet({
           reason: String(reasons[k] ?? '').trim() || null,
         };
       });
-      const { data } = await batchSaveManualRawEntries(studyId, {
-        form_code: formCode,
-        page_key: pageKey,
-        step_id: stepId,
-        items,
-      });
-      clearSessionDraft(draftKey);
+      const { data } = await batchSaveManualRawEntries(
+        studyId,
+        {
+          form_code: formCode,
+          page_key: pageKey,
+          step_id: stepId,
+          items,
+        },
+        authUserId
+      );
+      if (draftKey) {
+        clearSessionDraft(draftKey);
+        setUnsavedWork(draftKey, false);
+      }
       setDraftRestored(false);
-      setUnsavedWork(draftKey, false);
       setResult(data);
       if (onSaved) onSaved(data);
     } catch (err) {

@@ -1,14 +1,14 @@
 import axios from 'axios';
 import { ACTIVITY_STORAGE_KEY } from './activity';
-import { decodeJwtPayload, hasUnsavedWork } from '../utils/unsavedWorkGuard';
+import { decodeJwtPayload, getTokenUserId, hasUnsavedWork } from '../utils/unsavedWorkGuard';
 
 export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
 export const USER_STORAGE_KEY = 'nanolab_glp_user';
 
-const DEFAULT_API_BASE = `${import.meta.env.BASE_URL || '/'}api/v1`;
+const DEFAULT_API_BASE = `${import.meta.env?.BASE_URL || '/'}api/v1`;
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || DEFAULT_API_BASE,
+  baseURL: import.meta.env?.VITE_API_URL || DEFAULT_API_BASE,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -16,6 +16,18 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  if (config._expectedUserId != null) {
+    const activeSub = getTokenUserId(token);
+    if (!activeSub || activeSub !== String(config._expectedUserId)) {
+      const err = new Error('Aktif oturum başka bir kullanıcıya geçtiği için kayıt güvenlik nedeniyle durduruldu.');
+      err.isUserChangedAbort = true;
+      err.response = {
+        status: 409,
+        data: { detail: err.message },
+      };
+      return Promise.reject(err);
+    }
+  }
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -55,42 +67,60 @@ export const refreshOdooSsoSession = () =>
 export const getOdooSsoStatus = () => api.get('/auth/sso/odoo/status');
 
 let _inflightSsoRefresh = null;
+let _inflightSsoRefreshToken = null;
 
-export async function ensureFreshSsoToken(thresholdSeconds = 600) {
-  const current = localStorage.getItem(TOKEN_STORAGE_KEY);
-  const claims = decodeJwtPayload(current);
-  if (!claims || claims.auth_source !== 'odoo_sso' || !claims.exp) {
-    return current;
+export async function ensureFreshSsoToken(thresholdSeconds = 600, expectedUserId = null) {
+  const requestToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const claims = decodeJwtPayload(requestToken);
+  const requestSub = getTokenUserId(requestToken);
+  if (expectedUserId != null && requestSub !== String(expectedUserId)) {
+    return null;
+  }
+  if (!claims || claims.auth_source !== 'odoo_sso' || !claims.exp || !requestSub) {
+    return requestToken;
   }
   const remaining = Number(claims.exp) - Math.floor(Date.now() / 1000);
   if (remaining > thresholdSeconds) {
-    return current;
+    return requestToken;
   }
   if (remaining <= 0) {
     return null;
   }
-  if (!_inflightSsoRefresh) {
+  if (!_inflightSsoRefresh || _inflightSsoRefreshToken !== requestToken) {
+    _inflightSsoRefreshToken = requestToken;
     _inflightSsoRefresh = refreshOdooSsoSession()
       .then((res) => {
         const nextToken = res?.data?.access_token;
         const nextUser = res?.data?.user;
-        if (nextToken) {
-          localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
-          if (nextUser) {
-            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
-          }
-          window.dispatchEvent(
-            new CustomEvent('nanolab:token-refreshed', {
-              detail: { token: nextToken, user: nextUser || null },
-            })
-          );
-          return nextToken;
+        const nextSub = getTokenUserId(nextToken);
+        const nextUserId = nextUser?.id != null ? String(nextUser.id) : nextSub;
+        // Yarış koruması: refresh sırasında kullanıcı değiştiyse veya çıkış yapıldıysa eski yanıtı çöpe at.
+        if (
+          !nextToken
+          || localStorage.getItem(TOKEN_STORAGE_KEY) !== requestToken
+          || !nextSub
+          || nextSub !== requestSub
+          || nextUserId !== requestSub
+        ) {
+          return null;
         }
-        return current;
+        localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
+        if (nextUser) {
+          localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
+        }
+        window.dispatchEvent(
+          new CustomEvent('nanolab:token-refreshed', {
+            detail: { token: nextToken, user: nextUser || null, userId: nextSub },
+          })
+        );
+        return nextToken;
       })
       .catch(() => null)
       .finally(() => {
-        _inflightSsoRefresh = null;
+        if (_inflightSsoRefreshToken === requestToken) {
+          _inflightSsoRefresh = null;
+          _inflightSsoRefreshToken = null;
+        }
       });
   }
   return _inflightSsoRefresh;
@@ -234,8 +264,12 @@ export const uploadFm084 = (studyId, file) => {
 export const saveFm084Review = (studyId, documentId, rows) =>
   api.put(`/studies/${studyId}/fm084/${documentId}/review`, { rows });
 
-export const saveStudySdWorkspace = (studyId, entries) =>
-  api.put(`/studies/${studyId}/fm084/sd-workspace`, { entries });
+export const saveStudySdWorkspace = (studyId, entries, expectedUserId = null) =>
+  api.put(
+    `/studies/${studyId}/fm084/sd-workspace`,
+    { entries },
+    expectedUserId != null ? { _expectedUserId: expectedUserId } : undefined
+  );
 
 export const exportFm084Draft = (studyId, documentId, rows = null) =>
   api.post(`/studies/${studyId}/fm084/${documentId}/draft`, rows ? { rows } : undefined, { responseType: 'blob' });
@@ -253,8 +287,12 @@ export const getRawVerificationWorkspace = (studyId, params = {}) =>
 export const createManualRawEntry = (studyId, data) =>
   api.post(`/studies/${studyId}/raw-verification/manual-entries`, data);
 
-export const batchSaveManualRawEntries = (studyId, data) =>
-  api.post(`/studies/${studyId}/raw-verification/manual-entries/batch`, data);
+export const batchSaveManualRawEntries = (studyId, data, expectedUserId = null) =>
+  api.post(
+    `/studies/${studyId}/raw-verification/manual-entries/batch`,
+    data,
+    expectedUserId != null ? { _expectedUserId: expectedUserId } : undefined
+  );
 
 export const correctManualRawEntry = (studyId, entryId, data) =>
   api.post(`/studies/${studyId}/raw-verification/manual-entries/${entryId}/corrections`, data);

@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Save } from 'lucide-react';
 import * as apiModule from '../services/api';
 import { getStudyRawForms, saveStudySdWorkspace, extractError } from '../services/api';
+import * as authModule from '../state/AuthContext';
 import {
   clearSessionDraft,
+  getTokenUserId,
   readSessionDraft,
   saveSessionDraft,
   setUnsavedWork,
@@ -58,7 +60,9 @@ function buildSdDraftFromSources(rs) {
 }
 
 export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
-  const sdDraftKey = study?.id ? `nanoglp_draft_sd:${study.id}` : '';
+  const authCtx = authModule.useOptionalAuth ? authModule.useOptionalAuth() : null;
+  const authUserId = authCtx?.user?.id ?? null;
+  const sdDraftKey = authUserId != null && study?.id ? `nanoglp_draft_sd:u${authUserId}:${study.id}` : '';
   const [reportSources, setReportSources] = useState(null);
   const [sdDraft, setSdDraft] = useState({});
   const [sdDirty, setSdDirty] = useState(false);
@@ -71,7 +75,7 @@ export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
     if (!rs) return;
     setReportSources(rs);
     const baseDraft = buildSdDraftFromSources(rs);
-    const savedDraft = sdDraftKey ? readSessionDraft(sdDraftKey) : null;
+    const savedDraft = sdDraftKey && authUserId != null ? readSessionDraft(sdDraftKey, authUserId) : null;
     if (savedDraft && typeof savedDraft === 'object' && Object.keys(savedDraft).length > 0) {
       setSdDraft({ ...baseDraft, ...savedDraft });
       setSdDirty(true);
@@ -80,17 +84,17 @@ export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
       setSdDraft(baseDraft);
       setSdDirty(false);
     }
-  }, [sdDraftKey]);
+  }, [sdDraftKey, authUserId]);
 
   useEffect(() => {
-    if (!sdDraftKey) return;
+    if (!sdDraftKey || authUserId == null) return;
     setUnsavedWork(sdDraftKey, sdDirty);
     if (sdDirty) {
-      saveSessionDraft(sdDraftKey, sdDraft);
+      saveSessionDraft(sdDraftKey, sdDraft, authUserId);
     } else {
       clearSessionDraft(sdDraftKey);
     }
-  }, [sdDraftKey, sdDirty, sdDraft]);
+  }, [sdDraftKey, authUserId, sdDirty, sdDraft]);
 
   useEffect(() => {
     return () => {
@@ -175,8 +179,15 @@ export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
     setError('');
     setNotice('');
     try {
-      await apiModule.ensureFreshSsoToken?.(300);
-      const { data } = await saveStudySdWorkspace(study.id, entries);
+      if (authUserId != null && typeof localStorage !== 'undefined') {
+        const activeSub = getTokenUserId(localStorage.getItem(apiModule.TOKEN_STORAGE_KEY || 'nanolab_glp_jwt'));
+        if (activeSub && activeSub !== String(authUserId)) {
+          setError('Aktif oturum başka bir kullanıcıya geçtiği için kayıt güvenlik nedeniyle durduruldu.');
+          return;
+        }
+      }
+      await apiModule.ensureFreshSsoToken?.(300, authUserId);
+      const { data } = await saveStudySdWorkspace(study.id, entries, authUserId);
       if (sdDraftKey) {
         clearSessionDraft(sdDraftKey);
         setUnsavedWork(sdDraftKey, false);
