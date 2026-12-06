@@ -378,7 +378,7 @@ export default function SampleTracking() {
     setLastPlan(null);
     setDocResult(null);
     setDocList([]);
-    if (id !== 'new') {
+    if (id !== 'new' && perms.can_upload_documents) {
       getSampleDocuments(id).then((r) => setDocList(r.data?.documents || [])).catch(() => {});
     }
     if (id === 'new') {
@@ -1032,10 +1032,12 @@ export default function SampleTracking() {
                           {busy[`plan-${r.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
                           İş Akışı &amp; Takvimi Gör / Planla
                         </button>
-                        <button type="button" onClick={() => handleDocx(r)} disabled={busy[`docx-${r.id}`]} className={ghostBtn}>
-                          {busy[`docx-${r.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
-                          Study Plan İndir (.docx)
-                        </button>
+                        {perms.can_export_study_plan && (
+                          <button type="button" onClick={() => handleDocx(r)} disabled={busy[`docx-${r.id}`]} className={ghostBtn}>
+                            {busy[`docx-${r.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
+                            Study Plan İndir (.docx)
+                          </button>
+                        )}
                         {isYigit && (
                           <button
                             type="button"
@@ -1149,11 +1151,11 @@ export default function SampleTracking() {
                     />
                   )}
 
-                  {/* a) Satış bilgileri — Sadece Satış & SYSADMIN */}
+                  {/* a) Satış bilgileri */}
                   {(drawerId === 'new' || perms.can_view_sales) && (
                   <Section
                     title="a) Satış Bilgileri"
-                    hint="Bu bölümü Satış rolü görüntüler ve düzenler."
+                    hint="Satış bilgilerini Satış veya sistem yöneticisi düzenler."
                     actions={
                       editing === 'sales' ? (
                         <>
@@ -1339,11 +1341,11 @@ export default function SampleTracking() {
 
                   {drawerId !== 'new' && (
                     <>
-                      {/* b) Numune kabul — Sadece Numune Kabul & SYSADMIN */}
+                      {/* b) Numune kabul */}
                       {perms.can_view_trm && (
                       <Section
                         title="b) Numune Kabul — Test ve Referans Madde"
-                        hint="Bu bölümü Numune Kabul rolü görüntüler ve düzenler."
+                        hint="Kabul bilgilerini Numune Kabul veya sistem yöneticisi düzenler."
                         actions={
                           editing === 'trm' ? (
                             <>
@@ -1357,7 +1359,7 @@ export default function SampleTracking() {
                           )
                         }
                       >
-                        {perms.can_upload_documents && editing !== 'trm' && (
+                        {perms.can_edit_trm && perms.can_upload_documents && editing !== 'trm' && (
                           <DocUpload busy={docBusy} onFiles={handleDocFiles} compact canApplyDiff={canApplyDiff} onApplyDiff={applyDiff} />
                         )}
                         {editing === 'trm' ? (
@@ -1504,7 +1506,7 @@ export default function SampleTracking() {
                       {perms.can_view_planning && (
                       <Section
                         title="c) Otomatik Takvim & Rapor Tarihleri"
-                        hint="Tarihler çalışma takvimi oluşturulduğunda sistem tarafından hesaplanır."
+                        hint="Test Birim Yöneticisi veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Tarihler takvimden hesaplanır."
                         actions={
                           editing === 'plan' ? (
                             <>
@@ -1602,10 +1604,12 @@ export default function SampleTracking() {
                               Operasyonel Takvimi Aç →
                             </button>
                           )}
-                          <button type="button" className={ghostBtn} onClick={() => handleDocx(detail)} disabled={busy[`docx-${detail.id}`]}>
-                            {busy[`docx-${detail.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
-                            Study Plan İndir (.docx)
-                          </button>
+                          {perms.can_export_study_plan && (
+                            <button type="button" className={ghostBtn} onClick={() => handleDocx(detail)} disabled={busy[`docx-${detail.id}`]}>
+                              {busy[`docx-${detail.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
+                              Study Plan İndir (.docx)
+                            </button>
+                          )}
                         </div>
                         {perms.can_plan && !detail.scheduled && (
                           <p className="mt-2 text-[11px] text-slate-500">

@@ -36,14 +36,14 @@ function approval(no, signed) {
       at: signed ? '2026-11-05T10:00:00' : null, can_sign: false,
     })) };
 }
-async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, signed = false, final = false, menus = ['samples', 'planning'] } = {}) {
+async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, signed = false, final = false, menus = ['samples', 'planning'], permissions = { can_plan: true, can_view_planning: true } } = {}) {
   const sample = { id: 9, study_code: 'GLP-TEST-9', status: final ? 'COMPLETED' : 'PLANNED', dates: {},
     progress: Number(signed) + Number(final), contacts: [], related: [], study, scheduled: study?.has_schedule === true,
     workflow: [approval(6, signed), approval(11, final)] };
   const before = structuredClone(sample);
   const f = globalThis.trackingFixture = { auth: { allowedMenus: menus }, routes: [], calls: [], request: async (name, args) => {
     f.calls.push({ name, args });
-    if (name === 'getSamples') return { data: { items: [sample], permissions: { can_plan: true, can_view_planning: true } } };
+    if (name === 'getSamples') return { data: { items: [sample], permissions } };
     if (name === 'getSample') return { data: sample };
     if (name === 'getSampleDocuments') return { data: { documents: [] } };
     throw new Error(`Unexpected request: ${name}`);
@@ -70,7 +70,7 @@ test('an unscheduled sample opens planning preview without writing a schedule', 
 const workflow = (view, no) => view.root.findByProps({ 'data-testid': `workflow-step-${no}` });
 function readOnlyResult({ sample, before, f }) {
   assert.deepEqual(sample, before);
-  assert.deepEqual(f.calls.map(c => c.name), ['getSamples', 'getSampleDocuments', 'getSample']);
+  assert.deepEqual(f.calls.map(c => c.name), ['getSamples', 'getSample']);
 }
 
 test('signed document remains distinct from DRAFT; existing planning link only navigates', async () => {
@@ -193,3 +193,30 @@ test('SampleTracking empty state displays zero counts and GLP2026-001 instead of
     view.unmount();
   }
 });
+
+for (const [name, owned] of [
+  ['Teknisyen', []], ['Satış', ['a']], ['Numune Kabul', ['b']], ['TBY', ['c']],
+  ['Satış ve Numune Kabul', ['a', 'b']], ['Sistem yöneticisi', ['a', 'b', 'c']],
+]) {
+  test(name + ' sees all sections and edits only its assigned sections', async () => {
+    const permissions = { can_view_sales: true, can_view_trm: true, can_view_planning: true,
+      can_edit_sales: owned.includes('a'), can_edit_trm: owned.includes('b'), can_assign_planning: owned.includes('c') };
+    const ctx = await open({ menus: ['samples'], permissions });
+    try {
+      for (const letter of ['a', 'b', 'c']) {
+        const section = ctx.view.root.findAllByType('section').find(s =>
+          s.findAllByType('h4').some(h => text(h).startsWith(letter + ')')));
+        assert.ok(section, letter);
+        const edit = section.findAllByType('button').find(b => ['Düzenle', 'Şablon / ÇY ata'].includes(text(b)));
+        assert.equal(Boolean(edit), owned.includes(letter), letter);
+        if (edit) {
+          await act(async () => edit.props.onClick());
+          assert.ok(section.findAllByType('button').some(b => text(b) === 'Kaydet'));
+          const back = section.findAllByType('button').find(b => text(b) === 'Vazgeç');
+          await act(async () => back.props.onClick());
+        }
+      }
+      readOnlyResult(ctx);
+    } finally { ctx.view.unmount(); }
+  });
+}

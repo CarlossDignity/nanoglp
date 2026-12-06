@@ -323,3 +323,9 @@ Eski hesapların mevcut rolleri korunur. İlave roller başlangıçta boş olan 
 ## Planlamanın başlangıç kaydı
 
 Satış, çalışma kodunu Numune & Çalışma Takip’te açar. Planlama ekranında kullanıcı bu kaydı seçer, salt okunur kodu görür ve yetkisine göre taslak kaydeder veya takvimi onaylar. İlk taslak satış kaydının koduyla oluşturulur. Yeniden planlamada aynı çalışma kullanılır. Takip kaydı bulunmayan eski çalışmalar görüntülenebilir. Planlama bu kayıtlar için taslak açmaz veya onay vermez.
+
+## Numune takibinde görünürlük ve bölüm sorumluluğu
+
+Oturum açan her aktif kullanıcı Numune & Çalışma Takip listesini ve kayıt çekmecesindeki A, B, C ve iş akışı bölümlerini okuyabilir. Satış yeni kaydı açar ve A bölümünü düzenler. Numune Kabul (TRM) B bölümünü düzenler. Test Birim Yöneticisi C bölümünde şablonu ve çalışma yöneticisini seçer. Sistem yöneticileri bu üç bölümü yönetebilir. Birden çok rolde bölüm yetkileri birleşir. Ekranı salt okunur olan bölüm sahipleri izleyicidir. İş akışı adımları ve imzalar kendi rol kurallarına tabidir.
+
+Belge yüklemesinde otomatik doldurma, üzerine yazma ve ortak numuneye yayma da bölüm yetkilerine tabidir. Bölüm dışındaki belge değerleri karşılaştırmada gösterilir. İzole API ve çekmece testleri ile üretim derlemesinin sonuçları ve test edilen commit [GitHub Actions dal geçmişinde](https://github.com/CarlossDignity/nanoglp/actions?query=branch%3Acodex%2Fsample-tracking-section-access) izlenir.
