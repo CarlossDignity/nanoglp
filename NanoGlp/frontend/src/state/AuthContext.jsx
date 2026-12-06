@@ -272,8 +272,8 @@ export function AuthProvider({ children }) {
     const isTechnician = (roles.length === 1 && hasRole('TECHNICIAN', 'TECH', 'VET', 'ANALYST'))
       || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
-    const hasManagementMenu = allowedMenus.some((m) =>
-      ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
+    const hasManagementMenu = screenPermissions.samples === 'WRITE' || allowedMenus.some((m) =>
+      ['dashboard', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)
     );
     const canWriteManagement = writeMenus.some((m) =>
       ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'settings'].includes(m)

@@ -12,7 +12,7 @@ from app.models.document import Document
 from app.models.sample import SampleRecord
 from app.models.study import Study
 from app.models.user import User
-from app.services import document_parser
+from app.services import document_parser, sample_service
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
 from app.utils.file_security import validate_and_sanitize_upload
 
@@ -148,6 +148,14 @@ def apply_document_autofill(
     changed_attrs: List[str] = []
     found: Dict[str, Any] = {}
 
+    permissions = sample_service.sample_permissions(user)
+    writable_fields = set()
+    if permissions["can_edit_sales"]:
+        writable_fields.update(sample_service.SALES_FIELDS)
+    if permissions["can_edit_trm"]:
+        writable_fields.update(sample_service.TRM_FIELDS)
+        writable_fields.update(("extraction_polar", "extraction_non_polar"))
+
     for doc_key, s_attr, _study_attr, label in AUTOFILL_FIELDS:
         entry = merged.get(doc_key)
         value = entry.get("value") if isinstance(entry, dict) else None
@@ -156,12 +164,12 @@ def apply_document_autofill(
         source = entry.get("source_filename")
         found[s_attr] = {"value": value, "label": label, "source_filename": source}
         current = getattr(sample, s_attr)
-        if is_empty(current):
+        if s_attr in writable_fields and is_empty(current):
             setattr(sample, s_attr, value)
             changed_attrs.append(s_attr)
             applied.append({"field": s_attr, "label": label, "value": value, "source_filename": source})
         elif not _same(current, value):
-            if overwrite:
+            if overwrite and s_attr in writable_fields:
                 setattr(sample, s_attr, value)
                 changed_attrs.append(s_attr)
                 applied.append({"field": s_attr, "label": label, "value": value, "source_filename": source, "overwritten": current})

@@ -5,6 +5,7 @@ on:
       - codex/intracutaneous-pilot-stabilization
       - codex/multi-role-personnel
       - codex/tracked-study-planning
+      - codex/sample-tracking-section-access
 permissions:
   contents: read
 jobs:

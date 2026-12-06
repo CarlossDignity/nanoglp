@@ -60,82 +60,41 @@ def role_of(user: User) -> str:
 
 
 def sample_permissions(user: User) -> Dict[str, Any]:
-    """Rol ve ekran bazlı numune ekranı yetkileri (Bölüm A/B/C görünürlük & düzenleme, planlama, belge yükleme, 11 adımlı iş akışı)."""
-    r = role_of(user).upper()
+    """Everyone can read tracking. Edits require the section role and screen write access."""
     roles = set(user_role_codes(user))
     is_super = bool(roles & SUPER_ROLES)
-    sp = getattr(user, "screen_permissions", None)
-    samples_access = sp.get("samples") if isinstance(sp, dict) else None
-
-    if samples_access == "NONE" and not is_super:
-        return {
-            "role": r,
-            "is_read_only": True,
-            "can_view_sales": False,
-            "can_edit_sales": False,
-            "can_view_trm": False,
-            "can_edit_trm": False,
-            "can_view_planning": False,
-            "can_plan": False,
-            "can_create": False,
-            "can_delete": False,
-            "can_upload_documents": False,
-            "can_assign_planning": False,
-            "workflow_steps": [],
-            "approval_roles": [],
-        }
-
-    can_view_sales = is_super or bool(roles & {"SALES", "TFM"})
-    can_view_trm = is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"}))
-    planning_access = sp.get("planning") if isinstance(sp, dict) else None
-    can_view_planning = is_super or bool(roles & {"SALES", "TFM"}) or (
-        bool(roles & {"PLANNING_COORDINATOR", "STUDY_DIRECTOR", "QA", "EXECUTIVE"})
-        and planning_access != "NONE"
-    )
-
-    # Even when samples screen is READ (e.g. QA), allow that role's own Step 6 / 11 approval signature
-    approvals_for_role = [
-        k for k, v in APPROVAL_ROLES.items()
-        if is_super or roles.intersection(v["roles"])
+    screens = getattr(user, "screen_permissions", None) or {}
+    access = screens.get("samples", "WRITE")
+    can_write = access == "WRITE" or (is_super and access == "READ")
+    can_edit_sales = can_write and (is_super or "SALES" in roles)
+    can_edit_trm = can_write and (is_super or bool(roles & TRM_ROLES))
+    can_edit_planning = can_write and (is_super or "PLANNING_COORDINATOR" in roles)
+    steps = [
+        step["no"] for step in WORKFLOW_STEPS
+        if can_write and step["kind"] in ("manual", "auto_or_manual")
+        and (is_super or roles.intersection(step["roles"]))
     ]
-
-    if samples_access == "READ" and not is_super:
-        return {
-            "role": r,
-            "is_read_only": True,
-            "can_view_sales": can_view_sales,
-            "can_edit_sales": False,
-            "can_view_trm": can_view_trm,
-            "can_edit_trm": False,
-            "can_view_planning": can_view_planning,
-            "can_plan": False,
-            "can_create": False,
-            "can_delete": False,
-            "can_upload_documents": False,
-            "can_assign_planning": False,
-            "workflow_steps": [],
-            "approval_roles": [key for key in approvals_for_role if "QA" in roles and "QA" in APPROVAL_ROLES[key]["roles"]],
-        }
-
-    steps_allowed = [
-        s["no"] for s in WORKFLOW_STEPS
-        if s["kind"] in ("manual", "auto_or_manual") and (is_super or roles.intersection(s["roles"]))
+    approvals = [
+        key for key, approval in APPROVAL_ROLES.items()
+        if (can_write and (is_super or roles.intersection(approval["roles"])))
+        or (access == "READ" and "QA" in roles and "QA" in approval["roles"])
     ]
     return {
-        "role": r,
-        "is_read_only": False,
-        "can_view_sales": can_view_sales,
-        "can_edit_sales": is_super or bool(roles & {"SALES", "TFM"}),
-        "can_view_trm": can_view_trm,
-        "can_edit_trm": is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"})),
-        "can_view_planning": can_view_planning,
-        "can_plan": is_super or "PLANNING_COORDINATOR" in roles,
-        "can_create": is_super or bool(roles & {"SALES", "TFM"}),
-        "can_delete": is_yigit_kadir(user),
-        "can_upload_documents": is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"})),
-        "can_assign_planning": is_super or bool(roles & {"PLANNING_COORDINATOR", "SALES", "TFM"}),
-        "workflow_steps": steps_allowed,
-        "approval_roles": approvals_for_role,
+        "role": role_of(user).upper(),
+        "is_read_only": not can_write,
+        "can_view_sales": True,
+        "can_edit_sales": can_edit_sales,
+        "can_view_trm": True,
+        "can_edit_trm": can_edit_trm,
+        "can_view_planning": True,
+        "can_assign_planning": can_edit_planning,
+        "can_plan": can_edit_planning,
+        "can_create": can_edit_sales,
+        "can_delete": can_write and is_yigit_kadir(user),
+        "can_upload_documents": can_write and (is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"}))),
+        "can_export_study_plan": access != "NONE",
+        "workflow_steps": steps,
+        "approval_roles": approvals,
     }
 
 

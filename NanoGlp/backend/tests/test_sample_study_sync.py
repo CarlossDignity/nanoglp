@@ -73,7 +73,12 @@ class SampleStudySync(unittest.TestCase):
         self.db = SessionLocal()
         self.people = {u.username: u for u in seed_personnel(self.db)}
         self.client = TestClient(app, raise_server_exceptions=False)
-        self.headers = self.login("emine")
+        editor = User(username="sync_editor", full_name="Sample editor",
+                      hashed_password=self.people["emine"].hashed_password)
+        editor.replace_roles(["SALES", "TRM_KABUL"])
+        self.db.add(editor)
+        self.db.commit()
+        self.headers = self.login(editor.username)
         self.a, self.sa = self.pair("SYNC-A", StudyStatus.APPROVED)
         self.b, self.sb = self.pair("SYNC-B", StudyStatus.IN_PROGRESS)
 
@@ -453,6 +458,97 @@ class SampleStudySync(unittest.TestCase):
         response = self.put({"lot_no": "AMBIGUOUS", "apply_to_related": True})
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(before, snapshot())
+
+    def create_tracking_user(self, username, roles, access=None):
+        user = User(username=username, full_name=username,
+                    hashed_password=self.people["emine"].hashed_password)
+        user.replace_roles(roles)
+        if access is not None:
+            user.custom_screen_permissions = {"samples": access}
+        self.db.add(user)
+        self.db.commit()
+        return self.login(username)
+
+    def test_every_role_can_read_all_sections_and_only_edit_its_own(self):
+        url = f"/api/v1/samples/{self.sa.id}"
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/samples").status_code, 401)
+        cases = [
+            (["SALES"], None, "A"), (["TRM_KABUL"], None, "B"),
+            (["TRM_ACCEPTANCE"], None, "B"), (["PLANNING_COORDINATOR"], None, "C"),
+            (["SALES", "TRM_KABUL"], None, "AB"), (["TECHNICIAN", "PLANNING_COORDINATOR"], None, "C"),
+            (["TFM"], None, ""), (["STUDY_DIRECTOR"], None, ""), (["QA"], None, ""),
+            (["EXECUTIVE"], None, ""), (["TECHNICIAN"], None, ""), (["VET"], None, ""),
+            (["ANALYST"], None, ""), (["TECHNICIAN"], "WRITE", ""),
+            (["SALES"], "READ", ""), (["SALES"], "NONE", ""),
+            (["ADMIN"], None, "ABC"), (["SYSADMIN"], None, "ABC"),
+        ]
+        for index, (roles, access, expected) in enumerate(cases):
+            with self.subTest(roles=roles, access=access):
+                headers = self.create_tracking_user(f"tracker_{index}", roles, access)
+                me = self.client.get("/api/v1/auth/me", headers=headers).json()
+                self.assertIn("samples", me["allowed_menus"])
+                before = snapshot()
+                listing = self.client.get("/api/v1/samples", headers=headers)
+                self.assertEqual(listing.status_code, 200, listing.text)
+                permissions = listing.json()["permissions"]
+                for section in ("sales", "trm", "planning"):
+                    self.assertTrue(permissions[f"can_view_{section}"])
+                detail = self.client.get(url, headers=headers)
+                self.assertEqual(detail.status_code, 200, detail.text)
+                for field in ("sponsor_name", "lot_no", "study_director_name", "workflow"):
+                    self.assertIn(field, detail.json())
+                self.assertEqual(before, snapshot(), "Viewing a sample must not persist changes")
+                for letter, key, field in [
+                    ("A", "can_edit_sales", "quote_no"), ("B", "can_edit_trm", "sample_note"),
+                    ("C", "can_assign_planning", "study_director_name"),
+                ]:
+                    self.assertEqual(permissions[key], letter in expected)
+                    result = self.put({field: f"test-{index}"}, headers=headers)
+                    self.assertEqual(result.status_code, 200 if letter in expected else 403, result.text)
+                self.assertEqual(permissions["can_create"], "A" in expected)
+                if expected != "ABC":
+                    before = snapshot()
+                    mixed = {"quote_no": "blocked", "sample_note": "blocked",
+                             "study_director_name": "blocked", "apply_to_related": True}
+                    self.assertEqual(self.put(mixed, headers=headers).status_code, 403)
+                    result = self.client.post("/api/v1/samples", headers=headers,
+                                              json={"study_code": f"MIXED-{index}", **mixed})
+                    self.assertEqual(result.status_code, 403, result.text)
+                    self.assertEqual(before, snapshot())
+                if roles == ["TECHNICIAN"] and access is None:
+                    self.assertEqual(me["screen_permissions"]["samples"], "READ")
+                    self.assertEqual(self.client.get("/api/v1/studies", headers=headers).status_code, 403)
+                if roles == ["QA"]:
+                    self.assertEqual(permissions["approval_roles"], ["KG"])
+
+    def test_document_autofill_respects_sections_including_overwrite_and_related_samples(self):
+        from app.services.document_ingest import apply_document_autofill
+        from types import SimpleNamespace
+
+        docs = [SimpleNamespace(id=1, original_filename="source.pdf", extracted_data=True,
+                                status="PARSED", doc_category_label="Test", doc_category="TEST")]
+        fields = {key: {"value": value, "source_filename": "source.pdf"} for key, value in (
+            ("sponsor_name", "Source sponsor"), ("lot_batch_no", "Source lot"),
+        )}
+        self.sb.lot_no = None
+        self.sa.sponsor_name = None
+        self.db.commit()
+        with patch("app.services.document_ingest.aggregate_dossier", return_value={"fields": fields}):
+            for role, allowed in [("TFM", set()), ("SALES", {"sponsor_name"}), ("TRM_KABUL", {"lot_no"})]:
+                username = "upload_" + role.lower()
+                self.create_tracking_user(username, [role])
+                user = self.db.query(User).filter_by(username=username).one()
+                result = apply_document_autofill(self.db, self.sa, docs, user, self.a, [self.sb], overwrite=True)
+                self.assertEqual({item["field"] for item in result["applied"]}, allowed)
+                if role == "TFM":
+                    self.assertIsNone(self.sa.sponsor_name)
+                if role != "TRM_KABUL":
+                    self.assertNotEqual(self.a.test_item_batch, "Source lot")
+                    self.assertIsNone(self.sb.lot_no)
+            self.assertEqual(self.a.sponsor_name, "Source sponsor")
+            self.assertEqual(self.a.test_item_batch, "Source lot")
+            self.assertEqual(self.sb.lot_no, "Source lot")
 
     def test_existing_edit_permissions_are_enforced(self):
         sales = User(

@@ -32,7 +32,7 @@ def require_samples_access(current_user: User = Depends(get_current_user)) -> Us
     if "samples" not in menus:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Numune & Çalışma Takip ekranına erişim yetkiniz bulunmamaktadır.",
+            detail="Bu işlem için Numune & Çalışma Takip yetkiniz bulunmamaktadır.",
         )
     return current_user
 
@@ -105,7 +105,7 @@ def _check_edit_perms(data: Dict[str, Any], perms: Dict[str, Any]) -> None:
     if any(f in data for f in ss.TRM_FIELDS) and not perms["can_edit_trm"]:
         raise HTTPException(status_code=403, detail="Bölüm B (Numune Kabul) alanlarını yalnızca Numune Kabul rolü (veya SYSADMIN) düzenleyebilir.")
     if any(f in data for f in ss.PLANNING_FIELDS) and not perms["can_assign_planning"]:
-        raise HTTPException(status_code=403, detail="Şablon ve Çalışma Yöneticisi atamasını yalnızca yetkili planlama rolleri yapabilir.")
+        raise HTTPException(status_code=403, detail="Bölüm C alanlarını Test Birim Yöneticisi veya sistem yöneticisi düzenleyebilir.")
 
 
 def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
@@ -116,7 +116,6 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
     )
     today = ss.facility_today()
     items = [ss.serialize_sample(db, s, perms, all_samples=samples, detailed=False, today=today) for s in samples]
-    db.commit()
     sds = (
         db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
@@ -144,7 +143,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
 
 @router.get("", summary="Numune ve Çalışma Takip Listesi (özet şeridi dahil)")
 @router.get("/", include_in_schema=False)
-def list_samples(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
+def list_samples(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return _list_payload(db, ss.sample_permissions(current_user))
 
 
@@ -184,7 +183,7 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
 def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     perms = ss.sample_permissions(current_user)
     if not perms["can_plan"]:
-        raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (SD / PK / TFM / SYSADMIN).")
+        raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (TBY veya sistem yöneticisi gerekir).")
     raise HTTPException(status_code=409, detail="Her çalışma için deney başlangıcı ayrı seçilmelidir. Toplu otomatik başlangıç belirleme kapalıdır.")
 
 
@@ -194,12 +193,10 @@ def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depe
 
 
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")
-def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
+def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     sample = _get_or_404(db, sample_id)
     perms = ss.sample_permissions(current_user)
-    out = ss.serialize_sample(db, sample, perms)
-    db.commit()
-    return out
+    return ss.serialize_sample(db, sample, perms)
 
 
 @router.put("/{sample_id}", summary="Numune / Çalışma Bilgilerini Güncelle (Rol Bazlı)")
@@ -300,7 +297,7 @@ def plan_one(
 ):
     perms = ss.sample_permissions(current_user)
     if not perms["can_plan"]:
-        raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (SD / PK / TFM / SYSADMIN).")
+        raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (TBY veya sistem yöneticisi gerekir).")
     sample = _get_or_404(db, sample_id)
     if payload.start_date is None:
         raise HTTPException(status_code=422, detail="Deney başlangıç tarihi seçilmelidir.")
@@ -432,7 +429,7 @@ def upload_sample_documents(
 ):
     perms = ss.sample_permissions(current_user)
     if not perms["can_upload_documents"]:
-        raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok (Satış / TRM Kabul / SD / PK / TFM).")
+        raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok.")
     sample = _get_or_404(db, sample_id)
     if not files:
         raise HTTPException(status_code=400, detail="En az bir dosya seçin.")

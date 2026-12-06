@@ -13,6 +13,7 @@ from app.utils.client_ip import client_ip
 from app.services.access_log import record_access
 from app.services.user_activity import open_activity, heartbeat_activity, close_activity
 from app.models.audit_log import AuditLog
+from app.models.role_permission import derive_menus_from_screen_permissions
 from app.models.user import User
 from app.schemas.user import UserOut
 from app.utils.security import (
@@ -63,6 +64,19 @@ class LoginRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
+
+
+def _session_user(user: User) -> UserOut:
+    """Expose tracking in navigation without granting access to other management APIs."""
+    result = UserOut.model_validate(user)
+    screens = dict(result.screen_permissions or {})
+    if screens.get("samples", "NONE") == "NONE":
+        screens["samples"] = "READ"
+        result.screen_permissions = screens
+        result.allowed_menus, result.read_only_menus, result.write_menus, result.is_read_only = (
+            derive_menus_from_screen_permissions(screens)
+        )
+    return result
 
 
 class TokenResponse(BaseModel):
@@ -219,7 +233,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "user": UserOut.model_validate(user),
+        "user": _session_user(user),
     }
 
 
@@ -265,7 +279,7 @@ def change_password(
 
 @router.get("/me", response_model=UserOut, summary="Mevcut Oturum Kullanıcı Bilgisi")
 def get_me(current_user: User = Depends(get_current_user)):
-    return current_user
+    return _session_user(current_user)
 
 
 class ActivitySessionIn(BaseModel):
