@@ -6,6 +6,7 @@ import UntitledShell from './components/UntitledShell';
 import ConflictAlert from './components/ConflictAlert';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
+import SsoCallback from './pages/SsoCallback';
 import UntitledDashboard from './pages/UntitledDashboard';
 import Planning from './pages/Planning';
 import Personnel from './pages/Personnel';
@@ -203,11 +204,12 @@ export default function App() {
     [conflicts]
   );
 
-  if (location.pathname === '/login') {
+  if (location.pathname === '/login' || location.pathname === '/sso/odoo/callback') {
     return (
       <div key={lang}>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/sso/odoo/callback" element={<SsoCallback />} />
         </Routes>
       </div>
     );

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="cron_nanoglp_sso_outbox" model="ir.cron">
+        <field name="name">NanoGLP SSO: Retry Pending Backchannel Revocations</field>
+        <field name="model_id" ref="model_nanoglp_sso_outbox"/>
+        <field name="state">code</field>
+        <field name="code">model.process_pending_outbox()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
+</odoo>

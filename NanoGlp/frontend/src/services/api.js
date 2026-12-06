@@ -1,11 +1,14 @@
 import axios from 'axios';
 import { ACTIVITY_STORAGE_KEY } from './activity';
+import { decodeJwtPayload, hasUnsavedWork } from '../utils/unsavedWorkGuard';
 
 export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
 export const USER_STORAGE_KEY = 'nanolab_glp_user';
 
+const DEFAULT_API_BASE = `${import.meta.env.BASE_URL || '/'}api/v1`;
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '/api/v1',
+  baseURL: import.meta.env.VITE_API_URL || DEFAULT_API_BASE,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -23,11 +26,20 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const url = error?.config?.url || '';
-    if (error?.response?.status === 401 && !url.includes('/auth/login')) {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-      localStorage.removeItem(USER_STORAGE_KEY);
-      localStorage.removeItem(ACTIVITY_STORAGE_KEY);
-      window.dispatchEvent(new Event('nanolab:unauthorized'));
+    if (
+      error?.response?.status === 401
+      && !url.includes('/auth/login')
+      && !url.includes('/auth/sso/')
+    ) {
+      if (hasUnsavedWork()) {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        window.dispatchEvent(new Event('nanolab:session-expired-preserve'));
+      } else {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        localStorage.removeItem(USER_STORAGE_KEY);
+        localStorage.removeItem(ACTIVITY_STORAGE_KEY);
+        window.dispatchEvent(new Event('nanolab:unauthorized'));
+      }
     }
     return Promise.reject(error);
   }
@@ -36,6 +48,53 @@ api.interceptors.response.use(
 
 export const loginApi = (username, password) =>
   api.post('/auth/login', { username, password });
+export const exchangeOdooSsoCode = (code, state) =>
+  api.post('/auth/sso/odoo/exchange', { code, state });
+export const refreshOdooSsoSession = () =>
+  api.post('/auth/sso/odoo/refresh');
+export const getOdooSsoStatus = () => api.get('/auth/sso/odoo/status');
+
+let _inflightSsoRefresh = null;
+
+export async function ensureFreshSsoToken(thresholdSeconds = 600) {
+  const current = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const claims = decodeJwtPayload(current);
+  if (!claims || claims.auth_source !== 'odoo_sso' || !claims.exp) {
+    return current;
+  }
+  const remaining = Number(claims.exp) - Math.floor(Date.now() / 1000);
+  if (remaining > thresholdSeconds) {
+    return current;
+  }
+  if (remaining <= 0) {
+    return null;
+  }
+  if (!_inflightSsoRefresh) {
+    _inflightSsoRefresh = refreshOdooSsoSession()
+      .then((res) => {
+        const nextToken = res?.data?.access_token;
+        const nextUser = res?.data?.user;
+        if (nextToken) {
+          localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
+          if (nextUser) {
+            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
+          }
+          window.dispatchEvent(
+            new CustomEvent('nanolab:token-refreshed', {
+              detail: { token: nextToken, user: nextUser || null },
+            })
+          );
+          return nextToken;
+        }
+        return current;
+      })
+      .catch(() => null)
+      .finally(() => {
+        _inflightSsoRefresh = null;
+      });
+  }
+  return _inflightSsoRefresh;
+}
 export const logoutApi = (sessionId) => api.post(
   '/auth/logout', sessionId ? { session_id: sessionId } : undefined, { timeout: 5000 }
 );
@@ -56,6 +115,9 @@ export const changePasswordApi = (currentPassword, newPassword) =>
 
 
 export const getUsers = () => api.get('/users');
+export const getUsersSsoConfig = () => api.get('/users/sso-config');
+export const getOdooDirectory = (q = '', limit = 50) =>
+  api.get('/users/odoo-directory', { params: { q, limit } });
 export const createUser = (data) => api.post('/users', data);
 export const updateUser = (id, data) => api.put(`/users/${id}`, data);
 export const deleteUser = (id) => api.delete(`/users/${id}`);

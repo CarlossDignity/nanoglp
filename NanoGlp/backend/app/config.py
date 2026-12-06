@@ -41,10 +41,56 @@ class Settings(BaseSettings):
     SMTP_USE_TLS: bool = True
     NOTIFICATION_POLL_SECONDS: int = 600
 
+    AUTH_MODE: str = "standalone"
+    ALLOW_LOCAL_LOGIN: Optional[bool] = None
+    ODOO_SSO_ENABLED: bool = False
+    ODOO_SSO_VERIFY_URL: Optional[str] = None
+    ODOO_SSO_SESSION_CHECK_URL: Optional[str] = None
+    ODOO_SSO_DIRECTORY_URL: Optional[str] = None
+    ODOO_SSO_ACCESS_SYNC_URL: Optional[str] = None
+    ODOO_SSO_START_URL: Optional[str] = None
+    ODOO_HOME_URL: Optional[str] = None
+    ODOO_SSO_EXPECTED_INSTANCE_UUID: Optional[str] = None
+    ODOO_SSO_EXPECTED_DB: Optional[str] = None
+    ODOO_SSO_SHARED_SECRET: Optional[str] = None
+    ODOO_SSO_SHARED_SECRET_PREVIOUS: Optional[str] = None
+    ODOO_SSO_TIMEOUT_SECONDS: float = 5.0
+    ODOO_SSO_MAX_CLOCK_SKEW_SECONDS: int = 60
+    ODOO_SSO_SESSION_RECHECK_SECONDS: int = 300
+    ODOO_SSO_OUTAGE_GRACE_SECONDS: int = 900
+    ODOO_SSO_TOKEN_MAX_MINUTES: int = 60
+    ODOO_SSO_SESSION_MAX_HOURS: int = 12
+
     @property
     def is_production(self) -> bool:
         env_val = (os.environ.get("ENV") or os.environ.get("APP_ENV") or self.ENV or self.APP_ENV or "").strip().lower()
         return env_val in ("production", "prod")
+
+    @property
+    def auth_mode(self) -> str:
+        raw = (os.environ.get("AUTH_MODE") or self.AUTH_MODE or "standalone").strip().lower()
+        return raw or "standalone"
+
+    @property
+    def is_auth_mode_valid(self) -> bool:
+        return self.auth_mode in ("standalone", "odoo_only")
+
+    @property
+    def is_odoo_only_mode(self) -> bool:
+        return self.auth_mode == "odoo_only"
+
+    @property
+    def is_local_login_enabled(self) -> bool:
+        # Geçersiz veya odoo_only AUTH_MODE değerlerinde fail-closed: yerel giriş her zaman kapalıdır.
+        if not self.is_auth_mode_valid or self.is_odoo_only_mode:
+            return False
+        if self.ALLOW_LOCAL_LOGIN is None:
+            return True
+        return bool(self.ALLOW_LOCAL_LOGIN)
+
+    @property
+    def is_password_management_enabled(self) -> bool:
+        return self.is_local_login_enabled
 
     @property
     def allowed_origins_list(self) -> List[str]:
@@ -54,7 +100,19 @@ class Settings(BaseSettings):
         items = [o.strip() for o in raw.split(",") if o.strip()]
         return items or ["*"]
 
-    @field_validator("OPENAI_API_KEY")
+    @field_validator(
+        "OPENAI_API_KEY",
+        "ODOO_SSO_VERIFY_URL",
+        "ODOO_SSO_SESSION_CHECK_URL",
+        "ODOO_SSO_DIRECTORY_URL",
+        "ODOO_SSO_ACCESS_SYNC_URL",
+        "ODOO_SSO_START_URL",
+        "ODOO_HOME_URL",
+        "ODOO_SSO_EXPECTED_INSTANCE_UUID",
+        "ODOO_SSO_EXPECTED_DB",
+        "ODOO_SSO_SHARED_SECRET",
+        "ODOO_SSO_SHARED_SECRET_PREVIOUS",
+    )
     @classmethod
     def _clean_api_key(cls, v: Optional[str]) -> Optional[str]:
         """Boş / tırnaklı / boşluklu değerleri temizler; boşsa None döner."""

@@ -15,7 +15,8 @@ export default function Header() {
   }, [user?.username, syncUserLanguagePreference]);
 
   const displayedRole = t(roleLabel || ROLE_LABEL[user?.role] || user?.role || '');
-  const logoSrc = theme === 'dark' ? '/nanolab-logo-dark.png' : '/nanolab-logo-light.png';
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const logoSrc = theme === 'dark' ? `${baseUrl}nanolab-logo-dark.png` : `${baseUrl}nanolab-logo-light.png`;
 
   return (
     <header className="sticky top-0 z-30 h-14 px-6 flex items-center justify-between bg-white/80 dark:bg-[#1C1C1E]/80 backdrop-blur-2xl saturate-150 border-b border-black/[0.08] dark:border-white/[0.10] text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors">

@@ -7,9 +7,11 @@ import { PreferencesProvider } from './state/PreferencesContext.jsx'
 import { MockStoreProvider } from './state/MockStore.jsx'
 import './index.css'
 
+const routerBase = (import.meta.env.BASE_URL || '/').replace(/\/$/, '') || '/'
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={routerBase}>
       <PreferencesProvider>
         <AuthProvider>
           <MockStoreProvider>

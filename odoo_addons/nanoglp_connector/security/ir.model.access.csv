@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_nanoglp_sso_code_system,nanoglp.sso.code system,model_nanoglp_sso_code,base.group_system,1,1,1,1
+access_nanoglp_sso_nonce_system,nanoglp.sso.nonce system,model_nanoglp_sso_nonce,base.group_system,1,1,1,1
+access_nanoglp_sso_outbox_system,nanoglp.sso.outbox system,model_nanoglp_sso_outbox,base.group_system,1,1,1,1
+access_nanoglp_sso_revoked_session_system,nanoglp.sso.revoked.session system,model_nanoglp_sso_revoked_session,base.group_system,1,1,1,1

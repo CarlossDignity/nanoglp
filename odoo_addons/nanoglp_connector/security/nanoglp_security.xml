@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Yalnızca GLP erişimi verilen kullanıcıların dahil edildiği bağımsız uygulama erişim grubu.
+         base.group_user veya base.group_system tarafından otomatik miras ALINMAZ. -->
+    <record id="group_nanoglp_user" model="res.groups">
+        <field name="name">NanoGLP Erişimi</field>
+        <field name="comment">Bu gruptaki dahili kullanıcılar Odoo menüsünde NanoGLP uygulamasını görebilir ve SSO başlatabilir. GLP rol ve ekran yetkileri NanoGLP içinde bağımsız yönetilir.</field>
+    </record>
+</odoo>

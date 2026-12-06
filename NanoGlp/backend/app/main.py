@@ -94,18 +94,42 @@ async def _notification_escalation_loop() -> None:
             pass
 
 
+def _run_sso_outbox_once() -> None:
+    from app.services.odoo_sso import process_sso_sync_outbox
+
+    db = SessionLocal()
+    try:
+        process_sso_sync_outbox(db)
+    finally:
+        db.close()
+
+
+async def _sso_outbox_loop() -> None:
+    while True:
+        try:
+            await asyncio.sleep(60)
+            await asyncio.to_thread(_run_sso_outbox_once)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _initialize_database()
     bg_task = asyncio.create_task(_notification_escalation_loop())
+    sso_outbox_task = asyncio.create_task(_sso_outbox_loop())
     try:
         yield
     finally:
         bg_task.cancel()
-        try:
-            await bg_task
-        except asyncio.CancelledError:
-            pass
+        sso_outbox_task.cancel()
+        for t in (bg_task, sso_outbox_task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app(is_production: bool | None = None) -> FastAPI:

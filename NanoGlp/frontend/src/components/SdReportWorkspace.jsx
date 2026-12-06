@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Save } from 'lucide-react';
+import * as apiModule from '../services/api';
 import { getStudyRawForms, saveStudySdWorkspace, extractError } from '../services/api';
+import {
+  clearSessionDraft,
+  readSessionDraft,
+  saveSessionDraft,
+  setUnsavedWork,
+} from '../utils/unsavedWorkGuard';
 
 const inputClass =
   'w-full min-w-20 rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-sm text-[#101828] focus:border-[#7F56D9] focus:outline-none focus:ring-2 focus:ring-[#7F56D9]/15';
@@ -51,6 +58,7 @@ function buildSdDraftFromSources(rs) {
 }
 
 export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
+  const sdDraftKey = study?.id ? `nanoglp_draft_sd:${study.id}` : '';
   const [reportSources, setReportSources] = useState(null);
   const [sdDraft, setSdDraft] = useState({});
   const [sdDirty, setSdDirty] = useState(false);
@@ -62,9 +70,33 @@ export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
   const applyReportSources = useCallback((rs) => {
     if (!rs) return;
     setReportSources(rs);
-    setSdDraft(buildSdDraftFromSources(rs));
-    setSdDirty(false);
-  }, []);
+    const baseDraft = buildSdDraftFromSources(rs);
+    const savedDraft = sdDraftKey ? readSessionDraft(sdDraftKey) : null;
+    if (savedDraft && typeof savedDraft === 'object' && Object.keys(savedDraft).length > 0) {
+      setSdDraft({ ...baseDraft, ...savedDraft });
+      setSdDirty(true);
+      setNotice('Kaydedilmemiş SD taslak alanları geri yüklendi; kontrol edip kaydedebilirsiniz.');
+    } else {
+      setSdDraft(baseDraft);
+      setSdDirty(false);
+    }
+  }, [sdDraftKey]);
+
+  useEffect(() => {
+    if (!sdDraftKey) return;
+    setUnsavedWork(sdDraftKey, sdDirty);
+    if (sdDirty) {
+      saveSessionDraft(sdDraftKey, sdDraft);
+    } else {
+      clearSessionDraft(sdDraftKey);
+    }
+  }, [sdDraftKey, sdDirty, sdDraft]);
+
+  useEffect(() => {
+    return () => {
+      if (sdDraftKey) setUnsavedWork(sdDraftKey, false);
+    };
+  }, [sdDraftKey]);
 
   const loadWorkspace = useCallback(async () => {
     if (!study?.id) return;
@@ -143,7 +175,12 @@ export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
     setError('');
     setNotice('');
     try {
+      await apiModule.ensureFreshSsoToken?.(300);
       const { data } = await saveStudySdWorkspace(study.id, entries);
+      if (sdDraftKey) {
+        clearSessionDraft(sdDraftKey);
+        setUnsavedWork(sdDraftKey, false);
+      }
       const nextSources = data?.report_sources || (data?.sd_workspace ? data : null);
       if (nextSources) applyReportSources(nextSources);
       setSdDirty(false);

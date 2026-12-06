@@ -1,5 +1,6 @@
 from app.models.user_activity import UserActivitySession, UserActivityOpen
 from app.models.user_access_log import UserAccessLog
+from app.models.sso_security import SsoSession, SsoHmacNonce, SsoSyncOutbox
 from app.models.user import User, UserRole
 from app.models.room import Room
 from app.models.equipment import Equipment, EquipmentStatus
@@ -63,4 +64,7 @@ __all__ = [
     "UserAccessLog",
     "UserActivitySession",
     "UserActivityOpen",
+    "SsoSession",
+    "SsoHmacNonce",
+    "SsoSyncOutbox",
 ]
