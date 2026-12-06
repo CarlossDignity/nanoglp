@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Clock, Save, ArrowLeft, Lock } from 'lucide-react';
+import * as apiModule from '../services/api';
 import { batchSaveManualRawEntries, extractError } from '../services/api';
+import * as authModule from '../state/AuthContext';
+import {
+  clearSessionDraft,
+  getTokenUserId,
+  readSessionDraft,
+  saveSessionDraft,
+  setUnsavedWork,
+} from '../utils/unsavedWorkGuard';
 
 const UI_PILL_STYLE = {
   Planlandı: 'bg-[#F9FAFB] text-[#475467] border-[#EAECF0]',
@@ -46,16 +55,30 @@ export default function FormManualEntrySheet({
 
   }, [slotsSignature]);
 
+  const authCtx = authModule.useOptionalAuth ? authModule.useOptionalAuth() : null;
+  const authUserId = authCtx?.user?.id ?? null;
+  const draftKey = authUserId != null && studyId
+    ? `nanoglp_draft_manual:u${authUserId}:${studyId}:${formCode}:${pageKey}`
+    : '';
   const [values, setValues] = useState(initialValues);
   const [reasons, setReasons] = useState({});
+  const [draftRestored, setDraftRestored] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setValues(initialValues);
-    setReasons({});
-  }, [slotsSignature, initialValues]);
+    const saved = draftKey && authUserId != null ? readSessionDraft(draftKey, authUserId) : null;
+    if (saved && saved.values && typeof saved.values === 'object') {
+      setValues({ ...initialValues, ...saved.values });
+      setReasons(saved.reasons && typeof saved.reasons === 'object' ? saved.reasons : {});
+      setDraftRestored(true);
+    } else {
+      setValues(initialValues);
+      setReasons({});
+      setDraftRestored(false);
+    }
+  }, [slotsSignature, initialValues, draftKey, authUserId]);
 
   const isDirty = useMemo(() => {
     for (const s of slots) {
@@ -72,13 +95,21 @@ export default function FormManualEntrySheet({
 
   useEffect(() => {
     if (onDirtyChange) onDirtyChange(isDirty);
-  }, [isDirty, onDirtyChange]);
+    if (!draftKey || authUserId == null) return;
+    setUnsavedWork(draftKey, isDirty);
+    if (isDirty) {
+      saveSessionDraft(draftKey, { values, reasons }, authUserId);
+    } else {
+      clearSessionDraft(draftKey);
+    }
+  }, [isDirty, onDirtyChange, draftKey, authUserId, values, reasons]);
 
   useEffect(() => {
     return () => {
       if (onDirtyChange) onDirtyChange(false);
+      if (draftKey) setUnsavedWork(draftKey, false);
     };
-  }, [onDirtyChange]);
+  }, [onDirtyChange, draftKey]);
 
 
   const groupedRows = useMemo(() => {
@@ -138,6 +169,14 @@ export default function FormManualEntrySheet({
     setError('');
     setResult(null);
     try {
+      if (authUserId != null && typeof localStorage !== 'undefined') {
+        const activeSub = getTokenUserId(localStorage.getItem(apiModule.TOKEN_STORAGE_KEY || 'nanolab_glp_jwt'));
+        if (activeSub && activeSub !== String(authUserId)) {
+          setError('Aktif oturum başka bir kullanıcıya geçtiği için kayıt güvenlik nedeniyle durduruldu.');
+          return;
+        }
+      }
+      await apiModule.ensureFreshSsoToken?.(300, authUserId);
       const items = slots.map((sl) => {
         const k = `${sl.row_key}::${sl.field_key}`;
         return {
@@ -150,12 +189,21 @@ export default function FormManualEntrySheet({
           reason: String(reasons[k] ?? '').trim() || null,
         };
       });
-      const { data } = await batchSaveManualRawEntries(studyId, {
-        form_code: formCode,
-        page_key: pageKey,
-        step_id: stepId,
-        items,
-      });
+      const { data } = await batchSaveManualRawEntries(
+        studyId,
+        {
+          form_code: formCode,
+          page_key: pageKey,
+          step_id: stepId,
+          items,
+        },
+        authUserId
+      );
+      if (draftKey) {
+        clearSessionDraft(draftKey);
+        setUnsavedWork(draftKey, false);
+      }
+      setDraftRestored(false);
       setResult(data);
       if (onSaved) onSaved(data);
     } catch (err) {
@@ -229,6 +277,26 @@ export default function FormManualEntrySheet({
       className="rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xs space-y-4 font-['Inter',sans-serif]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EAECF0] pb-3">
+        {draftRestored && (
+          <div
+            data-testid="manual-entry-draft-restored-banner"
+            className="w-full flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-3 py-2 text-xs text-[#B54708]"
+          >
+            <span>Kaydedilmemiş taslak verileriniz tarayıcı yedeklemesinden geri yüklendi; kontrol edip kaydedebilirsiniz.</span>
+            <button
+              type="button"
+              onClick={() => {
+                clearSessionDraft(draftKey);
+                setValues(initialValues);
+                setReasons({});
+                setDraftRestored(false);
+              }}
+              className="font-semibold underline hover:text-[#93370D]"
+            >
+              Taslağı Temizle
+            </button>
+          </div>
+        )}
         <div>
           <div className="flex flex-wrap items-center gap-2">
             {onClose && (

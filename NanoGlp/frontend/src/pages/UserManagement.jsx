@@ -16,11 +16,16 @@ import {
   KeyRound,
   SlidersHorizontal,
   Bell,
+  Link2,
+  Unlink,
+  Search,
 } from 'lucide-react';
 import NotificationSettingsPanel from '../components/NotificationSettingsPanel';
 import { translateText } from '../i18n/translations';
 import {
   getUsers,
+  getUsersSsoConfig,
+  getOdooDirectory,
   createUser,
   updateUser,
   deleteUser,
@@ -111,6 +116,11 @@ const EMPTY_FORM = {
   max_daily_hours: 9,
   is_active: true,
   custom_screen_permissions: {},
+  odoo_user_id: '',
+  odoo_instance_uuid: '',
+  odoo_db: '',
+  odoo_login_hint: '',
+  sso_enabled: false,
 };
 
 function createDefaultNewRoleScreenMap() {
@@ -136,6 +146,16 @@ export default function UserManagement({ onChanged }) {
   const { user: currentUser, isSysAdmin, refreshUser } = useAuth();
   const [activeTab, setActiveTab] = useState('users');
   const [users, setUsers] = useState([]);
+  const [ssoConfig, setSsoConfig] = useState({
+    enabled: false,
+    local_login_enabled: true,
+    expected_instance_uuid: '',
+    expected_db: '',
+  });
+  const [odooDirUsers, setOdooDirUsers] = useState([]);
+  const [odooDirQuery, setOdooDirQuery] = useState('');
+  const [odooDirLoading, setOdooDirLoading] = useState(false);
+  const [odooDirError, setOdooDirError] = useState(null);
   const [roles, setRoles] = useState([]);
   const [roleDrafts, setRoleDrafts] = useState({});
   const [loading, setLoading] = useState(true);
@@ -159,11 +179,13 @@ export default function UserManagement({ onChanged }) {
     setLoading(true);
     setError(null);
     try {
-      const [usersRes, rolesRes] = await Promise.all([
+      const [usersRes, rolesRes, ssoCfgRes] = await Promise.all([
         getUsers(),
         getRoles().catch(() => ({ data: [] })),
+        getUsersSsoConfig().catch(() => ({ data: { enabled: false, expected_instance_uuid: '', expected_db: '' } })),
       ]);
       setUsers(usersRes.data || []);
+      setSsoConfig(ssoCfgRes.data || { enabled: false, expected_instance_uuid: '', expected_db: '' });
       const roleList = rolesRes.data?.length ? rolesRes.data : DEFAULT_ROLE_OPTIONS;
       setRoles(roleList);
       const drafts = {};
@@ -185,11 +207,63 @@ export default function UserManagement({ onChanged }) {
     load();
   }, [load]);
 
+  const loadOdooDirectory = useCallback(async (query = '') => {
+    setOdooDirLoading(true);
+    setOdooDirError(null);
+    try {
+      const res = await getOdooDirectory(query, 50);
+      setOdooDirUsers(res.data?.items || []);
+    } catch (err) {
+      setOdooDirUsers([]);
+      setOdooDirError(extractError(err, 'Odoo kullanıcı listesi alınamadı.'));
+    } finally {
+      setOdooDirLoading(false);
+    }
+  }, []);
+
+  const suggestUsernameFromOdoo = (item) => {
+    const base = (item?.odoo_login || item?.odoo_email || item?.odoo_name || '')
+      .split('@')[0]
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/ı/g, 'i')
+      .replace(/[^a-z0-9_.-]+/g, '.')
+      .replace(/^\.+|\.+$/g, '')
+      .slice(0, 64);
+    return base.length >= 2 ? base : `odoo_${item?.odoo_user_id || 'user'}`;
+  };
+
+  const selectOdooUser = (item) => {
+    const emailCandidate =
+      item.odoo_email || (String(item.odoo_login || '').includes('@') ? item.odoo_login : '');
+    setForm((prev) => ({
+      ...prev,
+      odoo_user_id: String(item.odoo_user_id),
+      odoo_instance_uuid: item.odoo_instance_uuid || ssoConfig.expected_instance_uuid || '',
+      odoo_db: item.odoo_db || ssoConfig.expected_db || '',
+      odoo_login_hint: item.odoo_login || emailCandidate || '',
+      sso_enabled: true,
+      full_name: (!editingUser || !prev.full_name.trim()) ? (item.odoo_name || prev.full_name) : prev.full_name,
+      email: (!editingUser || !prev.email.trim()) ? (emailCandidate || prev.email) : prev.email,
+      username: (!editingUser && !prev.username.trim()) ? suggestUsernameFromOdoo(item) : prev.username,
+    }));
+  };
+
   const openCreateModal = () => {
     setEditingUser(null);
-    setForm({ ...EMPTY_FORM, custom_screen_permissions: {} });
+    setForm({
+      ...EMPTY_FORM,
+      custom_screen_permissions: {},
+      odoo_instance_uuid: ssoConfig.expected_instance_uuid || '',
+      odoo_db: ssoConfig.expected_db || '',
+    });
+    setOdooDirQuery('');
     setFormError(null);
     setModalOpen(true);
+    if (ssoConfig.enabled) {
+      loadOdooDirectory('');
+    }
   };
 
   const openEditModal = (u) => {
@@ -208,9 +282,18 @@ export default function UserManagement({ onChanged }) {
       max_daily_hours: u.max_daily_hours ?? 9,
       is_active: u.is_active !== false,
       custom_screen_permissions: customMap,
+      odoo_user_id: u.odoo_user_id !== null && u.odoo_user_id !== undefined ? String(u.odoo_user_id) : '',
+      odoo_instance_uuid: u.odoo_instance_uuid || ssoConfig.expected_instance_uuid || '',
+      odoo_db: u.odoo_db || ssoConfig.expected_db || '',
+      odoo_login_hint: u.odoo_login_hint || '',
+      sso_enabled: Boolean(u.sso_enabled),
     });
+    setOdooDirQuery('');
     setFormError(null);
     setModalOpen(true);
+    if (ssoConfig.enabled) {
+      loadOdooDirectory('');
+    }
   };
 
   const handleSave = async (e) => {
@@ -230,10 +313,6 @@ export default function UserManagement({ onChanged }) {
       setFormError('En az bir rol seçin.');
       return;
     }
-    if (!editingUser && !form.password.trim()) {
-      setFormError('Yeni kullanıcı için şifre belirlenmesi zorunludur.');
-      return;
-    }
 
     const cleanCustomPerms = {};
     Object.entries(form.custom_screen_permissions || {}).forEach(([k, v]) => {
@@ -242,6 +321,27 @@ export default function UserManagement({ onChanged }) {
         cleanCustomPerms[k] = lvl;
       }
     });
+    const rawOdooUid = String(form.odoo_user_id ?? '').trim();
+    let parsedOdooUid = null;
+    if (rawOdooUid) {
+      if (!/^\d+$/.test(rawOdooUid) || Number(rawOdooUid) <= 0) {
+        setFormError('Odoo Kullanıcı ID pozitif bir tam sayı olmalıdır.');
+        return;
+      }
+      parsedOdooUid = Number(rawOdooUid);
+    }
+    if (form.sso_enabled && parsedOdooUid === null) {
+      setFormError('Odoo SSO erişimini etkinleştirmek için kalıcı Odoo Kullanıcı ID girilmelidir.');
+      return;
+    }
+    if (!editingUser && ssoConfig.local_login_enabled === false && parsedOdooUid === null) {
+      setFormError('Bu ortamda yeni GLP kullanıcısı bir Odoo hesabıyla eşleştirilmelidir.');
+      return;
+    }
+    if (!editingUser && parsedOdooUid === null && ssoConfig.local_login_enabled !== false && !form.password.trim()) {
+      setFormError('Odoo SSO eşleştirmesi olmayan yerel kullanıcı için şifre belirlenmesi zorunludur.');
+      return;
+    }
 
     setSaving(true);
     setFormError(null);
@@ -256,6 +356,11 @@ export default function UserManagement({ onChanged }) {
         max_daily_hours: Number(form.max_daily_hours) || 9,
         is_active: Boolean(form.is_active),
         custom_screen_permissions: cleanCustomPerms,
+        odoo_user_id: parsedOdooUid,
+        odoo_instance_uuid: parsedOdooUid ? (form.odoo_instance_uuid.trim() || ssoConfig.expected_instance_uuid || null) : null,
+        odoo_db: parsedOdooUid ? (form.odoo_db.trim() || ssoConfig.expected_db || null) : null,
+        odoo_login_hint: parsedOdooUid ? (form.odoo_login_hint.trim() || null) : null,
+        sso_enabled: parsedOdooUid ? Boolean(form.sso_enabled) : false,
       };
       if (form.password.trim()) {
         payload.password = form.password.trim();
@@ -657,15 +762,32 @@ export default function UserManagement({ onChanged }) {
                           </div>
                         </td>
                         <td className="px-5 py-3">
-                          {u.is_active !== false ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Aktif
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
-                              <XCircle className="w-3.5 h-3.5" /> Pasif
-                            </span>
-                          )}
+                          <div className="flex flex-col gap-1">
+                            {u.is_active !== false ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Aktif
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
+                                <XCircle className="w-3.5 h-3.5" /> Pasif
+                              </span>
+                            )}
+                            {u.odoo_user_id ? (
+                              <span
+                                data-testid={`odoo-sso-badge-${u.username}`}
+                                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border w-fit ${
+                                  u.sso_enabled
+                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                <Link2 className="w-2.5 h-2.5" />
+                                Odoo #{u.odoo_user_id} {u.sso_enabled ? '· SSO Açık' : '· SSO Kapalı'}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-slate-400">Odoo SSO Eşleşmemiş</span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-5 py-3 text-right whitespace-nowrap">
                           <button
@@ -983,19 +1105,35 @@ export default function UserManagement({ onChanged }) {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                {editingUser ? 'Yeni Şifre (Değiştirmek istemiyorsanız boş bırakın)' : 'Şifre *'}
-              </label>
-              <input
-                type="password"
-                required={!editingUser}
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder={editingUser ? '•••••••• (Değişmeyecek)' : 'Örn: NanoLab2026!'}
-                className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
+            {ssoConfig.local_login_enabled === false ? (
+              <div className="p-2.5 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                Bu ortamda kimlik doğrulama yalnızca Odoo SSO üzerinden yapılır; GLP için ayrıca parola oluşturulmaz.
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {editingUser
+                    ? 'Yeni Şifre (Değiştirmek istemiyorsanız boş bırakın)'
+                    : String(form.odoo_user_id || '').trim()
+                    ? 'Yerel Şifre (Opsiyonel — Odoo SSO kullanıcısı için zorunlu değildir)'
+                    : 'Şifre *'}
+                </label>
+                <input
+                  type="password"
+                  required={!editingUser && !String(form.odoo_user_id || '').trim()}
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  placeholder={
+                    editingUser
+                      ? '•••••••• (Değişmeyecek)'
+                      : String(form.odoo_user_id || '').trim()
+                      ? 'Boş bırakılabilir (yalnızca Odoo SSO ile giriş)'
+                      : 'Yerel test parolası'
+                  }
+                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            )}
 
 
             <div className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/60 space-y-2.5">
@@ -1069,6 +1207,218 @@ export default function UserManagement({ onChanged }) {
                   );
                 })}
               </div>
+            </div>
+
+            <div className="border border-indigo-200 rounded-lg p-3.5 bg-indigo-50/40 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                    Odoo SSO Hesap Eşleştirme
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Eşleştirme değişebilir e-posta yerine kalıcı <strong>Odoo Kullanıcı ID</strong> ve kurulum kimliği üzerinden yapılır.
+                    Kaydedildiğinde Odoo NanoGLP uygulama erişim grubu otomatik senkronize edilir; GLP rolleri ve ekran yetkileri bağımsız yönetilir.
+                  </p>
+                </div>
+                {String(form.odoo_user_id || '').trim() && (
+                  <button
+                    type="button"
+                    data-testid="unlink-odoo-sso-btn"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        odoo_user_id: '',
+                        odoo_login_hint: '',
+                        sso_enabled: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded px-2 py-1 bg-white"
+                  >
+                    <Unlink className="w-3 h-3" />
+                    Eşleştirmeyi Kaldır
+                  </button>
+                )}
+              </div>
+
+              {ssoConfig.enabled && (
+                <div className="rounded-md border border-indigo-200 bg-white p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[180px]">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        data-testid="input-odoo-directory-search"
+                        value={odooDirQuery}
+                        onChange={(e) => setOdooDirQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            loadOdooDirectory(odooDirQuery);
+                          }
+                        }}
+                        placeholder="Odoo aktif personel ara (ad, e-posta, kullanıcı adı)…"
+                        className="w-full border border-slate-300 rounded-md pl-8 pr-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="btn-search-odoo-directory"
+                      disabled={odooDirLoading}
+                      onClick={() => loadOdooDirectory(odooDirQuery)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${odooDirLoading ? 'animate-spin' : ''}`} />
+                      Odoo'da Ara
+                    </button>
+                  </div>
+
+                  {odooDirError && (
+                    <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
+                      {odooDirError}
+                    </div>
+                  )}
+
+                  <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded">
+                    {odooDirLoading ? (
+                      <div className="p-2.5 text-center text-xs text-slate-400">Odoo kullanıcı listesi yükleniyor…</div>
+                    ) : odooDirUsers.length === 0 ? (
+                      <div className="p-2.5 text-center text-xs text-slate-400">Eşleşen aktif dahili Odoo kullanıcısı bulunamadı.</div>
+                    ) : (
+                      odooDirUsers.map((item) => {
+                        const mappedOther =
+                          item.mapped_glp_user_id && item.mapped_glp_user_id !== editingUser?.id;
+                        const isSelected = String(form.odoo_user_id || '') === String(item.odoo_user_id);
+                        return (
+                          <div
+                            key={item.odoo_user_id}
+                            data-testid={`odoo-dir-item-${item.odoo_user_id}`}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs ${
+                              isSelected ? 'bg-indigo-50' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 truncate">
+                                {item.odoo_name}{' '}
+                                <span className="font-mono text-[10px] text-slate-500">#{item.odoo_user_id}</span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {item.odoo_email || item.odoo_login}
+                              </div>
+                            </div>
+                            <div className="shrink-0 flex items-center gap-1.5">
+                              {mappedOther ? (
+                                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200">
+                                  Eşleşmiş (@{item.mapped_glp_username})
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-testid={`select-odoo-user-${item.odoo_user_id}`}
+                                  onClick={() => selectOdooUser(item)}
+                                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition ${
+                                    isSelected
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'
+                                  }`}
+                                >
+                                  {isSelected ? 'Seçili' : 'Seç'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="user-odoo-id" className="block text-xs font-medium text-slate-700 mb-1">
+                    Kalıcı Odoo Kullanıcı ID (res.users.id)
+                  </label>
+                  <input
+                    id="user-odoo-id"
+                    data-testid="input-odoo-user-id"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={form.odoo_user_id}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setForm({
+                        ...form,
+                        odoo_user_id: val,
+                        odoo_instance_uuid: form.odoo_instance_uuid || ssoConfig.expected_instance_uuid || '',
+                        odoo_db: form.odoo_db || ssoConfig.expected_db || '',
+                        sso_enabled: val.trim() ? form.sso_enabled : false,
+                      });
+                    }}
+                    placeholder="Örn: 7"
+                    className="w-full border border-slate-300 rounded-md px-3 py-1.5 font-mono text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="user-odoo-hint" className="block text-xs font-medium text-slate-700 mb-1">
+                    Odoo Hesap Etiketi (Opsiyonel Bilgi)
+                  </label>
+                  <input
+                    id="user-odoo-hint"
+                    data-testid="input-odoo-login-hint"
+                    type="text"
+                    value={form.odoo_login_hint}
+                    onChange={(e) => setForm({ ...form, odoo_login_hint: e.target.value })}
+                    placeholder="Örn: analyst@nanoglp.local"
+                    className="w-full border border-slate-300 rounded-md px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="user-odoo-uuid" className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Odoo Kurulum UUID
+                  </label>
+                  <input
+                    id="user-odoo-uuid"
+                    type="text"
+                    value={form.odoo_instance_uuid}
+                    onChange={(e) => setForm({ ...form, odoo_instance_uuid: e.target.value })}
+                    placeholder="Sunucu yapılandırmasından otomatik alınır"
+                    className="w-full border border-slate-200 rounded-md px-2.5 py-1.5 font-mono text-xs bg-white text-slate-700"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="user-odoo-db" className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Odoo Veritabanı Adı
+                  </label>
+                  <input
+                    id="user-odoo-db"
+                    type="text"
+                    value={form.odoo_db}
+                    onChange={(e) => setForm({ ...form, odoo_db: e.target.value })}
+                    placeholder="Sunucu yapılandırmasından otomatik alınır"
+                    className="w-full border border-slate-200 rounded-md px-2.5 py-1.5 font-mono text-xs bg-white text-slate-700"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  data-testid="checkbox-odoo-sso-enabled"
+                  checked={Boolean(form.sso_enabled)}
+                  disabled={!String(form.odoo_user_id || '').trim()}
+                  onChange={(e) => setForm({ ...form, sso_enabled: e.target.checked })}
+                  className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600 disabled:opacity-50"
+                />
+                <span>
+                  Odoo SSO Erişimini Etkinleştir (Devre dışı bırakıldığında mevcut SSO oturumları anında iptal edilir)
+                </span>
+              </label>
             </div>
 
             <label className="flex items-center gap-2 text-xs text-slate-700 pt-1">

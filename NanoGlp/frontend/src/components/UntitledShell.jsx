@@ -8,9 +8,11 @@ import {
   Home,
   Menu,
   X,
+  ArrowLeft,
 } from 'lucide-react';
 import { ALL_NAV_SECTIONS } from './Sidebar';
 import NotificationBell from './NotificationBell';
+import { getOdooSsoStatus } from '../services/api';
 import { useAuth } from '../state/AuthContext';
 import { ThemeLanguageControls, usePreferences } from '../state/PreferencesContext';
 import { ROLE_LABEL } from '../utils/format';
@@ -31,6 +33,23 @@ export default function UntitledShell({ badges = {}, children }) {
   const location = useLocation();
   const [navQuery, setNavQuery] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [odooHomeUrl, setOdooHomeUrl] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    getOdooSsoStatus()
+      .then((res) => {
+        if (!active) return;
+        const d = res?.data || {};
+        if (d.enabled && d.odoo_home_url) {
+          setOdooHomeUrl(d.odoo_home_url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (user?.username) {
@@ -43,7 +62,8 @@ export default function UntitledShell({ badges = {}, children }) {
   }, [location.pathname]);
 
   const displayedRole = t(roleLabel || ROLE_LABEL[user?.role] || user?.role || '');
-  const logoSrc = theme === 'dark' ? '/nanolab-logo-dark.png' : '/nanolab-logo-light.png';
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const logoSrc = theme === 'dark' ? `${baseUrl}nanolab-logo-dark.png` : `${baseUrl}nanolab-logo-light.png`;
 
   const sections = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -263,6 +283,17 @@ export default function UntitledShell({ badges = {}, children }) {
                 <span className="w-1.5 h-1.5 rounded-full bg-[#F79009]" />
                 {isExecutive ? t('İzleme Modu', 'View Only') : t('Salt Okunur', 'Read Only')}
               </span>
+            )}
+
+            {odooHomeUrl && (
+              <a
+                href={odooHomeUrl}
+                data-testid="return-to-odoo-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 shadow-[0_1px_2px_rgba(16,24,40,0.05)] text-xs font-semibold transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{t("Odoo'ya Dön", 'Return to Odoo')}</span>
+              </a>
             )}
 
             {user && <NotificationBell />}

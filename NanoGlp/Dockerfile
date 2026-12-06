@@ -5,6 +5,8 @@
 
 # 1. Aşama: Frontend (React + Vite) Derlemesi
 FROM node:20-alpine AS frontend-builder
+ARG VITE_BASE_PATH=/
+ENV VITE_BASE_PATH=${VITE_BASE_PATH}
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci

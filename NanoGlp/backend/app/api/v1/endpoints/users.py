@@ -1,11 +1,21 @@
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
+from app.config import settings
 from app.database import get_db
 from app.models.audit_log import AuditLog
+from app.services.odoo_sso import (
+    OdooSsoError,
+    enqueue_access_sync_retry,
+    fetch_odoo_users_directory,
+    is_odoo_sso_configured,
+    revoke_user_sessions,
+    supersede_pending_access_syncs,
+    sync_odoo_user_access,
+)
 from app.models.role_permission import (
     ALL_MENU_KEYS,
     VALID_ACCESS_LEVELS,
@@ -54,6 +64,229 @@ def _check_role_selection(
 def _protect_admin_account(target: User, actor: User) -> None:
     if has_role(target, *USER_ADMIN_ROLES) and not has_role(actor, *USER_ADMIN_ROLES):
         raise HTTPException(403, "Yönetici hesaplarını yalnızca yetkili sistem yöneticisi değiştirebilir.")
+
+
+def _apply_odoo_mapping(
+    db: Session,
+    user: User,
+    payload,
+    actor: User,
+    *,
+    is_create: bool = False,
+) -> dict:
+    fields_set = payload.model_fields_set
+    odoo_fields = {"odoo_user_id", "odoo_instance_uuid", "odoo_db", "odoo_login_hint", "sso_enabled"}
+    if not is_create and not (fields_set & odoo_fields):
+        return {"changed": False, "revocation_reason": None, "audit_action": None, "old": None, "new": None}
+
+    before = {
+        "odoo_instance_uuid": user.odoo_instance_uuid,
+        "odoo_db": user.odoo_db,
+        "odoo_user_id": user.odoo_user_id,
+        "odoo_login_hint": user.odoo_login_hint,
+        "sso_enabled": bool(getattr(user, "sso_enabled", False)),
+    }
+
+    target_uid = payload.odoo_user_id if ("odoo_user_id" in fields_set or is_create) else before["odoo_user_id"]
+    target_uuid = payload.odoo_instance_uuid if ("odoo_instance_uuid" in fields_set or is_create) else before["odoo_instance_uuid"]
+    target_db = payload.odoo_db if ("odoo_db" in fields_set or is_create) else before["odoo_db"]
+    target_hint = payload.odoo_login_hint if ("odoo_login_hint" in fields_set or is_create) else before["odoo_login_hint"]
+    target_sso = (
+        bool(payload.sso_enabled)
+        if ("sso_enabled" in fields_set and payload.sso_enabled is not None)
+        else (False if is_create else before["sso_enabled"])
+    )
+
+    if target_uid is None:
+        if target_sso and ("sso_enabled" in fields_set and payload.sso_enabled is True):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Odoo SSO etkinleştirilebilmesi için kalıcı Odoo kullanıcı kimliği (ID) gereklidir.",
+            )
+        target_uuid = None
+        target_db = None
+        target_hint = None
+        target_sso = False
+    else:
+        target_uuid = target_uuid or (settings.ODOO_SSO_EXPECTED_INSTANCE_UUID or "").strip() or None
+        target_db = target_db or (settings.ODOO_SSO_EXPECTED_DB or "").strip() or None
+        if not target_uuid or not target_db:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Odoo eşleştirmesi için Odoo kurulum kimliği (UUID) ve veritabanı adı gereklidir.",
+            )
+        conflict_q = db.query(User).filter(
+            User.odoo_instance_uuid == target_uuid,
+            User.odoo_db == target_db,
+            User.odoo_user_id == target_uid,
+        )
+        if not is_create and user.id is not None:
+            conflict_q = conflict_q.filter(User.id != user.id)
+        conflict = conflict_q.first()
+        if conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Odoo kullanıcı kimliği (#{target_uid}) zaten '{conflict.username}' hesabı ile eşleştirilmiş.",
+            )
+
+    user.odoo_instance_uuid = target_uuid
+    user.odoo_db = target_db
+    user.odoo_user_id = target_uid
+    user.odoo_login_hint = target_hint
+    user.sso_enabled = target_sso
+
+    after = {
+        "odoo_instance_uuid": user.odoo_instance_uuid,
+        "odoo_db": user.odoo_db,
+        "odoo_user_id": user.odoo_user_id,
+        "odoo_login_hint": user.odoo_login_hint,
+        "sso_enabled": bool(user.sso_enabled),
+    }
+
+    revocation_reason = None
+    audit_action = None
+    if not is_create:
+        before_tuple = (before["odoo_instance_uuid"], before["odoo_db"], before["odoo_user_id"])
+        after_tuple = (after["odoo_instance_uuid"], after["odoo_db"], after["odoo_user_id"])
+        if before["odoo_user_id"] is not None and after["odoo_user_id"] is None:
+            revocation_reason = f"{actor.username} tarafından '{user.username}' kullanıcısının Odoo eşleştirmesi kaldırıldığı için aktif oturumlar iptal edildi."
+            audit_action = "ODOO_MAPPING_REMOVED"
+        elif before["odoo_user_id"] is not None and before_tuple != after_tuple:
+            revocation_reason = f"{actor.username} tarafından '{user.username}' kullanıcısının Odoo kimlik eşleştirmesi değiştirildiği için aktif oturumlar iptal edildi."
+            audit_action = "ODOO_MAPPING_UPDATED"
+        elif before["sso_enabled"] and not after["sso_enabled"]:
+            revocation_reason = f"{actor.username} tarafından '{user.username}' kullanıcısının Odoo SSO erişimi devre dışı bırakıldığı için aktif oturumlar iptal edildi."
+            audit_action = "ODOO_SSO_DISABLED"
+
+    return {
+        "changed": before != after,
+        "revocation_reason": revocation_reason,
+        "audit_action": audit_action,
+        "old": before,
+        "new": after,
+    }
+
+
+def _sync_odoo_access_changes(
+    db: Session,
+    actor: User,
+    target_user: User,
+    before_state: dict,
+    after_state: dict,
+) -> None:
+    if not is_odoo_sso_configured():
+        return
+
+    old_uid = before_state.get("odoo_user_id")
+    new_uid = after_state.get("odoo_user_id")
+    had_access = bool(before_state.get("is_active") and before_state.get("sso_enabled") and old_uid)
+    has_access = bool(after_state.get("is_active") and after_state.get("sso_enabled") and new_uid)
+
+    # Önce fail-closed olan yeni erişim tanımlamasını uygula; bu adım başarısız olursa
+    # DB rollback olur ve önceki Odoo kullanıcısının mevcut erişim grubu bozulmamış olur.
+    if new_uid and has_access and (not had_access or old_uid != new_uid):
+        try:
+            sync_odoo_user_access(new_uid, grant_access=True)
+            supersede_pending_access_syncs(db, new_uid, reason="superseded_by_live_grant")
+            db.add(
+                AuditLog(
+                    user_id=actor.id,
+                    entity_name="User",
+                    entity_id=target_user.id,
+                    action="ODOO_ACCESS_GRANTED",
+                    new_values={"username": target_user.username, "odoo_user_id": new_uid, "grant_access": True},
+                    reason=f"{actor.username} işlemi sonrası Odoo #{new_uid} için NanoGLP uygulama erişim grubu tanımlandı.",
+                )
+            )
+        except OdooSsoError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    if old_uid and had_access and (old_uid != new_uid or not has_access):
+        try:
+            sync_odoo_user_access(old_uid, grant_access=False)
+            supersede_pending_access_syncs(db, old_uid, reason="superseded_by_live_revoke")
+            db.add(
+                AuditLog(
+                    user_id=actor.id,
+                    entity_name="User",
+                    entity_id=target_user.id,
+                    action="ODOO_ACCESS_REVOKED",
+                    new_values={"username": target_user.username, "odoo_user_id": old_uid, "grant_access": False},
+                    reason=f"{actor.username} işlemi sonrası Odoo #{old_uid} için NanoGLP uygulama erişim grubu kaldırıldı.",
+                )
+            )
+        except OdooSsoError as exc:
+            # Yerel GLP iptali asla geri alınmaz; Odoo geçici erişilemezse kalıcı outbox kuyruğuna yazılır.
+            enqueue_access_sync_retry(
+                db,
+                old_uid,
+                grant_access=False,
+                glp_user_id=target_user.id,
+                error_text=exc.error_code,
+            )
+            db.add(
+                AuditLog(
+                    user_id=actor.id,
+                    entity_name="User",
+                    entity_id=target_user.id,
+                    action="ODOO_ACCESS_REVOKE_QUEUED",
+                    new_values={"username": target_user.username, "odoo_user_id": old_uid, "error": exc.error_code},
+                    reason=f"Odoo geçici erişilemediği için Odoo #{old_uid} erişim iptali kalıcı yeniden deneme kuyruğuna alındı.",
+                )
+            )
+
+
+@router.get("/sso-config", summary="Odoo SSO Sunucu Kimlik Yapılandırmasını Al (Yönetici)")
+def get_users_sso_config(current_user: User = Depends(require_user_admin)):
+    return {
+        "auth_mode": settings.auth_mode,
+        "enabled": is_odoo_sso_configured(),
+        "local_login_enabled": settings.is_local_login_enabled,
+        "password_management_enabled": settings.is_password_management_enabled,
+        "expected_instance_uuid": (settings.ODOO_SSO_EXPECTED_INSTANCE_UUID or "").strip(),
+        "expected_db": (settings.ODOO_SSO_EXPECTED_DB or "").strip(),
+        "odoo_home_url": (settings.ODOO_HOME_URL or "/odoo").strip(),
+    }
+
+
+@router.get("/odoo-directory", summary="Odoo Aktif Dahili Kullanıcı Listesini Ara (Yönetici)")
+def list_odoo_directory(
+    q: Optional[str] = Query(default="", max_length=120),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_user_admin),
+):
+    try:
+        odoo_users = fetch_odoo_users_directory(query=q or "", limit=limit)
+    except OdooSsoError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    expected_uuid = (settings.ODOO_SSO_EXPECTED_INSTANCE_UUID or "").strip()
+    expected_db = (settings.ODOO_SSO_EXPECTED_DB or "").strip()
+    mapped_rows = (
+        db.query(User)
+        .filter(
+            User.odoo_instance_uuid == expected_uuid,
+            User.odoo_db == expected_db,
+            User.odoo_user_id.isnot(None),
+        )
+        .all()
+    )
+    mapped_by_uid = {row.odoo_user_id: row for row in mapped_rows}
+
+    items = []
+    for item in odoo_users:
+        linked = mapped_by_uid.get(item["odoo_user_id"])
+        items.append({
+            **item,
+            "mapped_glp_user_id": linked.id if linked else None,
+            "mapped_glp_username": linked.username if linked else None,
+            "mapped_glp_full_name": linked.full_name if linked else None,
+            "mapped_glp_is_active": bool(linked.is_active) if linked else None,
+            "mapped_glp_sso_enabled": bool(linked.sso_enabled) if linked else None,
+        })
+    return {"items": items, "total": len(items)}
 
 
 @router.get("/roles", response_model=List[RolePermissionOut], summary="Tüm Rolleri ve Ekran Yetki Matrisini Listele")
@@ -277,7 +510,25 @@ def create_user(
             if k in VALID_MENU_KEYS and lvl in VALID_ACCESS_LEVELS:
                 clean_custom_sp[k] = lvl
 
-    raw_password = (user_in.password or "").strip() or DEFAULT_PASSWORD
+    provided_password = (user_in.password or "").strip()
+    if not settings.is_password_management_enabled:
+        if provided_password:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="AUTH_MODE=odoo_only modunda GLP parolası tanımlanamaz; kimlik doğrulama yalnızca Odoo üzerinden yapılır.",
+            )
+        if user_in.odoo_user_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="AUTH_MODE=odoo_only modunda yeni GLP kullanıcısı bir Odoo hesabıyla eşleştirilmelidir.",
+            )
+        hashed_pw = None
+    elif user_in.odoo_user_id is not None and not provided_password:
+        hashed_pw = None
+    else:
+        raw_password = provided_password or DEFAULT_PASSWORD
+        hashed_pw = get_password_hash(raw_password)
+
     user = User(
         username=user_in.username,
         email=email,
@@ -288,9 +539,11 @@ def create_user(
         qualifications=user_in.qualifications or [],
         custom_screen_permissions=clean_custom_sp,
         max_daily_hours=user_in.max_daily_hours,
-        hashed_password=get_password_hash(raw_password),
+        hashed_password=hashed_pw,
+        token_version=1,
     )
     user.replace_roles(roles)
+    _apply_odoo_mapping(db, user, user_in, current_user, is_create=True)
     db.add(user)
     try:
         db.flush()
@@ -303,9 +556,19 @@ def create_user(
                 new_values={
                     "username": user.username, "full_name": user.full_name,
                     "role": roles[0], "roles": roles,
+                    "odoo_user_id": user.odoo_user_id,
+                    "sso_enabled": bool(user.sso_enabled),
+                    "passwordless_sso": hashed_pw is None,
                 },
                 reason=f"{current_user.username} tarafından '{user.username}' kullanıcısı oluşturuldu.",
             )
+        )
+        _sync_odoo_access_changes(
+            db,
+            current_user,
+            user,
+            before_state={"is_active": False, "sso_enabled": False, "odoo_user_id": None},
+            after_state={"is_active": bool(user.is_active), "sso_enabled": bool(user.sso_enabled), "odoo_user_id": user.odoo_user_id},
         )
         db.commit()
     except IntegrityError:
@@ -366,6 +629,12 @@ def update_user(
         user.full_name = user_in.full_name.strip()
     if user_in.department is not None:
         user.department = user_in.department.strip() if user_in.department else None
+    was_active = bool(user.is_active)
+    before_access_state = {
+        "is_active": was_active,
+        "sso_enabled": bool(getattr(user, "sso_enabled", False)),
+        "odoo_user_id": user.odoo_user_id,
+    }
     if user_in.is_active is not None:
         if (is_protected_yigit or user.id == current_user.id) and not user_in.is_active:
             raise HTTPException(
@@ -386,7 +655,32 @@ def update_user(
     if user_in.max_daily_hours is not None:
         user.max_daily_hours = user_in.max_daily_hours
     if user_in.password and user_in.password.strip():
+        if not settings.is_password_management_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="AUTH_MODE=odoo_only modunda GLP kullanıcı parolası değiştirilemez.",
+            )
         user.hashed_password = get_password_hash(user_in.password.strip())
+
+    mapping_result = _apply_odoo_mapping(db, user, user_in, current_user, is_create=False)
+
+    if was_active and not user.is_active:
+        revoke_user_sessions(
+            db,
+            user,
+            reason=f"{current_user.username} tarafından '{user.username}' hesabı pasife alındığı için aktif oturumlar iptal edildi.",
+            audit_action="USER_DEACTIVATED_REVOKE",
+            actor_user_id=current_user.id,
+        )
+    elif mapping_result["revocation_reason"]:
+        revoke_user_sessions(
+            db,
+            user,
+            reason=mapping_result["revocation_reason"],
+            audit_action=mapping_result["audit_action"] or "SSO_SESSION_REVOKED",
+            actor_user_id=current_user.id,
+            details={"old_mapping": mapping_result["old"], "new_mapping": mapping_result["new"]},
+        )
 
     db.add(
         AuditLog(
@@ -397,10 +691,13 @@ def update_user(
             old_values={
                 **({"roles": previous_roles} if user.roles != previous_roles else {}),
                 **{key: value for key, value in contact_before.items() if getattr(user, key) != value},
+                **({"odoo_mapping": mapping_result["old"]} if mapping_result["changed"] else {}),
             } or None,
             new_values={
                 "username": user.username, "full_name": user.full_name,
                 "role": role_code(user.role), "roles": user.roles, "is_active": user.is_active,
+                "odoo_user_id": user.odoo_user_id,
+                "sso_enabled": bool(user.sso_enabled),
                 **{
                     key: getattr(user, key) for key, value in contact_before.items()
                     if getattr(user, key) != value
@@ -410,6 +707,18 @@ def update_user(
         )
     )
     try:
+        db.flush()
+        _sync_odoo_access_changes(
+            db,
+            current_user,
+            user,
+            before_state=before_access_state,
+            after_state={
+                "is_active": bool(user.is_active),
+                "sso_enabled": bool(getattr(user, "sso_enabled", False)),
+                "odoo_user_id": user.odoo_user_id,
+            },
+        )
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -443,6 +752,8 @@ def delete_user(
 
     deleted_username = user.username
     deleted_fullname = user.full_name
+    deleted_odoo_uid = user.odoo_user_id
+    had_odoo_access = bool(user.is_active and getattr(user, "sso_enabled", False) and deleted_odoo_uid)
     db.query(AuditLog).filter(AuditLog.user_id == user_id).update({AuditLog.user_id: None}, synchronize_session=False)
     user.assigned_steps = []
     db.delete(user)
@@ -452,9 +763,20 @@ def delete_user(
             entity_name="User",
             entity_id=user_id,
             action="DELETE_USER",
-            old_values={"username": deleted_username, "full_name": deleted_fullname},
+            old_values={"username": deleted_username, "full_name": deleted_fullname, "odoo_user_id": deleted_odoo_uid},
             reason=f"{current_user.username} tarafından '{deleted_username}' kullanıcısı silindi.",
         )
     )
+    if had_odoo_access and is_odoo_sso_configured():
+        try:
+            sync_odoo_user_access(deleted_odoo_uid, grant_access=False)
+        except OdooSsoError as exc:
+            enqueue_access_sync_retry(
+                db,
+                deleted_odoo_uid,
+                grant_access=False,
+                glp_user_id=user_id,
+                error_text=exc.error_code,
+            )
     db.commit()
     return {"status": "success", "message": f"'{deleted_username}' kullanıcısı silindi.", "deleted_id": user_id}

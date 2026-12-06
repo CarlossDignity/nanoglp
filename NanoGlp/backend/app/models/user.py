@@ -88,6 +88,13 @@ class User(Base):
 
     max_daily_hours = Column(Integer, default=9)
 
+    odoo_instance_uuid = Column(String(128), nullable=True, index=True)
+    odoo_db = Column(String(128), nullable=True, index=True)
+    odoo_user_id = Column(Integer, nullable=True, index=True)
+    odoo_login_hint = Column(String(255), nullable=True)
+    sso_enabled = Column(Boolean, default=False, nullable=True)
+    token_version = Column(Integer, default=1, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

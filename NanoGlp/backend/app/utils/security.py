@@ -175,6 +175,76 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.is_active:
         raise credentials_exception
+
+    current_tv = int(getattr(user, "token_version", None) or 1)
+    token_tv = payload.get("tv")
+    if token_tv is not None:
+        try:
+            if int(token_tv) != current_tv:
+                raise credentials_exception
+        except (TypeError, ValueError):
+            raise credentials_exception
+    elif current_tv > 1:
+        raise credentials_exception
+
+    if not settings.is_auth_mode_valid:
+        raise credentials_exception
+
+    if settings.is_odoo_only_mode and payload.get("auth_source") != "odoo_sso":
+        raise credentials_exception
+
+    if payload.get("auth_source") == "odoo_sso":
+        from app.models.sso_security import SsoSession
+        from app.services.odoo_sso import OdooSsoError, check_odoo_user_liveness, is_odoo_sso_configured
+
+        if settings.is_odoo_only_mode and not is_odoo_sso_configured():
+            raise credentials_exception
+
+        if not bool(getattr(user, "sso_enabled", False)) or getattr(user, "odoo_user_id", None) is None:
+            raise credentials_exception
+
+        sso_sid = payload.get("sid")
+        if not sso_sid:
+            raise credentials_exception
+
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        sso_row = (
+            db.query(SsoSession)
+            .filter(SsoSession.id == str(sso_sid), SsoSession.user_id == user.id)
+            .first()
+        )
+        if sso_row is None or sso_row.revoked_at is not None or sso_row.expires_at <= now_utc:
+            raise credentials_exception
+
+        clean_odoo_session_hash = (sso_row.odoo_session_hash or "").strip()
+        if len(clean_odoo_session_hash) < 32:
+            raise credentials_exception
+
+        if is_odoo_sso_configured():
+            elapsed = (now_utc - (sso_row.last_verified_at or sso_row.created_at)).total_seconds()
+            recheck_interval = max(10, int(settings.ODOO_SSO_SESSION_RECHECK_SECONDS or 300))
+            outage_grace = max(recheck_interval, int(settings.ODOO_SSO_OUTAGE_GRACE_SECONDS or 900))
+            if elapsed >= recheck_interval:
+                try:
+                    still_active = check_odoo_user_liveness(
+                        user.odoo_user_id,
+                        odoo_session_hash=clean_odoo_session_hash,
+                    )
+                except OdooSsoError:
+                    if elapsed > outage_grace:
+                        raise credentials_exception
+                else:
+                    if not still_active:
+                        sso_row.revoked_at = now_utc
+                        sso_row.revoked_reason = "odoo_liveness_denied"
+                        db.commit()
+                        raise credentials_exception
+                    sso_row.last_verified_at = now_utc
+                    db.commit()
+
+        user._sso_session_id = sso_row.id
+
+    user._auth_source = payload.get("auth_source") or "local"
     return enrich_user_with_permissions(user, db)
 
 

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_nanoglp" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.inherit.nanoglp</field>
+        <field name="model">res.config.settings</field>
+        <field name="priority" eval="90"/>
+        <field name="inherit_id" ref="base.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="inside">
+                <app data-string="NanoGLP" string="NanoGLP" name="nanoglp_connector" logo="/nanoglp_connector/static/description/icon.png">
+                    <block title="NanoGLP Bağlantı Ayarları" name="nanoglp_connection_settings">
+                        <setting
+                            id="nanoglp_base_url_setting"
+                            title="NanoGLP Arayüz Adresi"
+                            help="Reverse proxy altında aynı domain alt dizini ('/glp') veya tam adres ('https://erp.example.com/glp'). Uygulama aynı sekmede tam ekran açılır (iframe kullanılmaz).">
+                            <field name="nanoglp_base_url" placeholder="/glp" class="w-100"/>
+                        </setting>
+                    </block>
+                    <block title="Odoo → NanoGLP SSO Kimlik Sağlayıcı Bilgileri" name="nanoglp_sso_settings">
+                        <setting
+                            id="nanoglp_sso_status_setting"
+                            title="SSO Sunucu Durumu"
+                            help="Paylaşılan SSO gizli anahtarı yalnızca sunucu ortam değişkeninde (NANOGLP_SSO_SHARED_SECRET) saklanır; veritabanında veya tarayıcıda tutulmaz.">
+                            <field name="nanoglp_sso_status" readonly="1"/>
+                        </setting>
+                        <setting
+                            id="nanoglp_sso_identity_setting"
+                            title="Kalıcı Odoo Kurulum &amp; Veritabanı Kimliği"
+                            help="NanoGLP sunucu yapılandırmasında (ODOO_SSO_EXPECTED_INSTANCE_UUID ve ODOO_SSO_EXPECTED_DB) kullanılır.">
+                            <div class="d-flex flex-column gap-1">
+                                <div>
+                                    <strong>UUID: </strong>
+                                    <field name="nanoglp_odoo_instance_uuid" readonly="1" class="oe_inline"/>
+                                </div>
+                                <div>
+                                    <strong>Veritabanı: </strong>
+                                    <field name="nanoglp_odoo_db" readonly="1" class="oe_inline"/>
+                                </div>
+                            </div>
+                        </setting>
+                    </block>
+                </app>
+            </xpath>
+        </field>
+    </record>
+</odoo>

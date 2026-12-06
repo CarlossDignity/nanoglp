@@ -74,7 +74,37 @@ class UserRoleSelection(BaseModel):
         return list(dict.fromkeys(normalize_role_code(value) for value in values))
 
 
-class UserCreate(UserBase, UserRoleSelection):
+class OdooMappingFields(BaseModel):
+    odoo_instance_uuid: Optional[str] = Field(None, max_length=128)
+    odoo_db: Optional[str] = Field(None, max_length=128)
+    odoo_user_id: Optional[int] = None
+    odoo_login_hint: Optional[str] = Field(None, max_length=255)
+    sso_enabled: Optional[bool] = None
+
+    @field_validator("odoo_instance_uuid", "odoo_db", "odoo_login_hint", mode="before")
+    @classmethod
+    def _clean_odoo_text(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("odoo_user_id", mode="before")
+    @classmethod
+    def _clean_odoo_user_id(cls, value):
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            raise ValueError("Odoo kullanıcı kimliği geçerli bir pozitif tam sayı olmalıdır.")
+        try:
+            uid = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("Odoo kullanıcı kimliği geçerli bir pozitif tam sayı olmalıdır.")
+        if uid <= 0:
+            raise ValueError("Odoo kullanıcı kimliği sıfırdan büyük olmalıdır.")
+        return uid
+
+
+class UserCreate(UserBase, UserRoleSelection, OdooMappingFields):
     password: Optional[str] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
 
@@ -96,7 +126,7 @@ class PersonnelCreate(ContactFields):
         return normalize_role_code(v)
 
 
-class UserUpdate(ContactFields, UserRoleSelection):
+class UserUpdate(ContactFields, UserRoleSelection, OdooMappingFields):
     username: Optional[str] = None
     email: Optional[EmailStr] = None
     full_name: Optional[str] = None
@@ -133,8 +163,18 @@ class UserOut(UserBase):
     screen_permissions: Optional[Dict[str, str]] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
     is_read_only: Optional[bool] = None
+    odoo_instance_uuid: Optional[str] = None
+    odoo_db: Optional[str] = None
+    odoo_user_id: Optional[int] = None
+    odoo_login_hint: Optional[str] = None
+    sso_enabled: bool = False
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("sso_enabled", mode="before")
+    @classmethod
+    def _default_sso_enabled(cls, value):
+        return bool(value)
 
     class Config:
         from_attributes = True

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Aynı sekmede tam ekran SSO açılışı (iframe kullanılmaz; URL alanı sistem parametresiyle senkronize edilir) -->
+    <record id="action_nanoglp_url" model="ir.actions.act_url">
+        <field name="name">NanoGLP</field>
+        <field name="url">/odoo</field>
+        <field name="target">self</field>
+    </record>
+
+    <!-- Üst Düzey NanoGLP Uygulama Menüsü: Yalnızca group_nanoglp_user grubundaki yetkili kullanıcılara görünür.
+         sequence="510" ile Odoo ana ekran/ilk uygulama döngüsüne (auto-redirect) girmesi engellenir. -->
+    <menuitem
+        id="menu_nanoglp_root"
+        name="NanoGLP"
+        web_icon="nanoglp_connector,static/description/icon.png"
+        action="action_nanoglp_url"
+        groups="nanoglp_connector.group_nanoglp_user"
+        sequence="510"/>
+
+    <!-- Modül kurulum/güncelleme sonrası URL Action kaydını sistem parametresiyle senkronize et -->
+    <function model="nanoglp.launcher" name="sync_url_action"/>
+</odoo>
