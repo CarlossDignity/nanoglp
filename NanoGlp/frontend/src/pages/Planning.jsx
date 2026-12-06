@@ -1381,16 +1381,12 @@ export default function Planning({ onScheduled }) {
             <form onSubmit={handleSubmit} className="border-t border-slate-200">
               <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
                 <div>
-                  <label htmlFor="studyCode" className="block mb-1.5 text-xs font-medium text-slate-700">
-                    Seçili Çalışma
-                  </label>
-                  <input
-                    id="studyCode"
-                    readOnly
-                    value={selectedSample || formStudy ? studyCode : ''}
-                    placeholder="Kayıt seçin"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono bg-slate-50"
-                  />
+                  <dl>
+                    <dt className="mb-1.5 text-xs font-medium text-slate-700">Seçili Çalışma</dt>
+                    <dd id="studyCode" className="py-2 text-sm font-mono text-slate-900 cursor-default">
+                      {(selectedSample || formStudy) && studyCode ? studyCode : '—'}
+                    </dd>
+                  </dl>
                   {!selectedSampleId && (
                     <p className="mt-1.5 text-xs text-slate-600">
                       Planlamak için Numune &amp; Çalışma Takip’te açılmış, planlamaya uygun bir kayıt seçin.

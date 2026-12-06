@@ -139,14 +139,16 @@ test('planning only submits the selected tracking record and never exposes a cod
   try {
     const code = () => view.root.findByProps({ id: 'studyCode' });
     const save = () => button(view, 'Taslak Olarak Kaydet');
-    assert.equal(code().props.value, 'XLS-A');
-    assert.equal(code().props.readOnly, true);
-    assert.equal(code().props.onChange, undefined);
+    assert.equal(text(code()), 'XLS-A');
+    assert.equal(code().type, 'dd');
+    assert.equal(code().props.tabIndex, undefined);
+    assert.equal(code().props.onClick, undefined);
+    assert.equal(code().props.contentEditable, undefined);
     assert.equal(Boolean(save().props.disabled), true);
     assert.doesNotMatch(text(view.root), /Manuel Kod Gir/);
 
     await act(async () => { button(view, 'TRACKED-32').props.onClick(); });
-    assert.equal(code().props.value, 'TRACKED-32');
+    assert.equal(text(code()), 'TRACKED-32');
     assert.equal(Boolean(save().props.disabled), false);
     await act(async () => { await save().props.onClick(); });
     await act(async () => { await button(view, 'Operasyonel Takvimi Kaydet & Onayla').props.onClick(); });
@@ -155,7 +157,7 @@ test('planning only submits the selected tracking record and never exposes a cod
     assert.ok(writes.every(p => !('study_code' in p)));
 
     await act(async () => { view.root.findByProps({'data-testid': 'study-card-XLS-B'}).props.onClick(); });
-    assert.equal(code().props.value, 'XLS-B');
+    assert.equal(text(code()), 'XLS-B');
     assert.equal(Boolean(save().props.disabled), true);
   } finally { await act(async () => { view.unmount(); }); }
 });
