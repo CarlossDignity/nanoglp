@@ -32,7 +32,7 @@ def require_samples_access(current_user: User = Depends(get_current_user)) -> Us
     if "samples" not in menus:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Numune & Çalışma Takip ekranına erişim yetkiniz bulunmamaktadır.",
+            detail="Bu işlem için Numune & Çalışma Takip yetkiniz bulunmamaktadır.",
         )
     return current_user
 
@@ -183,7 +183,7 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
 def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     perms = ss.sample_permissions(current_user)
     if not perms["can_plan"]:
-        raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (SD / PK / TFM / SYSADMIN).")
+        raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (TBY veya sistem yöneticisi gerekir).")
     raise HTTPException(status_code=409, detail="Her çalışma için deney başlangıcı ayrı seçilmelidir. Toplu otomatik başlangıç belirleme kapalıdır.")
 
 
@@ -297,7 +297,7 @@ def plan_one(
 ):
     perms = ss.sample_permissions(current_user)
     if not perms["can_plan"]:
-        raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (SD / PK / TFM / SYSADMIN).")
+        raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (TBY veya sistem yöneticisi gerekir).")
     sample = _get_or_404(db, sample_id)
     if payload.start_date is None:
         raise HTTPException(status_code=422, detail="Deney başlangıç tarihi seçilmelidir.")
@@ -429,7 +429,7 @@ def upload_sample_documents(
 ):
     perms = ss.sample_permissions(current_user)
     if not perms["can_upload_documents"]:
-        raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok (Satış / TRM Kabul / SD / PK / TFM).")
+        raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok.")
     sample = _get_or_404(db, sample_id)
     if not files:
         raise HTTPException(status_code=400, detail="En az bir dosya seçin.")

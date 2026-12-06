@@ -583,8 +583,10 @@ export const EXTRA_EXACT_TR_TO_EN = {
   'Test Birim / Tesis Yöneticisi': 'Test Unit / Facility Manager',
   'Numune Kabul (TRM)': 'Sample Acceptance (TRM)',
   'Numune Kabul': 'Sample Acceptance',
-  'Bu bölümü Satış rolü görüntüler ve düzenler.': 'Viewed and edited by Sales role only.',
-  'Bu bölümü Numune Kabul rolü görüntüler ve düzenler.': 'Viewed and edited by Sample Acceptance role only.',
+  'Satış bilgilerini Satış veya sistem yöneticisi düzenler.': 'Sales or a system administrator can edit the sales details.',
+  'Kabul bilgilerini Numune Kabul veya sistem yöneticisi düzenler.': 'Sample Acceptance or a system administrator can edit the receipt details.',
+  'Test Birim Yöneticisi veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Tarihler takvimden hesaplanır.':
+    'The Test Unit Manager or a system administrator assigns the template and Study Director. Dates are calculated from the schedule.',
   'Resmî Study Plan Belge İmzaları (SD · QA · TBY)': 'Official Study Plan Document Signatures (SD · QA · TBY)',
   'Üretilen Takvim': 'Generated Schedule',
   'Nihai Raporu Serbest Bırak': 'Release Final Report',
