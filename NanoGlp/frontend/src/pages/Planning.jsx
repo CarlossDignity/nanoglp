@@ -1635,7 +1635,7 @@ export default function Planning({ onScheduled }) {
                         (livePreview && !livePreview.can_approve_immediately)
                       }
                       onClick={() => commitSchedule(true)}
-                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TBY) Numune Takip’ten ayrıca takip edilir."
+                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir."
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 shadow-xs transition"
                     >
                       {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
@@ -1698,7 +1698,7 @@ export default function Planning({ onScheduled }) {
                   title={
                     result.critical_conflicts > 0
                       ? 'Planı onaylamak için önce aşağıdaki kritik çakışmaları çözün.'
-                      : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TFM) Numune Takip’ten ayrıca takip edilir.'
+                      : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir.'
                   }
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow-xs transition"
                 >

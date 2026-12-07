@@ -1695,11 +1695,16 @@ export default function SampleTracking() {
 
                                   {s.no === 6 && (
                                     <p className="mt-1.5 text-[11px] text-slate-600">
-                                      GLP yönetmeliği gereği resmî Study Plan belgesinin 3’lü imza takibidir (operasyonel takvim onayından ayrıdır).
+                                      Resmî çalışma planı, Çalışma Yöneticisi ve Kalite Güvence imzaladığında tamamlanır. Bu adım operasyonel takvim onayından ayrıdır.
                                       {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
                                     </p>
                                   )}
 
+                                  {s.no === 6 && s.previous_approvals?.map((a) => (
+                                    <p key={a.key} className="mt-1 text-[11px] text-slate-500">
+                                      Önceki {a.label} imzası · {a.by} · {fmtD(a.at)}
+                                    </p>
+                                  ))}
                                   {s.no === 3 ? (
                                     <AnimalOrder key={detail.id} step={s} busy={busy['wf-3']} onAction={body => doWorkflow(3, body)} />
                                   ) : s.kind === 'approval' ? (

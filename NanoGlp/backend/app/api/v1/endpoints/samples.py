@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
-from app.models.sample import APPROVAL_ROLES, WORKFLOW_STEPS, SampleRecord
+from app.models.sample import APPROVAL_ROLES, PLAN_SIGNERS, WORKFLOW_STEPS, SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.user import User, UserRole, has_role
 from app.config import settings
@@ -331,7 +331,14 @@ def workflow_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
-    sample = _get_or_404(db, sample_id)
+    rows = db.query(SampleRecord).filter_by(id=sample_id)
+    # All steps share one JSON column. Serialize read/modify/write to retain simultaneous signatures.
+    if db.get_bind().dialect.name == "sqlite":
+        rows.update({SampleRecord.workflow: SampleRecord.workflow, SampleRecord.updated_at: SampleRecord.updated_at},
+                    synchronize_session=False)
+    sample = rows.with_for_update().populate_existing().one_or_none()
+    if sample is None:
+        raise HTTPException(404, "Numune / çalışma kaydı bulunamadı.")
     perms = sample_access.tracking_permissions(current_user)
     step_perms = sample_access.permissions_for_step(
         sample_access.permissions_for_sample(db, sample, perms), step_no
@@ -355,15 +362,27 @@ def workflow_action(
             )
         approvals = dict(state.get("approvals") or {})
         if action == "sign":
+            if step_no == 6:
+                existing = approvals.get(key) or {}
+                if existing.get("by_username") == current_user.username:
+                    return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
+                if existing:
+                    raise HTTPException(409, "Bu imza zaten kayıtlı.")
+                if any((approvals.get(k) or {}).get("by_username") == current_user.username for k in PLAN_SIGNERS if k != key):
+                    raise HTTPException(409, "Çalışma Yöneticisi ve Kalite Güvence iki ayrı kişi olarak imzalamalıdır.")
             approvals[key] = {"by": current_user.full_name, "by_username": current_user.username, "at": now}
         elif action == "revoke":
             prev = approvals.get(key)
+            if step_no == 6 and not prev:
+                return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
             if prev and prev.get("by_username") not in (None, current_user.username) and not has_role(current_user, "SYSADMIN", "ADMIN"):
                 raise HTTPException(status_code=403, detail="Onayı yalnızca onaylayan kişi veya SYSADMIN geri alabilir.")
             approvals.pop(key, None)
         else:
             raise HTTPException(status_code=422, detail="Onay adımları için action 'sign' veya 'revoke' olmalıdır.")
         wf[str(step_no)] = {"approvals": approvals}
+        if step_no == 6:
+            wf["6"]["done"] = all(approvals.get(k) for k in PLAN_SIGNERS)
     else:
         if step_no not in step_perms["workflow_steps"]:
             raise HTTPException(status_code=403, detail=f"'{step_def['title']}' adımını yalnızca {step_def['owner']} güncelleyebilir.")

@@ -152,6 +152,57 @@ class MultipleUserRolesTests(unittest.TestCase):
         approved = self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=sd)
         self.assertEqual(approved.status_code, 200, approved.text)
 
+    def test_plan_signatures_complete_in_either_order_and_revoke_independently(self):
+        sd = self.login("ezgi")["headers"]
+        qa = self.login("qa_user")["headers"]
+
+        for code, first, second in (("FORMAL-A", (sd, "CY"), (qa, "KG")),
+                                   ("FORMAL-B", (qa, "KG"), (sd, "CY"))):
+            with SessionLocal() as db:
+                sample = SampleRecord(study_code=code, study_director_name="Ezgi Nur AKIN")
+                db.add(sample)
+                db.commit()
+                url = f"/api/v1/samples/{sample.id}"
+            def signature(headers, key, action="sign"):
+                return self.client.post(url + "/workflow/6", headers=headers, json={"action": action, "approver": key})
+            def step(response, number=6):
+                self.assertEqual(response.status_code, 200, response.text)
+                return next(s for s in response.json()["workflow"] if s["no"] == number)
+
+            self.assertEqual(signature(self.admin, "TBY").status_code, 403)
+            self.assertEqual(signature(self.admin, "CY").status_code, 403)
+            first_result = step(signature(*first))
+            self.assertEqual([a["key"] for a in first_result["approvals"]], ["CY", "KG"])
+            self.assertFalse(first_result["done"])
+            self.assertEqual(first_result["approvals"], step(signature(*first))["approvals"])
+            self.assertTrue(step(signature(*second))["done"])
+            detail = self.client.get(url, headers=sd)
+            self.assertTrue(step(detail)["done"])
+            self.assertEqual([a["key"] for a in step(detail, 11)["approvals"]], ["CY", "KG", "TBY"])
+            self.assertFalse(step(signature(*first, action="revoke"))["done"])
+            self.assertTrue(step(signature(*first))["done"])
+
+    def test_existing_two_signatures_count_and_old_facility_signature_is_kept(self):
+        signatures = {key: {"by": key, "at": "2026-10-01T08:10:00"} for key in ("CY", "KG")}
+        with SessionLocal() as db:
+            for code, entries in (("OLD-TWO", signatures), ("OLD-THREE", {**signatures, "TBY": {"by": "Former signer"}})):
+                db.add(SampleRecord(study_code=code, workflow={"6": {"approvals": entries}}))
+            db.commit()
+        _initialize_database()
+        _initialize_database()
+        with SessionLocal() as db:
+            for sample in db.query(SampleRecord).filter(SampleRecord.study_code.in_(["OLD-TWO", "OLD-THREE"])).all():
+                state = sample.workflow["6"]
+                self.assertTrue(state["done"])
+                self.assertEqual(state["approvals"]["CY"], signatures["CY"])
+                response = self.client.get(f"/api/v1/samples/{sample.id}", headers=self.admin)
+                self.assertEqual(response.status_code, 200, response.text)
+                row = next(s for s in response.json()["workflow"] if s["no"] == 6)
+                self.assertTrue(row["done"])
+                self.assertEqual(len(row["approvals"]), 2)
+                self.assertEqual([a["by"] for a in row["previous_approvals"]],
+                                 ["Former signer"] if sample.study_code == "OLD-THREE" else [])
+
     def test_add_and_remove_role_on_existing_session(self):
         account = self.login("invivo_1")
         self.assertEqual(account["user"]["roles"], ["TECHNICIAN"])
