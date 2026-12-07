@@ -1711,7 +1711,7 @@ export default function SampleTracking() {
                                             <>
                                               <Check className="w-3 h-3 text-slate-900" />
                                               <span className="text-slate-600">
-                                                {a.by} · <span className="font-mono">{fmtD(a.signed_on)}</span>
+                                                {a.by} · <span className="font-mono">{fmtD(a.signed_on === undefined ? a.at : a.signed_on)}</span>
                                               </span>
                                               {a.can_sign && (
                                                 <button
