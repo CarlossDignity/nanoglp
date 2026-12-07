@@ -9,6 +9,7 @@ class UserRole(str, enum.Enum):
     SYSADMIN = "SYSADMIN"
     EXECUTIVE = "EXECUTIVE"
     TFM = "TFM"
+    VET = "VET"
     STUDY_DIRECTOR = "STUDY_DIRECTOR"
     PLANNING_COORDINATOR = "PLANNING_COORDINATOR"
     QA = "QA"

@@ -7,7 +7,7 @@ WORKFLOW_STEPS = [
     {"no": 2, "title": "Etik kurul başvurusu", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
     {"no": 3, "title": "Hayvan siparişi ve kabulü", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
     {"no": 4, "title": "Test maddesinin kabulü ve arşiv", "owner": "TRM kabul", "kind": "auto_or_manual", "roles": ["TRM_KABUL", "TRM_ACCEPTANCE"]},
-    {"no": 5, "title": "Taslak çalışma planı", "owner": "Test Birim Yöneticisi (TBY)", "kind": "auto", "roles": ["PLANNING_COORDINATOR"]},
+    {"no": 5, "title": "Taslak çalışma planı", "owner": "Plan Hazırlayan", "kind": "auto", "roles": ["PLAN_PREPARER"]},
     {"no": 6, "title": "Resmî Study Plan Belge İmzaları (SD · QA · TBY)", "owner": "ÇY · KG · TBY", "kind": "approval", "roles": []},
     {"no": 7, "title": "Çalışmanın başlaması", "owner": "Test başlangıç tarihi", "kind": "auto", "roles": []},
     {"no": 8, "title": "Çalışmanın bitişi", "owner": "Test bitiş tarihi", "kind": "auto", "roles": []},

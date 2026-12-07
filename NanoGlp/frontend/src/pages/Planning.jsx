@@ -141,9 +141,9 @@ function awaitingPlanning(sample) {
 }
 
 export default function Planning({ onScheduled }) {
-  const { isReadOnly, isExecutive, role, hasRole } = useAuth();
-  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
-  const canApprovePlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'STUDY_DIRECTOR');
+  const { user, isReadOnly, isExecutive, role, hasRole } = useAuth();
+  const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'TFM', 'STUDY_DIRECTOR');
+  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER');
   const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const { t, tr, lang, formatStatusBadge } = usePreferences();
   const location = useLocation();
@@ -210,6 +210,8 @@ export default function Planning({ onScheduled }) {
   const [resolutionNotice, setResolutionNotice] = useState(null);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
+  const canApprovePlan = !isReadOnly && (hasRole('SYSADMIN', 'ADMIN') ||
+    (!hasRole('TFM') && hasRole('STUDY_DIRECTOR') && user?.id != null && result?.study_director_id === user.id));
 
   const loadCalendar = useCallback(
     async (preferredStudyId = null) => {
@@ -359,7 +361,7 @@ export default function Planning({ onScheduled }) {
       }
 
       if (persRes.status === 'fulfilled') {
-        mountedSds = (persRes.value.data || []).filter((p) => getUserRoles(p).includes('STUDY_DIRECTOR') && p.is_active !== false);
+        mountedSds = (persRes.value.data || []).filter((p) => getUserRoles(p).includes('STUDY_DIRECTOR') && !getUserRoles(p).includes('TFM') && p.is_active !== false);
         if (mountedSds.length > 0) {
           setActiveSds(mountedSds);
         }
@@ -377,7 +379,7 @@ export default function Planning({ onScheduled }) {
 
   const runLivePreview = useCallback(
     async (overrideDate = null) => {
-      if (!canDraftPlan) {
+      if (!canPreviewPlan) {
         setLivePreview(null);
         return;
       }
@@ -414,7 +416,7 @@ export default function Planning({ onScheduled }) {
         if (isCurrent()) setLoadingLivePreview(false);
       }
     },
-    [templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
+    [canPreviewPlan, templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
   );
 
   useEffect(() => {
@@ -604,7 +606,7 @@ export default function Planning({ onScheduled }) {
   };
 
   const handleApproveStudy = async () => {
-    if (!result?.study_id || isReadOnly) return;
+    if (!result?.study_id || !canApprovePlan) return;
     setApproving(true);
     setError(null);
     setResolutionNotice(null);
@@ -1107,7 +1109,7 @@ export default function Planning({ onScheduled }) {
                         <span>
                           Gün 0: <strong>{st.acclimatization_start_date}</strong> · {st.total_new_steps} adım
                         </span>
-                        {isDraft && canDraftPlan && (
+                        {isDraft && canPreviewPlan && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1303,7 +1305,7 @@ export default function Planning({ onScheduled }) {
       )}
 
       {/* Planlanmayı Bekleyen Çalışmalar (Numune Takip'ten) — Sadece TBY & SYSADMIN */}
-      {viewMode === 'study' && canDraftPlan && pendingSamples.length > 0 && (
+      {viewMode === 'study' && canPreviewPlan && pendingSamples.length > 0 && (
         <div className="bg-white border border-[#D6BBFB] rounded-xl shadow-xs overflow-hidden">
           <div className="px-4 py-3 bg-[#F9F5FF] border-b border-[#E9D7FE] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1355,7 +1357,7 @@ export default function Planning({ onScheduled }) {
       )}
 
       {/* Planla & Tarih Önizle (Veritabanına Kaydetmeden Canlı Uygunluk Kontrolü) — Sadece TBY & SYSADMIN */}
-      {viewMode === 'study' && canDraftPlan && (
+      {viewMode === 'study' && canPreviewPlan && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
           <button
             type="button"
@@ -1609,7 +1611,7 @@ export default function Planning({ onScheduled }) {
                 {/* Açık Kaydet / Onayla Aksiyonları */}
                 <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
+                    {canDraftPlan && (<button
                       type="button"
                       disabled={!canDraftPlan || submitting || !canSaveSelection || !templateCode || !startDate || !selectedSdId}
                       onClick={() => commitSchedule(false)}
@@ -1617,8 +1619,8 @@ export default function Planning({ onScheduled }) {
                     >
                       {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarPlus className="w-3.5 h-3.5" />}
                       Taslak Olarak Kaydet (DRAFT)
-                    </button>
-                    {canApprovePlan && (
+                    </button>)}
+                    {canDraftPlan && canApprovePlan && (
                     <button
                       type="button"
                       disabled={
@@ -2061,7 +2063,7 @@ export default function Planning({ onScheduled }) {
                     )}
 
 
-                    {!isReadOnly && (
+                    {canApprovePlan && (
                       <div className="border-t border-slate-200 pt-3.5 space-y-3">
                         <div>
                           <label

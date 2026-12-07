@@ -118,7 +118,7 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "screen_permissions": {
             "dashboard": "READ",
             "samples": "WRITE",
-            "planning": "WRITE",
+            "planning": "READ",
             "personnel": "WRITE",
             "studies": "WRITE",
             "conflicts": "WRITE",
@@ -156,24 +156,16 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
     {
         "role_code": "PLANNING_COORDINATOR",
         "role_label": "Test Birim Yöneticisi (TBY)",
-        "allowed_menus": [
-            "samples",
-            "planning",
-            "personnel",
-            "studies",
-            "conflicts",
-        ],
-        "screen_permissions": {
-            "dashboard": "NONE",
-            "samples": "WRITE",
-            "planning": "WRITE",
-            "personnel": "WRITE",
-            "studies": "WRITE",
-            "conflicts": "READ",
-            "my_tasks": "NONE",
-            "users": "NONE",
-            "settings": "NONE",
-        },
+        "allowed_menus": ["samples", "personnel", "studies", "conflicts"],
+        "screen_permissions": {key: "READ" for key in ("samples", "personnel", "studies", "conflicts")},
+        "is_read_only": True,
+        "is_system": True,
+    },
+    {
+        "role_code": "PLAN_PREPARER",
+        "role_label": "Plan Hazırlayan",
+        "allowed_menus": ["samples", "planning"],
+        "screen_permissions": {"samples": "WRITE", "planning": "WRITE"},
         "is_read_only": False,
         "is_system": True,
     },
@@ -270,6 +262,46 @@ class RolePermission(Base):
     is_read_only = Column(Boolean, default=False, nullable=False)
     is_system = Column(Boolean, default=False, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class RolePolicyUpdate(Base):
+    __tablename__ = "role_policy_updates"
+
+    name = Column(String(100), primary_key=True)
+
+
+def apply_planning_role_update(db: Session) -> None:
+    """Apply the agreed planning defaults once; subsequent UI edits stay authoritative."""
+    from app.models.user import User
+
+    revision = "planning-role-responsibilities-v1"
+    if db.get(RolePolicyUpdate, revision):
+        return
+    defaults = {item["role_code"]: item for item in DEFAULT_ROLE_PERMISSIONS}
+    for code in ("TFM", "PLANNING_COORDINATOR"):
+        row = db.query(RolePermission).filter_by(role_code=code).first()
+        if row is None:
+            continue  # Missing rows inherit the current defaults through get_role_permission_map.
+        if code == "TFM":
+            screens = build_screen_permissions(row.screen_permissions, row.allowed_menus, row.is_read_only)
+            screens.update(planning="READ", my_tasks="NONE")
+        else:
+            screens = build_screen_permissions(defaults[code]["screen_permissions"], [], True)
+        row.screen_permissions = screens
+        menus, _, _, read_only = derive_menus_from_screen_permissions(screens)
+        row.allowed_menus, row.is_read_only = menus, read_only
+
+    # Grant the existing account one additional role. No account is created or reactivated.
+    anoop = db.query(User).filter_by(username="shivadasan.anoop", is_active=True).one_or_none()
+    if anoop is not None:
+        if "PLAN_PREPARER" not in anoop.roles:
+            anoop.replace_roles([*anoop.roles, "PLAN_PREPARER"])
+        overrides = dict(anoop.custom_screen_permissions or {})
+        if overrides.get("planning") in {"READ", "NONE"}:
+            del overrides["planning"]
+            anoop.custom_screen_permissions = overrides
+    db.add(RolePolicyUpdate(name=revision))
+    db.flush()
 
 
 def ensure_default_role_permissions(db: Session) -> List[RolePermission]:

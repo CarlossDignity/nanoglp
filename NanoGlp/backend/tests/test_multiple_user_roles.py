@@ -63,6 +63,75 @@ class MultipleUserRolesTests(unittest.TestCase):
             self.assertEqual(before, (user.id, user.role, user.hashed_password, user.full_name, user.is_active))
             self.assertEqual(user.roles, ["STUDY_DIRECTOR"])
 
+    def test_planning_profiles_upgrade_once_and_admin_screen_edits_survive_restart(self):
+        from app.models.role_permission import RolePermission
+        with SessionLocal() as db:
+            db.add(RolePermission(role_code="PLANNING_COORDINATOR", role_label="TBY",
+                                  allowed_menus=["planning"], screen_permissions={"planning": "WRITE"}))
+            db.add(User(username="shivadasan.anoop", full_name="Pilot planner", role="EXECUTIVE",
+                        custom_screen_permissions={"planning": "NONE", "users": "NONE"},
+                        hashed_password=db.get(User, self.ids["admin"]).hashed_password))
+            db.commit()
+        _initialize_database()
+        account = self.login("shivadasan.anoop")
+        self.assertEqual(set(account["user"]["roles"]), {"EXECUTIVE", "PLAN_PREPARER"})
+        self.assertEqual(account["user"]["screen_permissions"]["planning"], "WRITE")
+        coordinator = self.login("koray")
+        self.assertEqual(set(coordinator["user"]["allowed_menus"]), {"samples", "personnel", "studies", "conflicts"})
+        self.assertEqual(coordinator["user"]["write_menus"], [])
+        updated = self.client.put("/api/v1/users/roles/PLANNING_COORDINATOR", headers=self.admin,
+                                  json={"screen_permissions": {"planning": "READ"}})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        _initialize_database()
+        me = self.client.get("/api/v1/auth/me", headers=coordinator["headers"]).json()
+        self.assertEqual(me["screen_permissions"]["planning"], "READ")
+
+    def test_role_actions_on_existing_studies(self):
+        from app.services.scheduling_engine import is_eligible_lab_personnel
+        with SessionLocal() as db:
+            vet = User(username="fixture_vet", full_name="Veteriner", role="VET")
+            db.add(vet)
+            tfm = db.get(User, self.ids["emine"])
+            tfm.replace_roles(["TFM", "TECHNICIAN", "VET"])
+            tfm.custom_screen_permissions = {"my_tasks": "WRITE"}
+            db.add(SampleRecord(study_code="ROLE-PILOT", study_director_name="Ezgi Nur AKIN"))
+            db.commit()
+            self.assertFalse(is_eligible_lab_personnel(tfm))
+        changed = self.update_roles("invivo_1", ["STUDY_DIRECTOR"])
+        self.assertEqual(changed.status_code, 200, changed.text)
+        sd, tfm, tby = (self.login(u)["headers"] for u in ("ezgi", "emine", "koray"))
+        self.assertNotIn("my_tasks", self.client.get("/api/v1/auth/me", headers=tfm).json()["allowed_menus"])
+        self.assertEqual(self.client.get("/api/v1/planning/my-tasks", headers=tfm).status_code, 403)
+        payload = {"study_code": "ROLE-PILOT", "template_code": "ISO_10993_23_IC",
+                   "acclimatization_start_date": "2029-01-06", "study_director_id": self.ids["ezgi"],
+                   "find_clean_suggestion": False}
+        for headers in (tfm, sd):
+            preview = self.client.post("/api/v1/planning/preview-schedule", headers=headers, json=payload)
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(preview.json()["steps"][0]["assignee_names"], ["Veteriner"])
+        for headers in (tfm, sd, tby):
+            denied = self.client.post("/api/v1/planning/schedule-study", headers=headers, json=payload)
+            self.assertEqual(denied.status_code, 403, denied.text)
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Study).count(), 0)
+        self.assertEqual(self.client.post("/api/v1/planning/preview-schedule", headers=tby, json=payload).status_code, 403)
+        self.update_roles("koray", ["PLANNING_COORDINATOR", "PLAN_PREPARER"])
+        result = self.client.post("/api/v1/planning/schedule-study", headers=tby, json=payload)
+        self.assertEqual(result.status_code, 200, result.text)
+        sid = result.json()["study_id"]
+        other = self.login("invivo_1")["headers"]
+        for headers in (tfm, tby, other):
+            self.assertEqual(self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=headers).status_code, 403)
+        with SessionLocal() as db:
+            sample_id = db.query(SampleRecord).filter_by(study_code="ROLE-PILOT").one().id
+        sign = f"/api/v1/samples/{sample_id}/workflow/6"
+        for headers, key in ((tfm, "TBY"), (other, "CY")):
+            self.assertEqual(self.client.post(sign, headers=headers, json={"action": "sign", "approver": key}).status_code, 403)
+        own_sign = self.client.post(sign, headers=sd, json={"action": "sign", "approver": "CY"})
+        self.assertEqual(own_sign.status_code, 200, own_sign.text)
+        approved = self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=sd)
+        self.assertEqual(approved.status_code, 200, approved.text)
+
     def test_add_and_remove_role_on_existing_session(self):
         account = self.login("invivo_1")
         self.assertEqual(account["user"]["roles"], ["TECHNICIAN"])
@@ -97,7 +166,8 @@ class MultipleUserRolesTests(unittest.TestCase):
 
     def test_plan_preview_and_saved_plan_use_selected_dual_role_account_once(self):
         with SessionLocal() as db:
-            db.add_all([SampleRecord(study_code="TEST-MULTI-ROLE"), SampleRecord(study_code="TEST-ROL-REVOKED")])
+            db.add_all([SampleRecord(study_code="TEST-MULTI-ROLE"), SampleRecord(study_code="TEST-ROL-REVOKED"),
+                        User(username="fixture_vet", full_name="Fixture Vet", role="VET")])
             db.get(User, self.ids["invivo_2"]).is_active = False
             db.commit()
         roles = self.update_roles("invivo_1", ["TECHNICIAN", "STUDY_DIRECTOR"])

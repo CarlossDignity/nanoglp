@@ -1578,7 +1578,7 @@ export default function SampleTracking() {
                           </p>
                         )}
                         <div className="mt-4 flex flex-wrap items-center gap-2">
-                          {perms.can_plan && canOpenPlanning && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
+                          {(perms.can_preview || perms.can_plan) && canOpenPlanning && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
                             <button
                               type="button"
                               className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
@@ -1592,7 +1592,7 @@ export default function SampleTracking() {
                               }
                             >
                               <Calendar className="w-3.5 h-3.5" />
-                              {detail.scheduled ? 'Takvimde Yeniden Önizle & Planla →' : 'Takvimde Önizle & Planla →'}
+                              {perms.can_plan ? (detail.scheduled ? 'Takvimde Yeniden Önizle & Planla →' : 'Takvimde Önizle & Planla →') : 'Takvimde Önizle →'}
                             </button>
                           )}
                           {detail.scheduled && detail.study?.id && canOpenPlanning && (

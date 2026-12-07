@@ -139,6 +139,8 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
             if menu in effective_sp and access in VALID_ACCESS_LEVELS:
                 effective_sp[menu] = access
 
+    if "TFM" in codes:
+        effective_sp["my_tasks"] = "NONE"
     if "SYSADMIN" in codes:
         effective_sp["users"] = "WRITE"
 

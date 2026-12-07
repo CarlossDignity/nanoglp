@@ -30,7 +30,8 @@ export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   ADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
   TFM: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
   STUDY_DIRECTOR: ['samples', 'planning', 'studies', 'conflicts', 'my_tasks'],
-  PLANNING_COORDINATOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts'],
+  PLANNING_COORDINATOR: ['samples', 'personnel', 'studies', 'conflicts'],
+  PLAN_PREPARER: ['samples', 'planning'],
   QA: ['samples', 'planning', 'studies', 'conflicts'],
   TECHNICIAN: ['my_tasks'],
   TECH: ['my_tasks'],
@@ -77,7 +78,7 @@ export function buildClientScreenPermissions(userObj) {
   const fallbackRo =
     userObj?.is_read_only !== undefined && userObj?.is_read_only !== null
       ? Boolean(userObj.is_read_only)
-      : role === 'QA' || role === 'EXECUTIVE';
+      : ['QA', 'EXECUTIVE', 'PLANNING_COORDINATOR'].includes(role);
   const rawSp = userObj?.screen_permissions && typeof userObj.screen_permissions === 'object'
     ? userObj.screen_permissions
     : {};

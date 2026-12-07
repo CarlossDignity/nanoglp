@@ -63,6 +63,12 @@ def _initialize_database() -> None:
         if sqlite:
             _ensure_sqlite_columns(connection, inspector)
         Base.metadata.create_all(bind=connection)
+        from sqlalchemy.orm import Session
+        from app.models.role_permission import apply_planning_role_update
+
+        with Session(bind=connection) as db:
+            apply_planning_role_update(db)
+            db.commit()
 
     if not production and not existing_tables:
         with SessionLocal() as db:

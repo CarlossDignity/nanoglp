@@ -102,8 +102,9 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const [custRef, setCustRef] = useState('');
   const [custNotes, setCustNotes] = useState('');
 
-  const canManageReport = hasRole('STUDY_DIRECTOR', 'TFM', 'SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
-  const reviewerRoles = roles.filter((code) => !['EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(code));
+  const canManageReport = !isReadOnly && (hasRole('TFM', 'SYSADMIN', 'ADMIN') ||
+    (hasRole('STUDY_DIRECTOR') && study?.study_director_id === user?.id));
+  const reviewerRoles = roles.filter((code) => !['PLAN_PREPARER', 'PLANNING_COORDINATOR', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(code));
   const canReview = reviewerRoles.length > 0;
   const canUploadOrEnter = !isReadOnly && reviewerRoles.some((code) => code !== 'QA');
 

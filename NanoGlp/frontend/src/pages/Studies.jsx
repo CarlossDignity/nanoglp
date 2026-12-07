@@ -47,6 +47,11 @@ function fmtDateTR(iso) {
 
 export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const { user, isReadOnly } = useAuth();
+  const roles = getUserRoles(user);
+  const canCreateStudy = !isReadOnly && (
+    roles.some(r => ['SYSADMIN', 'ADMIN'].includes(r)) ||
+    !roles.some(r => ['TFM', 'STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'PLAN_PREPARER'].includes(r))
+  );
   const isYigit =
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
     getUserRoles(user).includes('SYSADMIN');
@@ -237,7 +242,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               <span>Tüm Verileri Sıfırla</span>
             </button>
           )}
-          {!isReadOnly && (
+          {canCreateStudy && (
             <button
               onClick={() => setShowModal(true)}
               className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center space-x-2 shadow-xs transition"

@@ -70,8 +70,8 @@ ALLOWED_DECISIONS = {
 }
 
 MANAGEMENT_WIDE_ROLES = {"SYSADMIN", "TFM", "ADMIN", "PLANNING_COORDINATOR"}
-NON_REVIEWER_ROLES = {"EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
-NON_OPERATOR_ROLES = {"QA", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
+NON_REVIEWER_ROLES = {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
+NON_OPERATOR_ROLES = {"PLAN_PREPARER", "PLANNING_COORDINATOR", "QA", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
 
 OCR_LOW_CONFIDENCE_THRESHOLD = 0.85
 
@@ -532,7 +532,7 @@ def authorize_study_access(
     """Rolün yanında kullanıcının ilgili çalışma ve göreve yetkisini sunucuda doğrular."""
     roles = set(user_role_codes(user))
     operator_roles = roles - NON_OPERATOR_ROLES
-    is_mgmt = bool(roles & MANAGEMENT_WIDE_ROLES)
+    is_mgmt = bool(roles & (MANAGEMENT_WIDE_ROLES - {"PLANNING_COORDINATOR"}))
 
     user_assigned_steps = (
         db.query(StudyStep)
@@ -550,6 +550,8 @@ def authorize_study_access(
         and (study.qa_officer_id is None or int(study.qa_officer_id) == int(user.id))
     )
 
+    if action == "READ" and "PLANNING_COORDINATOR" in roles:
+        return
     has_study_membership = is_mgmt or is_assigned_sd or is_assigned_qa or bool(assigned_step_ids)
     if not has_study_membership:
         raise VerificationServiceError(
@@ -559,6 +561,8 @@ def authorize_study_access(
 
     if action == "READ":
         return
+    if roles <= {"PLANNING_COORDINATOR", "PLAN_PREPARER", "EXECUTIVE"}:
+        raise VerificationServiceError("Bu rol ham verileri yalnızca görüntüleyebilir.", status_code=403)
 
     if not is_pilot_template(study.template_code):
         raise VerificationServiceError(PILOT_TEMPLATE_UNAVAILABLE, status_code=422)

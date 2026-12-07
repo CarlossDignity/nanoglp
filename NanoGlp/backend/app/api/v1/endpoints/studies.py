@@ -46,6 +46,8 @@ def create_study(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
+    if has_role(current_user, "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "PLAN_PREPARER") and not has_role(current_user, "SYSADMIN", "ADMIN"):
+        raise HTTPException(403, "Taslak planı Numune & Çalışma Takip kaydından Plan Hazırlayan açabilir.")
     existing = db.query(Study).filter(Study.study_code == study_in.study_code).first()
     if existing:
         raise HTTPException(
@@ -55,7 +57,7 @@ def create_study(
 
     if study_in.study_director_id is not None:
         sd_user = db.query(User).filter(User.id == study_in.study_director_id).first()
-        if sd_user is None or not sd_user.is_active or not has_role(sd_user, UserRole.STUDY_DIRECTOR):
+        if sd_user is None or not sd_user.is_active or has_role(sd_user, UserRole.TFM) or not has_role(sd_user, UserRole.STUDY_DIRECTOR):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Çalışma Yöneticisi ataması için aktif ve Çalışma Yöneticisi rolü olan bir kullanıcı seçin.",
@@ -269,6 +271,11 @@ def complete_study(
     study = db.query(Study).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")
+
+    try:
+        raw_svc.authorize_study_access(db, study, current_user, action="REPORT_RELEASE")
+    except raw_svc.VerificationServiceError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
 
     if study.status == StudyStatus.COMPLETED:
         return {"status": "COMPLETED", "study_id": study.id, "study_code": study.study_code}
