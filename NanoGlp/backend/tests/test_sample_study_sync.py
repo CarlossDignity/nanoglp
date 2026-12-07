@@ -242,6 +242,13 @@ class SampleStudySync(unittest.TestCase):
         sign_url = f"/api/v1/samples/{self.sa.id}/workflow/6"
 
         def check_date(expected):
+            detail = self.client.get(f"/api/v1/samples/{self.sa.id}", headers=sd)
+            self.assertEqual(detail.status_code, 200, detail.text)
+            step = next(s for s in detail.json()["workflow"] if s["no"] == 6)
+            signature = next(a for a in step["approvals"] if a["key"] == "CY")
+            expected_iso = None if expected == "TBD" else datetime.strptime(expected, "%d.%m.%Y").date().isoformat()
+            self.assertEqual(signature["signed_on"], expected_iso)
+
             status = self.client.get(f"{report_url}/forms", headers=sd)
             self.assertEqual(status.status_code, 200, status.text)
             sources = status.json()

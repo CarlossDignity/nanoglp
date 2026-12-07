@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 import re
 from typing import Any
 
@@ -10,7 +10,7 @@ from app.models.document import Document as DbDocument
 from app.models.sample import SampleRecord
 from app.models.study import Study
 from app.services import document_parser as parser
-from app.utils.facility_time import FACILITY_TZ
+from app.services.sample_service import approval_facility_date
 
 
 FORM_SPECS: list[dict[str, Any]] = [
@@ -2015,19 +2015,8 @@ def study_plan_sd_approval_date(sample: SampleRecord | None) -> str:
         if not isinstance(entry, dict):
             return "TBD"
         entry = entry.get(key)
-    if not isinstance(entry, dict) or not (entry.get("by") or entry.get("by_username")):
-        return "TBD"
-    stamp = entry.get("at")
-    if not isinstance(stamp, str):
-        return "TBD"
-    try:
-        signed_at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        if signed_at.tzinfo is None:
-            # The sample workflow stores datetime.utcnow() without an offset.
-            signed_at = signed_at.replace(tzinfo=timezone.utc)
-        return signed_at.astimezone(FACILITY_TZ).strftime("%d.%m.%Y")
-    except (ValueError, OverflowError):
-        return "TBD"
+    signed_on = approval_facility_date(entry)
+    return signed_on.strftime("%d.%m.%Y") if signed_on else "TBD"
 
 
 def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
