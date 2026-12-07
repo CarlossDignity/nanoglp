@@ -18,8 +18,8 @@ import {
 const AuthContext = createContext(null);
 
 export const USER_ADMIN_ROLES = ['SYSADMIN', 'ADMIN'];
-export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'ADMIN'];
-export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'QA', 'EXECUTIVE'];
+export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLAN_PREPARER', 'ADMIN'];
+export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'PLANNING_COORDINATOR', 'QA', 'EXECUTIVE'];
 
 export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   EXECUTIVE: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],

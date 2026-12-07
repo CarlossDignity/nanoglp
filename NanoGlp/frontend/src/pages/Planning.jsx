@@ -141,7 +141,7 @@ function awaitingPlanning(sample) {
 }
 
 export default function Planning({ onScheduled }) {
-  const { user, isReadOnly, isExecutive, role, hasRole } = useAuth();
+  const { user, isReadOnly, hasRole } = useAuth();
   const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'TFM', 'STUDY_DIRECTOR');
   const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER');
   const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
@@ -1137,7 +1137,9 @@ export default function Planning({ onScheduled }) {
         <div className="flex items-center gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <Eye className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
-            <strong>{isExecutive || role !== 'QA' ? 'Üst Yönetim İzleme Görünümü (Salt Okunur):' : 'Kalite Güvence (QA) Salt Okunur Modu:'}</strong> Haftalık/Günlük takvimleri, çakışma detaylarını ve iş yükünü inceleyebilir, Study Plan Taslağı İndir (.docx) butonunu kullanabilirsiniz; planlama ve onaylama işlemleri kapalıdır.
+            {canPreviewPlan
+              ? 'Takvimi inceleyebilir ve farklı tarihler için plan önizlemesi yapabilirsiniz.'
+              : 'Takvim, iş yükü ve çakışma bilgilerini görüntüleyebilirsiniz.'}
 
           </span>
         </div>

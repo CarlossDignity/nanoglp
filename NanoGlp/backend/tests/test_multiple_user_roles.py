@@ -85,6 +85,13 @@ class MultipleUserRolesTests(unittest.TestCase):
         _initialize_database()
         me = self.client.get("/api/v1/auth/me", headers=coordinator["headers"]).json()
         self.assertEqual(me["screen_permissions"]["planning"], "READ")
+        manager = self.login("emine")
+        self.assertNotIn("my_tasks", manager["user"]["allowed_menus"])
+        result = self.client.put("/api/v1/users/roles/TFM", headers=self.admin,
+                                 json={"screen_permissions": {"my_tasks": "READ", "planning": "READ"}})
+        self.assertEqual(result.status_code, 200, result.text)
+        _initialize_database()
+        self.assertEqual(self.client.get("/api/v1/planning/my-tasks", headers=manager["headers"]).status_code, 200)
 
     def test_role_actions_on_existing_studies(self):
         from app.services.scheduling_engine import is_eligible_lab_personnel
@@ -93,7 +100,6 @@ class MultipleUserRolesTests(unittest.TestCase):
             db.add(vet)
             tfm = db.get(User, self.ids["emine"])
             tfm.replace_roles(["TFM", "TECHNICIAN", "VET"])
-            tfm.custom_screen_permissions = {"my_tasks": "WRITE"}
             db.add(SampleRecord(study_code="ROLE-PILOT", study_director_name="Ezgi Nur AKIN"))
             db.commit()
             self.assertFalse(is_eligible_lab_personnel(tfm))

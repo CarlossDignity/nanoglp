@@ -1411,7 +1411,7 @@ def api_get_my_tasks(
     Oturum açmış personelin (özellikle TECHNICIAN) seçilen tarihteki (varsayılan: bugün)
     görevlerini, 9 saat iş yükü durumunu ve kendisine atanmış tüm aktif çalışma adımlarını döner.
     """
-    if has_role(current_user, UserRole.TFM) or (getattr(current_user, "screen_permissions", {}) or {}).get("my_tasks") == "NONE":
+    if (getattr(current_user, "screen_permissions", {}) or {}).get("my_tasks") == "NONE":
         raise HTTPException(403, "Bugünkü Görevlerim ekranına erişiminiz yok.")
     day_start = datetime.combine(target_date, time.min)
     day_end = datetime.combine(target_date, time.max)

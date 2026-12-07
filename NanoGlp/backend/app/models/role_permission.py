@@ -291,6 +291,13 @@ def apply_planning_role_update(db: Session) -> None:
         menus, _, _, read_only = derive_menus_from_screen_permissions(screens)
         row.allowed_menus, row.is_read_only = menus, read_only
 
+    # Hide the facility task screen on upgrade; later explicit screen choices are retained.
+    for manager in db.query(User).filter(User.with_role("TFM")).all():
+        overrides = dict(manager.custom_screen_permissions or {})
+        if overrides.get("my_tasks") in {"READ", "WRITE"}:
+            del overrides["my_tasks"]
+            manager.custom_screen_permissions = overrides
+
     # Grant the existing account one additional role. No account is created or reactivated.
     anoop = db.query(User).filter_by(username="shivadasan.anoop", is_active=True).one_or_none()
     if anoop is not None:
