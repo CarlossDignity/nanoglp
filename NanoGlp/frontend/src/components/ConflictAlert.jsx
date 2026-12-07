@@ -53,8 +53,13 @@ export default function ConflictAlert({
   title,
   onApplyResolution,
   isReadOnly = false,
+  canDraftPlan = false,
+  suggestedCleanDate = null,
+  onTryCleanDate = null,
   steps = [],
   showNavigationLinks = false,
+  canOpenPlanning = true,
+  canEditSamples = true,
 }) {
   const navigate = useNavigate();
   const { t, lang, formatStatusBadge } = usePreferences();
@@ -65,6 +70,19 @@ export default function ConflictAlert({
   const criticalCount = conflicts.filter((c) => c.severity === 'CRITICAL').length;
   const warningCount = conflicts.filter((c) => c.severity === 'WARNING').length;
   const hasCritical = criticalCount > 0;
+  const hasAnyResolutions = conflicts.some((c) => Array.isArray(c.resolutions) && c.resolutions.length > 0);
+  const canApplyAnyAction = !isReadOnly && Boolean(onApplyResolution) && hasAnyResolutions;
+  const subtitleText = canApplyAnyAction
+    ? t('Takvim kendiliğinden kaydırılmadı; kararınızı aşağıdaki tek tık çözüm seçenekleriyle uygulayın.')
+    : canDraftPlan
+      ? t(
+          'Takvim kendiliğinden kaydırılmadı. Plan Hazırlayan olarak farklı bir başlangıç tarihi seçip taslağı güncelleyebilir veya çakışma/hafta sonu onayı için Tesis Yöneticisine (TY) iletebilirsiniz.',
+          'Schedule was not shifted automatically. As Plan Preparer, you can select another start date and update the draft, or escalate to the Test Facility Manager (TFM) for conflict/weekend approval.'
+        )
+      : t(
+          'Takvim kendiliğinden kaydırılmadı; çakışma çözümü Tesis Yöneticisi (TY) yetkisindedir.',
+          'Schedule was not shifted automatically; conflict resolution requires Test Facility Manager (TFM) authorization.'
+        );
 
   const handleAction = async (conflictId, resolution) => {
     if (!onApplyResolution || isReadOnly) return;
@@ -101,7 +119,7 @@ export default function ConflictAlert({
               {title ? t(title) : hasCritical ? t('GLP kritik çakışması tespit edildi') : t('GLP hafta sonu / mesai uyarısı — karar destek seçenekleri')}
             </p>
             <p className={`text-xs ${hasCritical ? 'nl-conflict-subtitle text-[#7f1d1d]' : 'text-amber-800'}`}>
-              {t('Takvim kendiliğinden kaydırılmadı; kararınızı aşağıdaki tek tık çözüm seçenekleriyle uygulayın.')}
+              {subtitleText}
             </p>
           </div>
         </div>
@@ -212,7 +230,7 @@ export default function ConflictAlert({
                   </div>
                 )}
 
-                {(showNavigationLinks || isMissingInfo) && (c.study_code || c.study_id) && (
+                {(showNavigationLinks || isMissingInfo) && (c.study_code || (c.study_id && canOpenPlanning)) && (
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     {c.study_code && (
                       <button
@@ -222,14 +240,16 @@ export default function ConflictAlert({
                       >
                         <FileUp className="w-3.5 h-3.5 text-slate-500" />
                         <span>
-                          {t(
-                            'Numune & Çalışma Takip’te Düzenle / PDF Yükle',
-                            'Edit / Upload PDF in Sample & Study Tracking'
-                          )}
+                          {canEditSamples
+                            ? t(
+                                'Numune & Çalışma Takip’te Düzenle / PDF Yükle',
+                                'Edit / Upload PDF in Sample & Study Tracking'
+                              )
+                            : t('Numune & Çalışma Takip’te Görüntüle', 'View in Sample & Study Tracking')}
                         </span>
                       </button>
                     )}
-                    {c.study_id && (
+                    {c.study_id && canOpenPlanning && (
                       <button
                         type="button"
                         onClick={() => navigate('/planning', { state: { selectedStudyId: c.study_id } })}
@@ -239,6 +259,32 @@ export default function ConflictAlert({
                         <span>{t('Planlama & Takvimde Aç', 'Open in Planning & Calendar')}</span>
                       </button>
                     )}
+                  </div>
+                )}
+
+                {!showActions && canDraftPlan && onTryCleanDate && (
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    {suggestedCleanDate && (
+                      <button
+                        type="button"
+                        onClick={() => onTryCleanDate(suggestedCleanDate)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-md bg-slate-900 text-white hover:bg-slate-800 transition"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>
+                          {t(
+                            `Temiz Tarihi Formda Dene (${suggestedCleanDate})`,
+                            `Try Clean Date in Form (${suggestedCleanDate})`
+                          )}
+                        </span>
+                      </button>
+                    )}
+                    <span className="text-[11px] text-slate-500">
+                      {t(
+                        'Tek tık hafta sonu/çakışma onayı Tesis Yöneticisi (TY) yetkisindedir.',
+                        'One-click weekend/conflict approval requires Test Facility Manager (TFM) permission.'
+                      )}
+                    </span>
                   </div>
                 )}
 

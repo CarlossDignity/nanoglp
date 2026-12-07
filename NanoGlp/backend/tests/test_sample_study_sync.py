@@ -315,6 +315,10 @@ class SampleStudySync(unittest.TestCase):
             expiry_date="02.2029",
             storage_condition="New storage",
             requested_analysis="Corrected analysis",
+            extraction_polar=True,
+            extraction_polar_solvent=" 0.9% NaCl ",
+            extraction_non_polar=True,
+            extraction_non_polar_solvent=" Sesame Oil ",
             contacts=[{"name": "New Person", "email": "new@example.test"}],
         )
         response = self.put(payload)
@@ -322,8 +326,9 @@ class SampleStudySync(unittest.TestCase):
         with SessionLocal() as db:
             study, sample = db.get(Study, self.a.id), db.get(SampleRecord, self.sa.id)
             for src, dest in SHARED.items():
-                self.assertEqual(getattr(study, dest), payload[src].strip(), src)
-                self.assertEqual(getattr(sample, src), payload[src].strip(), src)
+                expected = payload[src].strip() if isinstance(payload[src], str) else payload[src]
+                self.assertEqual(getattr(study, dest), expected, src)
+                self.assertEqual(getattr(sample, src), expected, src)
             self.assertEqual(study.sponsor_contact, "New Person <new@example.test>")
         self.assertEqual(before, operational(snapshot()))
         fields, text = self.docx()
@@ -337,6 +342,8 @@ class SampleStudySync(unittest.TestCase):
             self.assertEqual(fields[label], value)
         self.assertIn("EXXON Sponsor", text)
         self.assertIn("new@example.test", text)
+        self.assertIn("0.9% NaCl", text)
+        self.assertIn("Sesame Oil", text)
         self.assertNotIn("OLD-LOT", text)
 
     def test_only_sent_fields_change_and_repeated_save_does_not_plan(self):

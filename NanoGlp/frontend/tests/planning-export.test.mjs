@@ -77,8 +77,17 @@ function onlyReads(f) {
   assert.ok(f.calls.every(c => ['/planning/templates', '/personnel/', '/samples', '/planning/calendar', '/planning/studies/1/schedule', '/planning/export-excel'].includes(c.url)));
 }
 
-test('weekly download normalizes Sunday to Monday and sends selected study; QA can download', async () => {
+test('weekly download normalizes Sunday to Monday and sends selected study; QA can download', async (t) => {
   const {view, f} = await open();
+  const scheduled = [];
+  const origSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (delay === 5000) {
+      scheduled.push(() => callback(...args));
+      return 0;
+    }
+    return origSetTimeout(callback, delay, ...args);
+  });
   try {
     await act(async () => { button(view, 'Haftalık Master Takvim').props.onClick(); });
     await act(async () => { named(view, 'Haftalık plan tarihi').props.onChange({target: {value: '2026-11-08'}});
@@ -88,6 +97,9 @@ test('weekly download normalizes Sunday to Monday and sends selected study; QA c
     assert.deepEqual(f.calls.at(-1).params, { view: 'weekly', target_date: '2026-11-02', study_code: 'XLS-A' });
     assert.equal(f.downloads[0].name, 'operasyon-plani-weekly-2026-11-02.xlsx');
     assert.match(f.blobs[0].type, /spreadsheetml.sheet/);
+    assert.deepEqual(f.revoked, [], 'blob URL must not be revoked synchronously before browser finishes saving');
+    assert.equal(scheduled.length, 1);
+    scheduled[0]();
     assert.deepEqual(f.revoked, ['blob:export-test']);
     onlyReads(f);
   } finally { view.unmount(); }

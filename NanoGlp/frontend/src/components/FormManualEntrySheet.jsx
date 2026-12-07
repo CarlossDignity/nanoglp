@@ -25,6 +25,7 @@ export default function FormManualEntrySheet({
   stepId = null,
   plannedDate = null,
   slots = [],
+  readOnly = false,
   onSaved,
   onClose,
   onDirtyChange,
@@ -95,9 +96,12 @@ export default function FormManualEntrySheet({
   }, [slots]);
 
   const entryBlockReason = useMemo(() => {
+    if (readOnly) {
+      return 'Bu ekran için Salt Okunur yetkiniz bulunmaktadır; ham veri girişi yapılamaz.';
+    }
     const blockedSlot = slots.find((s) => s.entry_blocked && s.entry_block_reason);
     return blockedSlot ? blockedSlot.entry_block_reason : '';
-  }, [slots]);
+  }, [slots, readOnly]);
 
   const sharedBatchError = useMemo(() => {
     const errs = result?.errors || [];
@@ -250,15 +254,17 @@ export default function FormManualEntrySheet({
           </p>
         </div>
 
-        <button
-          type="submit"
-          disabled={saving || Boolean(entryBlockReason)}
-          data-testid="manual-sheet-save-btn"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6941C6] disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          {entryBlockReason ? <Lock className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-          {saving ? 'Kaydediliyor…' : 'Kaydet'}
-        </button>
+        {!readOnly && (
+          <button
+            type="submit"
+            disabled={saving || Boolean(entryBlockReason)}
+            data-testid="manual-sheet-save-btn"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6941C6] disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            {entryBlockReason ? <Lock className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+            {saving ? 'Kaydediliyor…' : 'Kaydet'}
+          </button>
+        )}
       </div>
 
       {entryBlockReason && (

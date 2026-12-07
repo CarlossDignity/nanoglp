@@ -28,8 +28,10 @@ import {
 
 function ConflictsPage({ conflicts, onRefresh }) {
   const { t } = usePreferences();
-  const { isReadOnly, hasRole } = useAuth();
+  const { isReadOnly, hasRole, allowedMenus, canWriteScreen } = useAuth();
   const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
+  const canOpenPlanning = allowedMenus.includes('planning');
+  const canEditSamples = canWriteScreen('samples');
   const [activeTab, setActiveTab] = useState('CONFIRMED');
   const [reasonFilter, setReasonFilter] = useState('ALL');
   const [recomputing, setRecomputing] = useState(false);
@@ -148,6 +150,8 @@ function ConflictsPage({ conflicts, onRefresh }) {
           onApplyResolution={handleApplyResolution}
           isReadOnly={!canResolveConflicts}
           showNavigationLinks={true}
+          canOpenPlanning={canOpenPlanning}
+          canEditSamples={canEditSamples}
           title={t(
             `${confirmedConflicts.length} GERÇEK GLP ÇAKIŞMASI (ONAYLI BAŞLANGIÇ TARİHİ & ÇY)`,
             `${confirmedConflicts.length} CONFIRMED GLP CONFLICTS (CONFIRMED START DATE & SD)`

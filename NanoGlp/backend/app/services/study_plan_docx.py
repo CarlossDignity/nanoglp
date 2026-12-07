@@ -313,11 +313,11 @@ def _adapt_for_template(
     title_en = tpl.docx_title_en or tpl.title
     species_en = tpl.docx_species_en or tpl.species_label
 
-    polar = f"polar ({study.extraction_polar_solvent})" if study.extraction_polar_solvent else "polar (0.9% NaCl)"
+    polar = f"polar ({study.extraction_polar_solvent})" if study.extraction_polar_solvent else "polar (TBD)"
     non_polar = (
         f"non-polar ({study.extraction_non_polar_solvent})"
         if study.extraction_non_polar_solvent
-        else "non-polar (Cottonseed oil)"
+        else "non-polar (TBD)"
     )
     ctx = {
         "TEST_ITEM": test_item_name,
@@ -556,8 +556,27 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     fm083_doc = raw_map.get("FM083")
     fm083_sum = (fm083_doc.extracted_data or {}).get("summary") if fm083_doc and isinstance(fm083_doc.extracted_data, dict) else None
 
-    polar_label = "polar (0.9% NaCl)"
-    non_polar_label = "non-polar (Cottonseed oil)"
+    dmeta = getattr(study, "dossier_metadata", None) or {}
+    polar_flag = study.extraction_polar if study.extraction_polar is not None else (sample.extraction_polar if sample else None)
+    non_polar_flag = (
+        study.extraction_non_polar
+        if study.extraction_non_polar is not None
+        else (sample.extraction_non_polar if sample else None)
+    )
+    polar_solvent = value("extraction_polar_solvent", "extraction_polar_solvent", "extraction_polar_solvent")
+    non_polar_solvent = value("extraction_non_polar_solvent", "extraction_non_polar_solvent", "extraction_non_polar_solvent")
+    if polar_flag is False:
+        polar_solvent = "TBD"
+    if non_polar_flag is False:
+        non_polar_solvent = "TBD"
+    polar_label = f"polar ({polar_solvent})"
+    non_polar_label = f"non-polar ({non_polar_solvent})"
+    only_polar = polar_flag is True and non_polar_flag is False
+    only_non_polar = non_polar_flag is True and polar_flag is False
+    contact_surface_area = _val(
+        dmeta.get("contact_surface_area") or dmeta.get("surface_area_cm2"),
+        _val(dossier_fields.get("contact_surface_area"), dossier_fields.get("surface_area_cm2")),
+    )
     extraction_ratio_label = value("extraction_ratio", "extraction_ratio").replace("cm2/", "cm²/")
     extraction_temp_label = "37 ± 1"
     extraction_hours_label = "72 ± 2"
@@ -632,16 +651,60 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
         if "intracutaneous injection of" in txt and "extracts of the test item" in txt:
             if len(slots.pattern.findall(txt)) == 1:
                 slots.fill(p, [test_item_name])
+                if only_polar:
+                    _replace_text_in_paragraph(p, "polar and non-polar extracts", f"{polar_label} extract")
+                elif only_non_polar:
+                    _replace_text_in_paragraph(p, "polar and non-polar extracts", f"{non_polar_label} extract")
+                else:
+                    _replace_text_in_paragraph(
+                        p, "polar and non-polar extracts", f"{polar_label} and {non_polar_label} extracts"
+                    )
             else:
                 slots.fill(p, [polar_label, non_polar_label, test_item_name])
             continue
 
         if "solvent as cottonseed oil" in txt and "solvent as normal saline" in txt:
             slots.fill(p, ["non-polar", polar_label])
+            if only_polar:
+                vehicle_clause = f"the polar solvent ({polar_solvent}) can be used."
+            elif only_non_polar:
+                vehicle_clause = f"the non-polar solvent ({non_polar_solvent}) can be used."
+            else:
+                vehicle_clause = (
+                    f"the non-polar solvent ({non_polar_solvent}) and polar solvent ({polar_solvent}) can be used."
+                )
+            _replace_text_in_paragraph(
+                p,
+                "the non-polar solvent as cottonseed oil and polar solvent as normal saline can be used.",
+                vehicle_clause,
+            )
             continue
 
         if "Preparation of test item to Intracutaneous Reactivity Test of" in txt:
             slots.fill(p, [test_item_name, extraction_ratio_label, test_item_name])
+            if only_polar:
+                extract_solvents_clause = f"using {polar_label} solvent at a rate of "
+            elif only_non_polar:
+                extract_solvents_clause = f"using {non_polar_label} solvent at a rate of "
+            else:
+                extract_solvents_clause = f"using {non_polar_label} and {polar_label} solvents at a rate of "
+            _replace_text_in_paragraph(
+                p,
+                "using a nonpolar and polar solvent at a rate of ",
+                extract_solvents_clause,
+            )
+            # Remove hardcoded reference syringe surface-area breakdown; use study-specific value or TBD.
+            m_area = re.search(
+                r"patient\s+The total contact surface area is approximately\s+67[,.]25\s*cm²\s*\([^)]*\)\s*,?\s*and the extraction process will be carried out accordingly\.",
+                p.text,
+            )
+            if m_area:
+                _replace_span_in_paragraph(
+                    p,
+                    m_area.start(),
+                    m_area.end(),
+                    f"patient. The total contact surface area is {contact_surface_area}, and the extraction process will be carried out accordingly.",
+                )
             continue
         if "Preparation of the test item extract" in txt and "shaking water bath" in txt:
             slots.fill(
@@ -745,6 +808,13 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
                 "Date of Manufacture": mfg_date,
                 "Date of Expiry": exp_date,
             }
+            # Remove the duplicate "Storage condition" row from the base template while preserving table formatting.
+            storage_rows = [r for r in t.rows if r.cells[0].text.strip() == "Storage condition"]
+            if len(storage_rows) > 1:
+                for dup_row in storage_rows[:-1]:
+                    parent = dup_row._tr.getparent()
+                    if parent is not None:
+                        parent.remove(dup_row._tr)
             for row in t.rows:
                 lbl = row.cells[0].text.strip()
                 if lbl in item_map:

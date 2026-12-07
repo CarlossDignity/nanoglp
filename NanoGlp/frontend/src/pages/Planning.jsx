@@ -171,6 +171,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     () => location.state?.sampleToPlan?.dates?.start || location.state?.sampleToPlan?.planned_start || ''
   );
   const [livePreview, setLivePreview] = useState(null);
+  const [lastCleanDate, setLastCleanDate] = useState(null);
   const [loadingLivePreview, setLoadingLivePreview] = useState(false);
   const [livePreviewError, setLivePreviewError] = useState(null);
   const [activeSds, setActiveSds] = useState(() => prefill?.sd_resolution?.active_sds || []);
@@ -432,7 +433,10 @@ export default function Planning({ onScheduled, mode = 'all' }) {
           ...(selectedSdId ? { study_director_id: parseInt(selectedSdId, 10) } : {}),
           find_clean_suggestion: true,
         });
-        if (isCurrent()) setLivePreview(res.data || null);
+        if (isCurrent()) {
+          setLivePreview(res.data || null);
+          setLastCleanDate(res.data?.suggested_clean_date || null);
+        }
       } catch (err) {
         if (!isCurrent()) return;
         setLivePreview(null);
@@ -464,6 +468,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     setPrefill(null);
     selectionVersion.current += 1;
     setResult(null);
+    setLastCleanDate(null);
     setStudyCode('');
     setStartDate('');
     setSelectedSdId('');
@@ -591,7 +596,12 @@ export default function Planning({ onScheduled, mode = 'all' }) {
         );
         setIsFormOpen(false);
       } else {
-        setResolutionNotice(`'${res.data?.study_code || studyCode.trim()}' taslak planı (DRAFT) kaydedildi.`);
+        setResolutionNotice(
+          t(
+            `'${res.data?.study_code || studyCode.trim()}' taslak planı (DRAFT) kaydedildi.`,
+            `Draft plan (DRAFT) saved for '${res.data?.study_code || studyCode.trim()}'.`
+          )
+        );
       }
       if (res.data?.acclimatization_start_date) {
         setDailyDate(res.data.acclimatization_start_date);
@@ -762,6 +772,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const handleSelectStudyCard = (st) => {
     selectionVersion.current += 1;
     setLivePreview(null);
+    setLastCleanDate(null);
     if (prefill && prefill.study_code !== st.study_code) setPrefill(null);
     if (st?.study_id !== result?.study_id) {
       setBioRevisionPreview(null);
@@ -1406,7 +1417,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   {startDate ? ` · Gün 0: ${startDate}` : ''}
                 </span>
               )}
-              <span>{isFormOpen ? 'Paneli Daralt' : 'Formu Aç'}</span>
+              <span>{isFormOpen ? t('Paneli Daralt', 'Collapse Panel') : t('Formu Aç', 'Open Form')}</span>
             </div>
           </button>
 
@@ -1783,13 +1794,32 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               conflicts={result.conflicts}
               steps={result.steps}
               isReadOnly={!canResolveConflicts}
+              canDraftPlan={canDraftPlan && result.study_status === 'DRAFT'}
+              suggestedCleanDate={
+                livePreview?.suggested_clean_date ||
+                lastCleanDate ||
+                result.conflicts
+                  ?.flatMap((c) => c.resolutions || [])
+                  .find((r) => r?.suggested_date || r?.target_date)?.suggested_date ||
+                result.conflicts
+                  ?.flatMap((c) => c.resolutions || [])
+                  .find((r) => r?.suggested_date || r?.target_date)?.target_date ||
+                null
+              }
+              onTryCleanDate={(cleanDate) => {
+                setIsFormOpen(true);
+                setStartDate(cleanDate);
+                runLivePreview(cleanDate);
+              }}
               onApplyResolution={handleApplyResolution}
               title={
                 result.critical_conflicts > 0
-                  ? `${result.study_code}: ${result.critical_conflicts} kritik çakışma — tek tık çözüm seçin`
-                  : `${result.study_code}: ${
-                      result.warning_conflicts || result.total_conflicts
-                    } HAFTA SONU / MESAİ UYARISI — KARAR DESTEK SEÇENEKLERİ`
+                  ? canResolveConflicts
+                    ? `${result.study_code}: ${result.critical_conflicts} kritik çakışma — tek tık çözüm seçin`
+                    : `${result.study_code}: ${result.critical_conflicts} kritik çakışma tespit edildi`
+                  : canResolveConflicts
+                    ? `${result.study_code}: ${result.warning_conflicts || result.total_conflicts} HAFTA SONU / MESAİ UYARISI — KARAR DESTEK SEÇENEKLERİ`
+                    : `${result.study_code}: ${result.warning_conflicts || result.total_conflicts} HAFTA SONU / MESAİ UYARISI`
               }
             />
           ) : (
@@ -2216,7 +2246,8 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               <GanttChart
                 steps={result.steps}
                 conflictStepIds={conflictStepIds}
-                mode={hasConflicts ? 'conflict' : 'draft'}
+                mode={hasConflicts ? 'conflict' : result.study_status === 'DRAFT' ? 'draft' : null}
+                studyStatus={result.study_status}
                 conflictCount={result.total_conflicts}
               />
             </div>

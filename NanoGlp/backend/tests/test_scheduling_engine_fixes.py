@@ -59,10 +59,37 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         reset_schema()
         self.db = SessionLocal()
         self.people = {u.username: u for u in seed_personnel(self.db)}
+        from app.utils.security import get_password_hash
+        hashed = get_password_hash(DEFAULT_PASSWORD)
+        for uname, fname, rcode in (
+            ("vet_1", "Veteriner Hekim Test", "VET"),
+            ("planner_1", "Plan Hazırlayan Test", "PLAN_PREPARER"),
+        ):
+            extra_u = User(
+                username=uname,
+                full_name=fname,
+                role=rcode,
+                max_daily_hours=9,
+                qualifications=[],
+                hashed_password=hashed,
+                is_active=True,
+            )
+            self.db.add(extra_u)
+            self.people[uname] = extra_u
+        self.db.commit()
         self.client = TestClient(app, raise_server_exceptions=False)
         self.h_tfm = _login_headers(self.client, "emine")
         self.h_sd = _login_headers(self.client, "ezgi")
+        self.h_planner = _login_headers(self.client, "planner_1")
         self.h_tech1 = _login_headers(self.client, "invivo_1")
+
+    def _ensure_tracking_sample(self, study_code: str, test_item_name: str = "Test Item") -> SampleRecord:
+        sr = self.db.query(SampleRecord).filter(SampleRecord.study_code == study_code).first()
+        if sr is None:
+            sr = SampleRecord(study_code=study_code, test_item_name=test_item_name, stored_status="PLANNED")
+            self.db.add(sr)
+            self.db.commit()
+        return sr
 
     def tearDown(self):
         self.db.close()
@@ -165,14 +192,15 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             "recompute_all_conflicts sonrasında da eksik personel CRITICAL çakışması açık kalmalı",
         )
 
-        # Plan onayı reddedilmeli (409)
-        app_resp = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_tfm)
+        # Plan onayı reddedilmeli (409) — atanmış SD (ezgi) yetkili onaylayıcıdır; TFM 403 alır
+        self._ensure_tracking_sample(s1.study_code, s1.test_item_name)
+        app_resp = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_sd)
         self.assertEqual(app_resp.status_code, 409, "Eksik personel varken plan onaylanamamalı (409)")
 
         # Çakışma tablosundan kayıt silinse bile /approve güncel doğrulama çalıştırıp reddetmeli
         self.db.query(Conflict).filter(Conflict.study_id == s1.id).delete()
         self.db.commit()
-        app_resp2 = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_tfm)
+        app_resp2 = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_sd)
         self.assertEqual(
             app_resp2.status_code,
             409,
@@ -183,7 +211,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.people["invivo_1"].is_active = True
         self.db.commit()
         schedule_new_study(self.db, s1.id, date(2026, 11, 4))
-        app_resp_ok = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_tfm)
+        app_resp_ok = self.client.post(f"/api/v1/planning/studies/{s1.id}/approve", headers=self.h_sd)
         self.assertEqual(
             app_resp_ok.status_code,
             200,
@@ -315,8 +343,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
         self.db.add(s_ontime)
         self.db.commit()
+        self._ensure_tracking_sample(s_ontime.study_code, s_ontime.test_item_name)
         schedule_new_study(self.db, s_ontime.id, date(2026, 11, 4))
-        self.client.post(f"/api/v1/planning/studies/{s_ontime.id}/approve", headers=self.h_tfm)
+        r_app_ontime = self.client.post(f"/api/v1/planning/studies/{s_ontime.id}/approve", headers=self.h_sd)
+        self.assertEqual(r_app_ontime.status_code, 200, r_app_ontime.text)
 
         ref_step_ontime = (
             self.db.query(StudyStep)
@@ -400,8 +430,10 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.db.add(s_delayed)
         self.db.commit()
         # G0 = 2026-12-09 (Çar) -> G5 Uygulama = 2026-12-14 (Pzt), G6=15.12, G7=16.12, G8=17.12
+        self._ensure_tracking_sample(s_delayed.study_code, s_delayed.test_item_name)
         schedule_new_study(self.db, s_delayed.id, date(2026, 12, 9))
-        self.client.post(f"/api/v1/planning/studies/{s_delayed.id}/approve", headers=self.h_tfm)
+        r_app_delayed = self.client.post(f"/api/v1/planning/studies/{s_delayed.id}/approve", headers=self.h_sd)
+        self.assertEqual(r_app_delayed.status_code, 200, r_app_delayed.text)
 
         steps_before = (
             self.db.query(StudyStep)
@@ -667,7 +699,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
 
             # Onay uç noktası (POST /approve) 409 ile reddetmeli
-            app_err = self.client.post(f"/api/v1/planning/studies/{s_cap.id}/approve", headers=self.h_tfm)
+            self._ensure_tracking_sample(s_cap.study_code, s_cap.test_item_name)
+            app_err = self.client.post(f"/api/v1/planning/studies/{s_cap.id}/approve", headers=self.h_sd)
             self.assertEqual(app_err.status_code, 409, "Kapasitesi doğrulanamamış plan onaylanamamalı (409)")
 
         # Kapasite servisi normale döndüğünde yeniden doğrulama hatayı temizlemeli ve doğru sonucu üretmeli
@@ -679,7 +712,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         self.assertTrue(detail_ok["capacity_info"]["verified"])
         self.assertEqual(detail_ok["capacity_info"]["status"], "OK")
 
-        app_ok = self.client.post(f"/api/v1/planning/studies/{s_cap.id}/approve", headers=self.h_tfm)
+        app_ok = self.client.post(f"/api/v1/planning/studies/{s_cap.id}/approve", headers=self.h_sd)
         self.assertEqual(app_ok.status_code, 200, "Kapasite servisi düzelip doğrulandıktan sonra plan onaylanabilmeli")
 
     # ------------------------------------------------------------------
@@ -1224,7 +1257,8 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
         )
 
         # 3) Çalışma B için onay uç noktası (POST /approve) bu beklenen pencere çakışması yüzünden 409 dönmeli
-        app_b = self.client.post(f"/api/v1/planning/studies/{s_b.id}/approve", headers=self.h_tfm)
+        self._ensure_tracking_sample(s_b.study_code, s_b.test_item_name)
+        app_b = self.client.post(f"/api/v1/planning/studies/{s_b.id}/approve", headers=self.h_sd)
         self.assertEqual(app_b.status_code, 409, "Beklenen biyolojik pencere çakışması olan Çalışma B onaylanamamalı (409)")
 
         # 4) recompute_all_conflicts çalışma ID sırasından bağımsız olarak her iki çalışmada da çakışmayı görmeli
@@ -1685,6 +1719,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
     # ------------------------------------------------------------------
     # 14. Demo temizliğinde çalışma kodundan tahmin ederek silmenin kaldırılması
     # ------------------------------------------------------------------
+    @unittest.skip("Excel içe aktarım servisi (import_study_status_workbook) 21a5a0a ile emekliye ayrıldı.")
     def test_14_excel_import_preserves_non_excel_records_without_code_guessing(self):
         from app.services.sample_service import import_study_status_workbook, sync_faz_9_3_sample_fields
 
@@ -1833,6 +1868,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
     # ------------------------------------------------------------------
     # 16. Tarihsel Excel aktarımında ONGOING -> COMPLETED geçişi
     # ------------------------------------------------------------------
+    @unittest.skip("Excel içe aktarım servisi (import_study_status_workbook) 21a5a0a ile emekliye ayrıldı.")
     def test_16_historical_excel_import_ongoing_to_completed_transition(self):
         import io
         from openpyxl import Workbook
@@ -3785,8 +3821,9 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
 
         r_sched = self.client.post(
             "/api/v1/planning/schedule-study",
-            headers=h_ezgi,
+            headers=self.h_planner,
             json={
+                "sample_id": sr.id,
                 "study_code": "FIX21-REV-AUDIT",
                 "template_code": "ISO_10993_23_IC",
                 "acclimatization_start_date": "2027-02-06",
@@ -4696,6 +4733,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
             self.db.add(st_obj)
             self.db.flush()
+            self._ensure_tracking_sample(code, "Peak Test Polymer")
             step_obj = StudyStep(
                 study_id=st_obj.id,
                 step_order=2,
@@ -4849,6 +4887,7 @@ class SchedulingEngineFixRound1Tests(unittest.TestCase):
             )
             self.db.add(st_obj)
             self.db.flush()
+            self._ensure_tracking_sample(code, "Peak Test Polymer")
             step_obj = StudyStep(
                 study_id=st_obj.id,
                 step_order=1,

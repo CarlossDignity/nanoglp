@@ -18,7 +18,7 @@ import { fmtMinutes, fmtTime, todayISO, ROLE_LABEL } from '../utils/format';
 
 const emptyForm = { full_name: '', role: 'TECHNICIAN', qualifications: '', max_daily_hours: 9 };
 const DAY_SHORT_TR = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
-const EXCLUDED_WORKLOAD_ROLES = new Set(['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE']);
+const EXCLUDED_WORKLOAD_ROLES = new Set(['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE', 'TFM', 'PLAN_PREPARER', 'PLANNING_COORDINATOR']);
 
 function addDaysISO(isoDate, delta) {
   const [y, m, d] = isoDate.split('-').map(Number);

@@ -654,6 +654,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                       stepId={activePageSlots[0]?.step_id || null}
                       plannedDate={activePageSlots[0]?.planned_date || null}
                       slots={activePageSlots}
+                      readOnly={!canUploadOrEnter}
                       onDirtyChange={setEntrySheetDirty}
                       onSaved={() => {
                         setEntrySheetDirty(false);
@@ -1324,38 +1325,42 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                     {overview.raw_data_and_scans_complete ? <FileDown className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
                     Taslak Rapor İndir (.docx)
                   </button>
-                  <button
-                    type="button"
-                    data-testid="complete-study-btn"
-                    onClick={handleCompleteStudy}
-                    disabled={!overview.raw_data_and_scans_complete || Boolean(busy) || study.status === 'COMPLETED'}
-                    title={
-                      overview.raw_data_and_scans_complete
-                        ? 'Çalışmayı Sonlandır'
-                        : 'Eksik ham veri veya yüklenmemiş tarama (PDF) varken çalışma sonlandırılamaz.'
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
-                      overview.raw_data_and_scans_complete
-                        ? 'bg-[#027A48] text-white hover:bg-[#05603A]'
-                        : 'border border-[#FECDCA] bg-[#FEF3F2] text-[#B42318] opacity-70 cursor-not-allowed'
-                    }`}
-                  >
-                    {overview.raw_data_and_scans_complete ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                    {study.status === 'COMPLETED' ? 'Çalışma Tamamlandı' : 'Çalışmayı Sonlandır'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleFinalRelease}
-                    disabled={Boolean(busy)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold ${
-                      overview.can_release_final_report
-                        ? 'bg-[#7F56D9] text-white hover:bg-[#6941C6]'
-                        : 'border border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]'
-                    }`}
-                  >
-                    {overview.can_release_final_report ? <ShieldCheck className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                    Nihai Raporu Serbest Bırak
-                  </button>
+                  {canManageReport && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="complete-study-btn"
+                        onClick={handleCompleteStudy}
+                        disabled={!overview.raw_data_and_scans_complete || Boolean(busy) || study.status === 'COMPLETED'}
+                        title={
+                          overview.raw_data_and_scans_complete
+                            ? 'Çalışmayı Sonlandır'
+                            : 'Eksik ham veri veya yüklenmemiş tarama (PDF) varken çalışma sonlandırılamaz.'
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
+                          overview.raw_data_and_scans_complete
+                            ? 'bg-[#027A48] text-white hover:bg-[#05603A]'
+                            : 'border border-[#FECDCA] bg-[#FEF3F2] text-[#B42318] opacity-70 cursor-not-allowed'
+                        }`}
+                      >
+                        {overview.raw_data_and_scans_complete ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                        {study.status === 'COMPLETED' ? 'Çalışma Tamamlandı' : 'Çalışmayı Sonlandır'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFinalRelease}
+                        disabled={Boolean(busy)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                          overview.can_release_final_report
+                            ? 'bg-[#7F56D9] text-white hover:bg-[#6941C6]'
+                            : 'border border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]'
+                        }`}
+                      >
+                        {overview.can_release_final_report ? <ShieldCheck className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                        Nihai Raporu Serbest Bırak
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1417,29 +1422,31 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                           <div className="text-xs font-semibold text-[#101828]">{doc.label}</div>
                           <div className="text-[11px] text-[#667085]">{doc.verified ? doc.filename : 'Yüklenmedi'}</div>
                         </div>
-                        <label className="cursor-pointer rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#344054]">
-                          Yükle
-                          <input
-                            type="file"
-                            accept=".pdf,.doc,.docx"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const f = e.target.files?.[0];
-                              if (!f) return;
-                              setBusy(`${doc.form_code} yükleniyor…`);
-                              try {
-                                await uploadStudyRawForm(study.id, doc.form_code, f);
-                                setNotice(`${doc.label} yüklendi.`);
-                                await loadAll();
-                              } catch (err) {
-                                setError(extractError(err, 'Destek belgesi yüklenemedi.'));
-                              } finally {
-                                setBusy('');
-                                e.target.value = '';
-                              }
-                            }}
-                          />
-                        </label>
+                        {canManageReport && (
+                          <label className="cursor-pointer rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#344054]">
+                            Yükle
+                            <input
+                              type="file"
+                              accept=".pdf,.doc,.docx"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                setBusy(`${doc.form_code} yükleniyor…`);
+                                try {
+                                  await uploadStudyRawForm(study.id, doc.form_code, f);
+                                  setNotice(`${doc.label} yüklendi.`);
+                                  await loadAll();
+                                } catch (err) {
+                                  setError(extractError(err, 'Destek belgesi yüklenemedi.'));
+                                } finally {
+                                  setBusy('');
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1458,31 +1465,37 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Müşteri Onaylayan Adı"
-                    value={custApprover}
-                    onChange={(e) => setCustApprover(e.target.value)}
-                    className="rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
-                  />
-                  <input
-                    type="text"
-                    required
-                    placeholder="Onay Referansı (E-posta / Belge No)"
-                    value={custRef}
-                    onChange={(e) => setCustRef(e.target.value)}
-                    className="rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!overview.internal_verification_ready || Boolean(busy)}
-                    className="rounded-lg bg-[#101828] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D2939] disabled:opacity-40"
-                  >
-                    Müşteri Taslak Onayını Kaydet
-                  </button>
-                </div>
+                {canManageReport ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Müşteri Onaylayan Adı"
+                      value={custApprover}
+                      onChange={(e) => setCustApprover(e.target.value)}
+                      className="rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      placeholder="Onay Referansı (E-posta / Belge No)"
+                      value={custRef}
+                      onChange={(e) => setCustRef(e.target.value)}
+                      className="rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!overview.internal_verification_ready || Boolean(busy)}
+                      className="rounded-lg bg-[#101828] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D2939] disabled:opacity-40"
+                    >
+                      Müşteri Taslak Onayını Kaydet
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#667085]">
+                    Bu ekran salt okunur olarak görüntülenmektedir; müşteri taslak onayı ve rapor serbest bırakma işlemleri yetkili Çalışma Yöneticisi veya Tesis Yöneticisi tarafından yapılır.
+                  </p>
+                )}
               </form>
             </div>
           )}

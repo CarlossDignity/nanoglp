@@ -69,7 +69,9 @@ class SampleIn(BaseModel):
     storage_condition: Optional[str] = None
     sample_note: Optional[str] = None
     manufacture_date: Optional[str] = None
+    extraction_polar: Optional[bool] = None
     extraction_polar_solvent: Optional[str] = None
+    extraction_non_polar: Optional[bool] = None
     extraction_non_polar_solvent: Optional[str] = None
     study_director_name: Optional[str] = None
     apply_to_related: bool = False
@@ -213,7 +215,8 @@ def update_sample(
     _check_edit_perms(data, perms)
     try:
         changed = ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
-        study_changed = ss.sync_sample_shared_fields(db, sample, data)
+        sync_keys = set(data.keys()) | set(changed)
+        study_changed = ss.sync_sample_shared_fields(db, sample, sync_keys)
         propagated: List[str] = []
         trm_changes = {k: v for k, v in data.items() if k in ss.TRM_FIELDS}
         if payload.apply_to_related and trm_changes and sample.test_item_code:
@@ -224,7 +227,7 @@ def update_sample(
             )
             for other in related:
                 related_changed = ss.apply_field_updates(other, trm_changes, ss.TRM_FIELDS)
-                related_study_changed = ss.sync_sample_shared_fields(db, other, trm_changes)
+                related_study_changed = ss.sync_sample_shared_fields(db, other, set(trm_changes.keys()) | set(related_changed))
                 if related_changed or related_study_changed:
                     propagated.append(other.study_code)
         if "lab_arrival_date" in changed and sample.lab_arrival_date and (sample.stored_status or "").upper() in ("", "EXPECTED"):

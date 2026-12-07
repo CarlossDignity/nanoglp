@@ -73,6 +73,7 @@ def calculate_personnel_workload(
     personnel_id: int,
     target_date: date,
     study_steps_override: Optional[Tuple[Study, List[StudyStep]]] = None,
+    exclude_study_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     SALT-OKUNUR iş yükü hesabı: Personelin hedef gündeki aktif görevlerinin o güne düşen
@@ -94,6 +95,8 @@ def calculate_personnel_workload(
             StudyStep.planned_end >= day_start,
         )
     )
+    if exclude_study_id is not None and exclude_study_id > 0:
+        query = query.filter(StudyStep.study_id != exclude_study_id)
     if study_steps_override is not None:
         ov_study, _ = study_steps_override
         query = query.filter(StudyStep.study_id != ov_study.id)
@@ -436,7 +439,10 @@ def _assign_roles(
                 for ex in existing_steps
                 if user.id in existing_assignees[ex.id]
             )
-            load = sum(calculate_personnel_workload(db, user.id, d)["total_minutes"] for d in days)
+            load = sum(
+                calculate_personnel_workload(db, user.id, d, exclude_study_id=study.id)["total_minutes"]
+                for d in days
+            )
             return locked_busy, total_busy, load, user.id
 
         assignment[role] = min(candidates, key=score)
@@ -2047,7 +2053,7 @@ def schedule_new_study(
                     if free_candidates:
                         chosen = min(
                             free_candidates,
-                            key=lambda u: (calculate_personnel_workload(db, u.id, start.date())["total_minutes"], u.id),
+                            key=lambda u: (calculate_personnel_workload(db, u.id, start.date(), exclude_study_id=study.id)["total_minutes"], u.id),
                         )
                         step_assignees.append(chosen)
                         continue
@@ -4031,16 +4037,18 @@ def classify_conflict_record(
             }
         )
 
-    study_missing_start = (
-        sample is not None
-        and sample.experiment_start_date is None
-        and not meta.get("start_date_confirmed")
+    has_study_start = bool(
+        (study is not None and (study.acclimatization_start_date is not None or study.target_start_date is not None))
+        or (sample is not None and (sample.planned_start is not None or sample.experiment_start_date is not None))
+        or meta.get("start_date_confirmed")
     )
-    rel_missing_start = (
-        related_sample is not None
-        and related_sample.experiment_start_date is None
-        and not rel_meta.get("start_date_confirmed")
+    study_missing_start = sample is not None and not has_study_start
+    has_rel_start = bool(
+        (related_study is not None and (related_study.acclimatization_start_date is not None or related_study.target_start_date is not None))
+        or (related_sample is not None and (related_sample.planned_start is not None or related_sample.experiment_start_date is not None))
+        or rel_meta.get("start_date_confirmed")
     )
+    rel_missing_start = related_sample is not None and not has_rel_start
     if study_missing_start or rel_missing_start:
         reasons.append(
             {
@@ -4438,7 +4446,7 @@ def _simulate_schedule_once(
                     if free_candidates:
                         chosen = min(
                             free_candidates,
-                            key=lambda u: (calculate_personnel_workload(db, u.id, start.date())["total_minutes"], u.id),
+                            key=lambda u: (calculate_personnel_workload(db, u.id, start.date(), exclude_study_id=temp_study.id)["total_minutes"], u.id),
                         )
                         step_assignees.append(chosen)
                         continue

@@ -736,6 +736,20 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     physical_state = _translate_appearance_en(value("physical_state", "physical_state"))
     sterility = _translate_sterility_en(value("sterility", "sterility"))
     extraction_ratio = value("extraction_ratio", "extraction_ratio").replace("cm²/ml", "cm2/mL").replace("cm²/mL", "cm2/mL")
+    polar_flag = getattr(study, "extraction_polar", None)
+    if polar_flag is None and sample is not None:
+        polar_flag = getattr(sample, "extraction_polar", None)
+    nonpolar_flag = getattr(study, "extraction_non_polar", None)
+    if nonpolar_flag is None and sample is not None:
+        nonpolar_flag = getattr(sample, "extraction_non_polar", None)
+    polar_solvent_name = value("extraction_polar_solvent", "extraction_polar_solvent", "extraction_polar_solvent")
+    nonpolar_solvent_name = value(
+        "extraction_non_polar_solvent", "extraction_non_polar_solvent", "extraction_non_polar_solvent"
+    )
+    if polar_flag is False:
+        polar_solvent_name = "TBD"
+    if nonpolar_flag is False:
+        nonpolar_solvent_name = "TBD"
 
     raw_intended_use = _val(dmeta.get("intended_use"), dossier_fields.get("intended_use"))
     is_raw_english = bool(
@@ -1039,6 +1053,11 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         for r_idx, vals in enumerate(ext_rows, 1):
             if r_idx < len(t_ext.rows):
                 row = t_ext.rows[r_idx]
+                lbl_ext = row.cells[0].text.strip().lower()
+                if "non-polar" in lbl_ext:
+                    _set_cell_val(row.cells[1], nonpolar_solvent_name)
+                elif "polar" in lbl_ext:
+                    _set_cell_val(row.cells[1], polar_solvent_name)
                 for c_offset, val in enumerate(vals, 2):
                     _set_cell_val(row.cells[c_offset], val)
 
@@ -1155,6 +1174,16 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         by_animal = fm219_sum.get("by_animal", {}) if fm219_sum else {}
         for r_idx in range(1, len(t18.rows) - 1):
             cells = t18.rows[r_idx].cells
+            sample_txt = cells[2].text.strip()
+            sample_low = sample_txt.lower()
+            if "test item extract in" in sample_low and "normal saline" in sample_low:
+                _set_cell_val(cells[2], f"Test item extract in {polar_solvent_name}")
+            elif "normal saline" in sample_low and "solvent control" in sample_low:
+                _set_cell_val(cells[2], f"{polar_solvent_name} (solvent control)")
+            elif "test item extract in" in sample_low and "cottonseed oil" in sample_low:
+                _set_cell_val(cells[2], f"Test item extract in {nonpolar_solvent_name}")
+            elif "cottonseed oil" in sample_low and "solvent control" in sample_low:
+                _set_cell_val(cells[2], f"{nonpolar_solvent_name} (solvent control)")
             if raw_verification_trace is not None:
                 animal = cells[0].text.strip().zfill(2)
                 record = by_animal.get(animal, {})
@@ -1179,6 +1208,10 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     for t_idx, anim, sys_kind in skin_table_specs:
         if t_idx < len(doc.tables):
             tbl = doc.tables[t_idx]
+            if tbl.rows and len(tbl.rows[0].cells) >= 5:
+                ctrl_lbl = polar_solvent_name if sys_kind == "polar" else nonpolar_solvent_name
+                _set_cell_val(tbl.rows[0].cells[3], f"{ctrl_lbl} Control E")
+                _set_cell_val(tbl.rows[0].cells[4], f"{ctrl_lbl} Control O")
             for r_idx in range(1, len(tbl.rows)):
                 t_lbl = tbl.rows[r_idx].cells[1].text.strip()
                 rec = fm180_lookup.get((anim, t_lbl))
@@ -1216,6 +1249,9 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
 
     if len(doc.tables) > 31:
         t31 = doc.tables[31]
+        if t31.rows and len(t31.rows[0].cells) >= 5:
+            _set_cell_val(t31.rows[0].cells[2], f"{polar_solvent_name} Control")
+            _set_cell_val(t31.rows[0].cells[4], f"{nonpolar_solvent_name} Control")
         for r_idx, key in ((1, "animal_01"), (2, "animal_02"), (3, "animal_03"), (4, "overall_mean")):
             vals = skin_calc.get(key) or ["TBD"] * 4
             for c_idx, v in enumerate(vals, 1):
@@ -1292,12 +1328,12 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         if sec13:
             return (
                 f"For the polar extraction system, the mean reaction score was {m_pe} for the polar test item extract "
-                f"and {m_pc} for the corresponding Normal Saline solvent control. Accordingly, the Final Polar Score was "
+                f"and {m_pc} for the corresponding {polar_solvent_name} solvent control. Accordingly, the Final Polar Score was "
                 f"{fp} ({m_pe} − {m_pc} = {fp})."
             )
         return (
             f"For the polar extraction system, the mean reaction scores for the test item extract and the corresponding "
-            f"Normal Saline control were {m_pe} and {m_pc}, respectively, resulting in a Final Polar Score of {fp}."
+            f"{polar_solvent_name} control were {m_pe} and {m_pc}, respectively, resulting in a Final Polar Score of {fp}."
         )
 
     def _nonpolar_mean_sentence(sec13: bool = False) -> str:
@@ -1306,12 +1342,12 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         if sec13:
             return (
                 f"For the non-polar extraction system, the mean reaction score was {m_npe} for the non-polar test item extract "
-                f"and {m_npc} for the corresponding Cottonseed Oil solvent control. Accordingly, the Final Non-polar Score was "
+                f"and {m_npc} for the corresponding {nonpolar_solvent_name} solvent control. Accordingly, the Final Non-polar Score was "
                 f"{fnp} ({m_npe} − {m_npc} = {fnp})."
             )
         return (
             f"For the non-polar extraction system, the mean reaction scores for the test item extract and the corresponding "
-            f"Cottonseed Oil control were {m_npe} and {m_npc}, respectively, resulting in a Final Non-polar Score of {fnp}."
+            f"{nonpolar_solvent_name} control were {m_npe} and {m_npc}, respectively, resulting in a Final Non-polar Score of {fnp}."
         )
 
     def _criterion_comparison_sentence(short_iso: bool = False) -> str:
@@ -1430,7 +1466,26 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             _replace_text_in_paragraph(p, "07.09.2026", hadyek_dt)
         elif "extracted at a ratio of 6 cm2/mL" in txt:
             _replace_text_in_paragraph(p, "6 cm2/mL", extraction_ratio)
+            _replace_text_in_paragraph(p, "cottonseed oil", nonpolar_solvent_name)
+            _replace_text_in_paragraph(p, "Normal saline", polar_solvent_name)
             _replace_text_in_paragraph(p, "72 hr and 38 minutes", fm225_dur)
+        elif txt.startswith("Test article preparation:") and "cottonseed oil" in txt and "normal saline" in txt:
+            _replace_text_in_paragraph(p, "cottonseed oil", nonpolar_solvent_name)
+            _replace_text_in_paragraph(p, "normal saline", polar_solvent_name)
+        elif "Cottonseed oil (the non-polar solvent) and Normal Saline (the polar solvent)" in txt:
+            _replace_text_in_paragraph(p, "Cottonseed oil", nonpolar_solvent_name)
+            _replace_text_in_paragraph(p, "Normal Saline", polar_solvent_name)
+        elif txt == "Normal Saline solvent control;":
+            _replace_text_in_paragraph(p, "Normal Saline", polar_solvent_name)
+        elif txt == "Cottonseed Oil solvent control.":
+            _replace_text_in_paragraph(p, "Cottonseed Oil", nonpolar_solvent_name)
+        elif "Normal Saline solvent control" in txt and "Cottonseed Oil solvent control" in txt and "No erythema or oedema" not in txt:
+            _replace_text_in_paragraph(p, "Normal Saline", polar_solvent_name, count=-1)
+            _replace_text_in_paragraph(p, "Cottonseed Oil", nonpolar_solvent_name, count=-1)
+        elif txt == "Final Polar Score = Mean Polar Test Item Extract Score − Mean Normal Saline Control Score":
+            _replace_text_in_paragraph(p, "Normal Saline", polar_solvent_name)
+        elif txt == "Final Non-polar Score = Mean Non-polar Test Item Extract Score − Mean Cottonseed Oil Control Score":
+            _replace_text_in_paragraph(p, "Cottonseed Oil", nonpolar_solvent_name)
         elif "approximately 11.20 mL of extract was obtained" in txt:
             if fm225_sum:
                 _replace_text_in_paragraph(p, "11.20 mL", fm225_vol)
@@ -1487,20 +1542,21 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         elif txt == "No erythema or oedema was observed at any evaluated injection site in any animal for the polar test item extract, Normal Saline solvent control, non-polar test item extract or Cottonseed Oil solvent control.":
             if polar_complete and nonpolar_complete:
                 if m_pe == "0" and m_pc == "0" and m_npe == "0" and m_npc == "0":
-                    pass
+                    _replace_text_in_paragraph(p, "Normal Saline", polar_solvent_name)
+                    _replace_text_in_paragraph(p, "Cottonseed Oil", nonpolar_solvent_name)
                 elif float(m_pe) > 0 and float(m_npe) == 0 and float(m_npc) == 0:
                     _set_para_text(
                         p,
                         f"Erythema and/or oedema reactions were observed for the polar extraction system (mean polar extract score: {m_pe}; "
-                        f"Normal Saline control score: {m_pc}), whereas no erythema or oedema was observed for the non-polar test item "
-                        "extract or Cottonseed Oil solvent control.",
+                        f"{polar_solvent_name} control score: {m_pc}), whereas no erythema or oedema was observed for the non-polar test item "
+                        f"extract or {nonpolar_solvent_name} solvent control.",
                     )
                 elif float(m_npe) > 0 and float(m_pe) == 0 and float(m_pc) == 0:
                     _set_para_text(
                         p,
-                        "No erythema or oedema was observed for the polar test item extract or Normal Saline solvent control, whereas "
+                        f"No erythema or oedema was observed for the polar test item extract or {polar_solvent_name} solvent control, whereas "
                         f"erythema and/or oedema reactions were observed for the non-polar extraction system (mean non-polar extract score: "
-                        f"{m_npe}; Cottonseed Oil control score: {m_npc}).",
+                        f"{m_npe}; {nonpolar_solvent_name} control score: {m_npc}).",
                     )
                 else:
                     _set_para_text(
@@ -1528,30 +1584,32 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
             if polar_complete:
                 _set_para_text(
                     p,
-                    f"Final Polar Score = Mean Polar Test Item Extract Score − Mean Normal Saline Control Score = {m_pe} − {m_pc} = {fp}.",
+                    f"Final Polar Score = Mean Polar Test Item Extract Score − Mean {polar_solvent_name} Control Score = {m_pe} − {m_pc} = {fp}.",
                 )
             else:
+                _replace_text_in_paragraph(p, "Normal Saline", polar_solvent_name)
                 _replace_text_in_paragraph(p, "0 − 0 = 0", "TBD")
         elif txt == "Final Non-polar Score = Mean Non-polar Test Item Extract Score − Mean Cottonseed Oil Control Score = 0 − 0 = 0.":
             if nonpolar_complete:
                 _set_para_text(
                     p,
-                    f"Final Non-polar Score = Mean Non-polar Test Item Extract Score − Mean Cottonseed Oil Control Score = {m_npe} − {m_npc} = {fnp}.",
+                    f"Final Non-polar Score = Mean Non-polar Test Item Extract Score − Mean {nonpolar_solvent_name} Control Score = {m_npe} − {m_npc} = {fnp}.",
                 )
             else:
+                _replace_text_in_paragraph(p, "Cottonseed Oil", nonpolar_solvent_name)
                 _replace_text_in_paragraph(p, "0 − 0 = 0", "TBD")
         elif txt == "Both final scores were ≤1.0 and therefore met the acceptance criterion specified in ISO 10993-23.":
             _set_para_text(p, _criterion_comparison_sentence(short_iso=True))
         elif txt.startswith("Final Polar Score = Mean Polar Extract Score"):
             line1 = (
-                f"Final Polar Score = Mean Polar Extract Score − Mean Normal Saline Control Score = {fp}."
+                f"Final Polar Score = Mean Polar Extract Score − Mean {polar_solvent_name} Control Score = {fp}."
                 if polar_complete
-                else "Final Polar Score = Mean Polar Extract Score − Mean Normal Saline Control Score = TBD."
+                else f"Final Polar Score = Mean Polar Extract Score − Mean {polar_solvent_name} Control Score = TBD."
             )
             line2 = (
-                f"Final Non-polar Score = Mean Non-polar Extract Score − Mean Cottonseed Oil Control Score = {fnp}."
+                f"Final Non-polar Score = Mean Non-polar Extract Score − Mean {nonpolar_solvent_name} Control Score = {fnp}."
                 if nonpolar_complete
-                else "Final Non-polar Score = Mean Non-polar Extract Score − Mean Cottonseed Oil Control Score = TBD."
+                else f"Final Non-polar Score = Mean Non-polar Extract Score − Mean {nonpolar_solvent_name} Control Score = TBD."
             )
             line3 = _criterion_comparison_sentence(short_iso=True)
             _set_para_text(p, f"{line1}\n{line2}\n{line3}")

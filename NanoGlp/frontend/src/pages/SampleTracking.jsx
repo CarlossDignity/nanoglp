@@ -452,7 +452,9 @@ export default function SampleTracking() {
         storage_condition: d.storage_condition || '',
         sample_note: d.sample_note || '',
         manufacture_date: d.manufacture_date || '',
+        extraction_polar: d.extraction_polar ?? null,
         extraction_polar_solvent: d.extraction_polar_solvent || '',
+        extraction_non_polar: d.extraction_non_polar ?? null,
         extraction_non_polar_solvent: d.extraction_non_polar_solvent || '',
       });
     } else if (section === 'plan') {
@@ -492,7 +494,13 @@ export default function SampleTracking() {
           storage_condition: form.storage_condition,
           sample_note: form.sample_note,
           manufacture_date: form.manufacture_date,
+          ...(form.extraction_polar !== null && form.extraction_polar !== undefined
+            ? { extraction_polar: Boolean(form.extraction_polar) }
+            : {}),
           extraction_polar_solvent: form.extraction_polar_solvent,
+          ...(form.extraction_non_polar !== null && form.extraction_non_polar !== undefined
+            ? { extraction_non_polar: Boolean(form.extraction_non_polar) }
+            : {}),
           extraction_non_polar_solvent: form.extraction_non_polar_solvent,
           apply_to_related: Boolean(applyRelated && detail?.related?.length),
         };
@@ -1398,19 +1406,79 @@ export default function SampleTracking() {
                               <input className={`${inputCls} font-mono`} value={form.lot_no || ''} onChange={(e) => setForm({ ...form, lot_no: e.target.value })} />
                             </FormField>
                             <FormField label="SKT">
-                              <input className={inputCls} value={form.expiry_date || ''} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} placeholder="11.2027" />
+                              <input className={inputCls} value={form.expiry_date || ''} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY (örn. 30.06.2028)" />
                             </FormField>
                             <FormField label="Saklama koşulu">
                               <input className={inputCls} value={form.storage_condition || ''} onChange={(e) => setForm({ ...form, storage_condition: e.target.value })} />
                             </FormField>
                             <FormField label="Üretim tarihi">
-                              <input className={inputCls} value={form.manufacture_date || ''} onChange={(e) => setForm({ ...form, manufacture_date: e.target.value })} placeholder="11.2025" />
+                              <input className={inputCls} value={form.manufacture_date || ''} onChange={(e) => setForm({ ...form, manufacture_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY (örn. 01.06.2026)" />
                             </FormField>
                             <FormField label="Polar ekstraksiyon çözücüsü">
-                              <input className={inputCls} value={form.extraction_polar_solvent || ''} onChange={(e) => setForm({ ...form, extraction_polar_solvent: e.target.value })} placeholder="%0.9 NaCl" />
+                              <div className="space-y-1">
+                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                                  <input
+                                    type="checkbox"
+                                    checked={form.extraction_polar === true}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setForm({
+                                        ...form,
+                                        extraction_polar: checked,
+                                        ...(checked ? {} : { extraction_polar_solvent: '' }),
+                                      });
+                                    }}
+                                  />
+                                  <span>Polar ekstraksiyon kullanılacak</span>
+                                </label>
+                                <input
+                                  className={inputCls}
+                                  disabled={form.extraction_polar === false}
+                                  value={form.extraction_polar_solvent || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setForm({
+                                      ...form,
+                                      extraction_polar_solvent: val,
+                                      ...(val.trim() ? { extraction_polar: true } : {}),
+                                    });
+                                  }}
+                                  placeholder="0.9% NaCl"
+                                />
+                              </div>
                             </FormField>
                             <FormField label="Apolar ekstraksiyon çözücüsü">
-                              <input className={inputCls} value={form.extraction_non_polar_solvent || ''} onChange={(e) => setForm({ ...form, extraction_non_polar_solvent: e.target.value })} placeholder="Susam yağı" />
+                              <div className="space-y-1">
+                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                                  <input
+                                    type="checkbox"
+                                    checked={form.extraction_non_polar === true}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setForm({
+                                        ...form,
+                                        extraction_non_polar: checked,
+                                        ...(checked ? {} : { extraction_non_polar_solvent: '' }),
+                                      });
+                                    }}
+                                  />
+                                  <span>Apolar ekstraksiyon kullanılacak</span>
+                                </label>
+                                <input
+                                  className={inputCls}
+                                  disabled={form.extraction_non_polar === false}
+                                  value={form.extraction_non_polar_solvent || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setForm({
+                                      ...form,
+                                      extraction_non_polar_solvent: val,
+                                      ...(val.trim() ? { extraction_non_polar: true } : {}),
+                                    });
+                                  }}
+                                  placeholder="Cottonseed Oil / Sesame Oil"
+                                />
+                              </div>
                             </FormField>
                             <FormField label="Numune notu" wide>
                               <textarea rows={2} className={inputCls} value={form.sample_note || ''} onChange={(e) => setForm({ ...form, sample_note: e.target.value })} />
@@ -1444,8 +1512,22 @@ export default function SampleTracking() {
                             <Field label="SKT" value={detail.expiry_date} />
                             <Field label="Saklama koşulu" value={detail.storage_condition} />
                             <Field label="Üretim tarihi" value={detail.manufacture_date} />
-                            <Field label="Polar ekstraksiyon çözücüsü" value={detail.extraction_polar_solvent && `${detail.extraction_polar_solvent}`} />
-                            <Field label="Apolar ekstraksiyon çözücüsü" value={detail.extraction_non_polar_solvent} />
+                            <Field
+                              label="Polar ekstraksiyon çözücüsü"
+                              value={
+                                detail.extraction_polar === false
+                                  ? 'Kullanılmayacak'
+                                  : detail.extraction_polar_solvent || (detail.extraction_polar === true ? 'Kullanılacak (çözücü TBD)' : null)
+                              }
+                            />
+                            <Field
+                              label="Apolar ekstraksiyon çözücüsü"
+                              value={
+                                detail.extraction_non_polar === false
+                                  ? 'Kullanılmayacak'
+                                  : detail.extraction_non_polar_solvent || (detail.extraction_non_polar === true ? 'Kullanılacak (çözücü TBD)' : null)
+                              }
+                            />
                             <Field
                               label="Hayvan / sarf malzeme durumu"
                               value={
@@ -1506,7 +1588,7 @@ export default function SampleTracking() {
                       {perms.can_view_planning && (
                       <Section
                         title="c) Otomatik Takvim & Rapor Tarihleri"
-                        hint="Test Birim Yöneticisi veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Tarihler takvimden hesaplanır."
+                        hint="Plan Hazırlayan veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Tarihler takvimden hesaplanır."
                         actions={
                           editing === 'plan' ? (
                             <>

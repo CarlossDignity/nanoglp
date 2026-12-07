@@ -46,7 +46,8 @@ function fmtDateTR(iso) {
 }
 
 export default function Studies({ studies = [], personnel = [], onRefresh }) {
-  const { user, isReadOnly } = useAuth();
+  const { user, isReadOnly, canWriteScreen } = useAuth();
+  const canOpenPlanning = !isReadOnly && (typeof canWriteScreen === 'function' ? canWriteScreen('planning') : true);
   const roles = getUserRoles(user);
   const canCreateStudy = !isReadOnly && (
     roles.some(r => ['SYSADMIN', 'ADMIN'].includes(r)) ||
@@ -669,19 +670,21 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = scheduleModalStudy.id;
-                    handleCloseScheduleModal();
-                    navigate('/planning', { state: { selectedStudyId: targetId } });
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 hover:underline px-2 py-1 rounded"
-                  title="Çoklu Çalışma Planlama ekranında düzenlemek için aç"
-                >
-                  <span>Master Planlamada Düzenle</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
+                {canOpenPlanning && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = scheduleModalStudy.id;
+                      handleCloseScheduleModal();
+                      navigate('/planning', { state: { selectedStudyId: targetId } });
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 hover:underline px-2 py-1 rounded"
+                    title="Çoklu Çalışma Planlama ekranında düzenlemek için aç"
+                  >
+                    <span>Master Planlamada Düzenle</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCloseScheduleModal}
@@ -777,9 +780,11 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   <p className="text-xs font-medium text-slate-700">
                     Bu çalışma için henüz adım bazlı biyolojik takvim oluşturulmamış.
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    Sağ üstteki <strong>Master Planlamada Düzenle</strong> bağlantısından veya Numune & Çalışma Takip ekranından otomatik takvim oluşturabilirsiniz.
-                  </p>
+                  {canOpenPlanning && (
+                    <p className="text-[11px] text-slate-500">
+                      Sağ üstteki <strong>Master Planlamada Düzenle</strong> bağlantısından veya Numune & Çalışma Takip ekranından otomatik takvim oluşturabilirsiniz.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="border border-slate-200 rounded-lg overflow-hidden">

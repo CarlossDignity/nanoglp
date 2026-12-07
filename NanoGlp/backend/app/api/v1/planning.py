@@ -463,10 +463,14 @@ def api_preview_schedule(
             extraction_polar = srec.extraction_polar
         if not extraction_polar_solvent:
             extraction_polar_solvent = srec.extraction_polar_solvent
+        if extraction_polar is None and extraction_polar_solvent:
+            extraction_polar = True
         if extraction_non_polar is None:
             extraction_non_polar = srec.extraction_non_polar
         if not extraction_non_polar_solvent:
             extraction_non_polar_solvent = srec.extraction_non_polar_solvent
+        if extraction_non_polar is None and extraction_non_polar_solvent:
+            extraction_non_polar = True
 
     existing = db.get(Study, study_id) if study_id is not None else None
     if not is_pilot_template(template_code) or (existing is not None and not is_pilot_template(existing.template_code)):
@@ -539,10 +543,14 @@ def api_schedule_new_study(
         payload.extraction_polar = linked_sample.extraction_polar
     if not payload.extraction_polar_solvent and linked_sample.extraction_polar_solvent:
         payload.extraction_polar_solvent = linked_sample.extraction_polar_solvent
+    if payload.extraction_polar is None and payload.extraction_polar_solvent:
+        payload.extraction_polar = True
     if payload.extraction_non_polar is None:
         payload.extraction_non_polar = linked_sample.extraction_non_polar
     if not payload.extraction_non_polar_solvent and linked_sample.extraction_non_polar_solvent:
         payload.extraction_non_polar_solvent = linked_sample.extraction_non_polar_solvent
+    if payload.extraction_non_polar is None and payload.extraction_non_polar_solvent:
+        payload.extraction_non_polar = True
 
     try:
         study = _resolve_or_create_draft_study(db, linked_sample, payload, current_user.id)

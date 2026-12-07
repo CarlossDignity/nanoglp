@@ -111,7 +111,7 @@ export const downloadOperationPlanExcel = async (params) => {
     a.click();
   } finally {
     a.remove();
-    window.URL.revokeObjectURL(url);
+    setTimeout(() => window.URL.revokeObjectURL(url), 5000);
   }
 };
 export const getStudySchedule = (studyId) => api.get(`/planning/studies/${studyId}/schedule`);

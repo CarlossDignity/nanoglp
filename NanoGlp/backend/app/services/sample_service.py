@@ -44,7 +44,8 @@ SALES_FIELDS = (
 TRM_FIELDS = (
     "sample_status", "test_item_code", "istanbul_arrival_date", "lab_arrival_date", "received_quantity",
     "lot_no", "expiry_date", "storage_condition", "sample_note",
-    "manufacture_date", "extraction_polar_solvent", "extraction_non_polar_solvent",
+    "manufacture_date", "extraction_polar", "extraction_polar_solvent",
+    "extraction_non_polar", "extraction_non_polar_solvent",
     "animal_consumable_status", "animal_procurement_date",
 )
 PLANNING_FIELDS = ("template_code", "study_director_name", "glp_type", "test_laboratory")
@@ -869,6 +870,27 @@ def apply_field_updates(sample: SampleRecord, payload: Dict[str, Any], fields: T
         if getattr(sample, f) != val:
             setattr(sample, f, val)
             changed.append(f)
+
+    # Keep polar / non-polar boolean flags consistent with recorded solvent names.
+    for flag_field, solvent_field in (
+        ("extraction_polar", "extraction_polar_solvent"),
+        ("extraction_non_polar", "extraction_non_polar_solvent"),
+    ):
+        if flag_field not in fields and solvent_field not in fields:
+            continue
+        flag_submitted = flag_field in payload
+        solvent_submitted = solvent_field in payload
+        cur_flag = getattr(sample, flag_field)
+        cur_solvent = getattr(sample, solvent_field)
+        if solvent_submitted and cur_solvent and (not flag_submitted or payload.get(flag_field) is not False):
+            if cur_flag is not True:
+                setattr(sample, flag_field, True)
+                if flag_field not in changed:
+                    changed.append(flag_field)
+        elif flag_submitted and cur_flag is False and cur_solvent is not None:
+            setattr(sample, solvent_field, None)
+            if solvent_field not in changed:
+                changed.append(solvent_field)
     return changed
 
 
@@ -879,6 +901,10 @@ _SAMPLE_TO_STUDY_FIELDS = {
     "expiry_date": "expiry_date",
     "manufacture_date": "manufacture_date",
     "storage_condition": "test_item_storage_condition",
+    "extraction_polar": "extraction_polar",
+    "extraction_polar_solvent": "extraction_polar_solvent",
+    "extraction_non_polar": "extraction_non_polar",
+    "extraction_non_polar_solvent": "extraction_non_polar_solvent",
     "requested_analysis": "test_type",
 }
 
@@ -976,9 +1002,9 @@ def plan_sample(
         expiry_date=sample.expiry_date,
         manufacture_date=sample.manufacture_date,
         test_item_storage_condition=sample.storage_condition,
-        extraction_polar=sample.extraction_polar,
+        extraction_polar=sample.extraction_polar if sample.extraction_polar is not None else (True if sample.extraction_polar_solvent else None),
         extraction_polar_solvent=sample.extraction_polar_solvent,
-        extraction_non_polar=sample.extraction_non_polar,
+        extraction_non_polar=sample.extraction_non_polar if sample.extraction_non_polar is not None else (True if sample.extraction_non_polar_solvent else None),
         extraction_non_polar_solvent=sample.extraction_non_polar_solvent,
     )
     if study is None:

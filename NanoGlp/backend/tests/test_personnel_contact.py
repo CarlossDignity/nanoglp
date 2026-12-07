@@ -44,10 +44,10 @@ class PersonnelContactTests(unittest.TestCase):
         r = self.client.patch(
             url,
             json={"email": "person@example.com", "phone": "+90 555 123 45 67"},
-            headers=self.headers["ezgi"],
+            headers=self.headers["emine"],
         )
         self.assertEqual(r.status_code, 200, r.text)
-        r = self.client.patch(url, json={"phone": None}, headers=self.headers["ezgi"])
+        r = self.client.patch(url, json={"phone": None}, headers=self.headers["emine"])
         self.assertEqual(r.json()["email"], "person@example.com")
         self.assertIsNone(r.json()["phone"])
         for body in (
@@ -58,7 +58,7 @@ class PersonnelContactTests(unittest.TestCase):
         ):
             self.assertEqual(
                 self.client.patch(
-                    url, json=body, headers=self.headers["ezgi"]
+                    url, json=body, headers=self.headers["emine"]
                 ).status_code,
                 422,
             )
@@ -72,7 +72,7 @@ class PersonnelContactTests(unittest.TestCase):
             ).status_code,
             400,
         )
-        for name in ("qa_user", "invivo_1"):
+        for name in ("ezgi", "qa_user", "invivo_1"):
             self.assertEqual(
                 self.client.patch(
                     url, json={"phone": "123"}, headers=self.headers[name]
@@ -99,7 +99,7 @@ class PersonnelContactTests(unittest.TestCase):
         )
         self.assertEqual(
             self.client.patch(
-                url, json={"email": ""}, headers=self.headers["ezgi"]
+                url, json={"email": ""}, headers=self.headers["emine"]
             ).status_code,
             200,
         )
@@ -173,8 +173,20 @@ class PersonnelContactTests(unittest.TestCase):
         self.assertEqual(
             [p.text for p in before.paragraphs], [p.text for p in after.paragraphs]
         )
+        # Solvents omitted on Study must not silently fall back to template defaults
+        body_text = "\n".join(p.text for p in after.paragraphs)
+        self.assertNotIn("cottonseed oil", body_text.lower())
+        self.assertNotIn("67,25 cm", body_text)
+        # When solvents are explicitly set on Study, they appear in the Study Plan objective/vehicle text
+        study.extraction_polar = True
+        study.extraction_polar_solvent = "0.9% NaCl"
+        study.extraction_non_polar = True
+        study.extraction_non_polar_solvent = "Cottonseed oil"
+        self.db.commit()
+        with_solvents = Document(io.BytesIO(generate_study_plan_docx(self.db, study)))
+        solvents_text = "\n".join(p.text for p in with_solvents.paragraphs)
         for value in ("polar (0.9% NaCl)", "non-polar (Cottonseed oil)"):
-            self.assertIn(value, "\n".join(p.text for p in after.paragraphs))
+            self.assertIn(value, solvents_text)
         sd.phone = tech.phone = None
         self.db.commit()
         missing = Document(io.BytesIO(generate_study_plan_docx(self.db, study)))
@@ -235,17 +247,9 @@ class PersonnelContactTests(unittest.TestCase):
                     "INSERT INTO users VALUES (1,'legacy','old@example.com','Legacy User')"
                 )
             )
-        with patch("app.main.engine", old), patch(
-            "app.main.seed_default_equipment"
-        ), patch("app.main.ensure_default_calibrations"), patch(
-            "app.main.ensure_default_role_permissions"
-        ), patch(
-            "app.main.seed_sample_tracking"
-        ), patch(
-            "app.main._migrate_faz84_yigit_and_cleanups"
-        ):
-            _ensure_sqlite_columns()
-            _ensure_sqlite_columns()
+        with old.begin() as conn:
+            _ensure_sqlite_columns(conn, inspect(conn))
+            _ensure_sqlite_columns(conn, inspect(conn))
         self.assertIn("phone", [c["name"] for c in inspect(old).get_columns("users")])
         with old.connect() as c:
             self.assertEqual(

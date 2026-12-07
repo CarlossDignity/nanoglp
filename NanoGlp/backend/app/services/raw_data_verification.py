@@ -703,6 +703,14 @@ def resolve_expected_slots(
         for rdef in page_rows:
             page_key = page["page_key"]
             page_label = page["page_label"]
+            row_label = rdef["row_label"]
+            if norm_code == "FM225":
+                if rdef["row_key"] == "SOLVENT-POLAR":
+                    p_solv = (getattr(study, "extraction_polar_solvent", None) or "").strip()
+                    row_label = f"Polar Çözücü ({p_solv})" if p_solv else "Polar Çözücü"
+                elif rdef["row_key"] == "SOLVENT-NONPOLAR":
+                    np_solv = (getattr(study, "extraction_non_polar_solvent", None) or "").strip()
+                    row_label = f"Apolar Çözücü ({np_solv})" if np_solv else "Apolar Çözücü"
             if norm_code == "FM180":
                 animal = rdef["row_key"].removeprefix("ANIMAL-")
                 page_key = f"{page_key}-A{animal}"
@@ -717,7 +725,7 @@ def resolve_expected_slots(
                         "page_label": page_label,
                         "day": page.get("day"),
                         "row_key": rdef["row_key"],
-                        "row_label": rdef["row_label"],
+                        "row_label": row_label,
                         "field_key": field["field_key"],
                         "field_label": field["label"],
                         "unit": field.get("unit"),

@@ -8,7 +8,7 @@ const STRIPES_RED = 'repeating-linear-gradient(45deg, #dc2626 0 6px, #991b1b 6px
 const STRIPES_BAND = 'repeating-linear-gradient(135deg, rgba(255,255,255,0.12) 0 10px, transparent 10px 20px)';
 
 
-export default function GanttChart({ steps = [], conflictStepIds = new Set(), mode = null, conflictCount = 0 }) {
+export default function GanttChart({ steps = [], conflictStepIds = new Set(), mode = null, conflictCount = 0, studyStatus = 'DRAFT' }) {
   if (!steps.length) return null;
 
   const starts = steps.map((s) => new Date(s.planned_start).getTime());
@@ -23,6 +23,7 @@ export default function GanttChart({ steps = [], conflictStepIds = new Set(), mo
   const pct = (t) => ((t - rangeStart.getTime()) / totalMs) * 100;
 
   const isConflict = mode === 'conflict';
+  const isDraft = studyStatus === 'DRAFT';
   const flaggedCount = steps.filter((s) => conflictStepIds.has(s.id)).length;
 
   return (
@@ -36,7 +37,7 @@ export default function GanttChart({ steps = [], conflictStepIds = new Set(), mo
         >
           {isConflict ? <AlertTriangle className="w-4 h-4" /> : <FileWarning className="w-4 h-4" />}
           {isConflict
-            ? `Taslak · Çakışma Var — ${conflictCount} kayıt / ${flaggedCount} adım etkilendi`
+            ? `${isDraft ? 'Taslak · ' : ''}Çakışma Var — ${conflictCount} kayıt / ${flaggedCount} adım etkilendi`
             : 'Taslak / Draft — SD onayı bekliyor'}
         </div>
       )}
@@ -50,7 +51,7 @@ export default function GanttChart({ steps = [], conflictStepIds = new Set(), mo
                   isConflict ? 'text-red-600/15 text-7xl' : 'text-slate-500/10 text-8xl'
                 }`}
               >
-                {isConflict ? 'ÇAKIŞMA VAR · TASLAK' : 'TASLAK / DRAFT'}
+                {isConflict ? (isDraft ? 'ÇAKIŞMA VAR · TASLAK' : 'ÇAKIŞMA VAR') : 'TASLAK / DRAFT'}
               </span>
             </div>
           )}
