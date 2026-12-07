@@ -30,8 +30,8 @@ await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outf
 const { default: SampleTracking } = await import(pathToFileURL(entry));
 const text = node => node.children.map(c => typeof c === 'string' ? c : text(c)).join('');
 function approval(no, signed) {
-  return { no, title: no === 6 ? 'Çalışma planının onayı' : 'Final rapor gönderimi', owner: 'ÇY / KG / TBY', kind: 'approval',
-    done: signed, state: signed ? 'done' : 'current', approvals: ['ÇY', 'KG', 'TBY'].map((label, i) => ({
+  return { no, title: no === 6 ? 'Çalışma planının onayı' : 'Final rapor gönderimi', owner: no === 6 ? 'ÇY / KG' : 'ÇY / KG / TBY', kind: 'approval',
+    done: signed, state: signed ? 'done' : 'current', approvals: (no === 6 ? ['ÇY', 'KG'] : ['ÇY', 'KG', 'TBY']).map((label, i) => ({
       key: String(i), label, full: label, signed, by: signed ? `Kayıtlı İmza ${label}` : null,
       at: signed ? '2026-11-05T10:00:00' : null, can_sign: false,
     })) };
@@ -80,7 +80,8 @@ test('signed document remains distinct from DRAFT; existing planning link only n
     const step = text(workflow(ctx.view, 6));
     assert.ok(step.includes('Çalışma planının onayı'));
     assert.ok(step.includes('05.11.2026'));
-    for (const role of ['ÇY', 'KG', 'TBY']) assert.ok(step.includes(`Kayıtlı İmza ${role}`));
+    for (const role of ['ÇY', 'KG']) assert.ok(step.includes(`Kayıtlı İmza ${role}`));
+    assert.ok(!step.includes('TBY'));
     assert.match(step, /operasyonel takvim onayından ayrıdır/);
     assert.match(step, /Görevleri yürütmek için .+ ekranında operasyonel takvim onayı gerekir/);
     const link = ctx.view.root.findAllByType('button').find(b => text(b) === 'Operasyonel Takvimi Aç →');
@@ -94,7 +95,8 @@ test('APPROVED does not fabricate missing document signatures', async () => {
   try {
     assert.match(operational(ctx.view), /Onaylı/);
     const step = text(workflow(ctx.view, 6));
-    for (const role of ['ÇY', 'KG', 'TBY']) assert.ok(step.includes(`${role} bekleniyor`));
+    for (const role of ['ÇY', 'KG']) assert.ok(step.includes(`${role} bekleniyor`));
+    assert.ok(!step.includes('TBY'));
     assert.ok(!step.includes('Kayıtlı İmza'));
     assert.ok(!step.includes('Görevleri yürütmek için'));
     readOnlyResult(ctx);

@@ -100,7 +100,7 @@ class CleanPilotStartupTests(unittest.TestCase):
     def test_production_restarts_upgrade_schema_and_keep_live_values(self):
         self.db.add_all([
             User(
-                username="shivadasan.anoop",
+                username="synthetic.tracking",
                 full_name="Synthetic tracking user",
                 role="SALES",
                 is_active=True,
@@ -151,7 +151,7 @@ class CleanPilotStartupTests(unittest.TestCase):
             with patch.dict(os.environ, {"ENV": "production"}), patch.object(settings, "SEED_DEMO_SAMPLES", True):
                 with TestClient(app) as client:
                     login = client.post("/api/v1/auth/login", json={
-                        "username": "shivadasan.anoop",
+                        "username": "synthetic.tracking",
                         "password": "synthetic-tracking-password",
                     })
                     self.assertEqual(login.status_code, 200, login.text)

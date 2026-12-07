@@ -141,9 +141,9 @@ function awaitingPlanning(sample) {
 }
 
 export default function Planning({ onScheduled }) {
-  const { isReadOnly, isExecutive, role, hasRole } = useAuth();
-  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLANNING_COORDINATOR');
-  const canApprovePlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'STUDY_DIRECTOR');
+  const { user, isReadOnly, hasRole } = useAuth();
+  const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'TFM', 'STUDY_DIRECTOR');
+  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER');
   const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const { t, tr, lang, formatStatusBadge } = usePreferences();
   const location = useLocation();
@@ -210,6 +210,8 @@ export default function Planning({ onScheduled }) {
   const [resolutionNotice, setResolutionNotice] = useState(null);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
+  const canApprovePlan = !isReadOnly && (hasRole('SYSADMIN', 'ADMIN') ||
+    (!hasRole('TFM') && hasRole('STUDY_DIRECTOR') && user?.id != null && result?.study_director_id === user.id));
 
   const loadCalendar = useCallback(
     async (preferredStudyId = null) => {
@@ -359,7 +361,7 @@ export default function Planning({ onScheduled }) {
       }
 
       if (persRes.status === 'fulfilled') {
-        mountedSds = (persRes.value.data || []).filter((p) => getUserRoles(p).includes('STUDY_DIRECTOR') && p.is_active !== false);
+        mountedSds = (persRes.value.data || []).filter((p) => getUserRoles(p).includes('STUDY_DIRECTOR') && !getUserRoles(p).includes('TFM') && p.is_active !== false);
         if (mountedSds.length > 0) {
           setActiveSds(mountedSds);
         }
@@ -377,7 +379,7 @@ export default function Planning({ onScheduled }) {
 
   const runLivePreview = useCallback(
     async (overrideDate = null) => {
-      if (!canDraftPlan) {
+      if (!canPreviewPlan) {
         setLivePreview(null);
         return;
       }
@@ -414,7 +416,7 @@ export default function Planning({ onScheduled }) {
         if (isCurrent()) setLoadingLivePreview(false);
       }
     },
-    [templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
+    [canPreviewPlan, templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
   );
 
   useEffect(() => {
@@ -604,7 +606,7 @@ export default function Planning({ onScheduled }) {
   };
 
   const handleApproveStudy = async () => {
-    if (!result?.study_id || isReadOnly) return;
+    if (!result?.study_id || !canApprovePlan) return;
     setApproving(true);
     setError(null);
     setResolutionNotice(null);
@@ -677,7 +679,7 @@ export default function Planning({ onScheduled }) {
   };
 
   const handleApproveBioRevision = async () => {
-    if (!result?.study_id || isReadOnly) return;
+    if (!result?.study_id || !canApprovePlan) return;
     const domVal =
       typeof document !== 'undefined'
         ? document.getElementById('bioRevisionReasonInput')?.value
@@ -1107,7 +1109,7 @@ export default function Planning({ onScheduled }) {
                         <span>
                           Gün 0: <strong>{st.acclimatization_start_date}</strong> · {st.total_new_steps} adım
                         </span>
-                        {isDraft && canDraftPlan && (
+                        {isDraft && canPreviewPlan && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1135,7 +1137,9 @@ export default function Planning({ onScheduled }) {
         <div className="flex items-center gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <Eye className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
-            <strong>{isExecutive || role !== 'QA' ? 'Üst Yönetim İzleme Görünümü (Salt Okunur):' : 'Kalite Güvence (QA) Salt Okunur Modu:'}</strong> Haftalık/Günlük takvimleri, çakışma detaylarını ve iş yükünü inceleyebilir, Study Plan Taslağı İndir (.docx) butonunu kullanabilirsiniz; planlama ve onaylama işlemleri kapalıdır.
+            {canPreviewPlan
+              ? 'Takvimi inceleyebilir ve farklı tarihler için plan önizlemesi yapabilirsiniz.'
+              : 'Takvim, iş yükü ve çakışma bilgilerini görüntüleyebilirsiniz.'}
 
           </span>
         </div>
@@ -1303,7 +1307,7 @@ export default function Planning({ onScheduled }) {
       )}
 
       {/* Planlanmayı Bekleyen Çalışmalar (Numune Takip'ten) — Sadece TBY & SYSADMIN */}
-      {viewMode === 'study' && canDraftPlan && pendingSamples.length > 0 && (
+      {viewMode === 'study' && canPreviewPlan && pendingSamples.length > 0 && (
         <div className="bg-white border border-[#D6BBFB] rounded-xl shadow-xs overflow-hidden">
           <div className="px-4 py-3 bg-[#F9F5FF] border-b border-[#E9D7FE] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1354,8 +1358,8 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* Planla & Tarih Önizle (Veritabanına Kaydetmeden Canlı Uygunluk Kontrolü) — Sadece TBY & SYSADMIN */}
-      {viewMode === 'study' && canDraftPlan && (
+      {/* Tarih önizlemesi kaydetme veya onay gerektirmez. */}
+      {viewMode === 'study' && canPreviewPlan && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
           <button
             type="button"
@@ -1609,7 +1613,7 @@ export default function Planning({ onScheduled }) {
                 {/* Açık Kaydet / Onayla Aksiyonları */}
                 <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
+                    {canDraftPlan && (<button
                       type="button"
                       disabled={!canDraftPlan || submitting || !canSaveSelection || !templateCode || !startDate || !selectedSdId}
                       onClick={() => commitSchedule(false)}
@@ -1617,8 +1621,8 @@ export default function Planning({ onScheduled }) {
                     >
                       {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarPlus className="w-3.5 h-3.5" />}
                       Taslak Olarak Kaydet (DRAFT)
-                    </button>
-                    {canApprovePlan && (
+                    </button>)}
+                    {canDraftPlan && hasRole('SYSADMIN', 'ADMIN') && (
                     <button
                       type="button"
                       disabled={
@@ -1631,7 +1635,7 @@ export default function Planning({ onScheduled }) {
                         (livePreview && !livePreview.can_approve_immediately)
                       }
                       onClick={() => commitSchedule(true)}
-                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TBY) Numune Takip’ten ayrıca takip edilir."
+                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir."
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 shadow-xs transition"
                     >
                       {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
@@ -1694,7 +1698,7 @@ export default function Planning({ onScheduled }) {
                   title={
                     result.critical_conflicts > 0
                       ? 'Planı onaylamak için önce aşağıdaki kritik çakışmaları çözün.'
-                      : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA·TFM) Numune Takip’ten ayrıca takip edilir.'
+                      : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir.'
                   }
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow-xs transition"
                 >
@@ -2061,7 +2065,7 @@ export default function Planning({ onScheduled }) {
                     )}
 
 
-                    {!isReadOnly && (
+                    {canApprovePlan && (
                       <div className="border-t border-slate-200 pt-3.5 space-y-3">
                         <div>
                           <label

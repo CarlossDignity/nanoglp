@@ -110,7 +110,7 @@ ISO_10993_23_IC = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=2,
@@ -221,7 +221,7 @@ ISO_10993_10_SENS = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma (Kobay)",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,
@@ -275,7 +275,7 @@ ISO_10993_11_ACUTE = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,
@@ -342,7 +342,7 @@ ISO_10993_6_IMP = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma (Tavşan)",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,
@@ -438,7 +438,7 @@ ISO_10993_11_PYRO = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma (Tavşan)",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=90,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=2,
@@ -502,7 +502,7 @@ ISO_10993_11_SUBACUTE = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma (Fare / Rat)",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,
@@ -556,7 +556,7 @@ ISO_10993_11_SUBCHRONIC = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma (Rat / Fare)",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,
@@ -609,7 +609,7 @@ ISO_10993_6_IMP_13W = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,
@@ -670,7 +670,7 @@ ISO_10993_6_IMP_26W = StudyTemplate(
             name="Veteriner Muayenesi ve Aklimatizasyona Alma",
             step_type="Aklimatizasyon",
             start=time(9, 0), duration_minutes=120,
-            roles=(UserRole.TFM,),
+            roles=(UserRole.VET,),
         ),
         TemplateStep(
             order=2, day=4,

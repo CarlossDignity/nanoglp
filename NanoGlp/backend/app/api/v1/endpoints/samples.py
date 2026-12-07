@@ -10,13 +10,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
-from app.models.sample import APPROVAL_ROLES, WORKFLOW_STEPS, SampleRecord
+from app.models.sample import APPROVAL_ROLES, PLAN_SIGNERS, WORKFLOW_STEPS, SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.user import User, UserRole, has_role
 from app.config import settings
 from app.models.document import Document
 from app.services import document_ingest as di
 from app.services import sample_service as ss
+from app.services import sample_access
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.study_plan_docx import generate_study_plan_docx
 from app.utils.file_security import validate_and_sanitize_upload
@@ -105,7 +106,7 @@ def _check_edit_perms(data: Dict[str, Any], perms: Dict[str, Any]) -> None:
     if any(f in data for f in ss.TRM_FIELDS) and not perms["can_edit_trm"]:
         raise HTTPException(status_code=403, detail="Bölüm B (Numune Kabul) alanlarını yalnızca Numune Kabul rolü (veya SYSADMIN) düzenleyebilir.")
     if any(f in data for f in ss.PLANNING_FIELDS) and not perms["can_assign_planning"]:
-        raise HTTPException(status_code=403, detail="Bölüm C alanlarını Test Birim Yöneticisi veya sistem yöneticisi düzenleyebilir.")
+        raise HTTPException(status_code=403, detail="Bölüm C alanlarını Plan Hazırlayan veya sistem yöneticisi düzenleyebilir.")
 
 
 def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
@@ -115,9 +116,9 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         .all()
     )
     today = ss.facility_today()
-    items = [ss.serialize_sample(db, s, perms, all_samples=samples, detailed=False, today=today) for s in samples]
+    items = [sample_access.serialize_for_user(db, s, perms, all_samples=samples, detailed=False, today=today) for s in samples]
     sds = (
-        db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), User.is_active == True)  # noqa: E712
+        db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), ~User.with_role(UserRole.TFM), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
     )
     return {
@@ -144,13 +145,13 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("", summary="Numune ve Çalışma Takip Listesi (özet şeridi dahil)")
 @router.get("/", include_in_schema=False)
 def list_samples(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return _list_payload(db, ss.sample_permissions(current_user))
+    return _list_payload(db, sample_access.tracking_permissions(current_user))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Yeni Numune / Çalışma Kaydı")
 @router.post("/", status_code=status.HTTP_201_CREATED, include_in_schema=False)
 def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
-    perms = ss.sample_permissions(current_user)
+    perms = sample_access.tracking_permissions(current_user)
     if not perms["can_create"]:
         raise HTTPException(status_code=403, detail="Yeni numune kaydı oluşturma yetkiniz yok.")
     code = re.sub(r"\s+", "", (payload.study_code or "").upper())
@@ -176,14 +177,14 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
         )
     )
     db.commit()
-    return ss.serialize_sample(db, sample, perms)
+    return sample_access.serialize_for_user(db, sample, perms)
 
 
 @router.post("/auto-schedule-all", summary="Planlanan (takvimi çıkmamış) Tüm Numuneleri Otomatik Takvimle")
 def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
-    perms = ss.sample_permissions(current_user)
+    perms = sample_access.tracking_permissions(current_user)
     if not perms["can_plan"]:
-        raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (TBY veya sistem yöneticisi gerekir).")
+        raise HTTPException(status_code=403, detail="Otomatik takvim oluşturma yetkiniz yok (Plan Hazırlayan veya sistem yöneticisi gerekir).")
     raise HTTPException(status_code=409, detail="Her çalışma için deney başlangıcı ayrı seçilmelidir. Toplu otomatik başlangıç belirleme kapalıdır.")
 
 
@@ -195,8 +196,8 @@ def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depe
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")
 def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     sample = _get_or_404(db, sample_id)
-    perms = ss.sample_permissions(current_user)
-    return ss.serialize_sample(db, sample, perms)
+    perms = sample_access.tracking_permissions(current_user)
+    return sample_access.serialize_for_user(db, sample, perms)
 
 
 @router.put("/{sample_id}", summary="Numune / Çalışma Bilgilerini Güncelle (Rol Bazlı)")
@@ -204,7 +205,7 @@ def update_sample(
     sample_id: int, payload: SampleIn, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
     sample = _get_or_404(db, sample_id)
-    perms = ss.sample_permissions(current_user)
+    perms = sample_access.tracking_permissions(current_user)
     if not (perms["can_edit_sales"] or perms["can_edit_trm"] or perms["can_assign_planning"]):
         raise HTTPException(status_code=403, detail="Numune kaydı düzenleme yetkiniz bulunmamaktadır.")
     data = _payload_dict(payload)
@@ -240,7 +241,7 @@ def update_sample(
                 )
             )
         db.flush()
-        out = ss.serialize_sample(db, sample, perms, sync_schedule_dates=False)
+        out = sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
         out["propagated_to"] = propagated
         db.commit()
         return out
@@ -295,12 +296,15 @@ def delete_sample(
 def plan_one(
     sample_id: int, payload: PlanIn, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
-    perms = ss.sample_permissions(current_user)
+    perms = sample_access.tracking_permissions(current_user)
     if not perms["can_plan"]:
-        raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (TBY veya sistem yöneticisi gerekir).")
+        raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (Plan Hazırlayan veya sistem yöneticisi gerekir).")
     sample = _get_or_404(db, sample_id)
     if payload.start_date is None:
         raise HTTPException(status_code=422, detail="Deney başlangıç tarihi seçilmelidir.")
+    candidate = ss.match_study_director(db, sample.study_director_name)
+    if candidate is not None and has_role(candidate, UserRole.TFM):
+        raise HTTPException(422, "Tesis Yöneticisi çalışmanın sorumlusu olarak atanamaz.")
     try:
         plan = ss.plan_sample(db, sample, current_user, start_date=payload.start_date)
     except PermissionError as pe:
@@ -314,7 +318,7 @@ def plan_one(
             meta = dict(st_obj.dossier_metadata or {})
             meta["start_date_confirmed"] = True
             st_obj.dossier_metadata = meta
-    out = ss.serialize_sample(db, sample, perms)
+    out = sample_access.serialize_for_user(db, sample, perms)
     db.commit()
     return {"plan": plan, "sample": out}
 
@@ -327,8 +331,18 @@ def workflow_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
-    sample = _get_or_404(db, sample_id)
-    perms = ss.sample_permissions(current_user)
+    rows = db.query(SampleRecord).filter_by(id=sample_id)
+    # All steps share one JSON column. Serialize read/modify/write to retain simultaneous signatures.
+    if db.get_bind().dialect.name == "sqlite":
+        rows.update({SampleRecord.workflow: SampleRecord.workflow, SampleRecord.updated_at: SampleRecord.updated_at},
+                    synchronize_session=False)
+    sample = rows.with_for_update().populate_existing().one_or_none()
+    if sample is None:
+        raise HTTPException(404, "Numune / çalışma kaydı bulunamadı.")
+    perms = sample_access.tracking_permissions(current_user)
+    step_perms = sample_access.permissions_for_step(
+        sample_access.permissions_for_sample(db, sample, perms), step_no
+    )
     step_def = next((s for s in WORKFLOW_STEPS if s["no"] == step_no), None)
     if step_def is None:
         raise HTTPException(status_code=404, detail="Geçersiz iş akışı adımı.")
@@ -341,24 +355,36 @@ def workflow_action(
         key = (payload.approver or "").upper()
         if key not in APPROVAL_ROLES:
             raise HTTPException(status_code=422, detail="Onaylayan rol belirtilmeli: CY, KG veya TBY.")
-        if key not in perms["approval_roles"]:
+        if key not in step_perms["approval_roles"]:
             raise HTTPException(
                 status_code=403,
                 detail=f"{APPROVAL_ROLES[key]['full']} onayını yalnızca ilgili rol ({APPROVAL_ROLES[key]['label']}) verebilir.",
             )
         approvals = dict(state.get("approvals") or {})
         if action == "sign":
+            if step_no == 6:
+                existing = approvals.get(key) or {}
+                if existing.get("by_username") == current_user.username:
+                    return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
+                if existing:
+                    raise HTTPException(409, "Bu imza zaten kayıtlı.")
+                if any((approvals.get(k) or {}).get("by_username") == current_user.username for k in PLAN_SIGNERS if k != key):
+                    raise HTTPException(409, "Çalışma Yöneticisi ve Kalite Güvence iki ayrı kişi olarak imzalamalıdır.")
             approvals[key] = {"by": current_user.full_name, "by_username": current_user.username, "at": now}
         elif action == "revoke":
             prev = approvals.get(key)
+            if step_no == 6 and not prev:
+                return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
             if prev and prev.get("by_username") not in (None, current_user.username) and not has_role(current_user, "SYSADMIN", "ADMIN"):
                 raise HTTPException(status_code=403, detail="Onayı yalnızca onaylayan kişi veya SYSADMIN geri alabilir.")
             approvals.pop(key, None)
         else:
             raise HTTPException(status_code=422, detail="Onay adımları için action 'sign' veya 'revoke' olmalıdır.")
         wf[str(step_no)] = {"approvals": approvals}
+        if step_no == 6:
+            wf["6"]["done"] = all(approvals.get(k) for k in PLAN_SIGNERS)
     else:
-        if step_no not in perms["workflow_steps"]:
+        if step_no not in step_perms["workflow_steps"]:
             raise HTTPException(status_code=403, detail=f"'{step_def['title']}' adımını yalnızca {step_def['owner']} güncelleyebilir.")
         if step_no == 4 and sample.lab_arrival_date:
             raise HTTPException(status_code=409, detail="Laboratuvara geliş tarihi girildiği için bu adım otomatik tamamlandı.")
@@ -366,7 +392,7 @@ def workflow_action(
             from app.services.animal_order import transition_animal_order
             updated = transition_animal_order(state, payload, current_user)
             if updated == state:
-                return ss.serialize_sample(db, sample, perms, sync_schedule_dates=False)
+                return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
             wf["3"] = updated
         elif action == "complete":
             wf[str(step_no)] = {"done": True, "done_by": current_user.full_name, "done_at": now}
@@ -384,7 +410,7 @@ def workflow_action(
         )
     )
     db.commit()
-    out = ss.serialize_sample(db, sample, perms, sync_schedule_dates=(step_no != 3))
+    out = sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=(step_no != 3))
     db.commit()
     return out
 
@@ -427,7 +453,7 @@ def upload_sample_documents(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
-    perms = ss.sample_permissions(current_user)
+    perms = sample_access.tracking_permissions(current_user)
     if not perms["can_upload_documents"]:
         raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok.")
     sample = _get_or_404(db, sample_id)
@@ -478,7 +504,7 @@ def upload_sample_documents(
         db, sample, _dossier_docs(db, sample), current_user, study, related, overwrite=overwrite
     )
     db.commit()
-    out = ss.serialize_sample(db, sample, perms)
+    out = sample_access.serialize_for_user(db, sample, perms)
     db.commit()
     return {
         "documents": results,
@@ -496,7 +522,7 @@ def download_study_plan(
     sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
     sample = _get_or_404(db, sample_id)
-    perms = ss.sample_permissions(current_user)
+    perms = sample_access.tracking_permissions(current_user)
     study = ss.find_study(db, sample.study_code)
     has_ready_study = study is not None
     if not has_ready_study:

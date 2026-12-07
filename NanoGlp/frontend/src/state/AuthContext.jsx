@@ -18,8 +18,8 @@ import {
 const AuthContext = createContext(null);
 
 export const USER_ADMIN_ROLES = ['SYSADMIN', 'ADMIN'];
-export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'ADMIN'];
-export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'QA', 'EXECUTIVE'];
+export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLAN_PREPARER', 'ADMIN'];
+export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'PLANNING_COORDINATOR', 'QA', 'EXECUTIVE'];
 
 export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   EXECUTIVE: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
@@ -30,7 +30,8 @@ export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   ADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
   TFM: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
   STUDY_DIRECTOR: ['samples', 'planning', 'studies', 'conflicts', 'my_tasks'],
-  PLANNING_COORDINATOR: ['samples', 'planning', 'personnel', 'studies', 'conflicts'],
+  PLANNING_COORDINATOR: ['samples', 'personnel', 'studies', 'conflicts'],
+  PLAN_PREPARER: ['samples', 'planning'],
   QA: ['samples', 'planning', 'studies', 'conflicts'],
   TECHNICIAN: ['my_tasks'],
   TECH: ['my_tasks'],
@@ -77,7 +78,7 @@ export function buildClientScreenPermissions(userObj) {
   const fallbackRo =
     userObj?.is_read_only !== undefined && userObj?.is_read_only !== null
       ? Boolean(userObj.is_read_only)
-      : role === 'QA' || role === 'EXECUTIVE';
+      : ['QA', 'EXECUTIVE', 'PLANNING_COORDINATOR'].includes(role);
   const rawSp = userObj?.screen_permissions && typeof userObj.screen_permissions === 'object'
     ? userObj.screen_permissions
     : {};

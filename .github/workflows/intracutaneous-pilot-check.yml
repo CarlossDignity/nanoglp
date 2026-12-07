@@ -2,6 +2,7 @@ name: Intracutaneous pilot verification
 on:
   push:
     branches:
+      - codex/planning-role-responsibilities
       - codex/intracutaneous-pilot-stabilization
       - codex/multi-role-personnel
       - codex/tracked-study-planning

@@ -16,7 +16,7 @@ from app.models.document import Document
 from app.models.study import Study
 from app.models.user import User, UserRole, has_role
 from app.services import fm084
-from app.services import raw_forms
+from app.services import raw_forms, raw_data_verification
 from app.services.document_parser import DocumentParsingError
 from app.services.study_schedule import INTRACUTANEOUS_CODE
 from app.services.templates import PILOT_TEMPLATE_UNAVAILABLE, is_pilot_template
@@ -97,6 +97,17 @@ def get_study(db: Session, study_id: int) -> Study:
     return study
 
 
+def require_form_writer(
+    study_id: int, db: Session = Depends(get_db), user: User = Depends(require_management_write)
+) -> User:
+    study = get_study(db, study_id)
+    try:
+        raw_data_verification.authorize_study_access(db, study, user, action="MANUAL_ENTRY")
+    except raw_data_verification.VerificationServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return user
+
+
 def source_query(db: Session, study_id: int):
     return db.query(Document).filter(
         Document.dossier_key == f"RAW-FM084:{study_id}", Document.doc_category == fm084.CATEGORY,
@@ -136,7 +147,7 @@ def upload_study_raw_form(
     file: UploadFile = File(...),
     force: bool = Query(False),
     db: Session = Depends(get_db),
-    user: User = Depends(require_management_write),
+    user: User = Depends(require_form_writer),
 ):
     study = get_study(db, study_id)
     limit = settings.MAX_UPLOAD_MB
@@ -457,7 +468,7 @@ def upload_fm084_endpoint(
     study_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    user: User = Depends(require_management_write),
+    user: User = Depends(require_form_writer),
 ):
     limit = settings.MAX_UPLOAD_MB
     content = file.file.read(limit * 1024 * 1024 + 1)
@@ -523,7 +534,7 @@ def save_fm084_review(
     document_id: int,
     review: ReviewInput,
     db: Session = Depends(get_db),
-    user: User = Depends(require_management_write),
+    user: User = Depends(require_form_writer),
 ):
     study = get_study(db, study_id)
     source = source_query(db, study_id).filter(Document.id == document_id).first()

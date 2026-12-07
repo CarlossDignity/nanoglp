@@ -812,7 +812,8 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
                 role=UserRole.TFM,
                 is_active=True,
             )
-            db.add(tfm)
+            vet = User(username="fixture_vet_001", full_name="Sentetik Veteriner", role="VET")
+            db.add_all([tfm, vet])
             db.commit()
             db.refresh(tfm)
 
@@ -872,7 +873,7 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertTrue(all(any(u.role == UserRole.TECHNICIAN for u in s.assignees) for s in tech_steps))
             assigned_tech = next(u for u in tech_steps[0].assignees if u.role == UserRole.TECHNICIAN)
             assigned_tech_headers = _auth_header(assigned_tech)
-            tfm_headers = _auth_header(tfm)
+            vet_headers = _auth_header(vet)
         finally:
             db.close()
 
@@ -924,14 +925,14 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         with patch.object(svc, "_server_facility_now", return_value=datetime(2026, 12, 9, 10, 0)):
             ws_open = self.client.get(
                 f"/api/v1/studies/{sid}/raw-verification/workspace?form_code=FM084",
-                headers=tfm_headers,
+                headers=vet_headers,
             ).json()
             p1_open = [r for r in ws_open["rows"] if r["page_key"] == "FM084-P1"]
             self.assertFalse(any(r["entry_blocked"] for r in p1_open))
 
             save_ok = self.client.post(
                 f"/api/v1/studies/{sid}/raw-verification/manual-entries/batch",
-                headers=tfm_headers,
+                headers=vet_headers,
                 json={
                     "form_code": "FM084",
                     "page_key": "FM084-P1",
@@ -1372,7 +1373,12 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
 
 
     def test_14_new_pilot_is_dual_entry_even_before_the_first_measurement(self):
-        response = self.client.post("/api/v1/studies", headers=self.sd_headers, json={
+        with SessionLocal() as db:
+            admin = User(username="fixture_study_admin", full_name="Fixture Admin", role=UserRole.SYSADMIN)
+            db.add(admin)
+            db.commit()
+            admin_headers = _auth_header(admin)
+        response = self.client.post("/api/v1/studies", headers=admin_headers, json={
             "study_code": "SYNTH-2026-PILOT-NEW",
             "title": "Synthetic new pilot",
             "test_item_name": "Synthetic sample",

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models.sample import SampleRecord
+from app.models.user import User
 from app.models.study import Study
 from app.models.study_step import StudyStep
 from app.models.test_restriction import TestRestriction
@@ -33,7 +34,10 @@ class ManualExperimentStartTests(unittest.TestCase):
         reset_schema()
         self.db = SessionLocal()
         self.people = {u.username: u for u in seed_personnel(self.db)}
-        self.user = self.people["koray"]
+        self.planner = User(username="planner_fixture", full_name="Plan fixture", role="PLAN_PREPARER")
+        self.db.add_all([self.planner, User(username="vet_fixture", full_name="Vet fixture", role="VET")])
+        self.db.commit()
+        self.user = self.planner
         self.user.allowed_menus = ["samples", "planning"]
         app.dependency_overrides[get_current_user] = lambda: self.user
         self.client = TestClient(app, raise_server_exceptions=False)
@@ -205,7 +209,7 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(intake.status_code, 201, intake.text)
         sample_id = intake.json()["id"]
 
-        self.user = self.people["koray"]
+        self.user = self.planner
         draft = self.client.post("/api/v1/planning/schedule-study", json={
             "sample_id": sample_id, "acclimatization_start_date": START.isoformat(),
             "study_director_id": self.people["ezgi"].id,
@@ -299,4 +303,3 @@ class ManualExperimentStartTests(unittest.TestCase):
         sample = self.db.query(SampleRecord).filter_by(id=self.sample.id).one()
         self.assertEqual(study.study_director_id, chosen_sd.id)
         self.assertEqual(sample.study_director_name, chosen_sd.full_name)
-

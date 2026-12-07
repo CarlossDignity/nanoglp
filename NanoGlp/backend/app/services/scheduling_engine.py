@@ -34,12 +34,12 @@ REFERENCE_DATE = date(2026, 11, 3)
 COMPARED_STUDY_STATUSES = (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS, StudyStatus.DRAFT)
 LOCKED_STUDY_STATUSES = (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS)
 
-EXCLUDED_WORKLOAD_ROLES = {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
+EXCLUDED_WORKLOAD_ROLES = {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE", "PLAN_PREPARER", "PLANNING_COORDINATOR"}
 
 
 def is_eligible_lab_personnel(user: Optional[User]) -> bool:
     """SYSADMIN, EXECUTIVE, SALES ve TRM_KABUL/TRM_ACCEPTANCE rollerine SD veya biyolojik adım atanamaz."""
-    if user is None:
+    if user is None or has_role(user, UserRole.TFM):
         return False
     if not set(user_role_codes(user)).difference(EXCLUDED_WORKLOAD_ROLES):
         return False
@@ -3082,13 +3082,13 @@ def _check_biological_revision_authorization(study: Study, user: Optional[User])
     if getattr(user, "is_read_only", False):
         raise PermissionError("Salt-okunur (İzleme Modu) kullanıcılar biyolojik plan revizyonu onaylayamaz.")
     role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
-    if has_role(user, UserRole.TFM, UserRole.SYSADMIN, UserRole.ADMIN):
+    if has_role(user, UserRole.SYSADMIN, UserRole.ADMIN):
         return
-    if has_role(user, UserRole.STUDY_DIRECTOR) and study.study_director_id == user.id:
+    if not has_role(user, UserRole.TFM) and has_role(user, UserRole.STUDY_DIRECTOR) and study.study_director_id == user.id:
         return
     raise PermissionError(
         f"'{role_val}' rolü biyolojik plan revizyonu onaylama yetkisine sahip değildir. "
-        "Yalnızca atanmış Çalışma Yöneticisi (SD) veya TFM/SYSADMIN onaylayabilir."
+        "Yalnızca atanmış Çalışma Yöneticisi (SD) veya sistem yöneticisi onaylayabilir."
     )
 
 
@@ -3605,7 +3605,7 @@ def apply_conflict_resolution(
         if target_user_id:
             backup = db.query(User).filter(User.id == target_user_id, User.is_active == True).first()  # noqa: E712
             if backup and not (has_role(backup, UserRole.TECHNICIAN) and is_eligible_lab_personnel(backup)):
-                raise ValueError("SYSADMIN, EXECUTIVE veya SALES rolündeki kullanıcılara biyolojik görev atanamaz.")
+                raise ValueError("Bu görev için aktif ve atamaya uygun bir teknisyen seçilmelidir.")
         else:
             techs = [
                 u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
@@ -4670,5 +4670,3 @@ def preview_study_schedule(
     # Guarantee zero dirty objects remain in session
     db.expunge_all()
     return result
-
-

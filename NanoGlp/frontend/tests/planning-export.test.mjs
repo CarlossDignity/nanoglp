@@ -18,7 +18,7 @@ await build({ stdin: { contents: `export { default as Planning } from '../src/pa
   plugins: [{ name: 'planning-boundaries', setup(b) {
     b.onResolve({ filter: /state\/AuthContext$|^react-router-dom$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path.endsWith('AuthContext')
-      ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ isReadOnly: !globalThis.planningAdmin, role: globalThis.planningAdmin ? "ADMIN" : "QA", isExecutive: false, hasRole: (...roles) => roles.includes(globalThis.planningAdmin ? "ADMIN" : "QA") });'
+      ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ user: { id: 5 }, isReadOnly: ["QA", "TFM", "PLANNING_COORDINATOR"].includes(globalThis.planningRole), role: globalThis.planningRole, isExecutive: false, hasRole: (...roles) => roles.includes(globalThis.planningRole) });'
       : 'export const useLocation = () => ({search: "", state: null}); export const useNavigate = () => () => {};' }));
   } }],
 });
@@ -27,8 +27,8 @@ const text = node => node.children.map(c => typeof c === 'string' ? c : text(c))
 const named = (view, label) => view.root.findByProps({ 'aria-label': label });
 const button = (view, fragment) => view.root.findAllByType('button').find(b => text(b).includes(fragment));
 const exporter = (view, mode) => view.root.findByProps({ 'data-testid': `export-operation-${mode}` });
-async function open({ admin = false, samples = [] } = {}) {
-  globalThis.planningAdmin = admin;
+async function open({ admin = false, role = admin ? "ADMIN" : "QA", samples = [] } = {}) {
+  globalThis.planningRole = role;
   const f = { calls: [], downloads: [], blobs: [], revoked: [], fail: false, block: null };
   globalThis.localStorage = { getItem: () => 'fixture-token' };
   globalThis.window = { location: { search: '' }, URL: {
@@ -51,7 +51,7 @@ async function open({ admin = false, samples = [] } = {}) {
       // Capture the request without changing the selected study in this UI fixture.
       throw {response: { data: { detail: 'Fixture boundary' } }};
     }
-    else if (config.url === '/planning/studies/1/schedule') data = {study_id: 1, study_code: 'XLS-A', study_status: 'DRAFT', steps: [], conflicts: []};
+    else if (config.url === '/planning/studies/1/schedule') data = {study_id: 1, study_director_id: 5, study_code: 'XLS-A', study_status: 'DRAFT', steps: [], conflicts: []};
     else if (config.url === '/planning/calendar') data = {
       studies: [{study_id: 1, study_code: 'XLS-A', study_status: 'DRAFT', steps: []},
                 {study_id: 2, study_code: 'XLS-B', study_status: 'APPROVED', steps: []}],
@@ -160,4 +160,26 @@ test('planning only submits the selected tracking record and never exposes a cod
     assert.equal(text(code()), 'XLS-B');
     assert.equal(Boolean(save().props.disabled), true);
   } finally { await act(async () => { view.unmount(); }); }
+});
+
+
+test('role-specific planning controls separate preview, draft and assigned director approval', async () => {
+  for (const [role, preview, draft, approve] of [
+    ['TFM', true, false, false],
+    ['STUDY_DIRECTOR', true, false, true],
+    ['PLAN_PREPARER', true, true, false],
+    ['PLANNING_COORDINATOR', false, false, false],
+  ]) {
+    const {view} = await open({role});
+    try {
+      const panel = button(view, 'Planla & Tarih Önizle');
+      assert.equal(Boolean(panel), preview, role);
+      if (panel && !view.root.findAllByProps({id: 'studyCode'}).length) {
+        await act(async () => { panel.props.onClick(); });
+      }
+      assert.equal(view.root.findAllByProps({id: 'studyCode'}).length > 0, preview, role);
+      assert.equal(Boolean(button(view, 'Taslak Olarak Kaydet')), draft, role);
+      assert.equal(Boolean(button(view, 'Operasyonel Takvimi Onayla ve Aktif')), approve, role);
+    } finally { await act(async () => { view.unmount(); }); }
+  }
 });

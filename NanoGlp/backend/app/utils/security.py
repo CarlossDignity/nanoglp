@@ -28,16 +28,16 @@ MANAGEMENT_WRITE_ROLES = {
     UserRole.SYSADMIN,
     UserRole.TFM,
     UserRole.STUDY_DIRECTOR,
-    UserRole.PLANNING_COORDINATOR,
     UserRole.ADMIN,
     "SYSADMIN",
     "TFM",
     "STUDY_DIRECTOR",
-    "PLANNING_COORDINATOR",
+    "PLAN_PREPARER",
     "ADMIN",
 }
 
 MANAGEMENT_READ_ROLES = MANAGEMENT_WRITE_ROLES | {
+    UserRole.PLANNING_COORDINATOR,
     UserRole.QA,
     UserRole.EXECUTIVE,
     "QA",
@@ -116,6 +116,7 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
     perm_map = get_role_permission_map(db)
     effective_sp = build_screen_permissions(None, [], False)
     labels = []
+    facility_tasks_access = None
     for code in codes:
         role = perm_map.get(code)
         if role is not None:
@@ -129,8 +130,13 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
                 else ["dashboard", "samples", "planning", "personnel", "studies", "conflicts"]
             )
             role_permissions = build_screen_permissions(None, default_menus, code in ("QA", "EXECUTIVE"))
+        if code == "TFM":
+            facility_tasks_access = role_permissions["my_tasks"]
         for menu, access in role_permissions.items():
             effective_sp[menu] = max(effective_sp[menu], access, key=levels.__getitem__)
+
+    if facility_tasks_access is not None:
+        effective_sp["my_tasks"] = facility_tasks_access
 
     custom_sp = getattr(user, "custom_screen_permissions", None)
     if isinstance(custom_sp, dict):

@@ -1,0 +1,94 @@
+"""Sample tracking actions, scoped to the actor and assigned study."""
+
+from app.models.sample import PLAN_SIGNERS, SampleRecord
+from app.models.role_permission import RolePolicyUpdate
+from app.models.user import User, UserRole, has_role
+from app.services import sample_service as samples
+
+
+def tracking_permissions(user):
+    permissions = samples.sample_permissions(user)
+    screens = getattr(user, "screen_permissions", {}) or {}
+    planning = screens.get("planning", "WRITE")
+    admin = has_role(user, *samples.SUPER_ROLES)
+    prepares = not permissions["is_read_only"] and (admin or has_role(user, "PLAN_PREPARER"))
+    permissions.update(
+        can_assign_planning=prepares,
+        can_plan=prepares and planning == "WRITE",
+        can_preview=planning != "NONE" and (admin or has_role(user, "PLAN_PREPARER", "TFM", "STUDY_DIRECTOR")),
+        scoped_sd_id=user.id if not admin and has_role(user, "STUDY_DIRECTOR") else None,
+        actor_id=user.id,
+        plan_signature_roles=[
+            key for key, role in (("CY", "STUDY_DIRECTOR"), ("KG", "QA"))
+            if key in permissions["approval_roles"] and has_role(user, role) and not has_role(user, "TFM")
+        ],
+    )
+    return permissions
+
+
+def _owns_director_assignment(db, sample, study, actor_id):
+    if study is not None:
+        return study.study_director_id == actor_id
+    expected = samples.norm_key(sample.study_director_name)
+    if not expected:
+        return False
+    # Before planning only the name is available. Require one exact active match.
+    candidates = db.query(User.id, User.full_name).filter(
+        User.is_active.is_(True), User.with_role(UserRole.STUDY_DIRECTOR), ~User.with_role(UserRole.TFM)
+    ).all()
+    return [uid for uid, name in candidates if samples.norm_key(name) == expected] == [actor_id]
+
+
+def permissions_for_sample(db, sample, permissions):
+    signatures = list(permissions["plan_signature_roles"])
+    if not signatures and permissions["scoped_sd_id"] is None:
+        return permissions
+    result = {**permissions, "plan_signature_roles": signatures}
+    study = samples.find_study(db, sample.study_code)
+    actor = permissions["actor_id"]
+    if ("CY" in signatures or permissions["scoped_sd_id"] is not None) and not _owns_director_assignment(db, sample, study, actor):
+        if "CY" in signatures:
+            signatures.remove("CY")
+        if permissions["scoped_sd_id"] is not None:
+            result["workflow_steps"] = [n for n in permissions["workflow_steps"] if n not in (2, 3, 9)]
+            result["approval_roles"] = [key for key in permissions["approval_roles"] if key != "CY"]
+    if "KG" in signatures and study is not None and study.qa_officer_id not in (None, actor):
+        signatures.remove("KG")
+    return result
+
+
+def permissions_for_step(permissions, step):
+    if step == 6:
+        return {**permissions, "approval_roles": permissions["plan_signature_roles"]}
+    return permissions
+
+
+def upgrade_plan_signature_progress(db):
+    """Recognize existing SD + QA signatures without changing signers or timestamps."""
+    revision = "sample-plan-sd-qa-signatures-v1"
+    if db.get(RolePolicyUpdate, revision):
+        return
+    for sample in db.query(SampleRecord).yield_per(100):
+        workflow = sample.workflow or {}
+        state = workflow.get("6") or {}
+        approvals = state.get("approvals") or {}
+        if all(approvals.get(key) for key in PLAN_SIGNERS) and not state.get("done"):
+            sample.workflow = {**workflow, "6": {**state, "done": True}}
+    db.add(RolePolicyUpdate(name=revision))
+
+
+def serialize_for_user(db, sample, permissions, **kwargs):
+    if kwargs.get("detailed", True):
+        permissions = permissions_for_sample(db, sample, permissions)
+    result = samples.serialize_sample(db, sample, permissions, **kwargs)
+    for step in result.get("workflow", []):
+        allowed = permissions_for_step(permissions, step["no"])["approval_roles"]
+        if step["no"] == 6:
+            # The original entry is retained for records signed under the previous policy.
+            step["previous_approvals"] = [a for a in step["approvals"] if a["key"] not in PLAN_SIGNERS and a["signed"]]
+            for approval in step["previous_approvals"]:
+                approval["can_sign"] = False
+            step["approvals"] = [a for a in step["approvals"] if a["key"] in PLAN_SIGNERS]
+        for approval in step.get("approvals", []):
+            approval["can_sign"] = approval["key"] in allowed
+    return result

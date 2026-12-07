@@ -436,10 +436,12 @@ def api_preview_schedule(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER", "TFM", "STUDY_DIRECTOR") or (
+        getattr(current_user, "screen_permissions", {}) or {}
+    ).get("planning", "READ") == "NONE":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Canlı tarih önizleme yalnızca Test Birim Yöneticisi (TBY) ve Sistem Proje Yöneticisi yetkisindedir.",
+            detail="Çalışma planı önizleme yetkiniz bulunmuyor.",
         )
 
     study_code = (payload.study_code or "").strip() or None
@@ -501,15 +503,17 @@ def api_schedule_new_study(
     yeni çalışmanın adımlarını ve çakışmalarını (9 saat iş yükü, biyolojik kilitler, kaynak çakışmaları)
     tespit eder ve Conflict tablosuna kaydeder.
     """
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLANNING_COORDINATOR"):
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER") or (
+        getattr(current_user, "screen_permissions", {}) or {}
+    ).get("planning", "WRITE") != "WRITE":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Taslak çalışma planı oluşturma yalnızca Test Birim Yöneticisi (TBY) ve Sistem Proje Yöneticisi yetkisindedir.",
+            detail="Taslak kaydetmek için Plan Hazırlayan rolü ve planlama yazma yetkisi gerekir.",
         )
     if payload.auto_approve and not has_role(current_user, "SYSADMIN", "ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Test Birim Yöneticisi (TBY) çalışmayı yalnızca Taslak (DRAFT) olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
+            detail="Plan Hazırlayan çalışmayı yalnızca taslak olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
         )
 
     linked_sample = _require_tracking_sample(db, payload.sample_id, payload.study_id, payload.study_code)
@@ -844,6 +848,8 @@ def api_get_master_calendar(
     Sistemde kayıtlı tüm aktif ve taslak çalışmaları (DRAFT, APPROVED, IN_PROGRESS),
     adımlarını, açık çakışmalarını (tek tık çözüm butonlarıyla birlikte) ve görev olan aktif tarih/haftaları döner.
     """
+    if (getattr(current_user, "screen_permissions", {}) or {}).get("planning") == "NONE":
+        raise HTTPException(403, "Takvim ekranına erişim yetkiniz yok.")
     studies = (
         db.query(Study)
         .options(selectinload(Study.study_director))
@@ -994,6 +1000,12 @@ def api_approve_study_plan(
     study = db.query(Study).options(selectinload(Study.study_director)).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP çalışması bulunamadı.")
+    if not has_role(current_user, "SYSADMIN", "ADMIN") and (
+        has_role(current_user, "TFM") or study.study_director_id != current_user.id
+    ):
+        raise HTTPException(403, "Planı yalnızca bu çalışmaya atanmış Çalışma Yöneticisi onaylayabilir.")
+    if (getattr(current_user, "screen_permissions", {}) or {}).get("planning", "WRITE") != "WRITE":
+        raise HTTPException(403, "Planlama ekranında onay yetkiniz bulunmuyor.")
     if study.status != StudyStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1399,6 +1411,8 @@ def api_get_my_tasks(
     Oturum açmış personelin (özellikle TECHNICIAN) seçilen tarihteki (varsayılan: bugün)
     görevlerini, 9 saat iş yükü durumunu ve kendisine atanmış tüm aktif çalışma adımlarını döner.
     """
+    if (getattr(current_user, "screen_permissions", {}) or {}).get("my_tasks") == "NONE":
+        raise HTTPException(403, "Bugünkü Görevlerim ekranına erişiminiz yok.")
     day_start = datetime.combine(target_date, time.min)
     day_end = datetime.combine(target_date, time.max)
 
@@ -1491,6 +1505,10 @@ def api_update_step_status(
     if not step:
         raise HTTPException(status_code=404, detail="Görev adımı bulunamadı.")
 
+    if has_role(current_user, UserRole.STUDY_DIRECTOR) and not has_role(current_user, "SYSADMIN", "ADMIN") and step.study and step.study.study_director_id != current_user.id and current_user.id not in step.assignee_ids:
+        raise HTTPException(403, "Başka çalışmanın görevini güncelleyemezsiniz.")
+    if set(user_role_codes(current_user)) <= {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE"}:
+        raise HTTPException(403, "Bu rol görev durumunu güncelleyemez.")
     if set(user_role_codes(current_user)) <= {"TECHNICIAN", "ANALYST", "TECH", "VET", "QA", "EXECUTIVE"} and current_user.id not in step.assignee_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

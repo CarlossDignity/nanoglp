@@ -475,8 +475,8 @@ class SampleStudySync(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/samples").status_code, 401)
         cases = [
             (["SALES"], None, "A"), (["TRM_KABUL"], None, "B"),
-            (["TRM_ACCEPTANCE"], None, "B"), (["PLANNING_COORDINATOR"], None, "C"),
-            (["SALES", "TRM_KABUL"], None, "AB"), (["TECHNICIAN", "PLANNING_COORDINATOR"], None, "C"),
+            (["TRM_ACCEPTANCE"], None, "B"), (["PLANNING_COORDINATOR"], None, ""), (["PLAN_PREPARER"], None, "C"),
+            (["SALES", "TRM_KABUL"], None, "AB"), (["TECHNICIAN", "PLANNING_COORDINATOR"], None, ""),
             (["TFM"], None, ""), (["STUDY_DIRECTOR"], None, ""), (["QA"], None, ""),
             (["EXECUTIVE"], None, ""), (["TECHNICIAN"], None, ""), (["VET"], None, ""),
             (["ANALYST"], None, ""), (["TECHNICIAN"], "WRITE", ""),
