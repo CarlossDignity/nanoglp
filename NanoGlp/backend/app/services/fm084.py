@@ -691,16 +691,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         dossier_fields.get("monitoring_scientist_phone"),
     )
 
-    plan_sig_init = _val(plan_sum.get("plan_sd_signature_date"))
-    plan_tent_init = _val(plan_sum.get("plan_tentative_initiation_date"))
-    has_init_conflict = bool(plan_sig_init != "TBD" and plan_tent_init != "TBD" and plan_sig_init != plan_tent_init)
-    study_init_date_str = _fmt_date_ddmmyyyy(
-        _val(
-            sd_val("study_initiation_date"),
-            plan_sig_init if (plan_sig_init != "TBD" and not has_init_conflict) else None,
-            dossier_fields.get("study_initiation_date"),
-        )
-    )
+    study_init_date_str = raw_forms.study_plan_sd_approval_date(sample)
     study_comp_date_str = _fmt_date_ddmmyyyy(
         _val(
             sd_val("study_completion_date"),

@@ -6,6 +6,7 @@ on:
       - codex/multi-role-personnel
       - codex/tracked-study-planning
       - codex/sample-tracking-section-access
+      - fix/report-study-initiation-from-sd-approval
 permissions:
   contents: read
 jobs:

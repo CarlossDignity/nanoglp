@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 import re
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.models.document import Document as DbDocument
+from app.models.sample import SampleRecord
 from app.models.study import Study
 from app.services import document_parser as parser
+from app.utils.facility_time import FACILITY_TZ
 
 
 FORM_SPECS: list[dict[str, Any]] = [
@@ -2006,6 +2008,28 @@ def get_active_sd_field_value(
     return _clean_val(dmeta.get(field_key))
 
 
+def study_plan_sd_approval_date(sample: SampleRecord | None) -> str:
+    """Return the facility date of the active step 6 SD signature for this sample."""
+    entry = getattr(sample, "workflow", None)
+    for key in ("6", "approvals", "CY"):
+        if not isinstance(entry, dict):
+            return "TBD"
+        entry = entry.get(key)
+    if not isinstance(entry, dict) or not (entry.get("by") or entry.get("by_username")):
+        return "TBD"
+    stamp = entry.get("at")
+    if not isinstance(stamp, str):
+        return "TBD"
+    try:
+        signed_at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if signed_at.tzinfo is None:
+            # The sample workflow stores datetime.utcnow() without an offset.
+            signed_at = signed_at.replace(tzinfo=timezone.utc)
+        return signed_at.astimezone(FACILITY_TZ).strftime("%d.%m.%Y")
+    except (ValueError, OverflowError):
+        return "TBD"
+
+
 def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
     from sqlalchemy import String, or_
     from app.models.study_step import StepStatus, StudyStep
@@ -2193,26 +2217,8 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
 
     active_extract_usage = get_active_sd_field_value(study, "extract_usage_window")
 
-    sd_init_date = get_active_sd_field_value(study, "study_initiation_date")
-    plan_sig_init = _clean_val(plan_sum.get("plan_sd_signature_date"))
-    plan_tent_init = _clean_val(plan_sum.get("plan_tentative_initiation_date"))
-    init_candidates: list[dict[str, str]] = []
-    if plan_sig_init != "TBD":
-        init_candidates.append(
-            {
-                "date": plan_sig_init,
-                "source": f"{plan_doc.original_filename if plan_doc else 'Nihai Çalışma Planı'} — Bölüm 25 Study Director (Signature and Date)",
-            }
-        )
-    if plan_tent_init != "TBD" and plan_tent_init != plan_sig_init:
-        init_candidates.append(
-            {
-                "date": plan_tent_init,
-                "source": f"{plan_doc.original_filename if plan_doc else 'Nihai Çalışma Planı'} — Bölüm 4 Tentative Study Schedule",
-            }
-        )
-    has_init_conflict = len({c["date"] for c in init_candidates}) > 1
-    active_init_date = sd_init_date if sd_init_date != "TBD" else (plan_sig_init if (plan_sig_init != "TBD" and not has_init_conflict) else "TBD")
+    sample = db.query(SampleRecord).filter(SampleRecord.study_code == code).first() if code else None
+    active_init_date = study_plan_sd_approval_date(sample)
     active_comp_date = get_active_sd_field_value(study, "study_completion_date")
     active_sd_sign_date = get_active_sd_field_value(study, "sd_signature_date")
 
@@ -2260,7 +2266,7 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         _add_tbd(
             "Bölüm 4 (Table 7)",
             "Study Initiation Date (Çalışma Başlangıç / Plan SD İmza Tarihi)",
-            "Geçerli Nihai Çalışma Planı (STUDY_PLAN) Bölüm 25 SD İmza Kaydı veya çelişen tarihler arasında SD seçimi",
+            "Numune & Çalışma Takip → 6. adım (Resmî Study Plan Belge İmzaları) → Çalışma Yöneticisi onayı",
             target_field="study_initiation_date",
         )
     if active_comp_date == "TBD":
@@ -2546,7 +2552,6 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
     suggestion_by_field = {
         "intended_use_en": suggested_en_use,
         "prep_hours_before_dosing": suggested_prep_hours if suggested_prep_hours != "TBD" else "",
-        "study_initiation_date": plan_sig_init if (plan_sig_init != "TBD" and not has_init_conflict) else "",
         "positive_control_study_code": pos_no if pos_no != "TBD" else "",
         "monitoring_scientist_name": mon_name if mon_name != "TBD" else "",
         "monitoring_scientist_email": mon_email if mon_email != "TBD" else "",
@@ -2565,7 +2570,7 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
 
     resolved_sd_fields: dict[str, Any] = {}
     for fkey, raw_rec in raw_ws_fields.items():
-        if not isinstance(raw_rec, dict):
+        if fkey == "study_initiation_date" or not isinstance(raw_rec, dict):
             continue
         cur_fp = fingerprint_by_field.get(fkey)
         app_fp = raw_rec.get("approved_fingerprint")
@@ -2613,8 +2618,7 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
         "study_plan_filename": plan_doc.original_filename if plan_doc else None,
         "sponsor_candidates": sponsor_candidates,
         "has_sponsor_conflict": has_sponsor_conflict,
-        "initiation_date_candidates": init_candidates,
-        "has_initiation_date_conflict": has_init_conflict,
+        "study_initiation_date": active_init_date,
         "intended_use_info": {
             "raw_tr": raw_tr_use,
             "plan_en": plan_en_use,

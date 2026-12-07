@@ -230,6 +230,54 @@ class SampleStudySync(unittest.TestCase):
         self.assertEqual(row["study_code"], "MANUAL-NEW-SAMPLE")
         self.assertEqual(row["status"], "EXPECTED")
 
+    def test_report_initiation_date_follows_this_samples_active_sd_plan_signature(self):
+        sd = self.login("ezgi")
+        self.a.dossier_metadata = {"study_initiation_date": "01.01.2000"}
+        self.sa.workflow = {
+            "6": {"marker": "+", "approvals": {"KG": {"by": "QA", "at": "2028-11-01T11:00:00"}}},
+            "11": {"approvals": {"CY": {"by": "SD", "at": "2028-12-20T08:00:00"}}},
+        }
+        self.db.commit()
+        report_url = f"/api/v1/studies/{self.a.id}/fm084"
+        sign_url = f"/api/v1/samples/{self.sa.id}/workflow/6"
+
+        def check_date(expected):
+            status = self.client.get(f"{report_url}/forms", headers=sd)
+            self.assertEqual(status.status_code, 200, status.text)
+            sources = status.json()
+            self.assertEqual(sources["sd_workspace"]["study_initiation_date"], expected)
+            missing = {row.get("target_field") for row in sources["tbd_fields"]}
+            self.assertEqual("study_initiation_date" in missing, expected == "TBD")
+
+            response = self.client.get(f"{report_url}/draft", headers=sd)
+            self.assertEqual(response.status_code, 200, response.text[:200] if not response.is_success else "")
+            doc = Document(io.BytesIO(response.content))
+            schedule = {r.cells[0].text.strip(): r.cells[2].text.strip() for r in doc.tables[7].rows}
+            self.assertEqual(schedule["Study Initiation Date"], expected)
+            self.assertEqual(schedule["Experiment Start Date"], "04.12.2028")
+
+        def sign_at(stamp):
+            with patch("app.api.v1.endpoints.samples.datetime", wraps=datetime) as clock:
+                clock.utcnow.return_value = stamp
+                result = self.client.post(sign_url, headers=sd, json={"action": "sign", "approver": "CY"})
+            self.assertEqual(result.status_code, 200, result.text)
+
+        # Sample B already has a CY approval, and A already has a planned start.
+        check_date("TBD")
+        sign_at(datetime(2028, 11, 29, 22, 45))
+        check_date("30.11.2028")  # next calendar day in the facility
+        manual = self.client.put(
+            f"{report_url}/sd-workspace", headers=sd,
+            json={"entries": [{"field_key": "study_initiation_date", "value": "01.01.2000", "basis": "test"}]},
+        )
+        self.assertEqual(manual.status_code, 422, manual.text)
+
+        revoked = self.client.post(sign_url, headers=sd, json={"action": "revoke", "approver": "CY"})
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        check_date("TBD")
+        sign_at(datetime(2028, 12, 2, 9))
+        check_date("02.12.2028")
+
     def test_legacy_workflow_preserves_dates_without_inventing_signatures(self):
         self.sa.workflow = {
             "_excel_source": {"stored_status": "ONGOING"},
