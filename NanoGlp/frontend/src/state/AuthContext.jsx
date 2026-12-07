@@ -55,7 +55,7 @@ export function resolveMenuKeyFromPath(pathname) {
   const p = String(pathname || '/').toLowerCase();
   if (p === '/' || p.startsWith('/dashboard')) return 'dashboard';
   if (p.startsWith('/samples')) return 'samples';
-  if (p.startsWith('/planning')) return 'planning';
+  if (p.startsWith('/planning') || p.startsWith('/calendar')) return 'planning';
   if (p.startsWith('/personnel')) return 'personnel';
   if (p.startsWith('/studies')) return 'studies';
   if (p.startsWith('/conflicts')) return 'conflicts';

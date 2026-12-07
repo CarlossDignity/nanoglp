@@ -19,7 +19,7 @@ await build({ stdin: { contents: `export { default as Planning } from '../src/pa
     b.onResolve({ filter: /state\/AuthContext$|^react-router-dom$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path.endsWith('AuthContext')
       ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => ({ user: { id: 5 }, isReadOnly: ["QA", "TFM", "PLANNING_COORDINATOR"].includes(globalThis.planningRole), role: globalThis.planningRole, isExecutive: false, hasRole: (...roles) => roles.includes(globalThis.planningRole) });'
-      : 'export const useLocation = () => ({search: "", state: null}); export const useNavigate = () => () => {};' }));
+      : 'export const useLocation = () => ({search: "", state: null}); export const useNavigate = () => (...args) => { globalThis.planningRoutes?.push(args); };' }));
   } }],
 });
 const { Planning, api } = await import(pathToFileURL(entry));
@@ -27,9 +27,10 @@ const text = node => node.children.map(c => typeof c === 'string' ? c : text(c))
 const named = (view, label) => view.root.findByProps({ 'aria-label': label });
 const button = (view, fragment) => view.root.findAllByType('button').find(b => text(b).includes(fragment));
 const exporter = (view, mode) => view.root.findByProps({ 'data-testid': `export-operation-${mode}` });
-async function open({ admin = false, role = admin ? "ADMIN" : "QA", samples = [] } = {}) {
+async function open({ admin = false, role = admin ? "ADMIN" : "QA", samples = [], mode } = {}) {
   globalThis.planningRole = role;
-  const f = { calls: [], downloads: [], blobs: [], revoked: [], fail: false, block: null };
+  globalThis.planningRoutes = [];
+  const f = { calls: [], downloads: [], blobs: [], revoked: [], routes: globalThis.planningRoutes, fail: false, block: null };
   globalThis.localStorage = { getItem: () => 'fixture-token' };
   globalThis.window = { location: { search: '' }, URL: {
     createObjectURL: blob => { f.blobs.push(blob); return 'blob:export-test'; },
@@ -68,7 +69,7 @@ async function open({ admin = false, role = admin ? "ADMIN" : "QA", samples = []
     return { data, status: 200, statusText: 'OK', headers, config };
   };
   let view;
-  await act(async () => { view = create(React.createElement(Planning)); });
+  await act(async () => { view = create(React.createElement(Planning, mode ? { mode } : {})); });
   return { view, f };
 }
 function onlyReads(f) {
@@ -182,4 +183,29 @@ test('role-specific planning controls separate preview, draft and assigned direc
       assert.equal(Boolean(button(view, 'Operasyonel Takvimi Onayla ve Aktif')), approve, role);
     } finally { await act(async () => { view.unmount(); }); }
   }
+});
+
+test('split planning and calendar modes render dedicated screens and link cleanly between routes', async () => {
+  const p = await open({ role: 'PLAN_PREPARER', mode: 'planning' });
+  try {
+    assert.match(text(p.view.root), /Çalışma Planlama/);
+    assert.equal(Boolean(button(p.view, 'Haftalık Master Takvim (Pzt')), false);
+    assert.equal(Boolean(button(p.view, 'Günlük Saatlik Akış')), false);
+    assert.ok(button(p.view, 'Planla & Tarih Önizle'));
+    await act(async () => { button(p.view, 'Haftalık Master Takvimde Gör').props.onClick(); });
+    assert.equal(p.f.routes.length, 1);
+    assert.equal(p.f.routes[0][0], '/calendar');
+    assert.equal(p.f.routes[0][1].state.studyCode, 'XLS-A');
+  } finally { await act(async () => { p.view.unmount(); }); }
+
+  const c = await open({ role: 'QA', mode: 'calendar' });
+  try {
+    assert.equal(Boolean(button(c.view, 'Çalışma Detay & Gantt')), false);
+    assert.equal(Boolean(button(c.view, 'Planla & Tarih Önizle')), false);
+    assert.ok(button(c.view, 'Haftalık Master Takvim (Pzt'));
+    assert.ok(button(c.view, 'Günlük Saatlik Akış'));
+    assert.ok(exporter(c.view, 'weekly'));
+    await act(async () => { button(c.view, 'Günlük Saatlik Akış').props.onClick(); });
+    assert.ok(exporter(c.view, 'daily'));
+  } finally { await act(async () => { c.view.unmount(); }); }
 });

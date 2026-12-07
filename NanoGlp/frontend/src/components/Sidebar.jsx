@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   CalendarClock,
+  CalendarDays,
   Users,
   FlaskConical,
   ShieldAlert,
@@ -22,7 +23,8 @@ export const ALL_NAV_SECTIONS = [
     items: [
       { to: '/', menuKey: 'dashboard', label: 'Yönetici Paneli', icon: LayoutDashboard, tint: 'bg-[#007AFF]', end: true },
       { to: '/samples', menuKey: 'samples', label: 'Numune & Çalışma Takip', icon: FlaskRound, tint: 'bg-[#34C759]' },
-      { to: '/planning', menuKey: 'planning', label: 'Çalışma Planlama & Takvim', icon: CalendarClock, tint: 'bg-[#FF9500]' },
+      { to: '/planning', menuKey: 'planning', label: 'Çalışma Planlama', icon: CalendarClock, tint: 'bg-[#FF9500]' },
+      { to: '/calendar', menuKey: 'planning', label: 'Takvim', icon: CalendarDays, tint: 'bg-[#5856D6]' },
       { to: '/personnel', menuKey: 'personnel', label: 'Personel İş Yükü', icon: Users, tint: 'bg-[#AF52DE]' },
       { to: '/studies', menuKey: 'studies', label: 'GLP Çalışmaları', icon: FlaskConical, tint: 'bg-[#00C7BE]' },
       { to: '/conflicts', menuKey: 'conflicts', label: 'Açık Çakışmalar', icon: ShieldAlert, tint: 'bg-[#FF3B30]', badgeKey: 'conflicts' },

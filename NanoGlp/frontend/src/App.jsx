@@ -246,7 +246,15 @@ export default function App() {
         path="/planning"
         element={
           <ProtectedRoute menuKey="planning" allowedRoles={MANAGEMENT_VIEW_ROLES}>
-            <Planning onScheduled={refresh} />
+            <Planning onScheduled={refresh} mode="planning" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/calendar"
+        element={
+          <ProtectedRoute menuKey="planning" allowedRoles={MANAGEMENT_VIEW_ROLES}>
+            <Planning onScheduled={refresh} mode="calendar" />
           </ProtectedRoute>
         }
       />

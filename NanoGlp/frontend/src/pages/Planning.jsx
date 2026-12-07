@@ -140,7 +140,9 @@ function awaitingPlanning(sample) {
   return !sample.scheduled && sample.status !== 'ONGOING';
 }
 
-export default function Planning({ onScheduled }) {
+export default function Planning({ onScheduled, mode = 'all' }) {
+  const isPlanningOnly = mode === 'planning';
+  const isCalendarOnly = mode === 'calendar';
   const { user, isReadOnly, hasRole } = useAuth();
   const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'TFM', 'STUDY_DIRECTOR');
   const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER');
@@ -191,11 +193,34 @@ export default function Planning({ onScheduled }) {
   const canSaveSelection = selectedSample ? awaitingPlanning(selectedSample)
     : Boolean(selectedSampleId && formStudy?.study_status === 'DRAFT');
   const [loadingCalendar, setLoadingCalendar] = useState(true);
-  const [viewMode, setViewMode] = useState('study');
-  const [weekStart, setWeekStart] = useState(() => toMondayISO(todayISO()));
-  const [dailyDate, setDailyDate] = useState(() => todayISO());
-  const [calendarStudyFilter, setCalendarStudyFilter] = useState('ALL');
-  const [initialFocusApplied, setInitialFocusApplied] = useState(false);
+  const [viewMode, setViewMode] = useState(() =>
+    mode === 'calendar' ? (location.state?.calendarView === 'daily' ? 'daily' : 'weekly') : 'study'
+  );
+  const [weekStart, setWeekStart] = useState(() =>
+    location.state?.focusWeek ? toMondayISO(location.state.focusWeek) : toMondayISO(todayISO())
+  );
+  const [dailyDate, setDailyDate] = useState(() => location.state?.focusDate || todayISO());
+  const [calendarStudyFilter, setCalendarStudyFilter] = useState(() => location.state?.studyCode || 'ALL');
+  const [initialFocusApplied, setInitialFocusApplied] = useState(() => Boolean(location.state?.focusWeek || location.state?.focusDate));
+
+  useEffect(() => {
+    if (mode === 'calendar') {
+      setViewMode(location.state?.calendarView === 'daily' ? 'daily' : 'weekly');
+      if (location.state?.focusWeek) {
+        setWeekStart(toMondayISO(location.state.focusWeek));
+        setInitialFocusApplied(true);
+      }
+      if (location.state?.focusDate) {
+        setDailyDate(location.state.focusDate);
+        setInitialFocusApplied(true);
+      }
+      if (location.state?.studyCode) {
+        setCalendarStudyFilter(location.state.studyCode);
+      }
+    } else if (mode === 'planning') {
+      setViewMode('study');
+    }
+  }, [mode, location.state?.calendarView, location.state?.focusWeek, location.state?.focusDate, location.state?.studyCode]);
 
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -896,13 +921,13 @@ export default function Planning({ onScheduled }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-slate-900">
-            Çalışma Planlama &amp; Takvim
+            {isPlanningOnly ? 'Çalışma Planlama' : isCalendarOnly ? 'Takvim' : 'Çalışma Planlama & Takvim'}
           </h2>
         </div>
 
 
         <div className="flex flex-wrap items-center gap-2">
-          {canResolveConflicts && (
+          {!isCalendarOnly && canResolveConflicts && (
             <button
               type="button"
               disabled={recomputingConflicts}
@@ -913,49 +938,53 @@ export default function Planning({ onScheduled }) {
               <span>{t('Çakışmaları Yeniden Hesapla', 'Recompute Conflicts')}</span>
             </button>
           )}
-          <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode('study')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                viewMode === 'study'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Çalışma Detay & Gantt</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('weekly')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                viewMode === 'weekly'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <CalendarIcon className="w-3.5 h-3.5" />
-              <span>Haftalık Master Takvim (Pzt–Paz)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('daily')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                viewMode === 'daily'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5" />
-              <span>Günlük Saatlik Akış (08:00–18:00)</span>
-            </button>
-          </div>
+          {!isPlanningOnly && (
+            <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1 shadow-xs">
+              {!isCalendarOnly && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('study')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    viewMode === 'study'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Çalışma Detay & Gantt</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode('weekly')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                  viewMode === 'weekly'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <CalendarIcon className="w-3.5 h-3.5" />
+                <span>Haftalık Master Takvim (Pzt–Paz)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('daily')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                  viewMode === 'daily'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Günlük Saatlik Akış (08:00–18:00)</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
 
-      <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
+      {!isCalendarOnly && <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
         <button
           type="button"
           data-testid="toggle-studies-list-btn"
@@ -1131,7 +1160,7 @@ export default function Planning({ onScheduled }) {
             )}
           </div>
         )}
-      </div>
+      </div>}
 
       {isReadOnly && (
         <div className="flex items-center gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
@@ -2160,6 +2189,18 @@ export default function Planning({ onScheduled }) {
                 <button
                   type="button"
                   onClick={() => {
+                    if (isPlanningOnly) {
+                      navigate('/calendar', {
+                        state: {
+                          calendarView: 'weekly',
+                          focusWeek: result.acclimatization_start_date
+                            ? toMondayISO(result.acclimatization_start_date)
+                            : undefined,
+                          studyCode: result.study_code,
+                        },
+                      });
+                      return;
+                    }
                     if (result.acclimatization_start_date) {
                       setWeekStart(toMondayISO(result.acclimatization_start_date));
                     }
@@ -2365,6 +2406,10 @@ export default function Planning({ onScheduled }) {
                         <div
                           key={s.id}
                           onClick={() => {
+                            if (isCalendarOnly) {
+                              navigate('/planning', { state: { selectedStudyId: s.study_id } });
+                              return;
+                            }
                             const found = calendarData.studies.find((st) => st.study_id === s.study_id);
                             if (found) {
                               handleSelectStudyCard(found);
@@ -2485,6 +2530,10 @@ export default function Planning({ onScheduled }) {
                       <div
                         key={`${slot.hourLabel}-${s.id}`}
                         onClick={() => {
+                          if (isCalendarOnly) {
+                            navigate('/planning', { state: { selectedStudyId: s.study_id } });
+                            return;
+                          }
                           const found = calendarData.studies.find((st) => st.study_id === s.study_id);
                           if (found) {
                             handleSelectStudyCard(found);
