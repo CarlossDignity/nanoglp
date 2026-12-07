@@ -182,6 +182,33 @@ class MultipleUserRolesTests(unittest.TestCase):
             self.assertFalse(step(signature(*first, action="revoke"))["done"])
             self.assertTrue(step(signature(*first))["done"])
 
+    def test_two_signers_can_submit_together_without_losing_a_signature(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        with SessionLocal() as db:
+            sample = SampleRecord(study_code="CONCURRENT-SIGN", study_director_name="Ezgi Nur AKIN")
+            db.add(sample)
+            db.commit()
+            url = f"/api/v1/samples/{sample.id}"
+        sd = self.login("ezgi")["headers"]
+        qa = self.login("qa_user")["headers"]
+        ready = Barrier(2)
+
+        def sign(headers, key):
+            ready.wait(timeout=5)
+            return self.client.post(url + "/workflow/6", headers=headers, json={"action": "sign", "approver": key})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(sign, sd, "CY")
+            second = pool.submit(sign, qa, "KG")
+            for response in (first.result(timeout=15), second.result(timeout=15)):
+                self.assertEqual(response.status_code, 200, response.text)
+        detail = self.client.get(url, headers=sd).json()
+        entry = next(s for s in detail["workflow"] if s["no"] == 6)
+        self.assertTrue(entry["done"])
+        self.assertTrue(all(a["signed"] for a in entry["approvals"]))
+
     def test_existing_two_signatures_count_and_old_facility_signature_is_kept(self):
         signatures = {key: {"by": key, "at": "2026-10-01T08:10:00"} for key in ("CY", "KG")}
         with SessionLocal() as db:
