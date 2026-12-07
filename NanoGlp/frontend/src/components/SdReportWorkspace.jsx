@@ -9,7 +9,6 @@ const SD_FIELD_KEYS = [
   'sponsor_name',
   'sponsor_address',
   'intended_use_en',
-  'study_initiation_date',
   'study_completion_date',
   'sd_signature_date',
   'dosing_clock_time',
@@ -397,48 +396,15 @@ export default function SdReportWorkspace({ study, onGoToReport, onSaved }) {
         <div className="font-semibold text-[#101828]">
           3. Bölüm 4 (Table 7) & Bölüm 2 — Study Initiation Date, Study Completion Date ve SD İmza Tarihi
         </div>
-        {(sdWs.initiation_date_candidates || []).length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {sdWs.initiation_date_candidates.map((c, idx) => (
-              <button
-                key={idx}
-                type="button"
-                data-testid={`select-init-date-${idx}`}
-                onClick={() =>
-                  applySdPreset({
-                    study_initiation_date: { value: c.date, basis: c.source },
-                  })
-                }
-                className="rounded-md border border-[#D0D5DD] bg-[#F9FAFB] px-2.5 py-1 text-xs font-semibold text-[#344054] hover:bg-[#F2F4F7]"
-              >
-                {c.date} ({c.source}) Seç
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
-          <div>
-            <label className="block text-xs font-medium text-[#344054] mb-1">Study Initiation Date (Plan SD İmza Tarihi)</label>
-            <input
-              data-testid="sd-input-study_initiation_date"
-              className={inputClass}
-              value={sdDraft.study_initiation_date?.value || ''}
-              onChange={(e) => changeSdField('study_initiation_date', 'value', e.target.value)}
-              placeholder="GG.AA.YYYY (Örn. 15.09.2026)"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#344054] mb-1">Initiation Date Dayanağı</label>
-            <input
-              data-testid="sd-basis-study_initiation_date"
-              className={inputClass}
-              value={sdDraft.study_initiation_date?.basis || ''}
-              onChange={(e) => changeSdField('study_initiation_date', 'basis', e.target.value)}
-              placeholder="Nihai Çalışma Planı Bölüm 25 SD İmza Kaydı"
-            />
-          </div>
-        </div>
-        {renderSdAuditMeta('study_initiation_date')}
+        <dl className="mt-2.5">
+          <dt className="text-xs font-medium text-[#344054]">Study Initiation Date (Plan SD İmza Tarihi)</dt>
+          <dd data-testid="sd-study-initiation-date" className="font-semibold text-[#101828]">
+            {sdWs.study_initiation_date || 'TBD'}
+          </dd>
+        </dl>
+        <p className="mt-1 text-xs text-[#475467]">
+          Numune &amp; Çalışma Takip’te 6. adımı Çalışma Yöneticisi onayladığında tarih otomatik gelir.
+        </p>
 
         <div data-sd-field="study_completion_date" className="mt-3 grid gap-2.5 sm:grid-cols-2">
           <div>

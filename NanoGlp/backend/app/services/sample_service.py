@@ -2,7 +2,7 @@
 import copy
 import re
 import unicodedata
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from app.models.study import Study, StudyStatus
 from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User, UserRole, user_role_codes
 from app.utils.security import is_yigit_kadir
-from app.utils.facility_time import facility_today
+from app.utils.facility_time import FACILITY_TZ, facility_today
 from app.services.capacity_service import get_auto_schedule_notice, require_available_manual_start
 from app.services.templates import (
     DEFAULT_TEMPLATE_CODE,
@@ -199,6 +199,22 @@ def sync_dates_from_study(db: Session, sample: SampleRecord, study: Optional[Stu
             sample.planned_end = study.target_end_date
         notice = get_auto_schedule_notice(study)
         sample.auto_schedule_notice = notice.get("text") if notice else None
+
+
+def approval_facility_date(approval: dict | None) -> date | None:
+    if not isinstance(approval, dict) or not (approval.get("by") or approval.get("by_username")):
+        return None
+    stamp = approval.get("at")
+    if not isinstance(stamp, str):
+        return None
+    try:
+        signed_at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if signed_at.tzinfo is None:
+            # workflow_action stores datetime.utcnow() without an offset.
+            signed_at = signed_at.replace(tzinfo=timezone.utc)
+        return signed_at.astimezone(FACILITY_TZ).date()
+    except (ValueError, OverflowError):
+        return None
 
 
 def _approvals_done(state: Dict[str, Any]) -> bool:
@@ -514,6 +530,7 @@ def build_stepper(
                     "signed": k in ap,
                     "by": (ap.get(k) or {}).get("by"),
                     "at": (ap.get(k) or {}).get("at"),
+                    "signed_on": approval_facility_date(ap.get(k)),
                     "can_sign": k in perms["approval_roles"],
                 }
                 for k, v in APPROVAL_ROLES.items()

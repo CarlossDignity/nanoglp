@@ -56,7 +56,6 @@ _ALLOWED_SD_FIELD_KEYS = {
     "sponsor_address",
     "intended_use_en",
     "test_item_storage_condition",
-    "study_initiation_date",
     "study_completion_date",
     "sd_signature_date",
     "sd_phone",
@@ -303,6 +302,8 @@ def save_study_sd_workspace(
             raise HTTPException(403, "QA beyanı ve denetim tarihleri yalnızca Kalite Güvence (QA) sorumlusu tarafından doldurulabilir.")
         if fkey in _TFM_ONLY_FIELD_KEYS:
             raise HTTPException(403, "Yönetim (TFM) beyanı ve imzası yalnızca Test Tesisi Yönetimi sorumlusu tarafından doldurulabilir.")
+        if fkey == "study_initiation_date":
+            raise HTTPException(422, "Çalışma başlangıç tarihi 6. adımdaki Çalışma Yöneticisi onayından otomatik alınır.")
         if fkey not in _ALLOWED_SD_FIELD_KEYS:
             raise HTTPException(422, f"Bilinmeyen SD alanı: {fkey}")
         if is_test_sysadmin and not is_assigned_sd and fkey in {"sd_signature_date", "study_completion_date"} and item.value.strip():

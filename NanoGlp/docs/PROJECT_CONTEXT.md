@@ -329,3 +329,9 @@ Satış, çalışma kodunu Numune & Çalışma Takip’te açar. Planlama ekran�
 Oturum açan her aktif kullanıcı Numune & Çalışma Takip listesini ve kayıt çekmecesindeki A, B, C ve iş akışı bölümlerini okuyabilir. Satış yeni kaydı açar ve A bölümünü düzenler. Numune Kabul (TRM) B bölümünü düzenler. Test Birim Yöneticisi C bölümünde şablonu ve çalışma yöneticisini seçer. Sistem yöneticileri bu üç bölümü yönetebilir. Birden çok rolde bölüm yetkileri birleşir. Ekranı salt okunur olan bölüm sahipleri izleyicidir. İş akışı adımları ve imzalar kendi rol kurallarına tabidir.
 
 Belge yüklemesinde otomatik doldurma, üzerine yazma ve ortak numuneye yayma da bölüm yetkilerine tabidir. Bölüm dışındaki belge değerleri karşılaştırmada gösterilir. İzole API ve çekmece testleri ile üretim derlemesinin sonuçları ve test edilen commit [GitHub Actions dal geçmişinde](https://github.com/CarlossDignity/nanoglp/actions?query=branch%3Acodex%2Fsample-tracking-section-access) izlenir.
+
+## Taslak raporda Study Initiation Date (07.12.2026)
+
+Raporun 4. bölümündeki Study Initiation Date ve SD Rapor Alanları, aynı çalışma kodunun Numune & Çalışma Takip kaydındaki 6. adımın aktif ÇY onayını okur. Rapor tesisin yerel takvim tarihini gösterir. SD onayı beklenirken veya geri çekildikten sonra alan TBD kalır. İzole kabul testi, gerçek onay ve geri alma isteklerinin ardından indirilen Word dosyasındaki tarih hücresini denetler. [Test edilen commit ve kontrol sonuçları](https://github.com/CarlossDignity/nanoglp/actions?query=branch%3Afix%2Freport-study-initiation-from-sd-approval).
+
+İlk Word onay/geri alma testi ve arayüz paketi [7a184016ab9bfcc2a2790e1098fbe8a6c6054c1a kontrollerinde](https://github.com/CarlossDignity/nanoglp/actions/runs/47755490708) geçti. Takip çekmecesinde de tesis gününün gösterimi aynı kabul testinde kontrol edilir.

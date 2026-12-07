@@ -33,7 +33,8 @@ function approval(no, signed) {
   return { no, title: no === 6 ? 'Çalışma planının onayı' : 'Final rapor gönderimi', owner: no === 6 ? 'ÇY / KG' : 'ÇY / KG / TBY', kind: 'approval',
     done: signed, state: signed ? 'done' : 'current', approvals: (no === 6 ? ['ÇY', 'KG'] : ['ÇY', 'KG', 'TBY']).map((label, i) => ({
       key: String(i), label, full: label, signed, by: signed ? `Kayıtlı İmza ${label}` : null,
-      at: signed ? '2026-11-05T10:00:00' : null, can_sign: false,
+      at: signed ? (i === 0 ? '2026-11-04T22:30:00' : '2026-11-05T10:00:00') : null,
+      ...(i === 0 ? { signed_on: signed ? '2026-11-05' : null } : {}), can_sign: false,
     })) };
 }
 async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, signed = false, final = false, menus = ['samples', 'planning'], permissions = { can_plan: true, can_view_planning: true } } = {}) {
@@ -79,7 +80,8 @@ test('signed document remains distinct from DRAFT; existing planning link only n
     assert.match(operational(ctx.view), /Taslak.*plan onayı bekleniyor/);
     const step = text(workflow(ctx.view, 6));
     assert.ok(step.includes('Çalışma planının onayı'));
-    assert.ok(step.includes('05.11.2026'));
+    assert.equal(step.split('05.11.2026').length - 1, 2);
+    assert.ok(!step.includes('04.11.2026'));
     for (const role of ['ÇY', 'KG']) assert.ok(step.includes(`Kayıtlı İmza ${role}`));
     assert.ok(!step.includes('TBY'));
     assert.match(step, /operasyonel takvim onayından ayrıdır/);
