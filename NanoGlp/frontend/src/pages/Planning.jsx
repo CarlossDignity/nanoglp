@@ -679,7 +679,7 @@ export default function Planning({ onScheduled }) {
   };
 
   const handleApproveBioRevision = async () => {
-    if (!result?.study_id || isReadOnly) return;
+    if (!result?.study_id || !canApprovePlan) return;
     const domVal =
       typeof document !== 'undefined'
         ? document.getElementById('bioRevisionReasonInput')?.value
@@ -1356,7 +1356,7 @@ export default function Planning({ onScheduled }) {
         </div>
       )}
 
-      {/* Planla & Tarih Önizle (Veritabanına Kaydetmeden Canlı Uygunluk Kontrolü) — Sadece TBY & SYSADMIN */}
+      {/* Tarih önizlemesi kaydetme veya onay gerektirmez. */}
       {viewMode === 'study' && canPreviewPlan && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
           <button
@@ -1620,7 +1620,7 @@ export default function Planning({ onScheduled }) {
                       {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarPlus className="w-3.5 h-3.5" />}
                       Taslak Olarak Kaydet (DRAFT)
                     </button>)}
-                    {canDraftPlan && canApprovePlan && (
+                    {canDraftPlan && hasRole('SYSADMIN', 'ADMIN') && (
                     <button
                       type="button"
                       disabled={

@@ -119,6 +119,20 @@ class MultipleUserRolesTests(unittest.TestCase):
         result = self.client.post("/api/v1/planning/schedule-study", headers=tby, json=payload)
         self.assertEqual(result.status_code, 200, result.text)
         sid = result.json()["study_id"]
+        # The manual backup action must reject the same dual-role manager as automatic planning.
+        from app.models.conflict import Conflict, ConflictSeverity, ConflictType
+        from app.services.scheduling_engine import apply_conflict_resolution
+        with SessionLocal() as db:
+            step = db.query(StudyStep).filter_by(study_id=sid, step_order=2).one()
+            conflict = Conflict(study_id=sid, step_id=step.id, conflict_type=ConflictType.PERSONNEL_OVERLAP,
+                                severity=ConflictSeverity.WARNING, title="Fixture", description="Fixture")
+            db.add(conflict)
+            db.flush()
+            with self.assertRaisesRegex(ValueError, "atamaya uygun"):
+                apply_conflict_resolution(db, conflict.id, "REASSIGN_TO_BACKUP_TECHNICIAN",
+                                          db.get(User, self.ids["admin"]), self.ids["emine"])
+            self.assertNotIn(self.ids["emine"], step.assignee_ids)
+            db.rollback()
         other = self.login("invivo_1")["headers"]
         for headers in (tfm, tby, other):
             self.assertEqual(self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=headers).status_code, 403)

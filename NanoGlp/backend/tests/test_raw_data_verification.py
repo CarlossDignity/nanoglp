@@ -1373,7 +1373,12 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
 
 
     def test_14_new_pilot_is_dual_entry_even_before_the_first_measurement(self):
-        response = self.client.post("/api/v1/studies", headers=self.sd_headers, json={
+        with SessionLocal() as db:
+            admin = User(username="fixture_study_admin", full_name="Fixture Admin", role=UserRole.SYSADMIN)
+            db.add(admin)
+            db.commit()
+            admin_headers = _auth_header(admin)
+        response = self.client.post("/api/v1/studies", headers=admin_headers, json={
             "study_code": "SYNTH-2026-PILOT-NEW",
             "title": "Synthetic new pilot",
             "test_item_name": "Synthetic sample",

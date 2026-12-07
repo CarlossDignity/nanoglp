@@ -69,7 +69,7 @@ ALLOWED_DECISIONS = {
     "PAPER_CORRECTION_REQUIRED",
 }
 
-MANAGEMENT_WIDE_ROLES = {"SYSADMIN", "TFM", "ADMIN", "PLANNING_COORDINATOR"}
+MANAGEMENT_WIDE_ROLES = {"SYSADMIN", "TFM", "ADMIN"}
 NON_REVIEWER_ROLES = {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
 NON_OPERATOR_ROLES = {"PLAN_PREPARER", "PLANNING_COORDINATOR", "QA", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
 
@@ -532,7 +532,7 @@ def authorize_study_access(
     """Rolün yanında kullanıcının ilgili çalışma ve göreve yetkisini sunucuda doğrular."""
     roles = set(user_role_codes(user))
     operator_roles = roles - NON_OPERATOR_ROLES
-    is_mgmt = bool(roles & (MANAGEMENT_WIDE_ROLES - {"PLANNING_COORDINATOR"}))
+    is_mgmt = bool(roles & MANAGEMENT_WIDE_ROLES)
 
     user_assigned_steps = (
         db.query(StudyStep)

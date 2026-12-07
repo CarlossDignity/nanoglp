@@ -172,6 +172,11 @@ test('role-specific planning controls separate preview, draft and assigned direc
   ]) {
     const {view} = await open({role});
     try {
+      const panel = button(view, 'Planla & Tarih Önizle');
+      assert.equal(Boolean(panel), preview, role);
+      if (panel && !view.root.findAllByProps({id: 'studyCode'}).length) {
+        await act(async () => { panel.props.onClick(); });
+      }
       assert.equal(view.root.findAllByProps({id: 'studyCode'}).length > 0, preview, role);
       assert.equal(Boolean(button(view, 'Taslak Olarak Kaydet')), draft, role);
       assert.equal(Boolean(button(view, 'Operasyonel Takvimi Onayla ve Aktif')), approve, role);
