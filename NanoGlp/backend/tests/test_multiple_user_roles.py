@@ -307,3 +307,50 @@ class MultipleUserRolesTests(unittest.TestCase):
             self.assertEqual(db.query(Study).filter_by(study_code=payload["study_code"]).one().study_director_id,
                              self.ids["invivo_1"])
             self.assertIsNone(db.query(Study).filter_by(study_code=new_payload["study_code"]).first())
+
+    def test_temporary_emine_and_eda_overrides_clear_once_and_future_edits_survive_restart(self):
+        from app.models.role_permission import RolePolicyUpdate
+        temp_override = {
+            "dashboard": "NONE", "samples": "WRITE", "upload": "NONE", "planning": "NONE",
+            "personnel": "NONE", "studies": "NONE", "conflicts": "NONE", "my_tasks": "NONE",
+            "users": "NONE", "settings": "NONE",
+        }
+        with SessionLocal() as db:
+            pwd = db.get(User, self.ids["admin"]).hashed_password
+            db.query(RolePolicyUpdate).filter_by(name="clear-temp-emine-eda-overrides-v1").delete()
+            db.add_all([
+                User(username="emine.armutoglu", full_name="Emine Armutoglu", role="TFM",
+                     hashed_password=pwd, custom_screen_permissions=dict(temp_override)),
+                User(username="eda.aydin", full_name="Eda Aydin", role="SALES",
+                     hashed_password=pwd, custom_screen_permissions=dict(temp_override)),
+                User(username="other.sales", full_name="Other Sales", role="SALES",
+                     hashed_password=pwd, custom_screen_permissions={"samples": "READ"}),
+            ])
+            db.commit()
+
+        _initialize_database()
+        emine_login = self.login("emine.armutoglu")
+        eda_login = self.login("eda.aydin")
+        other_login = self.login("other.sales")
+
+        self.assertEqual(emine_login["user"]["custom_screen_permissions"], {})
+        self.assertEqual(set(emine_login["user"]["allowed_menus"]),
+                         {"dashboard", "samples", "planning", "personnel", "studies", "conflicts"})
+        self.assertEqual(emine_login["user"]["screen_permissions"]["planning"], "READ")
+        self.assertEqual(emine_login["user"]["screen_permissions"]["conflicts"], "WRITE")
+        self.assertEqual(eda_login["user"]["custom_screen_permissions"], {})
+        self.assertEqual(eda_login["user"]["allowed_menus"], ["samples"])
+        self.assertEqual(eda_login["user"]["screen_permissions"]["samples"], "WRITE")
+        self.assertEqual(other_login["user"]["custom_screen_permissions"], {"samples": "READ"})
+
+        emine_id = emine_login["user"]["id"]
+        edited = self.client.put(
+            f"/api/v1/users/{emine_id}",
+            headers=self.admin,
+            json={"custom_screen_permissions": {"studies": "WRITE"}},
+        )
+        self.assertEqual(edited.status_code, 200, edited.text)
+        _initialize_database()
+        after_restart = self.client.get("/api/v1/auth/me", headers=emine_login["headers"]).json()
+        self.assertEqual(after_restart["custom_screen_permissions"], {"studies": "WRITE"})
+        self.assertEqual(after_restart["screen_permissions"]["studies"], "WRITE")

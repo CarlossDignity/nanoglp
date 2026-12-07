@@ -64,11 +64,12 @@ def _initialize_database() -> None:
             _ensure_sqlite_columns(connection, inspector)
         Base.metadata.create_all(bind=connection)
         from sqlalchemy.orm import Session
-        from app.models.role_permission import apply_planning_role_update
+        from app.models.role_permission import apply_planning_role_update, clear_temporary_emine_eda_overrides
         from app.services.sample_access import upgrade_plan_signature_progress
 
         with Session(bind=connection) as db:
             apply_planning_role_update(db)
+            clear_temporary_emine_eda_overrides(db)
             upgrade_plan_signature_progress(db)
             db.commit()
 

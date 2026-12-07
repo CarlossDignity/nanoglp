@@ -311,6 +311,21 @@ def apply_planning_role_update(db: Session) -> None:
     db.flush()
 
 
+def clear_temporary_emine_eda_overrides(db: Session) -> None:
+    """Clear temporary single-screen overrides on Emine and Eda once so their role defaults apply."""
+    from app.models.user import User
+
+    revision = "clear-temp-emine-eda-overrides-v1"
+    if db.get(RolePolicyUpdate, revision):
+        return
+    for username in ("emine.armutoglu", "eda.aydin"):
+        account = db.query(User).filter(User.username == username).one_or_none()
+        if account is not None and account.custom_screen_permissions:
+            account.custom_screen_permissions = {}
+    db.add(RolePolicyUpdate(name=revision))
+    db.flush()
+
+
 def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
     """Eksik varsayılan rolleri ekler. Mevcut yetki matrisi ve kullanıcılar olduğu gibi kalır."""
     existing = {r.role_code: r for r in db.query(RolePermission).all()}
