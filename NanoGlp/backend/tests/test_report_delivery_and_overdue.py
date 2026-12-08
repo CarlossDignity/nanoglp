@@ -577,6 +577,103 @@ class ReportDeliveryAndOverdueTests(unittest.TestCase):
             self.assertEqual(bw["report_status"]["draft_delivery_variance_days"], 1)
             self.assertEqual(bw["report_status"]["draft_delivery_variance_label"], "1 gün geç")
 
+    def test_payment_hold_source_notes_vs_debt_only_and_sales_conflict_confirmation(self):
+        admin_hdr = self._login("admin")
+        sd = self.people["ezgi"]
+        note_071 = (
+            "Taslak rapor müşteriye gönderildi. Ödeme bilgisi bekleniyor, durum netleştiğinde final rapor "
+            "müşteri ile paylaşılacaktır. / The draft report has been sent to the customer. Payment confirmation "
+            "is pending. Once the payment status is confirmed, the final report will be shared with the customer."
+        )
+        note_conflict = (
+            "Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır. "
+            "/Upon completion of the payment, the draft report will be shared with the customer first, followed by "
+            "the final report."
+        )
+        s071 = SampleRecord(
+            study_code="GLP2026-071", glp_type="GLP", template_code="ISO_10993_5_CYTO",
+            test_item_name="Item 71", sponsor_name="Sponsor", study_director_name=sd.full_name,
+            stored_status="ONGOING", planned_end=date(2026, 11, 2), experiment_end_date=date(2026, 11, 2),
+            draft_report_date=date(2026, 11, 5), final_report_date=None, payment_status=None,
+            sample_note=note_071, workflow=_excel_wf(31, "Item 71", "2026-11-05", "2026-11-02"),
+        )
+        s067 = SampleRecord(
+            study_code="GLP2026-067", glp_type="GLP", template_code="ISO_10993_5_CYTO",
+            test_item_name="Item 67", sponsor_name="Sponsor", study_director_name=sd.full_name,
+            stored_status="ONGOING", planned_end=date(2026, 11, 5), experiment_end_date=date(2026, 11, 5),
+            draft_report_date=date(2026, 11, 10), final_report_date=None, payment_status="Ödeme yapılmadı.",
+            sample_note=note_conflict, workflow=_excel_wf(28, "Item 67", "2026-11-10", "2026-11-05"),
+        )
+        s065 = SampleRecord(
+            study_code="GLP2026-065", glp_type="GLP", template_code="ISO_10993_5_CYTO",
+            test_item_name="Item 65", sponsor_name="Sponsor", study_director_name=sd.full_name,
+            stored_status="ONGOING", planned_end=date(2026, 11, 5), experiment_end_date=date(2026, 11, 5),
+            draft_report_date=date(2026, 11, 10), final_report_date=None, payment_status="100.000 tl borcu var",
+            sample_note=note_conflict, workflow=_excel_wf(29, "Item 65", "2026-11-10", "2026-11-05"),
+        )
+        s082 = SampleRecord(
+            study_code="GLP2026-082", glp_type="GLP", template_code="ISO_10993_23_IC",
+            test_item_name="Item 82", sponsor_name="Sponsor", study_director_name=sd.full_name,
+            stored_status="ONGOING", planned_end=date(2026, 11, 24), experiment_end_date=date(2026, 11, 24),
+            draft_report_date=date(2026, 11, 27), final_report_date=None, payment_status="349.200 tl borcu var.",
+            sample_note=None, workflow=_excel_wf(16, "Item 82", "2026-11-27", "2026-11-24"),
+        )
+        self.db.add_all([s071, s067, s065, s082])
+        self.db.commit()
+
+        with patch.object(ss, "facility_today", return_value=REF_DATE):
+            lst = self.client.get("/api/v1/samples/", headers=admin_hdr).json()
+            by_code = {i["study_code"]: i for i in lst["items"]}
+
+            # 071: source note confirms draft sent + final awaiting payment; no conflict
+            rs71 = by_code["GLP2026-071"]["report_status"]
+            self.assertTrue(rs71["draft_delivered"])
+            self.assertEqual(rs71["draft_delivered_date"], "2026-11-05")
+            self.assertFalse(rs71["customer_approved"])
+            self.assertTrue(rs71["final_payment_hold"])
+            self.assertEqual(rs71["final_payment_hold_source"], "source_note")
+            self.assertFalse(rs71["delivery_note_conflict"])
+            self.assertFalse(rs71["final_sent"])
+
+            # 065: date vs note conflicts -> flagged for Sales confirmation, existing date & raw note preserved
+            rs65 = by_code["GLP2026-065"]["report_status"]
+            self.assertTrue(rs65["delivery_note_conflict"])
+            self.assertFalse(rs65["final_payment_hold"])
+            self.assertEqual(rs65["draft_delivered_date"], "2026-11-10")
+            self.assertIn("önce taslak rapor", rs65["source_note_excerpt"])
+
+            # 082: debt text alone MUST NOT trigger payment hold or conflict
+            rs82 = by_code["GLP2026-082"]["report_status"]
+            self.assertTrue(rs82["draft_delivered"])
+            self.assertEqual(rs82["draft_delivered_date"], "2026-11-27")
+            self.assertFalse(rs82["final_payment_hold"])
+            self.assertFalse(rs82["delivery_note_conflict"])
+
+            # 067: confirm user verification (draft sent 10.11.2026, final awaiting payment) while preserving raw Excel note
+            confirm_resp = self.client.put(
+                f"/api/v1/samples/{s067.id}",
+                headers=admin_hdr,
+                json={
+                    "sales_delivery_confirmation": "draft_sent_final_payment_hold",
+                    "draft_report_entry_date": "2026-11-10",
+                    "final_payment_hold_note": "Kullanıcı teyidi: Taslak 10.11.2026 tarihinde gönderildi, final ödeme bekliyor.",
+                },
+            )
+            self.assertEqual(confirm_resp.status_code, 200, confirm_resp.text)
+            b67 = confirm_resp.json()
+            rs67 = b67["report_status"]
+            self.assertTrue(rs67["draft_delivered"])
+            self.assertEqual(rs67["draft_delivered_date"], "2026-11-10")
+            self.assertEqual(rs67["draft_delivery_source"], "user_confirmed")
+            self.assertFalse(rs67["customer_approved"])
+            self.assertTrue(rs67["final_payment_hold"])
+            self.assertEqual(rs67["final_payment_hold_source"], "user_confirmed")
+            self.assertFalse(rs67["delivery_note_conflict"])
+            self.assertFalse(rs67["final_sent"])
+            self.assertIsNone(b67["dates"]["final_report"])
+            # Raw Excel sample_note is 100% preserved!
+            self.assertEqual(b67["sample_note"], note_conflict)
+
 
 if __name__ == "__main__":
     unittest.main()

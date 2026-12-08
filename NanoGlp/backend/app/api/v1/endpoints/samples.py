@@ -76,6 +76,9 @@ class SampleIn(BaseModel):
     study_director_name: Optional[str] = None
     draft_report_entry_date: Optional[date] = None
     draft_report_entry_type: Optional[str] = None
+    sales_delivery_confirmation: Optional[str] = None
+    final_payment_hold: Optional[bool] = None
+    final_payment_hold_note: Optional[str] = None
     apply_to_related: bool = False
 
 
@@ -213,26 +216,52 @@ def update_sample(
     sample = _get_or_404(db, sample_id)
     perms = sample_access.permissions_for_sample(db, sample, sample_access.tracking_permissions(current_user))
     has_draft_entry = "draft_report_entry_date" in payload.model_fields_set or "draft_report_entry_type" in payload.model_fields_set
+    has_sales_confirm = (
+        "sales_delivery_confirmation" in payload.model_fields_set
+        or "final_payment_hold" in payload.model_fields_set
+        or "final_payment_hold_note" in payload.model_fields_set
+    )
     if not (
         perms["can_edit_sales"]
         or perms["can_edit_trm"]
         or perms["can_assign_planning"]
         or (has_draft_entry and perms.get("can_edit_draft_report_dates"))
+        or (has_sales_confirm and (perms["can_edit_sales"] or perms.get("can_edit_draft_report_dates")))
     ):
         raise HTTPException(status_code=403, detail="Numune kaydı düzenleme yetkiniz bulunmamaktadır.")
     data = _payload_dict(payload)
     data.pop("study_code", None)
     draft_entry_date = data.pop("draft_report_entry_date", None)
     draft_entry_type = data.pop("draft_report_entry_type", None)
-    if has_draft_entry and not perms.get("can_edit_draft_report_dates"):
+    sales_confirmation = data.pop("sales_delivery_confirmation", None)
+    final_payment_hold = data.pop("final_payment_hold", None)
+    final_payment_hold_note = data.pop("final_payment_hold_note", None)
+    if has_draft_entry and not has_sales_confirm and not perms.get("can_edit_draft_report_dates"):
         raise HTTPException(
             status_code=403,
             detail="Taslak rapor tarihlerini Plan Hazırlayan, atanmış Çalışma Yöneticisi veya sistem yöneticisi güncelleyebilir.",
         )
+    if has_sales_confirm and not (perms["can_edit_sales"] or perms.get("can_edit_draft_report_dates")):
+        raise HTTPException(
+            status_code=403,
+            detail="Teslimat ve ödeme bekleme teyidini yalnızca Satış veya yetkili sistem yöneticisi yapabilir.",
+        )
     _check_edit_perms(data, perms)
     try:
         changed = ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
-        if has_draft_entry:
+        if has_sales_confirm:
+            changed.extend(
+                ss.apply_sales_delivery_confirmation(
+                    db,
+                    sample,
+                    current_user,
+                    confirmation=sales_confirmation,
+                    entry_date=draft_entry_date,
+                    final_payment_hold=final_payment_hold,
+                    note=final_payment_hold_note,
+                )
+            )
+        elif has_draft_entry:
             if draft_entry_date is None:
                 raise ValueError("Taslak rapor tarihi seçilmelidir.")
             changed.extend(

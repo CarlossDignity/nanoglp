@@ -317,18 +317,21 @@ export default function SampleTracking() {
   const items = data?.items || [];
   const summary = data?.summary;
 
-  const filtered = useMemo(() => {
+  const matchesSubPhase = (i, subPhase) => {
+    if (subPhase === 'IN_EXPERIMENT') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_EXPERIMENT';
+    if (subPhase === 'IN_REPORTING_QA') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_REPORTING_QA';
+    if (subPhase === 'CUSTOMER_REVIEW') {
+      return i.status === 'ONGOING' && (i.ongoing_phase === 'CUSTOMER_REVIEW' || i.ongoing_phase === 'CUSTOMER_APPROVED');
+    }
+    if (subPhase === 'OVERDUE_DRAFT') return i.is_draft_report_overdue === true;
+    return true;
+  };
+
+  const baseFilteredItems = useMemo(() => {
     const q = filter.q.trim().toLowerCase();
     return items
       .filter((i) => (filter.glp === 'ALL' ? true : (i.glp_type || 'GLP') === filter.glp))
       .filter((i) => (filter.status === 'ALL' ? true : i.status === filter.status))
-      .filter((i) => {
-        if (filter.subPhase === 'IN_EXPERIMENT') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_EXPERIMENT';
-        if (filter.subPhase === 'IN_REPORTING_QA') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_REPORTING_QA';
-        if (filter.subPhase === 'CUSTOMER_REVIEW') return i.status === 'ONGOING' && (i.ongoing_phase === 'CUSTOMER_REVIEW' || i.ongoing_phase === 'CUSTOMER_APPROVED');
-        if (filter.subPhase === 'OVERDUE_DRAFT') return i.is_draft_report_overdue === true;
-        return true;
-      })
       .filter((i) => (filter.sd === 'ALL' ? true : (i.study_director_name || 'Atanmamış') === filter.sd))
       .filter((i) => (filter.overdue ? i.is_overdue : true))
       .filter((i) =>
@@ -349,7 +352,22 @@ export default function SampleTracking() {
             ]
               .filter(Boolean)
               .some((s) => String(s).toLowerCase().includes(q))
-      )
+      );
+  }, [items, filter.glp, filter.status, filter.sd, filter.overdue, filter.q]);
+
+  const subPhaseCounts = useMemo(
+    () => ({
+      IN_EXPERIMENT: baseFilteredItems.filter((i) => matchesSubPhase(i, 'IN_EXPERIMENT')).length,
+      IN_REPORTING_QA: baseFilteredItems.filter((i) => matchesSubPhase(i, 'IN_REPORTING_QA')).length,
+      CUSTOMER_REVIEW: baseFilteredItems.filter((i) => matchesSubPhase(i, 'CUSTOMER_REVIEW')).length,
+      OVERDUE_DRAFT: baseFilteredItems.filter((i) => matchesSubPhase(i, 'OVERDUE_DRAFT')).length,
+    }),
+    [baseFilteredItems]
+  );
+
+  const filtered = useMemo(() => {
+    return baseFilteredItems
+      .filter((i) => matchesSubPhase(i, filter.subPhase))
       .sort((a, b) => {
         if ((a.glp_type || 'GLP') !== (b.glp_type || 'GLP')) {
           return (a.glp_type || 'GLP') === 'GLP' ? -1 : 1;
@@ -359,7 +377,7 @@ export default function SampleTracking() {
         }
         return STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || b.study_code.localeCompare(a.study_code);
       });
-  }, [items, filter]);
+  }, [baseFilteredItems, filter.subPhase]);
 
   const glpFilteredItems = useMemo(
     () => items.filter((i) => (filter.glp === 'ALL' ? true : (i.glp_type || 'GLP') === filter.glp)),
@@ -631,6 +649,26 @@ export default function SampleTracking() {
     }
   };
 
+  const doSalesDeliveryConfirmation = async (confirmation) => {
+    setBusyKey('sales-confirm', true);
+    setDrawerError(null);
+    try {
+      const res = await updateSample(drawerId, {
+        sales_delivery_confirmation: confirmation,
+        ...(detail?.report_status?.draft_delivered_date
+          ? { draft_report_entry_date: detail.report_status.draft_delivered_date }
+          : {}),
+      });
+      setDetail(res.data);
+      setNotice(`${res.data.study_code}: Satış teslimat / ödeme teyidi kaydedildi.`);
+      await load();
+    } catch (err) {
+      setDrawerError(extractError(err, 'Teyit kaydedilemedi.'));
+    } finally {
+      setBusyKey('sales-confirm', false);
+    }
+  };
+
   const doWorkflow = async (step, body) => {
     setBusyKey(`wf-${step}`, true);
     setDrawerError(null);
@@ -881,28 +919,28 @@ export default function SampleTracking() {
             {
               key: 'IN_EXPERIMENT',
               label: t('Sahada Deneyde', 'In Experiment'),
-              count: summary?.ongoing_in_experiment ?? 0,
+              count: subPhaseCounts.IN_EXPERIMENT,
               activeCls: 'bg-emerald-600 text-white border-emerald-600',
               idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
             },
             {
               key: 'IN_REPORTING_QA',
               label: t('Rapor / QA Aşamasında', 'In Reporting / QA'),
-              count: summary?.ongoing_in_reporting ?? 0,
+              count: subPhaseCounts.IN_REPORTING_QA,
               activeCls: 'bg-blue-600 text-white border-blue-600',
               idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
             },
             {
               key: 'CUSTOMER_REVIEW',
               label: t('Müşteri İncelemesinde', 'In Customer Review'),
-              count: summary?.ongoing_in_customer_review ?? 0,
+              count: subPhaseCounts.CUSTOMER_REVIEW,
               activeCls: 'bg-violet-600 text-white border-violet-600',
               idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
             },
             {
               key: 'OVERDUE_DRAFT',
               label: t('Taslak Raporu Geciken', 'Overdue Draft Report'),
-              count: summary?.ongoing_overdue_draft ?? 0,
+              count: subPhaseCounts.OVERDUE_DRAFT,
               activeCls: 'bg-red-600 text-white border-red-600',
               idleCls: 'border-red-200 bg-red-50/70 text-red-800 hover:bg-red-100',
             },
@@ -912,10 +950,10 @@ export default function SampleTracking() {
               <button
                 key={p.key}
                 type="button"
+                data-testid={`subphase-pill-${p.key}`}
                 onClick={() =>
                   setFilter((f) => ({
                     ...f,
-                    status: active ? 'ALL' : 'ONGOING',
                     overdue: false,
                     subPhase: active ? 'ALL' : p.key,
                   }))
@@ -1044,7 +1082,7 @@ export default function SampleTracking() {
                         {sm.label}
                       </span>
                       {r.status === 'ONGOING' && (
-                        <div className="mt-1">
+                        <div className="mt-1 flex flex-wrap gap-1">
                           {r.ongoing_phase === 'CUSTOMER_REVIEW' ? (
                             <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
                               {t('Müşteri incelemesinde', 'In Customer Review')}
@@ -1060,6 +1098,16 @@ export default function SampleTracking() {
                           ) : (
                             <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
                               {t('Deney Sürüyor', 'Experiment Active')}
+                            </span>
+                          )}
+                          {r.report_status?.final_payment_hold && (
+                            <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              {t('Final ödeme bekliyor', 'Final Awaiting Payment')}
+                            </span>
+                          )}
+                          {r.report_status?.delivery_note_conflict && (
+                            <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                              {t('Satış teyidi bekleniyor', 'Sales Confirmation Pending')}
                             </span>
                           )}
                         </div>
@@ -1179,6 +1227,22 @@ export default function SampleTracking() {
                               ? 'Reporting / QA Pending'
                               : 'Experiment Active'
                           )}
+                        </span>
+                      )}
+                      {detail?.report_status?.final_payment_hold && (
+                        <span
+                          data-testid="drawer-payment-hold-badge"
+                          className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                        >
+                          {t('Final ödeme bekliyor', 'Final Awaiting Payment')}
+                        </span>
+                      )}
+                      {detail?.report_status?.delivery_note_conflict && (
+                        <span
+                          data-testid="drawer-note-conflict-badge"
+                          className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800"
+                        >
+                          {t('Satış teyidi bekleniyor', 'Sales Confirmation Pending')}
                         </span>
                       )}
                       {detail?.animal_status_badge && (
@@ -1871,6 +1935,11 @@ export default function SampleTracking() {
                                   <span className="font-mono tabular-nums">
                                     {fmtD(detail.report_status.draft_delivered_date)} · {t('Teslim edildi', 'Delivered')}
                                   </span>
+                                  {detail.report_status.draft_delivery_source === 'user_confirmed' && (
+                                    <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-emerald-800">
+                                      {t('Kullanıcı teyidi', 'User confirmed')}
+                                    </span>
+                                  )}
                                   {variance && (
                                     <span
                                       data-testid="draft-variance-badge"
@@ -1894,6 +1963,23 @@ export default function SampleTracking() {
                             }
                           />
                           <Field
+                            label={t('Final ödeme bekleme durumu', 'Final payment hold status')}
+                            value={
+                              detail.report_status?.final_payment_hold ? (
+                                <span className="inline-flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                                    {t('Ödeme nedeniyle bekliyor', 'Pending payment')}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    {detail.report_status.final_payment_hold_source === 'source_note'
+                                      ? t('(Kaynak notu)', '(Source note)')
+                                      : t('(Kullanıcı / Satış teyidi)', '(User / Sales confirmed)')}
+                                  </span>
+                                </span>
+                              ) : null
+                            }
+                          />
+                          <Field
                             label="Final rapor gönderimi (gerçekleşen)"
                             value={
                               detail.report_status?.final_sent_date
@@ -1913,6 +1999,77 @@ export default function SampleTracking() {
                           <Field label="Çalışma Yöneticisi" value={detail.study_director_name} />
                           <Field label="Test şablonu" value={detail.template_code} mono wide />
                         </dl>
+                        {detail.report_status?.delivery_note_conflict && (
+                          <div
+                            data-testid="delivery-note-conflict-box"
+                            className="mt-3 rounded-lg border border-orange-300 bg-orange-50/80 p-3 space-y-2 text-xs"
+                          >
+                            <p className="font-semibold text-orange-900">
+                              {t(
+                                'Tarih ile kaynak notu çelişiyor — Satış teyidi bekleniyor',
+                                'Date conflicts with source note — Sales confirmation pending'
+                              )}
+                            </p>
+                            {detail.report_status.source_note_excerpt && (
+                              <p className="text-[11px] text-orange-950/90 leading-relaxed">
+                                <span className="font-semibold">{t('Ham kaynak notu:', 'Raw source note:')}</span>{' '}
+                                {detail.report_status.source_note_excerpt}
+                              </p>
+                            )}
+                            {(perms.can_edit_sales || canEditDraftDates) && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={busy['sales-confirm']}
+                                  onClick={() => doSalesDeliveryConfirmation('draft_sent_final_payment_hold')}
+                                  className="rounded border border-amber-400 bg-white hover:bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
+                                >
+                                  {t('Taslak gönderildi · Final ödeme bekliyor', 'Draft sent · Final awaits payment')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy['sales-confirm']}
+                                  onClick={() => doSalesDeliveryConfirmation('draft_sent_no_payment_hold')}
+                                  className="rounded border border-emerald-300 bg-white hover:bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 disabled:opacity-40"
+                                >
+                                  {t('Taslak gönderildi (ödeme beklemiyor)', 'Draft sent (no payment hold)')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy['sales-confirm']}
+                                  onClick={() => doSalesDeliveryConfirmation('draft_not_sent')}
+                                  className="rounded border border-slate-300 bg-white hover:bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-40"
+                                >
+                                  {t('Taslak henüz gönderilmedi', 'Draft not sent yet')}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {!detail.report_status?.delivery_note_conflict && detail.report_status?.final_payment_hold && (
+                          <div
+                            data-testid="final-payment-hold-box"
+                            className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-1 text-xs"
+                          >
+                            <p className="font-semibold text-amber-900">
+                              {t('Final rapor ödeme nedeniyle bekliyor', 'Final report awaiting payment')}
+                              {detail.report_status.final_payment_hold_source === 'source_note'
+                                ? ` · ${t('Kaynak notundan doğrulandı', 'From source note')}`
+                                : detail.report_status.note_conflict_confirmed_by
+                                ? ` · ${t('Teyit:', 'Confirmed by:')} ${detail.report_status.note_conflict_confirmed_by}`
+                                : ''}
+                            </p>
+                            {detail.report_status.final_payment_hold_note && (
+                              <p className="text-[11px] text-amber-950">{detail.report_status.final_payment_hold_note}</p>
+                            )}
+                            {detail.report_status.source_note_excerpt && (
+                              <p className="text-[11px] text-slate-700 leading-relaxed">
+                                <span className="font-semibold">{t('Ham kaynak notu (korunur):', 'Raw source note (preserved):')}</span>{' '}
+                                {detail.report_status.source_note_excerpt}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         {detail.auto_schedule_notice && (
                           <p className="mt-3 border-l-2 border-amber-500 pl-3 text-xs text-slate-800">{detail.auto_schedule_notice}</p>
                         )}

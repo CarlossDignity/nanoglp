@@ -301,6 +301,47 @@ def _workflow_step_date(state: Dict[str, Any]) -> Optional[date]:
 EXCEL_REFERENCE_SNAPSHOT_DATE = date(2026, 12, 8)
 
 
+def _analyze_report_source_note(sample_note: Optional[str], excel_note: Optional[str]) -> Dict[str, Any]:
+    """Read raw Excel/sample notes without modifying them.
+    NEVER uses payment_status debt text alone to deduce delivery or payment hold.
+    """
+    raw = (sample_note or "").strip() or (excel_note or "").strip()
+    nk = norm_key(raw)
+    if not nk:
+        return {
+            "raw_note": None,
+            "draft_held_by_note": False,
+            "draft_confirmed_by_note": False,
+            "final_held_for_payment_by_note": False,
+        }
+    draft_held_by_note = bool(
+        ("once taslak rapor" in nk and ("paylasilacaktir" in nk or "gonderilecektir" in nk))
+        or "draft report will be shared" in nk
+    )
+    draft_confirmed_by_note = bool(
+        "taslak rapor musteriye gonderildi" in nk
+        or "draft report has been sent" in nk
+    )
+    final_held_for_payment_by_note = bool(
+        not draft_held_by_note
+        and ("odeme" in nk or "payment" in nk)
+        and ("final rapor" in nk or "final report" in nk)
+        and (
+            "paylasilacaktir" in nk
+            or "bekleniyor" in nk
+            or "pending" in nk
+            or "will be shared" in nk
+            or "netlestiginde" in nk
+        )
+    )
+    return {
+        "raw_note": raw,
+        "draft_held_by_note": draft_held_by_note,
+        "draft_confirmed_by_note": draft_confirmed_by_note,
+        "final_held_for_payment_by_note": final_held_for_payment_by_note,
+    }
+
+
 def format_draft_delivery_variance(variance_days: Optional[int]) -> Optional[str]:
     if variance_days is None:
         return None
@@ -444,6 +485,57 @@ def resolve_report_delivery_state(
     final_due_date = parse_date_any(rd.get("final_due_date"))
 
     is_closed = stored in ("COMPLETED", "CANCELLED") or final_sent
+
+    # 5. Source-note analysis: separate final payment hold & date-vs-note conflict
+    # (NEVER infer delivery or payment hold from payment_status debt text alone).
+    note_info = _analyze_report_source_note(sample.sample_note, ex_src.get("sample_note"))
+    note_conflict_resolved = bool(rd.get("note_conflict_resolved") is True)
+    note_conflict_confirmed_by = rd.get("note_conflict_confirmed_by")
+    note_conflict_confirmed_at = rd.get("note_conflict_confirmed_at")
+
+    if is_closed or final_sent:
+        final_payment_hold = False
+        final_payment_hold_source = None
+    elif rd.get("final_payment_hold") is True:
+        final_payment_hold = True
+        final_payment_hold_source = rd.get("final_payment_hold_source") or "user_confirmed"
+    elif rd.get("final_payment_hold") is False:
+        final_payment_hold = False
+        final_payment_hold_source = None
+    elif note_info["final_held_for_payment_by_note"]:
+        final_payment_hold = True
+        final_payment_hold_source = "source_note"
+    else:
+        final_payment_hold = False
+        final_payment_hold_source = None
+
+    has_any_draft_date = bool(draft_delivered or ex_draft is not None or sample.draft_report_date is not None)
+    delivery_note_conflict = bool(
+        not is_closed
+        and not final_sent
+        and note_info["draft_held_by_note"]
+        and has_any_draft_date
+        and not note_conflict_resolved
+    )
+    delivery_note_conflict_reason = (
+        "Taslak rapor tarihi ile kaynak notu çelişiyor; Satış teyidi bekleniyor."
+        if delivery_note_conflict
+        else None
+    )
+    source_note_excerpt = (
+        note_info["raw_note"]
+        if (
+            note_info["raw_note"]
+            and (
+                final_payment_hold
+                or delivery_note_conflict
+                or note_info["draft_confirmed_by_note"]
+                or note_conflict_resolved
+            )
+        )
+        else None
+    )
+
     draft_overdue = bool(
         not is_closed
         and not draft_delivered
@@ -473,12 +565,100 @@ def resolve_report_delivery_state(
         "customer_approver_name": cust["approver_name"],
         "customer_approval_ref": cust["approval_ref"],
         "customer_approval_source": cust["source"],
+        "final_payment_hold": final_payment_hold,
+        "final_payment_hold_source": final_payment_hold_source,
+        "final_payment_hold_note": rd.get("final_payment_hold_note"),
+        "delivery_note_conflict": delivery_note_conflict,
+        "delivery_note_conflict_reason": delivery_note_conflict_reason,
+        "note_conflict_resolved": note_conflict_resolved,
+        "note_conflict_confirmed_by": note_conflict_confirmed_by,
+        "note_conflict_confirmed_at": note_conflict_confirmed_at,
+        "source_note_excerpt": source_note_excerpt,
+        "draft_confirmed_by_note": note_info["draft_confirmed_by_note"],
         "final_sent": final_sent,
         "final_sent_date": final_sent_date,
         "final_delivery_source": final_delivery_source,
         "final_due_date": final_due_date,
         "final_overdue": final_overdue,
     }
+
+
+def apply_sales_delivery_confirmation(
+    db: Optional[Session],
+    sample: SampleRecord,
+    current_user: User,
+    confirmation: Optional[str] = None,
+    entry_date: Optional[date] = None,
+    final_payment_hold: Optional[bool] = None,
+    note: Optional[str] = None,
+    today: Optional[date] = None,
+) -> List[str]:
+    """Record explicit Sales/user confirmation for draft delivery vs source-note conflict
+    and/or final payment hold while preserving raw Excel text and existing delivery records."""
+    today = today or facility_today()
+    study = find_study(db, sample.study_code) if db is not None else None
+    current_report = resolve_report_delivery_state(db, sample, study, today=today)
+    wf = copy.deepcopy(sample.workflow or {})
+    rd = dict(wf.get("_report_delivery") or {})
+    now_iso = datetime.utcnow().isoformat(timespec="seconds")
+    changed: List[str] = []
+
+    mode = (confirmation or "").strip().lower()
+    if mode:
+        if mode not in ("draft_sent_final_payment_hold", "draft_sent_no_payment_hold", "draft_not_sent"):
+            raise ValueError("Geçersiz teyit seçeneği.")
+        if mode in ("draft_sent_final_payment_hold", "draft_sent_no_payment_hold"):
+            delivered_day = entry_date or current_report["draft_delivered_date"] or sample.draft_report_date or today
+            if delivered_day > today:
+                raise ValueError("İleri bir tarih gerçekleşen taslak teslimi olarak teyit edilemez.")
+            existing_due = parse_date_any(rd.get("draft_due_date")) or (
+                current_report["draft_due_date"] if not current_report["draft_delivered"] else None
+            )
+            if existing_due is not None and not rd.get("draft_due_date"):
+                rd["draft_due_date"] = existing_due.isoformat()
+                rd["draft_due_source"] = current_report.get("draft_due_source") or "system"
+            rd["draft_delivered_date"] = delivered_day.isoformat()
+            rd["draft_delivery_source"] = "user_confirmed"
+            rd["final_payment_hold"] = mode == "draft_sent_final_payment_hold"
+            rd["final_payment_hold_source"] = "user_confirmed"
+            if note:
+                rd["final_payment_hold_note"] = note.strip()
+            rd["note_conflict_resolved"] = True
+            rd["note_conflict_confirmed_by"] = current_user.full_name
+            rd["note_conflict_confirmed_at"] = now_iso
+            sample.draft_report_date = delivered_day
+            wf9 = dict(wf.get("9") or {})
+            wf9.pop("undone", None)
+            wf9.update({"done": True, "done_by": current_user.full_name, "done_at": now_iso, "source": "user_confirmed"})
+            wf["9"] = wf9
+            changed.extend(["draft_delivered_date", "final_payment_hold", "note_conflict_resolved"])
+        else:
+            # draft_not_sent: keep any planned target, remove delivered flag, mark conflict resolved
+            existing_due = entry_date or parse_date_any(rd.get("draft_due_date")) or current_report["draft_due_date"]
+            rd.pop("draft_delivered_date", None)
+            rd.pop("draft_delivery_source", None)
+            if existing_due is not None:
+                rd["draft_due_date"] = existing_due.isoformat()
+                rd["draft_due_source"] = rd.get("draft_due_source") or "manual"
+            if final_payment_hold is not None:
+                rd["final_payment_hold"] = bool(final_payment_hold)
+                rd["final_payment_hold_source"] = "user_confirmed"
+            rd["note_conflict_resolved"] = True
+            rd["note_conflict_confirmed_by"] = current_user.full_name
+            rd["note_conflict_confirmed_at"] = now_iso
+            wf["9"] = {"done": False, "undone": True, "confirmed_by": current_user.full_name, "confirmed_at": now_iso}
+            sample.draft_report_date = existing_due
+            changed.extend(["draft_delivered_date", "note_conflict_resolved"])
+    elif final_payment_hold is not None:
+        rd["final_payment_hold"] = bool(final_payment_hold)
+        rd["final_payment_hold_source"] = "user_confirmed"
+        if note:
+            rd["final_payment_hold_note"] = note.strip()
+        changed.append("final_payment_hold")
+
+    wf["_report_delivery"] = rd
+    sample.workflow = wf
+    return changed
 
 
 def apply_draft_report_date_update(
@@ -934,6 +1114,11 @@ def build_stepper(
                     extra["source"] = "excel"
                     if extra.get("marker") == "-":
                         extra.pop("marker", None)
+                elif report["draft_delivery_source"] == "user_confirmed":
+                    done_by = done_by or report.get("note_conflict_confirmed_by") or "Kullanıcı teyidi"
+                    extra["source"] = "user_confirmed"
+                    if extra.get("marker") == "-":
+                        extra.pop("marker", None)
         elif no == 10:
             done = bool(st.get("done") or marker == "+")
             if sample.payment_status:
@@ -1182,6 +1367,16 @@ def serialize_sample(
             "customer_approved_at": report["customer_approved_at"].isoformat() if report["customer_approved_at"] else None,
             "customer_approver_name": report["customer_approver_name"],
             "customer_approval_ref": report["customer_approval_ref"],
+            "final_payment_hold": report["final_payment_hold"],
+            "final_payment_hold_source": report["final_payment_hold_source"],
+            "final_payment_hold_note": report["final_payment_hold_note"],
+            "delivery_note_conflict": report["delivery_note_conflict"],
+            "delivery_note_conflict_reason": report["delivery_note_conflict_reason"],
+            "note_conflict_resolved": report["note_conflict_resolved"],
+            "note_conflict_confirmed_by": report["note_conflict_confirmed_by"],
+            "note_conflict_confirmed_at": report["note_conflict_confirmed_at"],
+            "source_note_excerpt": report["source_note_excerpt"],
+            "draft_confirmed_by_note": report["draft_confirmed_by_note"],
             "final_sent": report["final_sent"],
             "final_sent_date": final_dt.isoformat() if final_dt else None,
             "final_delivery_source": report["final_delivery_source"],

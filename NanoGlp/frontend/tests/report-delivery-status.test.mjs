@@ -324,3 +324,138 @@ test('Draft date editor preselects future=planned, past=actual (switchable to pl
     view.unmount();
   }
 });
+
+test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and search without secretly forcing ONGOING (080 & NGLP-008), and 067/065 show separate payment hold & conflict', async () => {
+  const s080 = {
+    id: 18, study_code: 'GLP2026-080', glp_type: 'GLP', test_item_name: 'Abdomen Seti',
+    sponsor_name: 'DB Medikal', study_director_name: 'Ezgi Nur AKIN',
+    status: 'PLANNED', ongoing_phase: null, ongoing_phase_label: null,
+    is_draft_report_overdue: true, is_overdue: true,
+    overdue_reasons: ['Taslak rapor gecikti (son tarih 21.01.2026)'],
+    dates: { start: '2026-12-10', end: '2026-01-18', draft_report: null, draft_due: '2026-01-21', final_report: null, final_due: null },
+    report_status: { draft_delivered: false, draft_due_date: '2026-01-21', is_draft_overdue: true, customer_approved: false, final_payment_hold: false, delivery_note_conflict: false, final_sent: false },
+    progress: 2, workflow_progress: { done: 2, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+  };
+  const sNglp8 = {
+    id: 99, study_code: 'NGLP-2026-008', glp_type: 'NON-GLP', test_item_name: 'Non-GLP Numune',
+    sponsor_name: 'Sponsor', study_director_name: 'Ezgi Nur AKIN',
+    status: 'PLANNED', ongoing_phase: null, ongoing_phase_label: null,
+    is_draft_report_overdue: true, is_overdue: true,
+    overdue_reasons: ['Taslak rapor gecikti (son tarih 29.06.2026)'],
+    dates: { start: null, end: '2026-06-26', draft_report: null, draft_due: '2026-06-29', final_report: null, final_due: null },
+    report_status: { draft_delivered: false, draft_due_date: '2026-06-29', is_draft_overdue: true, customer_approved: false, final_payment_hold: false, delivery_note_conflict: false, final_sent: false },
+    progress: 1, workflow_progress: { done: 1, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+  };
+  const s067 = {
+    id: 28, study_code: 'GLP2026-067', glp_type: 'GLP', test_item_name: 'Test 67',
+    sponsor_name: 'Sponsor 67', study_director_name: 'Ezgi Nur AKIN',
+    status: 'ONGOING', ongoing_phase: 'CUSTOMER_REVIEW', ongoing_phase_label: 'Müşteri incelemesinde',
+    is_draft_report_overdue: false, is_overdue: false, overdue_reasons: [],
+    sample_note: 'Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
+    dates: { start: '2026-10-28', end: '2026-11-05', draft_report: '2026-11-10', draft_due: null, final_report: null, final_due: null },
+    report_status: {
+      draft_delivered: true, draft_delivered_date: '2026-11-10', draft_delivery_source: 'user_confirmed',
+      draft_due_date: null, is_draft_overdue: false, customer_approved: false,
+      final_payment_hold: true, final_payment_hold_source: 'user_confirmed',
+      final_payment_hold_note: 'Kullanıcı teyidi: Taslak 10.11.2026 tarihinde gönderildi, final ödeme bekliyor.',
+      delivery_note_conflict: false, note_conflict_resolved: true, note_conflict_confirmed_by: 'Yiğit Kadir',
+      source_note_excerpt: 'Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
+      final_sent: false, final_sent_date: null,
+    },
+    progress: 5, workflow_progress: { done: 5, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+  };
+  const s065 = {
+    id: 29, study_code: 'GLP2026-065', glp_type: 'GLP', test_item_name: 'Test 65',
+    sponsor_name: 'Sponsor 65', study_director_name: 'Ezgi Nur AKIN',
+    status: 'ONGOING', ongoing_phase: 'CUSTOMER_REVIEW', ongoing_phase_label: 'Müşteri incelemesinde',
+    is_draft_report_overdue: false, is_overdue: false, overdue_reasons: [],
+    sample_note: 'Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
+    dates: { start: '2026-10-28', end: '2026-11-05', draft_report: '2026-11-10', draft_due: null, final_report: null, final_due: null },
+    report_status: {
+      draft_delivered: true, draft_delivered_date: '2026-11-10', draft_delivery_source: 'excel',
+      draft_due_date: null, is_draft_overdue: false, customer_approved: false,
+      final_payment_hold: false, delivery_note_conflict: true,
+      delivery_note_conflict_reason: 'Taslak rapor tarihi ile kaynak notu çelişiyor; Satış teyidi bekleniyor.',
+      source_note_excerpt: 'Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
+      final_sent: false, final_sent_date: null,
+    },
+    progress: 5, workflow_progress: { done: 5, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+  };
+
+  globalThis.rdFixture = {
+    request: async (name, args) => {
+      if (name === 'getSamples') {
+        return {
+          data: {
+            items: [s080, sNglp8, s067, s065],
+            reference_today: '2026-12-08',
+            summary: {
+              expected: 0, planned: 2, planned_unscheduled: 2, ongoing: 2,
+              ongoing_in_experiment: 0, ongoing_in_reporting: 0, ongoing_in_customer_review: 2,
+              ongoing_overdue_draft: 2, overdue: 2, completed: 0, cancelled: 0, total: 4,
+              by_study_director: [],
+            },
+            permissions: { can_view_sales: true, can_edit_sales: true, can_view_trm: true, can_view_planning: true, can_edit_draft_report_dates: true },
+          },
+        };
+      }
+      if (name === 'getSample') return { data: args[0] === 28 ? s067 : s065 };
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      throw new Error(`Unexpected API call: ${name}`);
+    },
+  };
+
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const overduePill = () => view.root.findByProps({ 'data-testid': 'subphase-pill-OVERDUE_DRAFT' });
+    const bodyRows = () => view.root.findAllByType('tr').slice(1);
+    const findBtn = (label) => view.root.findAllByType('button').find((b) => text(b).startsWith(label));
+
+    // 1. Default: pill shows (2), clicking opens BOTH PLANNED studies (080 & NGLP-008) — NOT secretly forced to ONGOING!
+    assert.match(text(overduePill()), /\(2\)/);
+    await act(async () => { overduePill().props.onClick(); });
+    const codesAll = bodyRows().map((r) => text(r));
+    assert.equal(codesAll.length, 2);
+    assert.ok(codesAll.some((t) => t.includes('GLP2026-080')));
+    assert.ok(codesAll.some((t) => t.includes('NGLP-2026-008')));
+
+    // 2. GLP filter -> pill shows (1), table shows ONLY GLP2026-080
+    await act(async () => { findBtn('GLP').props.onClick(); });
+    assert.match(text(overduePill()), /\(1\)/);
+    assert.equal(bodyRows().length, 1);
+    assert.match(text(bodyRows()[0]), /GLP2026-080/);
+
+    // 3. Non-GLP filter -> pill shows (1), table shows ONLY NGLP-2026-008
+    await act(async () => { findBtn('Non-GLP').props.onClick(); });
+    assert.match(text(overduePill()), /\(1\)/);
+    assert.equal(bodyRows().length, 1);
+    assert.match(text(bodyRows()[0]), /NGLP-2026-008/);
+
+    // 4. Reset GLP to Tümü, switch status to Devam eden -> pill updates to (0)
+    await act(async () => { findBtn('Tümü').props.onClick(); });
+    await act(async () => { findBtn('Devam eden').props.onClick(); });
+    assert.match(text(overduePill()), /\(0\)/);
+
+    // 5. Search "080" on Tüm Durumlar -> pill updates to (1)
+    await act(async () => { findBtn('Tüm Durumlar').props.onClick(); });
+    const searchInput = view.root.findByProps({ type: 'search' });
+    await act(async () => { searchInput.props.onChange({ target: { value: '080' } }); });
+    assert.match(text(overduePill()), /\(1\)/);
+    await act(async () => { searchInput.props.onChange({ target: { value: '' } }); });
+
+    // 6. Inspect 067 drawer -> draft 10.11.2026 + Müşteri incelemesinde + Final ödeme bekliyor + raw note preserved
+    const row67 = bodyRows().find((r) => text(r).includes('GLP2026-067'));
+    await act(async () => { row67.props.onClick(); });
+    assert.match(text(view.root), /10\.11\.2026 · Teslim edildi/);
+    assert.ok(view.root.findByProps({ 'data-testid': 'drawer-payment-hold-badge' }));
+    assert.match(text(view.root.findByProps({ 'data-testid': 'final-payment-hold-box' })), /Ham kaynak notu \(korunur\)/);
+
+    // 7. Inspect 065 drawer -> conflict alert shown for Sales confirmation
+    const row65 = bodyRows().find((r) => text(r).includes('GLP2026-065'));
+    await act(async () => { row65.props.onClick(); });
+    assert.match(text(view.root.findByProps({ 'data-testid': 'delivery-note-conflict-box' })), /Satış teyidi bekleniyor/);
+  } finally {
+    view.unmount();
+  }
+});
