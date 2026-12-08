@@ -74,6 +74,8 @@ class SampleIn(BaseModel):
     extraction_non_polar: Optional[bool] = None
     extraction_non_polar_solvent: Optional[str] = None
     study_director_name: Optional[str] = None
+    draft_report_entry_date: Optional[date] = None
+    draft_report_entry_type: Optional[str] = None
     apply_to_related: bool = False
 
 
@@ -87,6 +89,7 @@ class WorkflowActionIn(BaseModel):
     order_date: Optional[date] = None
     estimated_delivery_days: Optional[int] = Field(None, ge=0)
     received_date: Optional[date] = None
+    delivered_date: Optional[date] = None
 
 
 def _get_or_404(db: Session, sample_id: int) -> SampleRecord:
@@ -126,6 +129,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "items": items,
         "summary": ss.build_summary(items),
+        "reference_today": today.isoformat(),
         "permissions": perms,
         "study_directors": [u.full_name for u in sds],
         "templates": [
@@ -207,14 +211,39 @@ def update_sample(
     sample_id: int, payload: SampleIn, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
     sample = _get_or_404(db, sample_id)
-    perms = sample_access.tracking_permissions(current_user)
-    if not (perms["can_edit_sales"] or perms["can_edit_trm"] or perms["can_assign_planning"]):
+    perms = sample_access.permissions_for_sample(db, sample, sample_access.tracking_permissions(current_user))
+    has_draft_entry = "draft_report_entry_date" in payload.model_fields_set or "draft_report_entry_type" in payload.model_fields_set
+    if not (
+        perms["can_edit_sales"]
+        or perms["can_edit_trm"]
+        or perms["can_assign_planning"]
+        or (has_draft_entry and perms.get("can_edit_draft_report_dates"))
+    ):
         raise HTTPException(status_code=403, detail="Numune kaydı düzenleme yetkiniz bulunmamaktadır.")
     data = _payload_dict(payload)
     data.pop("study_code", None)
+    draft_entry_date = data.pop("draft_report_entry_date", None)
+    draft_entry_type = data.pop("draft_report_entry_type", None)
+    if has_draft_entry and not perms.get("can_edit_draft_report_dates"):
+        raise HTTPException(
+            status_code=403,
+            detail="Taslak rapor tarihlerini Plan Hazırlayan, atanmış Çalışma Yöneticisi veya sistem yöneticisi güncelleyebilir.",
+        )
     _check_edit_perms(data, perms)
     try:
         changed = ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
+        if has_draft_entry:
+            if draft_entry_date is None:
+                raise ValueError("Taslak rapor tarihi seçilmelidir.")
+            changed.extend(
+                ss.apply_draft_report_date_update(
+                    db,
+                    sample,
+                    current_user,
+                    entry_date=draft_entry_date,
+                    entry_type=draft_entry_type,
+                )
+            )
         sync_keys = set(data.keys()) | set(changed)
         study_changed = ss.sync_sample_shared_fields(db, sample, sync_keys)
         propagated: List[str] = []
@@ -417,25 +446,39 @@ def workflow_action(
                 return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
             wf["3"] = updated
         elif action == "complete":
-            wf[str(step_no)] = {"done": True, "done_by": current_user.full_name, "done_at": now}
             if step_no == 9:
-                delivered_day = ss.facility_today()
+                today = ss.facility_today()
+                delivered_day = payload.delivered_date or today
+                if delivered_day > today:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="İleri bir tarih gerçekleşen gönderim olarak kaydedilemez; lütfen 'Planlanan gönderim' alanını kullanın.",
+                    )
+                study_obj = ss.find_study(db, sample.study_code)
+                cur_report = ss.resolve_report_delivery_state(db, sample, study_obj, today=today)
                 rd = dict(wf.get("_report_delivery") or {})
+                if cur_report["draft_due_date"] is not None and not rd.get("draft_due_date"):
+                    rd["draft_due_date"] = cur_report["draft_due_date"].isoformat()
+                    rd["draft_due_source"] = cur_report.get("draft_due_source") or "system"
                 rd["draft_delivered_date"] = delivered_day.isoformat()
                 rd["draft_delivery_source"] = "workflow"
                 wf["_report_delivery"] = rd
                 sample.draft_report_date = delivered_day
+            wf[str(step_no)] = {"done": True, "done_by": current_user.full_name, "done_at": now}
         elif action == "undo":
             wf[str(step_no)] = {"done": False, "undone": True} if step_no == 9 else {"done": False}
             if step_no == 9:
                 rd = dict(wf.get("_report_delivery") or {})
                 rd.pop("draft_delivered_date", None)
                 rd.pop("draft_delivery_source", None)
+                preserved_due = ss.parse_date_any(rd.get("draft_due_date"))
                 if rd:
                     wf["_report_delivery"] = rd
                 else:
                     wf.pop("_report_delivery", None)
-                if sample.draft_report_date and (wf.get("_excel_source") or {}).get("draft_report_date") is None:
+                if preserved_due is not None:
+                    sample.draft_report_date = preserved_due
+                elif sample.draft_report_date and (wf.get("_excel_source") or {}).get("draft_report_date") is None:
                     sample.draft_report_date = None
         else:
             raise HTTPException(status_code=422, detail="action 'complete' veya 'undo' olmalıdır.")

@@ -14,6 +14,7 @@ def tracking_permissions(user):
     prepares = not permissions["is_read_only"] and (admin or has_role(user, "PLAN_PREPARER"))
     permissions.update(
         can_assign_planning=prepares,
+        can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
         can_plan=prepares and planning == "WRITE",
         can_preview=planning != "NONE" and (admin or has_role(user, "PLAN_PREPARER", "TFM", "STUDY_DIRECTOR")),
         scoped_sd_id=user.id if not admin and has_role(user, "STUDY_DIRECTOR") else None,
@@ -52,6 +53,7 @@ def permissions_for_sample(db, sample, permissions):
         if permissions["scoped_sd_id"] is not None:
             result["workflow_steps"] = [n for n in permissions["workflow_steps"] if n not in (2, 3, 9)]
             result["approval_roles"] = [key for key in permissions["approval_roles"] if key != "CY"]
+            result["can_edit_draft_report_dates"] = bool(result.get("can_assign_planning")) or (9 in result["workflow_steps"])
     if "KG" in signatures and study is not None and study.qa_officer_id not in (None, actor):
         signatures.remove("KG")
     return result
@@ -81,6 +83,10 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     if kwargs.get("detailed", True):
         permissions = permissions_for_sample(db, sample, permissions)
     result = samples.serialize_sample(db, sample, permissions, **kwargs)
+    if kwargs.get("detailed", True):
+        result["sample_permissions"] = {
+            "can_edit_draft_report_dates": bool(permissions.get("can_edit_draft_report_dates")),
+        }
     for step in result.get("workflow", []):
         allowed = permissions_for_step(permissions, step["no"])["approval_roles"]
         if step["no"] == 6:

@@ -89,6 +89,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "can_edit_trm": can_edit_trm,
         "can_view_planning": True,
         "can_assign_planning": can_edit_planning,
+        "can_edit_draft_report_dates": can_edit_planning or (9 in steps),
         "can_plan": can_edit_planning,
         "can_create": can_edit_sales,
         "can_delete": can_write and is_yigit_kadir(user),
@@ -293,6 +294,23 @@ def _workflow_step_date(state: Dict[str, Any]) -> Optional[date]:
         return parse_date_any(stamp)
 
 
+# Cutoff date of the legacy Study Status GLP1.12.xlsx snapshot.
+# Excel column U dates on/before this cutoff (e.g. 075/076 on 04.12.2026) represent confirmed
+# historical deliveries; dates after this cutoff (e.g. 081 on 15.12.2026) are planned targets
+# and MUST NEVER auto-convert into actual deliveries as the calendar advances.
+EXCEL_REFERENCE_SNAPSHOT_DATE = date(2026, 12, 8)
+
+
+def format_draft_delivery_variance(variance_days: Optional[int]) -> Optional[str]:
+    if variance_days is None:
+        return None
+    if variance_days > 0:
+        return f"{variance_days} gün geç"
+    if variance_days < 0:
+        return f"{abs(variance_days)} gün erken"
+    return "Zamanında"
+
+
 def resolve_report_delivery_state(
     db: Optional[Session],
     sample: SampleRecord,
@@ -300,8 +318,8 @@ def resolve_report_delivery_state(
     today: Optional[date] = None,
 ) -> Dict[str, Any]:
     """Single source of truth separating:
-    1. Actual draft delivery (never assumed from system-calculated targets),
-    2. Committed/target draft due date (real deadline for overdue detection),
+    1. Actual draft delivery (never assumed from system-calculated targets or advancing calendar),
+    2. Planned / committed draft due date (preserved even after actual delivery for variance),
     3. Customer draft approval (never implies final report was sent),
     4. Actual final report dispatch (never fabricated via end+7 or draft+4).
     """
@@ -327,7 +345,9 @@ def resolve_report_delivery_state(
     draft_delivery_source: Optional[str] = None
 
     explicit_rd_draft = parse_date_any(rd.get("draft_delivered_date"))
+    explicit_draft_due = parse_date_any(rd.get("draft_due_date"))
     ex_draft = parse_date_any(ex_src.get("draft_report_date"))
+    excel_cutoff = parse_date_any(ex_src.get("snapshot_date")) or EXCEL_REFERENCE_SNAPSHOT_DATE
 
     if not step9_undone and (wf9.get("done") is True or wf9.get("marker") == "+"):
         draft_delivered = True
@@ -336,30 +356,48 @@ def resolve_report_delivery_state(
     elif not step9_undone and explicit_rd_draft is not None:
         draft_delivered = True
         draft_delivered_date = explicit_rd_draft
-        draft_delivery_source = rd.get("draft_delivery_source") or "workflow"
+        draft_delivery_source = rd.get("draft_delivery_source") or "manual"
     elif (
         not step9_undone
+        and explicit_draft_due is None
         and ex_draft is not None
         and stored not in ("EXPECTED", "PLANNED")
+        and ex_draft <= excel_cutoff
         and ex_draft <= today
-        and (sample.draft_report_date is None or sample.draft_report_date <= today)
+        and (sample.draft_report_date is None or sample.draft_report_date <= excel_cutoff)
     ):
-        # Confirmed actual draft delivery from Excel column U ("Taslak Rapor Teslim Tarihi")
+        # Confirmed actual draft delivery from legacy Excel column U ("Taslak Rapor Teslim Tarihi")
+        # anchored to the Excel snapshot cutoff so future planned targets (e.g. 081 -> 15.12.2026)
+        # NEVER auto-convert into actual delivery when the calendar moves past them.
         draft_delivered = True
         draft_delivered_date = sample.draft_report_date or ex_draft
         draft_delivery_source = "excel"
 
-    # 2. Committed / target draft due date (distinct from actual delivery)
-    explicit_draft_due = parse_date_any(rd.get("draft_due_date"))
+    # 2. Planned / committed draft due date (preserved alongside actual delivery for variance)
+    draft_due_source: Optional[str] = rd.get("draft_due_source")
     if explicit_draft_due is not None:
         draft_due_date = explicit_draft_due
+        draft_due_source = draft_due_source or "manual"
+    elif not draft_delivered and ex_draft is not None and ex_draft > excel_cutoff:
+        draft_due_date = sample.draft_report_date or ex_draft
+        draft_due_source = "excel"
     elif not draft_delivered and sample.draft_report_date is not None:
-        # Unconfirmed/future target date saved on sample_record (never treated as delivered)
+        # Unconfirmed/planned target date saved on sample_record (never treated as delivered)
         draft_due_date = sample.draft_report_date
+        draft_due_source = "excel" if ex_src else "system"
     elif not draft_delivered and end_ref is not None and stored != "EXPECTED":
         draft_due_date = end_ref + timedelta(days=3 + q_days)
+        draft_due_source = "system"
     else:
         draft_due_date = None
+        draft_due_source = None
+
+    draft_delivery_variance_days: Optional[int] = (
+        (draft_delivered_date - draft_due_date).days
+        if (draft_delivered and draft_delivered_date is not None and draft_due_date is not None)
+        else None
+    )
+    draft_delivery_variance_label = format_draft_delivery_variance(draft_delivery_variance_days)
 
     # 3. Customer draft approval (strictly independent of final report sent)
     cust = _latest_customer_draft_approval(db, sample, study)
@@ -390,6 +428,7 @@ def resolve_report_delivery_state(
         not step11_undone
         and ex_final is not None
         and stored not in ("EXPECTED", "PLANNED")
+        and ex_final <= excel_cutoff
         and ex_final <= today
         and (sample.final_report_date is None or sample.final_report_date == ex_final)
     ):
@@ -425,6 +464,9 @@ def resolve_report_delivery_state(
         "draft_delivered_date": draft_delivered_date,
         "draft_delivery_source": draft_delivery_source,
         "draft_due_date": draft_due_date,
+        "draft_due_source": draft_due_source,
+        "draft_delivery_variance_days": draft_delivery_variance_days,
+        "draft_delivery_variance_label": draft_delivery_variance_label,
         "draft_overdue": draft_overdue,
         "customer_approved": bool(cust["approved"]),
         "customer_approved_at": cust["approved_at"],
@@ -437,6 +479,70 @@ def resolve_report_delivery_state(
         "final_due_date": final_due_date,
         "final_overdue": final_overdue,
     }
+
+
+def apply_draft_report_date_update(
+    db: Optional[Session],
+    sample: SampleRecord,
+    current_user: User,
+    entry_date: date,
+    entry_type: Optional[str],
+    today: Optional[date] = None,
+) -> List[str]:
+    """Record either a Planned ('planned') or Actual ('actual') draft report submission date.
+    - Preserves any existing planned target when recording actual delivery (so variance is visible).
+    - Never auto-converts a saved planned target into actual delivery.
+    - Requires explicit selection for today's date (and rejects missing/invalid type).
+    - Allows saving a past date as 'planned' (target) as well as 'actual' (delivered).
+    - Disallows future dates as 'actual'.
+    """
+    today = today or facility_today()
+    kind = (entry_type or "").strip().lower()
+    if kind not in ("planned", "actual"):
+        if entry_date == today:
+            raise ValueError("Bugünün tarihi için 'Planlanan gönderim' veya 'Gerçekleşen gönderim' seçimi zorunludur.")
+        raise ValueError("Taslak rapor tarihi için 'Planlanan gönderim' veya 'Gerçekleşen gönderim' seçimi yapılmalıdır.")
+    if kind == "actual" and entry_date > today:
+        raise ValueError("İleri bir tarih gerçekleşen gönderim olarak kaydedilemez; lütfen 'Planlanan gönderim' seçin.")
+
+    study = find_study(db, sample.study_code) if db is not None else None
+    current_report = resolve_report_delivery_state(db, sample, study, today=today)
+    wf = copy.deepcopy(sample.workflow or {})
+    rd = dict(wf.get("_report_delivery") or {})
+    now_iso = datetime.utcnow().isoformat(timespec="seconds")
+    changed: List[str] = []
+
+    if kind == "planned":
+        # Preserve confirmed actual delivery if the record was already delivered (e.g. Excel 075/076)
+        if current_report["draft_delivered"] and current_report["draft_delivered_date"] and not rd.get("draft_delivered_date"):
+            rd["draft_delivered_date"] = current_report["draft_delivered_date"].isoformat()
+            if current_report["draft_delivery_source"]:
+                rd["draft_delivery_source"] = current_report["draft_delivery_source"]
+        if rd.get("draft_due_date") != entry_date.isoformat() or rd.get("draft_due_source") != "manual":
+            rd["draft_due_date"] = entry_date.isoformat()
+            rd["draft_due_source"] = "manual"
+            changed.append("draft_due_date")
+        if not current_report["draft_delivered"]:
+            sample.draft_report_date = entry_date
+    else:
+        # Preserve existing planned target date BEFORE storing actual delivery so late/early variance stays visible
+        existing_due = parse_date_any(rd.get("draft_due_date")) or current_report["draft_due_date"]
+        if existing_due is not None and not rd.get("draft_due_date"):
+            rd["draft_due_date"] = existing_due.isoformat()
+            rd["draft_due_source"] = current_report.get("draft_due_source") or "system"
+        if rd.get("draft_delivered_date") != entry_date.isoformat() or rd.get("draft_delivery_source") != "manual":
+            rd["draft_delivered_date"] = entry_date.isoformat()
+            rd["draft_delivery_source"] = "manual"
+            changed.append("draft_delivered_date")
+        sample.draft_report_date = entry_date
+        wf9 = dict(wf.get("9") or {})
+        wf9.pop("undone", None)
+        wf9.update({"done": True, "done_by": current_user.full_name, "done_at": now_iso, "source": "manual"})
+        wf["9"] = wf9
+
+    wf["_report_delivery"] = rd
+    sample.workflow = wf
+    return changed
 
 
 def sync_replan_report_dates(
@@ -456,7 +562,9 @@ def sync_replan_report_dates(
     q_days = 7 if anim_meta.get("requires_quarantine") else 0
 
     if not report["draft_delivered"]:
-        rd["draft_due_date"] = (target_end_date + timedelta(days=3 + q_days)).isoformat()
+        if rd.get("draft_due_source") != "manual":
+            rd["draft_due_date"] = (target_end_date + timedelta(days=3 + q_days)).isoformat()
+            rd["draft_due_source"] = "replan"
     else:
         if report["draft_delivered_date"] and sample.draft_report_date != report["draft_delivered_date"]:
             sample.draft_report_date = report["draft_delivered_date"]
@@ -1066,6 +1174,9 @@ def serialize_sample(
             "draft_delivered_date": draft_dt.isoformat() if draft_dt else None,
             "draft_delivery_source": report["draft_delivery_source"],
             "draft_due_date": draft_due_dt.isoformat() if draft_due_dt else None,
+            "draft_due_source": report.get("draft_due_source"),
+            "draft_delivery_variance_days": report.get("draft_delivery_variance_days"),
+            "draft_delivery_variance_label": report.get("draft_delivery_variance_label"),
             "is_draft_overdue": is_draft_report_overdue,
             "customer_approved": report["customer_approved"],
             "customer_approved_at": report["customer_approved_at"].isoformat() if report["customer_approved_at"] else None,
@@ -1077,6 +1188,7 @@ def serialize_sample(
             "final_due_date": final_due_dt.isoformat() if final_due_dt else None,
             "is_final_overdue": report["final_overdue"],
         },
+        "reference_today": today.isoformat(),
         "auto_schedule_notice": s.auto_schedule_notice,
         "overdue_reasons": reasons,
         "is_overdue": bool(reasons),

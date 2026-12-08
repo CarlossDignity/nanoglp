@@ -366,6 +366,217 @@ class ReportDeliveryAndOverdueTests(unittest.TestCase):
         self.db.refresh(s75)
         self.assertFalse((s75.workflow or {}).get("9", {}).get("done"))
 
+    def test_081_planned_target_does_not_auto_deliver_and_becomes_overdue_on_dec_16_while_075_076_stay_delivered(self):
+        admin_hdr = self._login("admin")
+        sd = self.people["ezgi"]
+        sd_hdr = self._login("ezgi")
+        s75 = SampleRecord(
+            study_code="GLP2026-075",
+            glp_type="GLP",
+            template_code="ISO_10993_5_CYTO",
+            test_item_name="MERKEN CaHA+HA",
+            sponsor_name="ELİSA",
+            study_director_name=sd.full_name,
+            stored_status="ONGOING",
+            planned_start=date(2026, 11, 6),
+            planned_end=date(2026, 11, 30),
+            experiment_end_date=date(2026, 11, 30),
+            draft_report_date=date(2026, 12, 4),
+            final_report_date=None,
+            workflow=_excel_wf(13, "MERKEN CaHA+HA", "2026-12-04", "2026-11-30"),
+        )
+        s76 = SampleRecord(
+            study_code="GLP2026-076",
+            glp_type="GLP",
+            template_code="ISO_10993_5_CYTO",
+            test_item_name="MERKEN PLLA+HA",
+            sponsor_name="ELİSA",
+            study_director_name=sd.full_name,
+            stored_status="ONGOING",
+            planned_start=date(2026, 11, 6),
+            planned_end=date(2026, 11, 30),
+            experiment_end_date=date(2026, 11, 30),
+            draft_report_date=date(2026, 12, 4),
+            final_report_date=None,
+            workflow=_excel_wf(14, "MERKEN PLLA+HA", "2026-12-04", "2026-11-30"),
+        )
+        s81 = SampleRecord(
+            study_code="GLP2026-081",
+            glp_type="GLP",
+            template_code="ISO_10993_10_SENS",
+            test_item_name="Vakum Yardımlı Abdomen Kapama Seti",
+            sponsor_name="DB Medikal",
+            study_director_name=sd.full_name,
+            stored_status="ONGOING",
+            planned_start=date(2026, 11, 11),
+            planned_end=date(2026, 12, 12),
+            experiment_end_date=date(2026, 12, 12),
+            draft_report_date=date(2026, 12, 15),
+            final_report_date=None,
+            workflow=_excel_wf(17, "Vakum Yardımlı", "2026-12-15", "2026-12-12"),
+        )
+        self.db.add_all([s75, s76, s81])
+        self.db.commit()
+
+        # On 08.12.2026: 075 & 076 are confirmed delivered (04.12); 081 is planned for 15.12 and NOT overdue
+        with patch.object(ss, "facility_today", return_value=date(2026, 12, 8)):
+            resp_dec8 = self.client.get("/api/v1/samples/", headers=admin_hdr).json()
+            by_code_8 = {i["study_code"]: i for i in resp_dec8["items"]}
+            for code in ("GLP2026-075", "GLP2026-076"):
+                self.assertTrue(by_code_8[code]["report_status"]["draft_delivered"])
+                self.assertEqual(by_code_8[code]["dates"]["draft_report"], "2026-12-04")
+                self.assertFalse(by_code_8[code]["is_draft_report_overdue"])
+            self.assertFalse(by_code_8["GLP2026-081"]["report_status"]["draft_delivered"])
+            self.assertIsNone(by_code_8["GLP2026-081"]["dates"]["draft_report"])
+            self.assertEqual(by_code_8["GLP2026-081"]["dates"]["draft_due"], "2026-12-15")
+            self.assertFalse(by_code_8["GLP2026-081"]["is_draft_report_overdue"])
+            self.assertEqual(resp_dec8["summary"]["ongoing_overdue_draft"], 0)
+
+        # On 15.12.2026 (due day itself): 081 is still NOT delivered and NOT yet overdue
+        with patch.object(ss, "facility_today", return_value=date(2026, 12, 15)):
+            resp_dec15 = self.client.get("/api/v1/samples/", headers=admin_hdr).json()
+            by_code_15 = {i["study_code"]: i for i in resp_dec15["items"]}
+            self.assertFalse(by_code_15["GLP2026-081"]["report_status"]["draft_delivered"])
+            self.assertEqual(by_code_15["GLP2026-081"]["dates"]["draft_due"], "2026-12-15")
+            self.assertFalse(by_code_15["GLP2026-081"]["is_draft_report_overdue"])
+
+        # On 16.12.2026 (day after planned target with no delivery recorded):
+        # 081 MUST NOT auto-convert to delivered — it MUST be overdue!
+        with patch.object(ss, "facility_today", return_value=date(2026, 12, 16)):
+            resp_dec16 = self.client.get("/api/v1/samples/", headers=admin_hdr).json()
+            by_code_16 = {i["study_code"]: i for i in resp_dec16["items"]}
+            # 075 & 076 remain delivered 04.12
+            for code in ("GLP2026-075", "GLP2026-076"):
+                self.assertTrue(by_code_16[code]["report_status"]["draft_delivered"])
+                self.assertEqual(by_code_16[code]["dates"]["draft_report"], "2026-12-04")
+                self.assertFalse(by_code_16[code]["is_draft_report_overdue"])
+            # 081 is overdue on 16.12.2026
+            r81 = by_code_16["GLP2026-081"]
+            self.assertFalse(r81["report_status"]["draft_delivered"])
+            self.assertIsNone(r81["dates"]["draft_report"])
+            self.assertEqual(r81["dates"]["draft_due"], "2026-12-15")
+            self.assertTrue(r81["is_draft_report_overdue"])
+            self.assertTrue(r81["is_overdue"])
+            self.assertEqual(resp_dec16["summary"]["ongoing_overdue_draft"], 1)
+            self.assertEqual(resp_dec16["summary"]["overdue"], 1)
+            # Dashboard matches SampleTracking on 16.12.2026
+            dash_metrics = ss.summarize_sample_report_metrics(self.db, today=date(2026, 12, 16))
+            self.assertEqual(dash_metrics["ongoing_overdue_draft"], 1)
+
+        # Now on 17.12.2026, record actual delivery (2 days late) -> target 15.12 MUST be preserved!
+        with patch.object(ss, "facility_today", return_value=date(2026, 12, 17)):
+            upd = self.client.put(
+                f"/api/v1/samples/{s81.id}",
+                headers=sd_hdr,
+                json={"draft_report_entry_date": "2026-12-17", "draft_report_entry_type": "actual"},
+            )
+            self.assertEqual(upd.status_code, 200, upd.text)
+            body = upd.json()
+            self.assertTrue(body["report_status"]["draft_delivered"])
+            self.assertEqual(body["dates"]["draft_report"], "2026-12-17")
+            self.assertEqual(body["dates"]["draft_due"], "2026-12-15", "Planned target date must be preserved after actual delivery")
+            self.assertEqual(body["report_status"]["draft_delivery_variance_days"], 2)
+            self.assertEqual(body["report_status"]["draft_delivery_variance_label"], "2 gün geç")
+            self.assertFalse(body["is_draft_report_overdue"])
+            self.assertEqual(body["ongoing_phase"], "CUSTOMER_REVIEW")
+
+            # Also verify early delivery (-2 days) preserves target 15.12
+            upd_early = self.client.put(
+                f"/api/v1/samples/{s81.id}",
+                headers=sd_hdr,
+                json={"draft_report_entry_date": "2026-12-13", "draft_report_entry_type": "actual"},
+            )
+            self.assertEqual(upd_early.status_code, 200, upd_early.text)
+            b_early = upd_early.json()
+            self.assertEqual(b_early["dates"]["draft_due"], "2026-12-15")
+            self.assertEqual(b_early["dates"]["draft_report"], "2026-12-13")
+            self.assertEqual(b_early["report_status"]["draft_delivery_variance_days"], -2)
+            self.assertEqual(b_early["report_status"]["draft_delivery_variance_label"], "2 gün erken")
+
+    def test_manual_draft_date_rules_today_choice_past_as_target_and_no_auto_conversion(self):
+        admin_hdr = self._login("admin")
+        sd = self.people["ezgi"]
+        sd_hdr = self._login("ezgi")
+        sample = SampleRecord(
+            study_code="GLP2026-MNL1",
+            glp_type="GLP",
+            template_code="ISO_10993_23_IC",
+            test_item_name="Manual Entry Item",
+            sponsor_name="Demo Sponsor",
+            study_director_name=sd.full_name,
+            stored_status="ONGOING",
+            planned_start=date(2026, 11, 20),
+            planned_end=date(2026, 11, 30),
+            experiment_end_date=date(2026, 11, 30),
+            workflow={},
+        )
+        self.db.add(sample)
+        self.db.commit()
+
+        with patch.object(ss, "facility_today", return_value=date(2026, 12, 8)):
+            # 1. Today's date without explicit type -> 422
+            r_missing = self.client.put(
+                f"/api/v1/samples/{sample.id}",
+                headers=admin_hdr,
+                json={"draft_report_entry_date": "2026-12-08"},
+            )
+            self.assertEqual(r_missing.status_code, 422)
+            self.assertIn("Bugünün tarihi", r_missing.json()["detail"])
+
+            # 2. Future date cannot be saved as actual -> 422
+            r_future_actual = self.client.put(
+                f"/api/v1/samples/{sample.id}",
+                headers=admin_hdr,
+                json={"draft_report_entry_date": "2026-12-15", "draft_report_entry_type": "actual"},
+            )
+            self.assertEqual(r_future_actual.status_code, 422)
+
+            # 3. Past date CAN be saved as planned target -> NOT delivered, immediately overdue!
+            r_past_planned = self.client.put(
+                f"/api/v1/samples/{sample.id}",
+                headers=admin_hdr,
+                json={"draft_report_entry_date": "2026-12-03", "draft_report_entry_type": "planned"},
+            )
+            self.assertEqual(r_past_planned.status_code, 200, r_past_planned.text)
+            bp = r_past_planned.json()
+            self.assertFalse(bp["report_status"]["draft_delivered"])
+            self.assertIsNone(bp["dates"]["draft_report"])
+            self.assertEqual(bp["dates"]["draft_due"], "2026-12-03")
+            self.assertTrue(bp["is_draft_report_overdue"])
+
+            # 4. Today's date explicitly chosen as 'planned' -> saved as target, not delivered
+            r_today_planned = self.client.put(
+                f"/api/v1/samples/{sample.id}",
+                headers=admin_hdr,
+                json={"draft_report_entry_date": "2026-12-08", "draft_report_entry_type": "planned"},
+            )
+            self.assertEqual(r_today_planned.status_code, 200, r_today_planned.text)
+            bt = r_today_planned.json()
+            self.assertFalse(bt["report_status"]["draft_delivered"])
+            self.assertEqual(bt["dates"]["draft_due"], "2026-12-08")
+            self.assertFalse(bt["is_draft_report_overdue"])
+
+        # 5. Advancing calendar to 09.12.2026 NEVER auto-converts saved target 08.12 into delivered -> overdue!
+        with patch.object(ss, "facility_today", return_value=date(2026, 12, 9)):
+            r_next_day = self.client.get(f"/api/v1/samples/{sample.id}", headers=admin_hdr).json()
+            self.assertFalse(r_next_day["report_status"]["draft_delivered"])
+            self.assertEqual(r_next_day["dates"]["draft_due"], "2026-12-08")
+            self.assertTrue(r_next_day["is_draft_report_overdue"])
+
+            # 6. Completing Step 9 on 09.12 preserves target 08.12 -> +1 gün geç!
+            r_wf9 = self.client.post(
+                f"/api/v1/samples/{sample.id}/workflow/9",
+                headers=sd_hdr,
+                json={"action": "complete"},
+            )
+            self.assertEqual(r_wf9.status_code, 200, r_wf9.text)
+            bw = r_wf9.json()
+            self.assertTrue(bw["report_status"]["draft_delivered"])
+            self.assertEqual(bw["dates"]["draft_due"], "2026-12-08")
+            self.assertEqual(bw["dates"]["draft_report"], "2026-12-09")
+            self.assertEqual(bw["report_status"]["draft_delivery_variance_days"], 1)
+            self.assertEqual(bw["report_status"]["draft_delivery_variance_label"], "1 gün geç")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,14 @@ import {
 } from '../services/api';
 import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
+import {
+  defaultDraftEntryType,
+  formatDraftVariance,
+  getFacilityTodayIso,
+  isFutureDraftDate,
+  isPastDraftDate,
+  isTodayDraftDate,
+} from '../utils/draftReportDate';
 
 
 const fmtD = (iso) => {
@@ -460,6 +468,8 @@ export default function SampleTracking() {
       });
     } else if (section === 'plan') {
       setForm({ template_code: d.template_code || '', study_director_name: d.study_director_name || '' });
+    } else if (section === 'draft_date') {
+      setForm({ draft_report_entry_date: '', draft_report_entry_type: '' });
     }
   };
 
@@ -504,6 +514,44 @@ export default function SampleTracking() {
             : {}),
           extraction_non_polar_solvent: form.extraction_non_polar_solvent,
           apply_to_related: Boolean(applyRelated && detail?.related?.length),
+        };
+      } else if (editing === 'draft_date') {
+        const entryDate = (form.draft_report_entry_date || '').trim();
+        const entryType = (form.draft_report_entry_type || '').trim();
+        const todayIso = getFacilityTodayIso(detail?.reference_today || data?.reference_today);
+        if (!entryDate) {
+          setDrawerError(t('Lütfen bir taslak rapor tarihi seçin.', 'Please choose a draft report date.'));
+          setSaving(false);
+          return;
+        }
+        if (entryType !== 'planned' && entryType !== 'actual') {
+          setDrawerError(
+            isTodayDraftDate(entryDate, todayIso)
+              ? t(
+                  'Bugünün tarihi için "Planlanan gönderim" veya "Gerçekleşen gönderim" seçimi yapılmalıdır.',
+                  'For today’s date, you must choose either "Planned submission" or "Actual submission".'
+                )
+              : t(
+                  'Taslak rapor tarihi için "Planlanan gönderim" veya "Gerçekleşen gönderim" seçimi yapılmalıdır.',
+                  'Please choose either "Planned submission" or "Actual submission".'
+                )
+          );
+          setSaving(false);
+          return;
+        }
+        if (entryType === 'actual' && isFutureDraftDate(entryDate, todayIso)) {
+          setDrawerError(
+            t(
+              'İleri bir tarih gerçekleşen gönderim olarak kaydedilemez; lütfen "Planlanan gönderim" seçin.',
+              'A future date cannot be saved as actual submission; please select "Planned submission".'
+            )
+          );
+          setSaving(false);
+          return;
+        }
+        payload = {
+          draft_report_entry_date: entryDate,
+          draft_report_entry_type: entryType,
         };
       } else {
         payload = { template_code: blankToNull(form.template_code), study_director_name: form.study_director_name };
@@ -1612,20 +1660,49 @@ export default function SampleTracking() {
                       )}
 
                       {/* c) Otomatik takvim ve rapor tarihleri */}
-                      {perms.can_view_planning && (
+                      {perms.can_view_planning && (() => {
+                        const todayIso = getFacilityTodayIso(detail.reference_today || data?.reference_today);
+                        const canEditDraftDates = Boolean(
+                          detail.sample_permissions?.can_edit_draft_report_dates ??
+                            perms.can_edit_draft_report_dates ??
+                            perms.can_assign_planning
+                        );
+                        const variance = formatDraftVariance(detail.report_status?.draft_delivery_variance_days, t);
+                        const varianceCls =
+                          variance?.tone === 'late'
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : variance?.tone === 'early'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-blue-200 bg-blue-50 text-blue-700';
+                        const draftDateVal = form.draft_report_entry_date || '';
+                        const draftTypeVal = form.draft_report_entry_type || '';
+                        const draftSaveDisabled =
+                          saving ||
+                          (editing === 'draft_date' &&
+                            (!draftDateVal ||
+                              (draftTypeVal !== 'planned' && draftTypeVal !== 'actual') ||
+                              (draftTypeVal === 'actual' && isFutureDraftDate(draftDateVal, todayIso))));
+                        return (
                       <Section
                         title="c) Otomatik Takvim & Rapor Tarihleri"
-                        hint="Plan Hazırlayan veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Tarihler takvimden hesaplanır."
+                        hint="Plan Hazırlayan veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Planlanan ve gerçekleşen taslak tarihleri ayrı izlenir."
                         actions={
-                          editing === 'plan' ? (
+                          editing === 'plan' || editing === 'draft_date' ? (
                             <>
                               <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
-                              <LinkBtn strong onClick={saveEdit} disabled={saving}>
+                              <LinkBtn strong onClick={saveEdit} disabled={draftSaveDisabled}>
                                 {saving ? 'Kaydediliyor…' : 'Kaydet'}
                               </LinkBtn>
                             </>
                           ) : (
-                            perms.can_assign_planning && <LinkBtn onClick={() => startEdit('plan')}>Şablon / ÇY ata</LinkBtn>
+                            <>
+                              {canEditDraftDates && (
+                                <LinkBtn onClick={() => startEdit('draft_date')}>
+                                  {t('Taslak tarihi gir', 'Enter draft date')}
+                                </LinkBtn>
+                              )}
+                              {perms.can_assign_planning && <LinkBtn onClick={() => startEdit('plan')}>Şablon / ÇY ata</LinkBtn>}
+                            </>
                           )
                         }
                       >
@@ -1653,22 +1730,158 @@ export default function SampleTracking() {
                             </FormField>
                           </div>
                         )}
+                        {editing === 'draft_date' && (
+                          <div
+                            data-testid="draft-date-editor"
+                            className="mb-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                              <span>
+                                {t('Mevcut planlanan gönderim:', 'Current planned submission:')}{' '}
+                                <strong className="font-mono text-slate-900">
+                                  {detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : '—'}
+                                </strong>
+                              </span>
+                              <span>
+                                {t('Mevcut gerçekleşen gönderim:', 'Current actual submission:')}{' '}
+                                <strong className="font-mono text-slate-900">
+                                  {detail.report_status?.draft_delivered_date ? fmtD(detail.report_status.draft_delivered_date) : '—'}
+                                </strong>
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                              <FormField label={t('Taslak rapor tarihi', 'Draft report date')}>
+                                <input
+                                  type="date"
+                                  data-testid="draft-report-date-input"
+                                  className={inputCls}
+                                  value={draftDateVal}
+                                  onChange={(e) => {
+                                    const nextDate = e.target.value;
+                                    setForm({
+                                      ...form,
+                                      draft_report_entry_date: nextDate,
+                                      draft_report_entry_type: defaultDraftEntryType(nextDate, todayIso),
+                                    });
+                                  }}
+                                />
+                              </FormField>
+                              <div className="space-y-1.5">
+                                <span className="block text-[11px] text-slate-500">
+                                  {t('Tarih türü (kaydetmeden önce seçimi kontrol edin)', 'Date type (review before saving)')}
+                                </span>
+                                <div className="flex flex-col gap-1.5">
+                                  <label
+                                    className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-xs cursor-pointer ${
+                                      draftTypeVal === 'planned'
+                                        ? 'border-blue-400 bg-blue-50 text-blue-900 font-medium'
+                                        : 'border-slate-200 bg-white text-slate-700'
+                                    }`}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name="draft_report_entry_type"
+                                      data-testid="draft-type-planned"
+                                      value="planned"
+                                      checked={draftTypeVal === 'planned'}
+                                      onChange={() => setForm({ ...form, draft_report_entry_type: 'planned' })}
+                                    />
+                                    <span>{t('Planlanan gönderim', 'Planned submission')}</span>
+                                  </label>
+                                  <label
+                                    className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-xs ${
+                                      isFutureDraftDate(draftDateVal, todayIso)
+                                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                                        : draftTypeVal === 'actual'
+                                        ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-medium cursor-pointer'
+                                        : 'border-slate-200 bg-white text-slate-700 cursor-pointer'
+                                    }`}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name="draft_report_entry_type"
+                                      data-testid="draft-type-actual"
+                                      value="actual"
+                                      disabled={isFutureDraftDate(draftDateVal, todayIso)}
+                                      checked={draftTypeVal === 'actual'}
+                                      onChange={() => setForm({ ...form, draft_report_entry_type: 'actual' })}
+                                    />
+                                    <span>{t('Gerçekleşen gönderim', 'Actual submission')}</span>
+                                  </label>
+                                </div>
+                              </div>
+                            </div>
+                            {draftDateVal && isTodayDraftDate(draftDateVal, todayIso) && !draftTypeVal && (
+                              <p data-testid="draft-today-prompt" className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+                                {t(
+                                  'Bugünün tarihi seçildi. Kaydetmeden önce "Planlanan gönderim" veya "Gerçekleşen gönderim" seçimi yapmalısınız.',
+                                  'Today’s date was entered. Please choose "Planned submission" or "Actual submission" before saving.'
+                                )}
+                              </p>
+                            )}
+                            {draftDateVal && isFutureDraftDate(draftDateVal, todayIso) && (
+                              <p className="text-[11px] text-blue-700">
+                                {t(
+                                  'İleri tarih girildiği için "Planlanan gönderim" otomatik seçildi. Takvim ilerlediğinde otomatik teslimata dönüşmez.',
+                                  'Future date defaults to "Planned submission". It will never auto-convert to delivered as the calendar advances.'
+                                )}
+                              </p>
+                            )}
+                            {draftDateVal && isPastDraftDate(draftDateVal, todayIso) && (
+                              <p className="text-[11px] text-slate-600">
+                                {t(
+                                  'Geçmiş tarih girildiği için "Gerçekleşen gönderim" otomatik seçildi; isterseniz "Planlanan gönderim" seçerek geçmiş bir tarihi hedef olarak da kaydedebilirsiniz.',
+                                  'Past date defaults to "Actual submission"; you may switch to "Planned submission" to save a past date as a target.'
+                                )}
+                              </p>
+                            )}
+                            {draftDateVal && draftTypeVal && (
+                              <p data-testid="draft-entry-preview" className="text-[11px] text-slate-700 font-medium">
+                                {draftTypeVal === 'planned'
+                                  ? t(
+                                      `Kaydedilecek: ${fmtD(draftDateVal)} → Planlanan gönderim (hedef)`,
+                                      `Will save: ${fmtD(draftDateVal)} → Planned submission (target)`
+                                    )
+                                  : detail.dates?.draft_due
+                                  ? t(
+                                      `Kaydedilecek: ${fmtD(draftDateVal)} → Gerçekleşen gönderim (hedef ${fmtD(detail.dates.draft_due)} korunur)`,
+                                      `Will save: ${fmtD(draftDateVal)} → Actual submission (target ${fmtD(detail.dates.draft_due)} preserved)`
+                                    )
+                                  : t(
+                                      `Kaydedilecek: ${fmtD(draftDateVal)} → Gerçekleşen gönderim`,
+                                      `Will save: ${fmtD(draftDateVal)} → Actual submission`
+                                    )}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
                           <Field label="Çalışma başlangıç (Gün 0)" value={detail.dates?.start && fmtD(detail.dates.start)} mono />
                           <Field label="Test bitiş tarihi" value={detail.dates?.end && fmtD(detail.dates.end)} mono />
                           <Field
-                            label="Taslak rapor teslimi (gerçekleşen)"
-                            value={
-                              detail.report_status?.draft_delivered_date
-                                ? `${fmtD(detail.report_status.draft_delivered_date)} · ${t('Teslim edildi', 'Delivered')}`
-                                : null
-                            }
+                            label={t('Planlanan gönderim (Taslak hedef)', 'Planned submission (Draft target)')}
+                            value={detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : null}
                             mono
                           />
                           <Field
-                            label="Taslak son tarihi (hedef / taahhüt)"
-                            value={detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : null}
-                            mono
+                            label={t('Gerçekleşen gönderim (Taslak teslimi)', 'Actual submission (Draft delivery)')}
+                            value={
+                              detail.report_status?.draft_delivered_date ? (
+                                <span className="inline-flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono tabular-nums">
+                                    {fmtD(detail.report_status.draft_delivered_date)} · {t('Teslim edildi', 'Delivered')}
+                                  </span>
+                                  {variance && (
+                                    <span
+                                      data-testid="draft-variance-badge"
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-sans font-semibold ${varianceCls}`}
+                                    >
+                                      {variance.text}
+                                    </span>
+                                  )}
+                                </span>
+                              ) : null
+                            }
                           />
                           <Field
                             label="Müşteri taslak onayı"
@@ -1749,7 +1962,8 @@ export default function SampleTracking() {
                           </p>
                         )}
                       </Section>
-                      )}
+                        );
+                      })()}
 
                       {/* d) 11 adımlı iş akışı */}
                       <section className="px-6 py-5">
@@ -1837,6 +2051,16 @@ export default function SampleTracking() {
                                       Önceki {a.label} imzası · {a.by} · {fmtD(a.at)}
                                     </p>
                                   ))}
+                                  {s.no === 9 && s.done && detail.report_status?.draft_due_date && (() => {
+                                    const stepVar = formatDraftVariance(detail.report_status?.draft_delivery_variance_days, t);
+                                    return (
+                                      <p className="mt-1 text-[11px] text-slate-500">
+                                        {t('Planlanan hedef:', 'Planned target:')}{' '}
+                                        <span className="font-mono">{fmtD(detail.report_status.draft_due_date)}</span>
+                                        {stepVar ? ` · ${stepVar.text}` : ''}
+                                      </p>
+                                    );
+                                  })()}
                                   {s.no === 3 ? (
                                     <AnimalOrder key={detail.id} step={s} busy={busy['wf-3']} onAction={body => doWorkflow(3, body)} />
                                   ) : s.kind === 'approval' ? (
