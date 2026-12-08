@@ -223,6 +223,258 @@ def _approvals_done(state: Dict[str, Any]) -> bool:
     return all(k in ap for k in APPROVAL_ROLES)
 
 
+def _latest_approval_date(state: Dict[str, Any]) -> Optional[date]:
+    ap = state.get("approvals") or {}
+    dates = [d for d in (approval_facility_date(v) for v in ap.values()) if d is not None]
+    return max(dates) if dates else None
+
+
+def _latest_customer_draft_approval(
+    db: Optional[Session],
+    sample: SampleRecord,
+    study: Optional[Study],
+) -> Dict[str, Any]:
+    """Read customer draft approval separately from internal verification and final report dispatch."""
+    wf = _wf(sample)
+    wf_cust = wf.get("_customer_approval") or {}
+    if db is not None and study is not None:
+        from app.models.raw_data_verification import RawDraftApproval
+
+        rec = (
+            db.query(RawDraftApproval)
+            .filter(RawDraftApproval.study_id == study.id)
+            .order_by(RawDraftApproval.draft_version.desc(), RawDraftApproval.id.desc())
+            .first()
+        )
+        if rec is not None and bool(rec.customer_approved):
+            approved_dt = (
+                rec.customer_approved_at.astimezone(FACILITY_TZ).date()
+                if rec.customer_approved_at and rec.customer_approved_at.tzinfo is not None
+                else (
+                    rec.customer_approved_at.replace(tzinfo=timezone.utc).astimezone(FACILITY_TZ).date()
+                    if rec.customer_approved_at
+                    else None
+                )
+            )
+            return {
+                "approved": True,
+                "approved_at": approved_dt,
+                "approver_name": rec.customer_approver_name,
+                "approval_ref": rec.customer_approval_ref,
+                "source": "raw_draft_approval",
+            }
+    if wf_cust.get("approved") is True:
+        return {
+            "approved": True,
+            "approved_at": parse_date_any(wf_cust.get("approved_at")),
+            "approver_name": wf_cust.get("approver_name"),
+            "approval_ref": wf_cust.get("approval_ref"),
+            "source": wf_cust.get("source") or "workflow",
+        }
+    return {
+        "approved": False,
+        "approved_at": None,
+        "approver_name": None,
+        "approval_ref": None,
+        "source": None,
+    }
+
+
+def _workflow_step_date(state: Dict[str, Any]) -> Optional[date]:
+    stamp = state.get("done_at")
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(FACILITY_TZ).date()
+    except (ValueError, OverflowError):
+        return parse_date_any(stamp)
+
+
+def resolve_report_delivery_state(
+    db: Optional[Session],
+    sample: SampleRecord,
+    study: Optional[Study],
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Single source of truth separating:
+    1. Actual draft delivery (never assumed from system-calculated targets),
+    2. Committed/target draft due date (real deadline for overdue detection),
+    3. Customer draft approval (never implies final report was sent),
+    4. Actual final report dispatch (never fabricated via end+7 or draft+4).
+    """
+    today = today or facility_today()
+    wf = _wf(sample)
+    rd = wf.get("_report_delivery") or {}
+    ex_src = wf.get("_excel_source") or {}
+    wf9 = wf.get("9") or {}
+    wf11 = wf.get("11") or {}
+    stored = (sample.stored_status or "").upper()
+    anim_info = classify_animal_consumable_status(sample.animal_consumable_status)
+    q_days = anim_info["quarantine_days"]
+    end_ref = sample.planned_end or sample.experiment_end_date
+
+    step9_abroad = bool(wf9.get("abroad") or wf9.get("marker") == "yurt dışı")
+    step11_abroad = bool(wf11.get("abroad") or wf11.get("marker") == "yurt dışı")
+    step9_undone = bool(wf9.get("undone") is True)
+    step11_undone = bool(wf11.get("undone") is True)
+
+    # 1. Actual draft report delivery
+    draft_delivered = False
+    draft_delivered_date: Optional[date] = None
+    draft_delivery_source: Optional[str] = None
+
+    explicit_rd_draft = parse_date_any(rd.get("draft_delivered_date"))
+    ex_draft = parse_date_any(ex_src.get("draft_report_date"))
+
+    if not step9_undone and (wf9.get("done") is True or wf9.get("marker") == "+"):
+        draft_delivered = True
+        draft_delivered_date = explicit_rd_draft or _workflow_step_date(wf9) or sample.draft_report_date or ex_draft
+        draft_delivery_source = rd.get("draft_delivery_source") or wf9.get("source") or "workflow"
+    elif not step9_undone and explicit_rd_draft is not None:
+        draft_delivered = True
+        draft_delivered_date = explicit_rd_draft
+        draft_delivery_source = rd.get("draft_delivery_source") or "workflow"
+    elif (
+        not step9_undone
+        and ex_draft is not None
+        and stored not in ("EXPECTED", "PLANNED")
+        and ex_draft <= today
+        and (sample.draft_report_date is None or sample.draft_report_date <= today)
+    ):
+        # Confirmed actual draft delivery from Excel column U ("Taslak Rapor Teslim Tarihi")
+        draft_delivered = True
+        draft_delivered_date = sample.draft_report_date or ex_draft
+        draft_delivery_source = "excel"
+
+    # 2. Committed / target draft due date (distinct from actual delivery)
+    explicit_draft_due = parse_date_any(rd.get("draft_due_date"))
+    if explicit_draft_due is not None:
+        draft_due_date = explicit_draft_due
+    elif not draft_delivered and sample.draft_report_date is not None:
+        # Unconfirmed/future target date saved on sample_record (never treated as delivered)
+        draft_due_date = sample.draft_report_date
+    elif not draft_delivered and end_ref is not None and stored != "EXPECTED":
+        draft_due_date = end_ref + timedelta(days=3 + q_days)
+    else:
+        draft_due_date = None
+
+    # 3. Customer draft approval (strictly independent of final report sent)
+    cust = _latest_customer_draft_approval(db, sample, study)
+
+    # 4. Actual final report dispatch (NEVER fabricated via end+7 or draft+4)
+    final_sent = False
+    final_sent_date: Optional[date] = None
+    final_delivery_source: Optional[str] = None
+
+    explicit_rd_final = parse_date_any(rd.get("final_sent_date"))
+    ex_final = parse_date_any(ex_src.get("final_report_date"))
+
+    if not step11_undone and (_approvals_done(wf11) or wf11.get("done") is True or wf11.get("marker") == "+"):
+        final_sent = True
+        final_sent_date = (
+            explicit_rd_final
+            or sample.final_report_date
+            or _latest_approval_date(wf11)
+            or _workflow_step_date(wf11)
+            or ex_final
+        )
+        final_delivery_source = rd.get("final_delivery_source") or wf11.get("source") or "workflow"
+    elif not step11_undone and explicit_rd_final is not None:
+        final_sent = True
+        final_sent_date = explicit_rd_final
+        final_delivery_source = rd.get("final_delivery_source") or "workflow"
+    elif (
+        not step11_undone
+        and ex_final is not None
+        and stored not in ("EXPECTED", "PLANNED")
+        and ex_final <= today
+        and (sample.final_report_date is None or sample.final_report_date == ex_final)
+    ):
+        final_sent = True
+        final_sent_date = ex_final
+        final_delivery_source = "excel"
+    elif stored == "COMPLETED" and sample.final_report_date is not None and not step11_undone:
+        final_sent = True
+        final_sent_date = sample.final_report_date
+        final_delivery_source = "excel" if ex_src else "stored"
+
+    # Only an explicitly committed final deadline can make Step 11 overdue (never end+7 / draft+4).
+    final_due_date = parse_date_any(rd.get("final_due_date"))
+
+    is_closed = stored in ("COMPLETED", "CANCELLED") or final_sent
+    draft_overdue = bool(
+        not is_closed
+        and not draft_delivered
+        and not step9_abroad
+        and draft_due_date is not None
+        and draft_due_date < today
+    )
+    final_overdue = bool(
+        not is_closed
+        and not final_sent
+        and not step11_abroad
+        and final_due_date is not None
+        and final_due_date < today
+    )
+
+    return {
+        "draft_delivered": draft_delivered,
+        "draft_delivered_date": draft_delivered_date,
+        "draft_delivery_source": draft_delivery_source,
+        "draft_due_date": draft_due_date,
+        "draft_overdue": draft_overdue,
+        "customer_approved": bool(cust["approved"]),
+        "customer_approved_at": cust["approved_at"],
+        "customer_approver_name": cust["approver_name"],
+        "customer_approval_ref": cust["approval_ref"],
+        "customer_approval_source": cust["source"],
+        "final_sent": final_sent,
+        "final_sent_date": final_sent_date,
+        "final_delivery_source": final_delivery_source,
+        "final_due_date": final_due_date,
+        "final_overdue": final_overdue,
+    }
+
+
+def sync_replan_report_dates(
+    db: Optional[Session],
+    sample: SampleRecord,
+    target_end_date: Optional[date],
+    study: Optional[Study] = None,
+) -> None:
+    """Update draft target deadline on replanning without overwriting actual delivered/sent dates
+    and without fabricating final report dispatch dates."""
+    if target_end_date is None:
+        return
+    report = resolve_report_delivery_state(db, sample, study)
+    wf = copy.deepcopy(sample.workflow or {})
+    rd = dict(wf.get("_report_delivery") or {})
+    anim_meta = classify_animal_consumable_status(sample.animal_consumable_status)
+    q_days = 7 if anim_meta.get("requires_quarantine") else 0
+
+    if not report["draft_delivered"]:
+        rd["draft_due_date"] = (target_end_date + timedelta(days=3 + q_days)).isoformat()
+    else:
+        if report["draft_delivered_date"] and sample.draft_report_date != report["draft_delivered_date"]:
+            sample.draft_report_date = report["draft_delivered_date"]
+        if report["draft_delivered_date"] and not rd.get("draft_delivered_date"):
+            rd["draft_delivered_date"] = report["draft_delivered_date"].isoformat()
+            if report["draft_delivery_source"]:
+                rd["draft_delivery_source"] = report["draft_delivery_source"]
+
+    if report["final_sent"] and report["final_sent_date"]:
+        sample.final_report_date = report["final_sent_date"]
+        if not rd.get("final_sent_date"):
+            rd["final_sent_date"] = report["final_sent_date"].isoformat()
+
+    if rd:
+        wf["_report_delivery"] = rd
+        sample.workflow = wf
+
+
 SPONSOR_AGREEMENT_CATALOG: Dict[str, Dict[str, Any]] = {
     "toxlab": {
         "agreement_date": date(2026, 7, 16),
@@ -485,12 +737,12 @@ def compute_next_study_codes(db: Session) -> Dict[str, str]:
 def build_stepper(
     sample: SampleRecord, study: Optional[Study], has_schedule: bool, perms: Dict[str, Any],
     today: Optional[date] = None,
+    report_state: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     today = today or facility_today()
     wf = _wf(sample)
+    report = report_state or resolve_report_delivery_state(None, sample, study, today=today)
     start, end = sample.planned_start, sample.planned_end
-    anim_info = classify_animal_consumable_status(sample.animal_consumable_status)
-    q_days = anim_info["quarantine_days"]
     out: List[Dict[str, Any]] = []
     for sd in WORKFLOW_STEPS:
         no, st = sd["no"], wf.get(str(sd["no"]), {})
@@ -522,7 +774,17 @@ def build_stepper(
             done_by = done_by or ("Sistem (otomatik takvim)" if has_schedule else None)
         elif no == 6 or no == 11:
             ap = st.get("approvals") or {}
-            done = bool(_approvals_done(st) or st.get("done") or marker == "+")
+            if no == 11:
+                done = bool(report["final_sent"])
+                done_at = report["final_sent_date"].isoformat() if report["final_sent_date"] else done_at
+                if done and report["final_delivery_source"] == "excel":
+                    done_by = done_by or "Excel kaydı (doğrulandı)"
+                    if extra.get("marker") == "-":
+                        extra.pop("marker", None)
+                due = report["final_due_date"]
+            else:
+                done = bool(_approvals_done(st) or st.get("done") or marker == "+")
+                due = start
             extra["approvals"] = [
                 {
                     "key": k,
@@ -536,10 +798,6 @@ def build_stepper(
                 }
                 for k, v in APPROVAL_ROLES.items()
             ]
-            if no == 11 and end:
-                due = sample.final_report_date or (end + timedelta(days=7 + q_days))
-            if no == 6:
-                due = start
         elif no == 7:
             due = start
             if marker == "+":
@@ -559,17 +817,33 @@ def build_stepper(
                 done = bool((end and end <= today and (sample.stored_status or "").upper() not in ("EXPECTED", "PLANNED")) or st.get("done"))
             done_at = done_at or (end.isoformat() if done and end else None)
         elif no == 9:
-            due = sample.draft_report_date or ((end + timedelta(days=3 + q_days)) if end else None)
-            done = bool(st.get("done") or marker == "+")
+            done = bool(report["draft_delivered"])
+            due = report["draft_due_date"]
+            if done:
+                done_at = report["draft_delivered_date"].isoformat() if report["draft_delivered_date"] else done_at
+                if report["draft_delivery_source"] == "excel":
+                    done_by = done_by or "Excel kaydı (doğrulandı)"
+                    extra["source"] = "excel"
+                    if extra.get("marker") == "-":
+                        extra.pop("marker", None)
         elif no == 10:
             done = bool(st.get("done") or marker == "+")
             if sample.payment_status:
                 extra["payment_status"] = sample.payment_status
         else:
             done = bool(st.get("done") or marker == "+")
-        if st.get("source") == "excel":
+        if st.get("source") == "excel" and not (no == 9 and done and report["draft_delivery_source"] == "excel") and not (no == 11 and done and report["final_delivery_source"] == "excel"):
             done_at, done_by = st.get("done_at"), st.get("done_by")
             extra["source"] = "excel"
+        step_overdue = (
+            report["draft_overdue"] if no == 9 else (report["final_overdue"] if no == 11 else False)
+        )
+        can_edit_step = (
+            no in perms["workflow_steps"]
+            and sd["kind"] in ("manual", "auto_or_manual")
+            and not (no == 4 and bool(sample.lab_arrival_date))
+            and not (no == 9 and done and report["draft_delivery_source"] == "excel")
+        )
         out.append(
             {
                 "no": no,
@@ -580,9 +854,8 @@ def build_stepper(
                 "done_at": done_at,
                 "done_by": done_by,
                 "due_date": due.isoformat() if due else None,
-                "overdue": bool((not done) and (not abroad) and due and due < today and no in (9, 11)),
-                "can_edit": no in perms["workflow_steps"] and sd["kind"] in ("manual", "auto_or_manual")
-                and not (no == 4 and bool(sample.lab_arrival_date)),
+                "overdue": bool(step_overdue),
+                "can_edit": can_edit_step,
                 **extra,
             }
         )
@@ -649,7 +922,8 @@ def serialize_sample(
     has_schedule = _study_has_steps(db, study)
     if has_schedule and sync_schedule_dates:
         sync_dates_from_study(db, s, study)
-    stepper = build_stepper(s, study, has_schedule, perms, today=today)
+    report = resolve_report_delivery_state(db, s, study, today=today)
+    stepper = build_stepper(s, study, has_schedule, perms, today=today, report_state=report)
     status = effective_status(s, stepper, today=today)
     reasons = overdue_reasons(s, status, stepper, today=today)
     end = s.planned_end
@@ -660,28 +934,32 @@ def serialize_sample(
     tpl = TEMPLATES.get(tpl_code) or TEMPLATES[DEFAULT_TEMPLATE_CODE]
     effective_tat_days = tpl.tat_with_quarantine_days if anim_info["requires_quarantine"] else tpl.tat_without_quarantine_days
 
-    draft_dt = s.draft_report_date or ((end + timedelta(days=3 + q_days)) if end else None)
-    base_final = s.final_report_date or ((end + timedelta(days=7 + q_days)) if end else None)
-    if status != "COMPLETED" and base_final and draft_dt and base_final < draft_dt:
-        final_dt = draft_dt + timedelta(days=4)
-    else:
-        final_dt = base_final
+    draft_dt = report["draft_delivered_date"]
+    draft_due_dt = report["draft_due_date"]
+    final_dt = report["final_sent_date"]
+    final_due_dt = report["final_due_date"]
 
     ongoing_phase = None
     ongoing_phase_label = None
     if status == "ONGOING":
-        if s.experiment_end_date and s.experiment_end_date < today:
-            ongoing_phase = "IN_REPORTING_QA"
-            ongoing_phase_label = "Rapor / QA Bekliyor"
+        if report["draft_delivered"] and not report["final_sent"]:
+            if report["customer_approved"]:
+                ongoing_phase = "CUSTOMER_APPROVED"
+                ongoing_phase_label = "Müşteri onayladı · Final bekleniyor"
+            else:
+                ongoing_phase = "CUSTOMER_REVIEW"
+                ongoing_phase_label = "Müşteri incelemesinde"
         else:
-            ongoing_phase = "IN_EXPERIMENT"
-            ongoing_phase_label = "Deney Sürüyor"
+            end_ref = s.experiment_end_date or s.planned_end
+            if end_ref and end_ref < today:
+                ongoing_phase = "IN_REPORTING_QA"
+                ongoing_phase_label = "Rapor / QA Bekliyor"
+            else:
+                ongoing_phase = "IN_EXPERIMENT"
+                ongoing_phase_label = "Deney Sürüyor"
 
     is_draft_report_overdue = bool(
-        status == "ONGOING"
-        and (s.glp_type or "GLP") == "GLP"
-        and s.draft_report_date is not None
-        and s.draft_report_date < today
+        status not in ("COMPLETED", "CANCELLED") and report["draft_overdue"]
     )
 
     sp_info = resolve_sponsor_agreement_info(s)
@@ -693,6 +971,7 @@ def serialize_sample(
         and commit_dt is not None
         and (
             (draft_dt is not None and draft_dt > commit_dt)
+            or (draft_due_dt is not None and not report["draft_delivered"] and draft_due_dt > commit_dt)
             or (final_dt is not None and final_dt > commit_dt)
             or (today > commit_dt)
         )
@@ -778,7 +1057,25 @@ def serialize_sample(
             "experiment_start": s.experiment_start_date.isoformat() if s.experiment_start_date else None,
             "experiment_end": s.experiment_end_date.isoformat() if s.experiment_end_date else None,
             "draft_report": draft_dt.isoformat() if draft_dt else None,
+            "draft_due": draft_due_dt.isoformat() if draft_due_dt else None,
             "final_report": final_dt.isoformat() if final_dt else None,
+            "final_due": final_due_dt.isoformat() if final_due_dt else None,
+        },
+        "report_status": {
+            "draft_delivered": report["draft_delivered"],
+            "draft_delivered_date": draft_dt.isoformat() if draft_dt else None,
+            "draft_delivery_source": report["draft_delivery_source"],
+            "draft_due_date": draft_due_dt.isoformat() if draft_due_dt else None,
+            "is_draft_overdue": is_draft_report_overdue,
+            "customer_approved": report["customer_approved"],
+            "customer_approved_at": report["customer_approved_at"].isoformat() if report["customer_approved_at"] else None,
+            "customer_approver_name": report["customer_approver_name"],
+            "customer_approval_ref": report["customer_approval_ref"],
+            "final_sent": report["final_sent"],
+            "final_sent_date": final_dt.isoformat() if final_dt else None,
+            "final_delivery_source": report["final_delivery_source"],
+            "final_due_date": final_due_dt.isoformat() if final_due_dt else None,
+            "is_final_overdue": report["final_overdue"],
         },
         "auto_schedule_notice": s.auto_schedule_notice,
         "overdue_reasons": reasons,
@@ -833,6 +1130,10 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
         "ongoing": sum(1 for i in items if i["status"] == "ONGOING"),
         "ongoing_in_experiment": sum(1 for i in items if i["status"] == "ONGOING" and i.get("ongoing_phase") == "IN_EXPERIMENT"),
         "ongoing_in_reporting": sum(1 for i in items if i["status"] == "ONGOING" and i.get("ongoing_phase") == "IN_REPORTING_QA"),
+        "ongoing_in_customer_review": sum(
+            1 for i in items
+            if i["status"] == "ONGOING" and i.get("ongoing_phase") in ("CUSTOMER_REVIEW", "CUSTOMER_APPROVED")
+        ),
         "ongoing_overdue_draft": sum(1 for i in items if i.get("is_draft_report_overdue")),
         "consumables_pending": sum(1 for i in items if i.get("animal_status_code") == "CONSUMABLES_PENDING"),
         "quarantine_count": sum(1 for i in items if i.get("animal_status_code") == "QUARANTINE"),
@@ -847,6 +1148,26 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
         "next_glp_code": f"GLP2026-{glp_max + 1:03d}",
         "next_non_glp_code": f"NGLP-2026-{nglp_max + 1:03d}",
         "by_study_director": ordered,
+    }
+
+
+def summarize_sample_report_metrics(db: Session, today: Optional[date] = None) -> Dict[str, int]:
+    """Shared dashboard + SampleTracking summary metrics using identical report/overdue rules."""
+    today = today or facility_today()
+    samples = db.query(SampleRecord).all()
+    ro_perms = {"workflow_steps": [], "approval_roles": []}
+    items = [
+        serialize_sample(db, s, ro_perms, all_samples=samples, detailed=False, sync_schedule_dates=False, today=today)
+        for s in samples
+    ]
+    summary = build_summary(items)
+    return {
+        "ongoing_studies": summary["ongoing"],
+        "ongoing_in_experiment": summary["ongoing_in_experiment"],
+        "ongoing_in_reporting": summary["ongoing_in_reporting"],
+        "ongoing_in_customer_review": summary["ongoing_in_customer_review"],
+        "ongoing_overdue_draft": summary["ongoing_overdue_draft"],
+        "overdue_samples": summary["overdue"],
     }
 
 
@@ -1032,15 +1353,7 @@ def plan_sample(
     sample.template_code = tpl.code
     sample.planned_start = study.acclimatization_start_date
     sample.planned_end = study.target_end_date
-    anim_meta = classify_animal_consumable_status(sample.animal_consumable_status)
-    q_days = 7 if anim_meta["requires_quarantine"] else 0
-    if not sample.draft_report_date and sample.planned_end:
-        sample.draft_report_date = sample.planned_end + timedelta(days=3 + q_days)
-    if not sample.final_report_date and sample.planned_end:
-        base_final = sample.planned_end + timedelta(days=7 + q_days)
-        if sample.draft_report_date and base_final < sample.draft_report_date + timedelta(days=4):
-            base_final = sample.draft_report_date + timedelta(days=4)
-        sample.final_report_date = base_final
+    sync_replan_report_dates(db, sample, sample.planned_end, study=study)
     if not sample.study_director_name and study.study_director:
         sample.study_director_name = study.study_director.full_name
     if not sample.raw_status_text and (sample.stored_status or "").upper() in ("", "EXPECTED"):

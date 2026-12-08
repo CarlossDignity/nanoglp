@@ -568,7 +568,7 @@ def api_schedule_new_study(
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
-    from app.services.sample_service import classify_animal_consumable_status
+    from app.services.sample_service import sync_replan_report_dates
 
     assigned_sd = db.query(User).filter(User.id == study.study_director_id).first() if study.study_director_id else None
     linked_sample.template_code = study.template_code
@@ -578,13 +578,7 @@ def api_schedule_new_study(
         linked_sample.planned_start = study.acclimatization_start_date
     if study.target_end_date:
         linked_sample.planned_end = study.target_end_date
-        anim_meta = classify_animal_consumable_status(linked_sample.animal_consumable_status)
-        q_days = 7 if anim_meta.get("requires_quarantine") else 0
-        linked_sample.draft_report_date = study.target_end_date + timedelta(days=3 + q_days)
-        base_final = study.target_end_date + timedelta(days=7 + q_days)
-        if linked_sample.draft_report_date and base_final < linked_sample.draft_report_date + timedelta(days=4):
-            base_final = linked_sample.draft_report_date + timedelta(days=4)
-        linked_sample.final_report_date = base_final
+        sync_replan_report_dates(db, linked_sample, study.target_end_date, study=study)
     if (linked_sample.stored_status or "").upper() in ("", "EXPECTED"):
         linked_sample.stored_status = "PLANNED"
     db.commit()
@@ -1767,27 +1761,20 @@ def api_get_summary(
 
     completed_tasks = verified_completed_tasks
 
-    ongoing_rows = db.query(SampleRecord).filter(SampleRecord.stored_status == "ONGOING").all()
-    ongoing_in_experiment = 0
-    ongoing_in_reporting = 0
-    ongoing_overdue_draft = 0
-    for sr in ongoing_rows:
-        end_ref = sr.experiment_end_date or sr.planned_end
-        if end_ref is not None and end_ref < today:
-            ongoing_in_reporting += 1
-        else:
-            ongoing_in_experiment += 1
-        if (sr.glp_type or "GLP").upper() == "GLP" and sr.draft_report_date is not None and sr.draft_report_date < today:
-            ongoing_overdue_draft += 1
+    from app.services.sample_service import summarize_sample_report_metrics
+
+    report_metrics = summarize_sample_report_metrics(db, today=today)
 
     return {
         "date": today.isoformat(),
         "active_studies": active_studies,
         "draft_studies": draft_studies,
-        "ongoing_studies": len(ongoing_rows),
-        "ongoing_in_experiment": ongoing_in_experiment,
-        "ongoing_in_reporting": ongoing_in_reporting,
-        "ongoing_overdue_draft": ongoing_overdue_draft,
+        "ongoing_studies": report_metrics["ongoing_studies"],
+        "ongoing_in_experiment": report_metrics["ongoing_in_experiment"],
+        "ongoing_in_reporting": report_metrics["ongoing_in_reporting"],
+        "ongoing_in_customer_review": report_metrics["ongoing_in_customer_review"],
+        "ongoing_overdue_draft": report_metrics["ongoing_overdue_draft"],
+        "overdue_samples": report_metrics["overdue_samples"],
         "critical_conflicts": critical_conflicts,
         "confirmed_conflicts": confirmed_conflicts,
         "missing_info_conflicts": missing_info_conflicts,

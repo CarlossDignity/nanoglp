@@ -386,6 +386,25 @@ def workflow_action(
         wf[str(step_no)] = {"approvals": approvals}
         if step_no == 6:
             wf["6"]["done"] = all(approvals.get(k) for k in PLAN_SIGNERS)
+        elif step_no == 11:
+            all_final_signed = all(approvals.get(k) for k in APPROVAL_ROLES)
+            wf["11"]["done"] = all_final_signed
+            rd = dict(wf.get("_report_delivery") or {})
+            if all_final_signed:
+                sent_day = ss.facility_today()
+                rd["final_sent_date"] = sent_day.isoformat()
+                rd["final_delivery_source"] = "workflow"
+                sample.final_report_date = sent_day
+                wf["11"].pop("undone", None)
+            elif action == "revoke":
+                rd.pop("final_sent_date", None)
+                rd.pop("final_delivery_source", None)
+                sample.final_report_date = None
+                wf["11"]["undone"] = True
+            if rd:
+                wf["_report_delivery"] = rd
+            else:
+                wf.pop("_report_delivery", None)
     else:
         if step_no not in step_perms["workflow_steps"]:
             raise HTTPException(status_code=403, detail=f"'{step_def['title']}' adımını yalnızca {step_def['owner']} güncelleyebilir.")
@@ -399,8 +418,25 @@ def workflow_action(
             wf["3"] = updated
         elif action == "complete":
             wf[str(step_no)] = {"done": True, "done_by": current_user.full_name, "done_at": now}
+            if step_no == 9:
+                delivered_day = ss.facility_today()
+                rd = dict(wf.get("_report_delivery") or {})
+                rd["draft_delivered_date"] = delivered_day.isoformat()
+                rd["draft_delivery_source"] = "workflow"
+                wf["_report_delivery"] = rd
+                sample.draft_report_date = delivered_day
         elif action == "undo":
-            wf[str(step_no)] = {"done": False}
+            wf[str(step_no)] = {"done": False, "undone": True} if step_no == 9 else {"done": False}
+            if step_no == 9:
+                rd = dict(wf.get("_report_delivery") or {})
+                rd.pop("draft_delivered_date", None)
+                rd.pop("draft_delivery_source", None)
+                if rd:
+                    wf["_report_delivery"] = rd
+                else:
+                    wf.pop("_report_delivery", None)
+                if sample.draft_report_date and (wf.get("_excel_source") or {}).get("draft_report_date") is None:
+                    sample.draft_report_date = None
         else:
             raise HTTPException(status_code=422, detail="action 'complete' veya 'undo' olmalıdır.")
 

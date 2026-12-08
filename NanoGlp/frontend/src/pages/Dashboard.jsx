@@ -203,8 +203,8 @@ export default function Dashboard({ onNavigate }) {
             subtitle={
               summary
                 ? t(
-                    `${summary.ongoing_in_experiment ?? 0} Sahada Deneyde · ${summary.ongoing_in_reporting ?? 0} Rapor / QA Aşamasında (${summary.draft_studies ?? 0} taslak)`,
-                    `${summary.ongoing_in_experiment ?? 0} In Experiment · ${summary.ongoing_in_reporting ?? 0} In Reporting / QA (${summary.draft_studies ?? 0} draft)`
+                    `${summary.ongoing_in_experiment ?? 0} Deneyde · ${summary.ongoing_in_reporting ?? 0} Rapor/QA · ${summary.ongoing_in_customer_review ?? 0} Müşteri incelemesinde (${summary.ongoing_overdue_draft ?? 0} geciken taslak)`,
+                    `${summary.ongoing_in_experiment ?? 0} In Experiment · ${summary.ongoing_in_reporting ?? 0} Reporting/QA · ${summary.ongoing_in_customer_review ?? 0} Customer Review (${summary.ongoing_overdue_draft ?? 0} overdue draft)`
                   )
                 : ''
             }

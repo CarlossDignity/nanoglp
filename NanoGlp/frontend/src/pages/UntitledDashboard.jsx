@@ -10,6 +10,7 @@ import {
   Droplets,
   User as UserIcon,
   CalendarClock,
+  Clock,
   FileUp,
   TestTubes,
   CheckCircle2,
@@ -237,7 +238,7 @@ export default function UntitledDashboard({ onNavigate }) {
       )}
 
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
         <UntitledMetricCard
           title={t('Aktif / Devam Eden Çalışmalar', 'Active / Ongoing Studies')}
           value={summary?.active_studies ?? '—'}
@@ -249,6 +250,29 @@ export default function UntitledDashboard({ onNavigate }) {
           sparkPoints="0,24 18,19 36,21 54,13 72,15 90,8 112,5"
           loading={loading && !summary}
           onClick={() => navigate('/planning', { state: { focusDraft: true } })}
+        />
+
+        <UntitledMetricCard
+          title={t('Taslak Raporu Geciken', 'Overdue Draft Reports')}
+          value={summary?.ongoing_overdue_draft ?? '—'}
+          badgeText={
+            (summary?.ongoing_overdue_draft ?? 0) > 0
+              ? t(
+                  `${summary?.ongoing_in_customer_review ?? 0} Müşteri incelemesinde`,
+                  `${summary?.ongoing_in_customer_review ?? 0} Customer Review`
+                )
+              : t(
+                  `Gecikme Yok · ${summary?.ongoing_in_customer_review ?? 0} Müşteri incelemesinde`,
+                  `No Delay · ${summary?.ongoing_in_customer_review ?? 0} Customer Review`
+                )
+          }
+          badgeTone={(summary?.ongoing_overdue_draft ?? 0) > 0 ? 'error' : 'success'}
+          icon={Clock}
+          sparkStroke={(summary?.ongoing_overdue_draft ?? 0) > 0 ? '#F04438' : '#17B26A'}
+          sparkFill={(summary?.ongoing_overdue_draft ?? 0) > 0 ? 'rgba(240, 68, 56, 0.12)' : 'rgba(23, 178, 106, 0.12)'}
+          sparkPoints="0,18 18,16 36,19 54,14 72,15 90,11 112,10"
+          loading={loading && !summary}
+          onClick={() => navigate('/samples')}
         />
 
         <UntitledMetricCard

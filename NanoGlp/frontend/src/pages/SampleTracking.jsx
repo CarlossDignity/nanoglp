@@ -317,6 +317,7 @@ export default function SampleTracking() {
       .filter((i) => {
         if (filter.subPhase === 'IN_EXPERIMENT') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_EXPERIMENT';
         if (filter.subPhase === 'IN_REPORTING_QA') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_REPORTING_QA';
+        if (filter.subPhase === 'CUSTOMER_REVIEW') return i.status === 'ONGOING' && (i.ongoing_phase === 'CUSTOMER_REVIEW' || i.ongoing_phase === 'CUSTOMER_APPROVED');
         if (filter.subPhase === 'OVERDUE_DRAFT') return i.is_draft_report_overdue === true;
         return true;
       })
@@ -728,8 +729,8 @@ export default function SampleTracking() {
               dot: STATUS_META.ONGOING.dot,
               sub: summary
                 ? t(
-                    `${summary.ongoing_in_experiment ?? 0} Sahada Deneyde · ${summary.ongoing_in_reporting ?? 0} Rapor / QA Aşamasında`,
-                    `${summary.ongoing_in_experiment ?? 0} In Experiment · ${summary.ongoing_in_reporting ?? 0} In Reporting / QA`
+                    `${summary.ongoing_in_experiment ?? 0} Sahada Deneyde · ${summary.ongoing_in_reporting ?? 0} Rapor / QA Aşamasında · ${summary.ongoing_in_customer_review ?? 0} Müşteri İncelemesinde`,
+                    `${summary.ongoing_in_experiment ?? 0} In Experiment · ${summary.ongoing_in_reporting ?? 0} Reporting / QA · ${summary.ongoing_in_customer_review ?? 0} Customer Review`
                   )
                 : 'Test / raporlama sürüyor',
             },
@@ -842,6 +843,13 @@ export default function SampleTracking() {
               count: summary?.ongoing_in_reporting ?? 0,
               activeCls: 'bg-blue-600 text-white border-blue-600',
               idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
+            },
+            {
+              key: 'CUSTOMER_REVIEW',
+              label: t('Müşteri İncelemesinde', 'In Customer Review'),
+              count: summary?.ongoing_in_customer_review ?? 0,
+              activeCls: 'bg-violet-600 text-white border-violet-600',
+              idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
             },
             {
               key: 'OVERDUE_DRAFT',
@@ -989,7 +997,15 @@ export default function SampleTracking() {
                       </span>
                       {r.status === 'ONGOING' && (
                         <div className="mt-1">
-                          {r.ongoing_phase === 'IN_REPORTING_QA' ? (
+                          {r.ongoing_phase === 'CUSTOMER_REVIEW' ? (
+                            <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
+                              {t('Müşteri incelemesinde', 'In Customer Review')}
+                            </span>
+                          ) : r.ongoing_phase === 'CUSTOMER_APPROVED' ? (
+                            <span className="inline-flex items-center rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
+                              {t('Müşteri onayladı · Final bekleniyor', 'Customer Approved · Final Pending')}
+                            </span>
+                          ) : r.ongoing_phase === 'IN_REPORTING_QA' ? (
                             <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
                               {t('Rapor / QA Bekliyor', 'Reporting / QA Pending')}
                             </span>
@@ -1094,15 +1110,26 @@ export default function SampleTracking() {
                       )}
                       {detail?.status === 'ONGOING' && detail?.ongoing_phase_label && (
                         <span
+                          data-testid="drawer-ongoing-phase"
                           className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                            detail.ongoing_phase === 'IN_REPORTING_QA'
+                            detail.ongoing_phase === 'CUSTOMER_REVIEW'
+                              ? 'border-violet-200 bg-violet-50 text-violet-800'
+                              : detail.ongoing_phase === 'CUSTOMER_APPROVED'
+                              ? 'border-teal-200 bg-teal-50 text-teal-800'
+                              : detail.ongoing_phase === 'IN_REPORTING_QA'
                               ? 'border-blue-200 bg-blue-50 text-blue-700'
                               : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                           }`}
                         >
                           {t(
                             detail.ongoing_phase_label,
-                            detail.ongoing_phase === 'IN_REPORTING_QA' ? 'Reporting / QA Pending' : 'Experiment Active'
+                            detail.ongoing_phase === 'CUSTOMER_REVIEW'
+                              ? 'In Customer Review'
+                              : detail.ongoing_phase === 'CUSTOMER_APPROVED'
+                              ? 'Customer Approved · Final Pending'
+                              : detail.ongoing_phase === 'IN_REPORTING_QA'
+                              ? 'Reporting / QA Pending'
+                              : 'Experiment Active'
                           )}
                         </span>
                       )}
@@ -1630,13 +1657,36 @@ export default function SampleTracking() {
                           <Field label="Çalışma başlangıç (Gün 0)" value={detail.dates?.start && fmtD(detail.dates.start)} mono />
                           <Field label="Test bitiş tarihi" value={detail.dates?.end && fmtD(detail.dates.end)} mono />
                           <Field
-                            label={detail.requires_quarantine ? 'Taslak rapor teslim (bitiş + 3g + 7g karantina)' : 'Taslak rapor teslim (bitiş + 3 gün)'}
-                            value={detail.dates?.draft_report && fmtD(detail.dates.draft_report)}
+                            label="Taslak rapor teslimi (gerçekleşen)"
+                            value={
+                              detail.report_status?.draft_delivered_date
+                                ? `${fmtD(detail.report_status.draft_delivered_date)} · ${t('Teslim edildi', 'Delivered')}`
+                                : null
+                            }
                             mono
                           />
                           <Field
-                            label={detail.requires_quarantine ? 'Final rapor gönderim (bitiş + 7g + 7g karantina)' : 'Final rapor gönderim (bitiş + 7 gün)'}
-                            value={detail.dates?.final_report && fmtD(detail.dates.final_report)}
+                            label="Taslak son tarihi (hedef / taahhüt)"
+                            value={detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : null}
+                            mono
+                          />
+                          <Field
+                            label="Müşteri taslak onayı"
+                            value={
+                              detail.report_status?.customer_approved
+                                ? `${t('Onaylandı', 'Approved')}${detail.report_status.customer_approved_at ? ` · ${fmtD(detail.report_status.customer_approved_at)}` : ''}`
+                                : detail.report_status?.draft_delivered
+                                ? t('Müşteri incelemesinde', 'In Customer Review')
+                                : t('Bekleniyor', 'Pending')
+                            }
+                          />
+                          <Field
+                            label="Final rapor gönderimi (gerçekleşen)"
+                            value={
+                              detail.report_status?.final_sent_date
+                                ? `${fmtD(detail.report_status.final_sent_date)} · ${t('Gönderildi', 'Sent')}`
+                                : null
+                            }
                             mono
                           />
                           <Field
