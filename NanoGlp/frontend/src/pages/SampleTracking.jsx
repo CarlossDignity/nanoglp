@@ -277,7 +277,7 @@ export default function SampleTracking() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState({});
-  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', overdue: false, subPhase: 'ALL' });
+  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' });
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
   const [detail, setDetail] = useState(null);
@@ -323,51 +323,114 @@ export default function SampleTracking() {
     if (subPhase === 'CUSTOMER_REVIEW') {
       return i.status === 'ONGOING' && (i.ongoing_phase === 'CUSTOMER_REVIEW' || i.ongoing_phase === 'CUSTOMER_APPROVED');
     }
+    if (subPhase === 'CONFIRMATION_PENDING') return i.status === 'ONGOING' && i.ongoing_phase === 'CONFIRMATION_PENDING';
     if (subPhase === 'OVERDUE_DRAFT') return i.is_draft_report_overdue === true;
     return true;
   };
 
-  const baseFilteredItems = useMemo(() => {
-    const q = filter.q.trim().toLowerCase();
-    return items
-      .filter((i) => (filter.glp === 'ALL' ? true : (i.glp_type || 'GLP') === filter.glp))
-      .filter((i) => (filter.status === 'ALL' ? true : i.status === filter.status))
-      .filter((i) => (filter.sd === 'ALL' ? true : (i.study_director_name || 'Atanmamış') === filter.sd))
-      .filter((i) => (filter.overdue ? i.is_overdue : true))
-      .filter((i) =>
-        !q
-          ? true
-          : [
-              i.study_code,
-              i.requested_analysis,
-              i.test_item_name,
-              i.sponsor_name,
-              i.billing_company,
-              i.test_item_code,
-              i.study_director_name,
-              i.sales_manager,
-              i.quote_no,
-              i.animal_consumable_status,
-              i.payment_status,
-            ]
-              .filter(Boolean)
-              .some((s) => String(s).toLowerCase().includes(q))
-      );
-  }, [items, filter.glp, filter.status, filter.sd, filter.overdue, filter.q]);
+  const matchesSearch = useCallback((i, query) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return [
+      i.study_code,
+      i.requested_analysis,
+      i.test_item_name,
+      i.sponsor_name,
+      i.billing_company,
+      i.test_item_code,
+      i.study_director_name,
+      i.sales_manager,
+      i.quote_no,
+      i.animal_consumable_status,
+      i.payment_status,
+    ]
+      .filter(Boolean)
+      .some((s) => String(s).toLowerCase().includes(q));
+  }, []);
+
+  const isOpenRecord = (i) => i.status !== 'COMPLETED' && i.status !== 'CANCELLED';
+
+  const applyFilter = useCallback(
+    (source, { glp = 'ALL', status = 'ALL', sd = 'ALL', openOnly = false, overdue = false, subPhase = 'ALL', q = '' } = {}) =>
+      source
+        .filter((i) => (glp === 'ALL' ? true : (i.glp_type || 'GLP') === glp))
+        .filter((i) => (status === 'ALL' ? true : i.status === status))
+        .filter((i) => (openOnly ? isOpenRecord(i) : true))
+        .filter((i) => (sd === 'ALL' ? true : (i.study_director_name || 'Atanmamış') === sd))
+        .filter((i) => (overdue ? i.is_overdue : true))
+        .filter((i) => matchesSubPhase(i, subPhase))
+        .filter((i) => matchesSearch(i, q)),
+    [matchesSearch]
+  );
+
+  // KPI cards: match current glp + sd + q so clicking any card produces exact row count
+  const cardUniverse = useMemo(
+    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.sd, filter.q]
+  );
+  const cardCounts = useMemo(
+    () => ({
+      expected: cardUniverse.filter((i) => i.status === 'EXPECTED').length,
+      planned: cardUniverse.filter((i) => i.status === 'PLANNED').length,
+      planned_unscheduled: cardUniverse.filter((i) => i.status === 'PLANNED' && !i.scheduled).length,
+      ongoing: cardUniverse.filter((i) => i.status === 'ONGOING').length,
+      ongoing_in_experiment: cardUniverse.filter((i) => matchesSubPhase(i, 'IN_EXPERIMENT')).length,
+      ongoing_in_reporting: cardUniverse.filter((i) => matchesSubPhase(i, 'IN_REPORTING_QA')).length,
+      ongoing_in_customer_review: cardUniverse.filter((i) => matchesSubPhase(i, 'CUSTOMER_REVIEW')).length,
+      ongoing_confirmation_pending: cardUniverse.filter((i) => matchesSubPhase(i, 'CONFIRMATION_PENDING')).length,
+      overdue: cardUniverse.filter((i) => i.is_overdue).length,
+    }),
+    [cardUniverse]
+  );
+
+  // Manager open counts: match current glp + open status + overdue + subPhase + q so clicking a manager yields exact open_count rows
+  const activeOpenStatus = filter.status !== 'ALL' && filter.status !== 'COMPLETED' && filter.status !== 'CANCELLED' ? filter.status : 'ALL';
+  const managerUniverse = useMemo(
+    () =>
+      applyFilter(items, {
+        glp: filter.glp,
+        status: activeOpenStatus,
+        openOnly: true,
+        overdue: filter.overdue,
+        subPhase: filter.subPhase,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.glp, activeOpenStatus, filter.overdue, filter.subPhase, filter.q]
+  );
+  const dynamicSdList = useMemo(() => {
+    const counts = new Map();
+    for (const i of managerUniverse) {
+      const name = (i.study_director_name || '').trim() || 'Atanmamış';
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    const baseNames = (summary?.by_study_director || []).map((s) => s.name);
+    const seen = new Set(baseNames);
+    const out = baseNames.map((name) => ({ name, open_count: counts.get(name) || 0 }));
+    for (const [name, c] of counts.entries()) {
+      if (!seen.has(name)) out.push({ name, open_count: c });
+    }
+    return out;
+  }, [managerUniverse, summary?.by_study_director]);
+
+  // Sub-phase pills: match current glp + status + sd + openOnly + q (not overdue / subPhase)
+  const baseFilteredItems = useMemo(
+    () => applyFilter(items, { glp: filter.glp, status: filter.status, sd: filter.sd, openOnly: filter.openOnly, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.openOnly, filter.q]
+  );
 
   const subPhaseCounts = useMemo(
     () => ({
       IN_EXPERIMENT: baseFilteredItems.filter((i) => matchesSubPhase(i, 'IN_EXPERIMENT')).length,
       IN_REPORTING_QA: baseFilteredItems.filter((i) => matchesSubPhase(i, 'IN_REPORTING_QA')).length,
       CUSTOMER_REVIEW: baseFilteredItems.filter((i) => matchesSubPhase(i, 'CUSTOMER_REVIEW')).length,
+      CONFIRMATION_PENDING: baseFilteredItems.filter((i) => matchesSubPhase(i, 'CONFIRMATION_PENDING')).length,
       OVERDUE_DRAFT: baseFilteredItems.filter((i) => matchesSubPhase(i, 'OVERDUE_DRAFT')).length,
     }),
     [baseFilteredItems]
   );
 
   const filtered = useMemo(() => {
-    return baseFilteredItems
-      .filter((i) => matchesSubPhase(i, filter.subPhase))
+    return applyFilter(items, filter)
       .sort((a, b) => {
         if ((a.glp_type || 'GLP') !== (b.glp_type || 'GLP')) {
           return (a.glp_type || 'GLP') === 'GLP' ? -1 : 1;
@@ -377,14 +440,26 @@ export default function SampleTracking() {
         }
         return STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || b.study_code.localeCompare(a.study_code);
       });
-  }, [baseFilteredItems, filter.subPhase]);
+  }, [items, applyFilter, filter]);
 
+  const typeUniverse = useMemo(
+    () =>
+      applyFilter(items, {
+        status: filter.status,
+        sd: filter.sd,
+        openOnly: filter.openOnly,
+        overdue: filter.overdue,
+        subPhase: filter.subPhase,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.status, filter.sd, filter.openOnly, filter.overdue, filter.subPhase, filter.q]
+  );
   const glpFilteredItems = useMemo(
-    () => items.filter((i) => (filter.glp === 'ALL' ? true : (i.glp_type || 'GLP') === filter.glp)),
-    [items, filter.glp]
+    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, overdue: filter.overdue, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.sd, filter.overdue, filter.q]
   );
   const countBy = (s) => glpFilteredItems.filter((i) => i.status === s).length;
-  const countByGlp = (g) => items.filter((i) => (i.glp_type || 'GLP') === g).length;
+  const countByGlp = (g) => typeUniverse.filter((i) => (i.glp_type || 'GLP') === g).length;
 
   useEffect(() => {
     const code = location.state?.highlightStudyCode;
@@ -652,15 +727,14 @@ export default function SampleTracking() {
   const doSalesDeliveryConfirmation = async (confirmation) => {
     setBusyKey('sales-confirm', true);
     setDrawerError(null);
+    const entryDate = detail?.report_status?.draft_delivered_date || detail?.report_status?.excel_unconfirmed_draft_date;
     try {
       const res = await updateSample(drawerId, {
         sales_delivery_confirmation: confirmation,
-        ...(detail?.report_status?.draft_delivered_date
-          ? { draft_report_entry_date: detail.report_status.draft_delivered_date }
-          : {}),
+        ...(confirmation !== 'draft_not_sent' && entryDate ? { draft_report_entry_date: entryDate } : {}),
       });
       setDetail(res.data);
-      setNotice(`${res.data.study_code}: Satış teslimat / ödeme teyidi kaydedildi.`);
+      setNotice(`${res.data.study_code}: Teslimat teyidi kaydedildi.`);
       await load();
     } catch (err) {
       setDrawerError(extractError(err, 'Teyit kaydedilemedi.'));
@@ -757,7 +831,7 @@ export default function SampleTracking() {
   const solidBtn =
     'inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 rounded px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap';
 
-  const sdList = summary?.by_study_director || [];
+  const sdList = dynamicSdList;
 
   return (
     <div className="space-y-5">
@@ -807,7 +881,7 @@ export default function SampleTracking() {
               key: 'planned',
               label: 'Planlanan Çalışma',
               dot: STATUS_META.PLANNED.dot,
-              sub: `Otomatik planlanacak${summary?.planned_unscheduled ? ` · ${summary.planned_unscheduled} takvimsiz` : ''}`,
+              sub: `Otomatik planlanacak${cardCounts.planned_unscheduled ? ` · ${cardCounts.planned_unscheduled} takvimsiz` : ''}`,
             },
             {
               key: 'ongoing',
@@ -815,8 +889,8 @@ export default function SampleTracking() {
               dot: STATUS_META.ONGOING.dot,
               sub: summary
                 ? t(
-                    `${summary.ongoing_in_experiment ?? 0} Sahada Deneyde · ${summary.ongoing_in_reporting ?? 0} Rapor / QA Aşamasında · ${summary.ongoing_in_customer_review ?? 0} Müşteri İncelemesinde`,
-                    `${summary.ongoing_in_experiment ?? 0} In Experiment · ${summary.ongoing_in_reporting ?? 0} Reporting / QA · ${summary.ongoing_in_customer_review ?? 0} Customer Review`
+                    `${cardCounts.ongoing_in_experiment} Sahada Deneyde · ${cardCounts.ongoing_in_reporting} Rapor / QA Aşamasında · ${cardCounts.ongoing_in_customer_review} Müşteri İncelemesinde${cardCounts.ongoing_confirmation_pending ? ` · ${cardCounts.ongoing_confirmation_pending} Teyit Bekliyor` : ''}`,
+                    `${cardCounts.ongoing_in_experiment} In Experiment · ${cardCounts.ongoing_in_reporting} Reporting / QA · ${cardCounts.ongoing_in_customer_review} Customer Review${cardCounts.ongoing_confirmation_pending ? ` · ${cardCounts.ongoing_confirmation_pending} Confirmation Pending` : ''}`
                   )
                 : 'Test / raporlama sürüyor',
             },
@@ -825,14 +899,16 @@ export default function SampleTracking() {
             <button
               key={cardItem.key}
               type="button"
+              data-testid={`kpi-card-${cardItem.key}`}
               onClick={() =>
                 cardItem.key === 'overdue'
-                  ? setFilter((f) => ({ ...f, status: 'ALL', subPhase: 'ALL', overdue: !f.overdue }))
+                  ? setFilter((f) => ({ ...f, status: 'ALL', openOnly: false, subPhase: 'ALL', overdue: !f.overdue }))
                   : setFilter((f) => ({
                       ...f,
                       overdue: false,
+                      openOnly: false,
                       subPhase: 'ALL',
-                      status: f.status === cardItem.key.toUpperCase() ? 'ALL' : cardItem.key.toUpperCase(),
+                      status: f.status === cardItem.key.toUpperCase() && !f.openOnly ? 'ALL' : cardItem.key.toUpperCase(),
                     }))
               }
               className="text-left px-5 py-3.5 hover:bg-slate-50"
@@ -840,8 +916,8 @@ export default function SampleTracking() {
               <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 <Dot cls={cardItem.dot} /> {cardItem.label}
               </span>
-              <span className={`block mt-1 text-2xl font-semibold tabular-nums ${cardItem.alert && summary?.overdue ? 'text-red-700' : 'text-slate-900'}`}>
-                {summary ? summary[cardItem.key] : '—'}
+              <span className={`block mt-1 text-2xl font-semibold tabular-nums ${cardItem.alert && cardCounts.overdue ? 'text-red-700' : 'text-slate-900'}`}>
+                {summary ? cardCounts[cardItem.key] : '—'}
               </span>
               <span className="block text-[11px] text-slate-500 font-medium mt-0.5">{cardItem.sub}</span>
             </button>
@@ -854,7 +930,17 @@ export default function SampleTracking() {
               <li key={s.name}>
                 <button
                   type="button"
-                  onClick={() => setFilter((f) => ({ ...f, sd: f.sd === s.name ? 'ALL' : s.name }))}
+                  data-testid={`manager-filter-${s.name}`}
+                  onClick={() =>
+                    setFilter((f) => {
+                      const nextSd = f.sd === s.name && f.openOnly ? 'ALL' : s.name;
+                      if (nextSd === 'ALL') {
+                        return { ...f, sd: 'ALL', openOnly: false };
+                      }
+                      const keepStatus = f.status === 'COMPLETED' || f.status === 'CANCELLED' ? 'ALL' : f.status;
+                      return { ...f, sd: nextSd, openOnly: true, status: keepStatus };
+                    })
+                  }
                   className={`w-full flex items-center justify-between gap-6 text-xs py-0.5 ${
                     filter.sd === s.name ? 'text-blue-700 font-semibold' : 'text-slate-700 hover:text-slate-900'
                   }`}
@@ -879,7 +965,7 @@ export default function SampleTracking() {
         />
         <div className="inline-flex items-center border border-slate-200 bg-white rounded p-0.5 text-xs">
           {[
-            { key: 'ALL', label: 'Tümü', n: items.length },
+            { key: 'ALL', label: 'Tümü', n: typeUniverse.length },
             { key: 'GLP', label: 'GLP', n: countByGlp('GLP') },
             { key: 'NON-GLP', label: 'Non-GLP', n: countByGlp('NON-GLP') },
           ].map((g) => (
@@ -901,19 +987,19 @@ export default function SampleTracking() {
             <button
               key={c.key}
               type="button"
-              onClick={() => setFilter({ ...filter, status: c.key, subPhase: 'ALL' })}
+              onClick={() => setFilter({ ...filter, status: c.key, openOnly: false, subPhase: 'ALL' })}
               className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs ${
-                filter.status === c.key && filter.subPhase === 'ALL' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                filter.status === c.key && !filter.openOnly && filter.subPhase === 'ALL' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               {c.key !== 'ALL' && <Dot cls={STATUS_META[c.key].dot} />}
               {c.label}
-              <span className={`font-mono tabular-nums ${filter.status === c.key && filter.subPhase === 'ALL' ? 'text-slate-300' : 'text-slate-400'}`}>{c.n}</span>
+              <span className={`font-mono tabular-nums ${filter.status === c.key && !filter.openOnly && filter.subPhase === 'ALL' ? 'text-slate-300' : 'text-slate-400'}`}>{c.n}</span>
             </button>
           ))}
         </div>
 
-        {/* FAZ 9.3: Sahada Deneyde · Rapor / QA Aşamasında · Taslak Raporu Geciken hızlı alt filtre hapları */}
+        {/* FAZ 9.3: Sahada Deneyde · Rapor / QA Aşamasında · Müşteri İncelemesinde · Teyit Bekleyen · Taslak Raporu Geciken */}
         <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-200 pl-3">
           {[
             {
@@ -936,6 +1022,13 @@ export default function SampleTracking() {
               count: subPhaseCounts.CUSTOMER_REVIEW,
               activeCls: 'bg-violet-600 text-white border-violet-600',
               idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
+            },
+            {
+              key: 'CONFIRMATION_PENDING',
+              label: t('Teyit Bekleyen', 'Confirmation Pending'),
+              count: subPhaseCounts.CONFIRMATION_PENDING,
+              activeCls: 'bg-orange-600 text-white border-orange-600',
+              idleCls: 'border-orange-200 bg-orange-50/70 text-orange-800 hover:bg-orange-100',
             },
             {
               key: 'OVERDUE_DRAFT',
@@ -969,13 +1062,13 @@ export default function SampleTracking() {
           })}
         </div>
 
-        {(filter.sd !== 'ALL' || filter.overdue || filter.subPhase !== 'ALL') && (
+        {(filter.sd !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL') && (
           <button
             type="button"
-            onClick={() => setFilter({ ...filter, sd: 'ALL', overdue: false, subPhase: 'ALL' })}
+            onClick={() => setFilter({ ...filter, sd: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' })}
             className="text-xs text-blue-700 hover:underline"
           >
-            {filter.sd !== 'ALL' ? `ÇY: ${filter.sd}` : ''}
+            {filter.sd !== 'ALL' ? `ÇY: ${filter.sd}${filter.openOnly ? ' (açık)' : ''}` : filter.openOnly ? 'Açık çalışmalar' : ''}
             {filter.overdue ? ' · Gecikmiş' : ''}
             {filter.subPhase !== 'ALL' ? ` · ${filter.subPhase}` : ''} — filtreyi temizle
           </button>
@@ -1071,6 +1164,14 @@ export default function SampleTracking() {
                         <>
                           {fmtD(r.dates.start)} → {fmtD(r.dates.end)}
                           {!r.scheduled && <p className="font-sans text-[10px] text-slate-400">tarihler elle girilmiş</p>}
+                          {r.date_inconsistency_warnings?.length > 0 && (
+                            <span
+                              className="mt-1 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-amber-800"
+                              title={r.date_inconsistency_warnings.join('\n')}
+                            >
+                              {t('Tarih tutarsızlığı', 'Date inconsistency')}
+                            </span>
+                          )}
                         </>
                       ) : (
                         <span className="font-sans text-slate-400">Takvim yok</span>
@@ -1083,7 +1184,16 @@ export default function SampleTracking() {
                       </span>
                       {r.status === 'ONGOING' && (
                         <div className="mt-1 flex flex-wrap gap-1">
-                          {r.ongoing_phase === 'CUSTOMER_REVIEW' ? (
+                          {r.ongoing_phase === 'CONFIRMATION_PENDING' ? (
+                            <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                              {t(
+                                r.ongoing_phase_label || 'Teyit bekleniyor',
+                                r.report_status?.delivery_note_conflict_owner === 'SD_QA'
+                                  ? 'SD / QA Confirmation Pending'
+                                  : 'Sales Confirmation Pending'
+                              )}
+                            </span>
+                          ) : r.ongoing_phase === 'CUSTOMER_REVIEW' ? (
                             <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
                               {t('Müşteri incelemesinde', 'In Customer Review')}
                             </span>
@@ -1105,9 +1215,12 @@ export default function SampleTracking() {
                               {t('Final ödeme bekliyor', 'Final Awaiting Payment')}
                             </span>
                           )}
-                          {r.report_status?.delivery_note_conflict && (
-                            <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
-                              {t('Satış teyidi bekleniyor', 'Sales Confirmation Pending')}
+                          {r.contract_deadline_passed_while_payment_hold && (
+                            <span
+                              className="inline-flex items-center rounded border border-amber-300 bg-amber-50/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
+                              title={`Müşteri Taahhüt Tarihi: ${fmtD(r.contract_commitment_date)}`}
+                            >
+                              {t('Sözleşme tarihi geçti (Ödeme bekleniyor)', 'Contract Date Passed (Awaiting Payment)')}
                             </span>
                           )}
                         </div>
@@ -1208,7 +1321,9 @@ export default function SampleTracking() {
                         <span
                           data-testid="drawer-ongoing-phase"
                           className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                            detail.ongoing_phase === 'CUSTOMER_REVIEW'
+                            detail.ongoing_phase === 'CONFIRMATION_PENDING'
+                              ? 'border-orange-300 bg-orange-50 text-orange-800'
+                              : detail.ongoing_phase === 'CUSTOMER_REVIEW'
                               ? 'border-violet-200 bg-violet-50 text-violet-800'
                               : detail.ongoing_phase === 'CUSTOMER_APPROVED'
                               ? 'border-teal-200 bg-teal-50 text-teal-800'
@@ -1219,7 +1334,11 @@ export default function SampleTracking() {
                         >
                           {t(
                             detail.ongoing_phase_label,
-                            detail.ongoing_phase === 'CUSTOMER_REVIEW'
+                            detail.ongoing_phase === 'CONFIRMATION_PENDING'
+                              ? detail.report_status?.delivery_note_conflict_owner === 'SD_QA'
+                                ? 'SD / QA Confirmation Pending'
+                                : 'Sales Confirmation Pending'
+                              : detail.ongoing_phase === 'CUSTOMER_REVIEW'
                               ? 'In Customer Review'
                               : detail.ongoing_phase === 'CUSTOMER_APPROVED'
                               ? 'Customer Approved · Final Pending'
@@ -1237,12 +1356,12 @@ export default function SampleTracking() {
                           {t('Final ödeme bekliyor', 'Final Awaiting Payment')}
                         </span>
                       )}
-                      {detail?.report_status?.delivery_note_conflict && (
+                      {detail?.contract_deadline_passed_while_payment_hold && (
                         <span
-                          data-testid="drawer-note-conflict-badge"
-                          className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800"
+                          data-testid="drawer-contract-passed-payment-badge"
+                          className="inline-flex items-center rounded border border-amber-300 bg-amber-50/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
                         >
-                          {t('Satış teyidi bekleniyor', 'Sales Confirmation Pending')}
+                          {t('Sözleşme tarihi geçti (Ödeme bekleniyor)', 'Contract Date Passed (Awaiting Payment)')}
                         </span>
                       )}
                       {detail?.animal_status_badge && (
@@ -1270,6 +1389,14 @@ export default function SampleTracking() {
                     {!drawerLoading && detail && <OperationalStudyStatus study={detail.study} />}
                     {detail?.overdue_reasons?.length > 0 && (
                       <p className="text-[11px] text-red-700 mt-1">{detail.overdue_reasons.join(' · ')}</p>
+                    )}
+                    {detail?.date_inconsistency_warnings?.length > 0 && (
+                      <div
+                        data-testid="drawer-date-inconsistency-warning"
+                        className="mt-1.5 rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900"
+                      >
+                        {detail.date_inconsistency_warnings.join(' · ')}
+                      </div>
                     )}
                   </>
                 )}
@@ -1444,6 +1571,15 @@ export default function SampleTracking() {
                                     {t('Sözleşme Termini Aşılıyor', 'Contract Deadline Exceeded')}
                                   </span>
                                 )}
+                                {detail.contract_deadline_passed_while_payment_hold && (
+                                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-amber-900">
+                                    {t('Tarih geçti · Final ödeme bekleniyor', 'Date Passed · Final Awaiting Payment')}
+                                  </span>
+                                )}
+                              </span>
+                            ) : detail.contract_commitment_excluded && detail.contract_commitment_note ? (
+                              <span className="text-[11px] text-slate-500">
+                                {t('Kapsam dışı ·', 'Out of scope ·')} {detail.contract_commitment_note}
                               </span>
                             ) : null
                           }
@@ -1930,14 +2066,29 @@ export default function SampleTracking() {
                           <Field
                             label={t('Gerçekleşen gönderim (Taslak teslimi)', 'Actual submission (Draft delivery)')}
                             value={
-                              detail.report_status?.draft_delivered_date ? (
+                              detail.report_status?.delivery_note_conflict ? (
+                                <span className="inline-flex flex-wrap items-center gap-1.5 text-orange-800">
+                                  <span className="font-semibold">{t('Teyit bekliyor', 'Confirmation pending')}</span>
+                                  {detail.report_status.excel_unconfirmed_draft_date && (
+                                    <span className="font-mono text-[11px] text-slate-600">
+                                      (Excel U: {fmtD(detail.report_status.excel_unconfirmed_draft_date)})
+                                    </span>
+                                  )}
+                                </span>
+                              ) : detail.report_status?.draft_delivered_date ? (
                                 <span className="inline-flex flex-wrap items-center gap-1.5">
                                   <span className="font-mono tabular-nums">
                                     {fmtD(detail.report_status.draft_delivered_date)} · {t('Teslim edildi', 'Delivered')}
                                   </span>
-                                  {detail.report_status.draft_delivery_source === 'user_confirmed' && (
-                                    <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-emerald-800">
-                                      {t('Kullanıcı teyidi', 'User confirmed')}
+                                  {(detail.report_status.draft_delivery_source_label || detail.report_status.draft_delivery_source === 'user_confirmed') && (
+                                    <span
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-sans font-semibold ${
+                                        detail.report_status.draft_delivery_source === 'user_confirmed'
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                                      }`}
+                                    >
+                                      {t(detail.report_status.draft_delivery_source_label || 'Kullanıcı teyidi')}
                                     </span>
                                   )}
                                   {variance && (
@@ -1955,7 +2106,9 @@ export default function SampleTracking() {
                           <Field
                             label="Müşteri taslak onayı"
                             value={
-                              detail.report_status?.customer_approved
+                              detail.report_status?.delivery_note_conflict
+                                ? t('Taslak teyidi bekleniyor', 'Draft confirmation pending')
+                                : detail.report_status?.customer_approved
                                 ? `${t('Onaylandı', 'Approved')}${detail.report_status.customer_approved_at ? ` · ${fmtD(detail.report_status.customer_approved_at)}` : ''}`
                                 : detail.report_status?.draft_delivered
                                 ? t('Müşteri incelemesinde', 'In Customer Review')
@@ -1972,7 +2125,7 @@ export default function SampleTracking() {
                                   </span>
                                   <span className="text-[11px] text-slate-500">
                                     {detail.report_status.final_payment_hold_source === 'source_note'
-                                      ? t('(Kaynak notu)', '(Source note)')
+                                      ? t('(Kaynak notu — yalnız final rapora ilişkin)', '(Source note — final report only)')
                                       : t('(Kullanıcı / Satış teyidi)', '(User / Sales confirmed)')}
                                   </span>
                                 </span>
@@ -1999,40 +2152,60 @@ export default function SampleTracking() {
                           <Field label="Çalışma Yöneticisi" value={detail.study_director_name} />
                           <Field label="Test şablonu" value={detail.template_code} mono wide />
                         </dl>
-                        {detail.report_status?.delivery_note_conflict && (
+                        {detail.report_status?.delivery_note_conflict && (() => {
+                          const isSdQaConflict = detail.report_status.delivery_note_conflict_owner === 'SD_QA';
+                          const canConfirmConflict = isSdQaConflict
+                            ? Boolean(detail.sample_permissions?.can_confirm_sd_qa_delivery ?? perms.can_confirm_sd_qa_delivery)
+                            : Boolean(detail.sample_permissions?.can_confirm_sales_delivery ?? perms.can_edit_sales);
+                          return (
                           <div
                             data-testid="delivery-note-conflict-box"
                             className="mt-3 rounded-lg border border-orange-300 bg-orange-50/80 p-3 space-y-2 text-xs"
                           >
                             <p className="font-semibold text-orange-900">
-                              {t(
-                                'Tarih ile kaynak notu çelişiyor — Satış teyidi bekleniyor',
-                                'Date conflicts with source note — Sales confirmation pending'
-                              )}
+                              {isSdQaConflict
+                                ? t(
+                                    'Ödeme yapılmış — Açık konu teknik revizyon ve taslak teslimi (ÇY / QA teyidi bekleniyor)',
+                                    'Payment completed — Open item is technical revision & draft delivery (SD / QA confirmation pending)'
+                                  )
+                                : t(
+                                    'Tarih ile kaynak notu çelişiyor — Satış teyidi bekleniyor',
+                                    'Date conflicts with source note — Sales confirmation pending'
+                                  )}
                             </p>
+                            {detail.report_status.excel_unconfirmed_draft_date && (
+                              <p className="text-[11px] text-orange-900">
+                                <span className="font-semibold">{t('Excel U tarihi (teyit bekliyor):', 'Excel Col U date (pending confirmation):')}</span>{' '}
+                                <span className="font-mono">{fmtD(detail.report_status.excel_unconfirmed_draft_date)}</span>
+                              </p>
+                            )}
                             {detail.report_status.source_note_excerpt && (
                               <p className="text-[11px] text-orange-950/90 leading-relaxed">
                                 <span className="font-semibold">{t('Ham kaynak notu:', 'Raw source note:')}</span>{' '}
                                 {detail.report_status.source_note_excerpt}
                               </p>
                             )}
-                            {(perms.can_edit_sales || canEditDraftDates) && (
+                            {canConfirmConflict && (
                               <div className="flex flex-wrap gap-1.5 pt-1">
-                                <button
-                                  type="button"
-                                  disabled={busy['sales-confirm']}
-                                  onClick={() => doSalesDeliveryConfirmation('draft_sent_final_payment_hold')}
-                                  className="rounded border border-amber-400 bg-white hover:bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
-                                >
-                                  {t('Taslak gönderildi · Final ödeme bekliyor', 'Draft sent · Final awaits payment')}
-                                </button>
+                                {!isSdQaConflict && (
+                                  <button
+                                    type="button"
+                                    disabled={busy['sales-confirm']}
+                                    onClick={() => doSalesDeliveryConfirmation('draft_sent_final_payment_hold')}
+                                    className="rounded border border-amber-400 bg-white hover:bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
+                                  >
+                                    {t('Taslak gönderildi · Final ödeme bekliyor', 'Draft sent · Final awaits payment')}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   disabled={busy['sales-confirm']}
                                   onClick={() => doSalesDeliveryConfirmation('draft_sent_no_payment_hold')}
                                   className="rounded border border-emerald-300 bg-white hover:bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 disabled:opacity-40"
                                 >
-                                  {t('Taslak gönderildi (ödeme beklemiyor)', 'Draft sent (no payment hold)')}
+                                  {isSdQaConflict
+                                    ? t('Taslak gönderildi (revizyon tamamlandı)', 'Draft sent (revision completed)')
+                                    : t('Taslak gönderildi (ödeme beklemiyor)', 'Draft sent (no payment hold)')}
                                 </button>
                                 <button
                                   type="button"
@@ -2040,12 +2213,15 @@ export default function SampleTracking() {
                                   onClick={() => doSalesDeliveryConfirmation('draft_not_sent')}
                                   className="rounded border border-slate-300 bg-white hover:bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-40"
                                 >
-                                  {t('Taslak henüz gönderilmedi', 'Draft not sent yet')}
+                                  {isSdQaConflict
+                                    ? t('Taslak henüz gönderilmedi (revizyon sürüyor)', 'Draft not sent yet (revision ongoing)')
+                                    : t('Taslak henüz gönderilmedi', 'Draft not sent yet')}
                                 </button>
                               </div>
                             )}
                           </div>
-                        )}
+                          );
+                        })()}
                         {!detail.report_status?.delivery_note_conflict && detail.report_status?.final_payment_hold && (
                           <div
                             data-testid="final-payment-hold-box"
@@ -2054,7 +2230,7 @@ export default function SampleTracking() {
                             <p className="font-semibold text-amber-900">
                               {t('Final rapor ödeme nedeniyle bekliyor', 'Final report awaiting payment')}
                               {detail.report_status.final_payment_hold_source === 'source_note'
-                                ? ` · ${t('Kaynak notundan doğrulandı', 'From source note')}`
+                                ? ` · ${t('Kaynak notundan doğrulandı (yalnız final rapor)', 'From source note (final report only)')}`
                                 : detail.report_status.note_conflict_confirmed_by
                                 ? ` · ${t('Teyit:', 'Confirmed by:')} ${detail.report_status.note_conflict_confirmed_by}`
                                 : ''}
@@ -2154,7 +2330,7 @@ export default function SampleTracking() {
                                     <p className={`text-xs ${s.state === 'done' ? 'text-slate-500' : 'text-slate-900 font-medium'}`}>
                                       <span className="font-mono text-slate-400 mr-1.5">{String(s.no).padStart(2, '0')}</span>
                                       {s.title}
-                                      {s.marker && (
+                                      {s.marker && !(s.done && s.marker === '-') && (
                                         <span className={`ml-2 font-mono text-[10px] px-1.5 py-0.5 rounded border ${
                                           s.marker === '+'
                                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -2188,9 +2364,11 @@ export default function SampleTracking() {
                                     </p>
                                     <span className="text-[11px] text-slate-400">{s.owner}</span>
                                   </div>
-                                  <p className="text-[11px] mt-0.5 text-slate-500 font-mono tabular-nums">
+                                  <p className={`text-[11px] mt-0.5 ${s.status_note && !s.done ? 'text-orange-800 font-medium' : 'text-slate-500 font-mono tabular-nums'}`}>
                                     {s.done
                                       ? `${s.done_by ? `${s.done_by} · ` : ''}${s.done_at ? fmtD(s.done_at) : ''}`
+                                      : s.status_note
+                                      ? s.status_note
                                       : s.due_date
                                       ? `${s.overdue ? 'Gecikti · ' : 'Hedef '}${fmtD(s.due_date)}`
                                       : ''}

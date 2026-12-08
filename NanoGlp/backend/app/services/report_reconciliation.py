@@ -16,7 +16,9 @@ from sqlalchemy.orm import Session
 from app.models.audit_log import AuditLog
 from app.models.sample import SampleRecord
 from app.services.sample_service import (
+    _legacy_sponsor_category,
     classify_animal_consumable_status,
+    norm_key,
     parse_date_any,
     resolve_report_delivery_state,
 )
@@ -101,6 +103,82 @@ def load_excel_report_reference(xlsx_path: Path) -> Dict[str, Dict[str, Any]]:
     finally:
         wb.close()
     return records
+
+
+def _sponsor_group_key(sponsor_name: Any, billing_company: Any = None) -> str:
+    for raw in (billing_company, sponsor_name):
+        cat = _legacy_sponsor_category(raw)
+        if cat:
+            return cat
+    return ""
+
+
+def load_excel_workflow_rows(xlsx_path: Path) -> List[Dict[str, Any]]:
+    """Read NUMUNE İŞ AKIŞI rows strictly read-only without guessing."""
+    wb = openpyxl.load_workbook(xlsx_path, data_only=True, read_only=True)
+    rows: List[Dict[str, Any]] = []
+    try:
+        wf_name = next((n for n in wb.sheetnames if "akis" in norm_key(n)), None)
+        if wf_name:
+            ws = wb[wf_name]
+            for r_idx, row in enumerate(ws.iter_rows(min_row=5, max_col=17, values_only=True), start=5):
+                sponsor = str(row[0]).strip() if len(row) > 0 and row[0] is not None else ""
+                item_or_analysis = str(row[1]).strip() if len(row) > 1 and row[1] is not None else ""
+                if not sponsor and not item_or_analysis:
+                    continue
+                rows.append({
+                    "row_no": r_idx,
+                    "study_code": None,
+                    "sponsor_name": sponsor,
+                    "sample_name": item_or_analysis,
+                    "step3_marker": str(row[4]).strip() if len(row) > 4 and row[4] is not None else None,
+                })
+    finally:
+        wb.close()
+    return rows
+
+
+def match_excel_workflow_row(
+    wf_rows: List[Dict[str, Any]],
+    sample: SampleRecord,
+    all_samples: List[SampleRecord],
+) -> Optional[Dict[str, Any]]:
+    """Match an Excel workflow row to a sample ONLY when unambiguous.
+    Code-less rows are NEVER guessed when a sponsor has multiple studies."""
+    sample_code = _norm_code(sample.study_code)
+    if sample_code:
+        for row in wf_rows:
+            if _norm_code(row.get("study_code")) == sample_code:
+                return row
+
+    sample_sp = _sponsor_group_key(sample.sponsor_name, sample.billing_company)
+    if not sample_sp:
+        return None
+
+    # Refuse to guess when the sponsor has multiple studies in the system
+    sponsor_studies = [
+        s for s in all_samples
+        if _sponsor_group_key(s.sponsor_name, s.billing_company) == sample_sp
+    ]
+    if len(sponsor_studies) != 1:
+        return None
+
+    codeless_candidates = [
+        row for row in wf_rows
+        if not _norm_code(row.get("study_code"))
+        and _sponsor_group_key(row.get("sponsor_name")) == sample_sp
+    ]
+    if len(codeless_candidates) != 1:
+        return None
+
+    candidate = codeless_candidates[0]
+    row_item = norm_key(candidate.get("sample_name"))
+    sample_item = norm_key(sample.test_item_name)
+    sample_ana = norm_key(sample.requested_analysis)
+    if row_item and sample_item and sample_ana:
+        if row_item not in sample_item and row_item not in sample_ana and sample_item not in row_item:
+            return None
+    return candidate
 
 
 def _looks_like_system_calculated_final(sample: SampleRecord) -> bool:

@@ -25,7 +25,7 @@ from app.models.study import Study, StudyStatus
 from app.models.user import User
 from app.seed import DEFAULT_PASSWORD, reset_schema, seed_personnel
 from app.services import sample_service as ss
-from app.services.report_reconciliation import build_report_reconciliation_preview
+from app.services.report_reconciliation import build_report_reconciliation_preview, match_excel_workflow_row
 from app.utils.security import get_password_hash
 
 atexit.register(engine.dispose)
@@ -635,11 +635,15 @@ class ReportDeliveryAndOverdueTests(unittest.TestCase):
             self.assertFalse(rs71["delivery_note_conflict"])
             self.assertFalse(rs71["final_sent"])
 
-            # 065: date vs note conflicts -> flagged for Sales confirmation, existing date & raw note preserved
+            # 065: date vs note conflicts -> zero-contradiction state (flagged for Sales confirmation, unconfirmed date kept)
             rs65 = by_code["GLP2026-065"]["report_status"]
             self.assertTrue(rs65["delivery_note_conflict"])
+            self.assertEqual(rs65["delivery_note_conflict_owner"], "SALES")
             self.assertFalse(rs65["final_payment_hold"])
-            self.assertEqual(rs65["draft_delivered_date"], "2026-11-10")
+            self.assertFalse(rs65["draft_delivered"])
+            self.assertIsNone(rs65["draft_delivered_date"])
+            self.assertEqual(rs65["excel_unconfirmed_draft_date"], "2026-11-10")
+            self.assertEqual(by_code["GLP2026-065"]["ongoing_phase"], "CONFIRMATION_PENDING")
             self.assertIn("önce taslak rapor", rs65["source_note_excerpt"])
 
             # 082: debt text alone MUST NOT trigger payment hold or conflict
@@ -673,6 +677,238 @@ class ReportDeliveryAndOverdueTests(unittest.TestCase):
             self.assertIsNone(b67["dates"]["final_report"])
             # Raw Excel sample_note is 100% preserved!
             self.assertEqual(b67["sample_note"], note_conflict)
+
+    def test_overdue_basis_080_nglp008_contract_scope_implantation_membrane_toxlab_and_037_sd_qa_routing(self):
+        admin_hdr = self._login("admin")
+        sd = self.people["ezgi"]
+        sd_hdr = self._login("ezgi")
+        pwd = get_password_hash(DEFAULT_PASSWORD)
+        qa_user = User(
+            username="qa_rd", full_name="Kalite Güvence", email="qa.rd@nanolab.com.tr",
+            role="QA", hashed_password=pwd, is_active=True,
+        )
+        sales_user = User(
+            username="sales_rd", full_name="Satış Uzmanı", email="sales.rd@nanolab.com.tr",
+            role="SALES", hashed_password=pwd, is_active=True,
+        )
+        self.db.add_all([qa_user, sales_user])
+        self.db.commit()
+        qa_hdr = self._login("qa_rd")
+        sales_hdr = self._login("sales_rd")
+
+        # 1. GLP2026-080: inverted dates (end < start, draft < start) -> keep raw dates, emit warning, NO overdue
+        s080 = SampleRecord(
+            study_code="GLP2026-080", glp_type="GLP", template_code="ISO_10993_11_SUBACUTE",
+            test_item_name="Vakum Yardımlı Abdomen Kapama Seti-Viseral",
+            sponsor_name="DB Medikal", study_director_name=sd.full_name,
+            stored_status="PLANNED", planned_start=date(2026, 12, 10), planned_end=date(2026, 1, 18),
+            experiment_start_date=date(2026, 12, 10), experiment_end_date=date(2026, 1, 18),
+            draft_report_date=date(2026, 1, 21), workflow={"3": {"done": True, "marker": "+", "source": "excel"}, "_excel_source": {"draft_report_date": "2026-01-21"}},
+        )
+        # 2. NGLP-2026-008: planning/not started, no draft target -> NO fabricated end+3 overdue
+        s_nglp8 = SampleRecord(
+            study_code="NGLP-2026-008", glp_type="NON-GLP", template_code="PHYS_CHEM_MONO",
+            test_item_name="GADOBUTROL MONOHİDRAT", sponsor_name="ONKO KOÇSEL",
+            study_director_name=sd.full_name, stored_status="PLANNED",
+            planned_end=date(2026, 6, 26), experiment_end_date=date(2026, 6, 26),
+            raw_status_text="Planlanan/Planning",
+            workflow={"_excel_source": {"experiment_start_date": "BAŞLANMADI.", "draft_report_date": None}},
+        )
+        # 3. Valid explicit planned target in another study -> STILL counts overdue when passed
+        s_valid_overdue = SampleRecord(
+            study_code="GLP2026-901", glp_type="GLP", template_code="ISO_10993_23_IC",
+            test_item_name="Geçerli Hedefli Test", sponsor_name="Demo", study_director_name=sd.full_name,
+            stored_status="ONGOING", planned_start=date(2026, 11, 1), planned_end=date(2026, 11, 20),
+            workflow={"_report_delivery": {"draft_due_date": "2026-12-01", "draft_due_source": "manual"}},
+        )
+        # 4. Implantation studies with "İmplantasyon Hariç" -> excluded from commitment overdue
+        s030 = SampleRecord(
+            study_code="GLP2026-030", glp_type="GLP", template_code="ISO_10993_6_IMP_13W",
+            requested_analysis="İmplantasyon Testi- Deri Altı",
+            test_item_name="Merken+ Ultra-Advanced", sponsor_name="ELISA", billing_company="ELISA",
+            study_director_name=sd.full_name, stored_status="ONGOING",
+            planned_start=date(2026, 11, 13), planned_end=date(2027, 9, 3), draft_report_date=date(2027, 9, 10),
+            workflow={"_excel_source": {"draft_report_date": "2027-09-10"}},
+        )
+        # 5. Membrane (Inceler Medikal) vs Manşon (Saniter/Inceler) -> Membrane MUST NOT get Manşon contract
+        s084 = SampleRecord(
+            study_code="GLP2026-084", glp_type="GLP",
+            test_item_name="Membrane ( TI – 2026- 0032)",
+            sponsor_name="Inceler Medikal Sağlık Hizmetleri Sanayi Ticaret Limited Şirketi",
+            billing_company="Inceler Medikal Sağlık Hizmetleri Sanayi Ticaret Limited Şirketi",
+            study_agreement_date=date(2026, 3, 17),
+            stored_status="EXPECTED",
+            workflow={"3": {"done": True, "marker": "+", "source": "excel"}, "_excel_source": {"study_agreement_date": "2026-03-17"}},
+        )
+        s068_manson = SampleRecord(
+            study_code="GLP2026-068", glp_type="GLP",
+            test_item_name="Manşon",
+            sponsor_name="İNCELER MEDİKAL", billing_company="Saniter Gıda Çevre Bilimi",
+            study_agreement_date=date(2026, 3, 17), stored_status="ONGOING",
+            planned_start=date(2026, 10, 21), planned_end=date(2026, 11, 27), draft_report_date=date(2026, 11, 30),
+            workflow={"_excel_source": {"draft_report_date": "2026-11-30"}},
+        )
+        # 6. ToxLab 041: draft delivered 23.10.2026 (<= 10.11 commit), final awaiting payment, commit 10.11 passed
+        note_final_pay = "Ödemenin tamamlanmasının ardından Final rapor müşteri ile paylaşılacaktır."
+        wf041 = _excel_wf(44, "PRP Syringe", "2026-10-23", "2026-09-25")
+        wf041["7"] = {"done": False, "marker": "-", "source": "excel"}
+        wf041["8"] = {"done": False, "marker": "-", "source": "excel"}
+        s041 = SampleRecord(
+            study_code="GLP2026-041", glp_type="GLP", template_code="ISO_10993_23_IC",
+            test_item_name="PRP Syringe", sponsor_name="T-LAB Regenerative Medicine",
+            billing_company="ToxLab Ar-Ge", study_director_name=sd.full_name,
+            stored_status="ONGOING", planned_start=date(2026, 9, 11), planned_end=date(2026, 9, 25),
+            experiment_end_date=date(2026, 9, 25), draft_report_date=date(2026, 10, 23),
+            study_agreement_date=date(2026, 7, 16), sample_note=note_final_pay, workflow=wf041,
+        )
+        # 7. GLP2026-037: payment DONE, open topic is technical revision & draft delivery -> SD/QA owner, STAYS overdue!
+        note_037 = "Son düzenlemeler sonrası önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır."
+        wf037 = _excel_wf(40, "Bakteri Viral Hme Filtre", "2026-10-19", "2026-09-21")
+        wf037["7"] = {"done": False, "marker": "-", "source": "excel"}
+        wf037["8"] = {"done": False, "marker": "-", "source": "excel"}
+        s037 = SampleRecord(
+            study_code="GLP2026-037", glp_type="GLP", template_code="ISO_10993_11_PYRO",
+            test_item_name="Bakteri Viral Hme Filtre",
+            sponsor_name="Plasti-med Plastik Medikal", billing_company="Plasti-med Plastik Medikal",
+            study_director_name=sd.full_name, stored_status="ONGOING",
+            planned_start=date(2026, 9, 10), planned_end=date(2026, 9, 21), experiment_end_date=date(2026, 9, 21),
+            draft_report_date=date(2026, 10, 19), study_agreement_date=date(2026, 6, 19),
+            payment_status="Ödeme yapıldı.", sample_note=note_037, workflow=wf037,
+        )
+        # 8. GLP2026-065: unpaid conflict routed to SALES
+        note_065 = "Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır."
+        s065 = SampleRecord(
+            study_code="GLP2026-065", glp_type="GLP", template_code="ISO_10993_10_SENS",
+            test_item_name="Ayak Giysisi", sponsor_name="ALKAN AYAKKABI", billing_company="ALKAN AYAKKABI",
+            study_director_name=sd.full_name, stored_status="ONGOING",
+            planned_start=date(2026, 10, 28), planned_end=date(2026, 11, 5), experiment_end_date=date(2026, 11, 5),
+            draft_report_date=date(2026, 11, 10), study_agreement_date=date(2026, 5, 8),
+            payment_status="100.000 tl borcu var", sample_note=note_065,
+            workflow=_excel_wf(29, "Ayak Giysisi", "2026-11-10", "2026-11-05"),
+        )
+        self.db.add_all([s080, s_nglp8, s_valid_overdue, s030, s084, s068_manson, s041, s037, s065])
+        self.db.commit()
+
+        with patch.object(ss, "facility_today", return_value=REF_DATE):
+            lst = self.client.get("/api/v1/samples/", headers=admin_hdr).json()
+            by_code = {i["study_code"]: i for i in lst["items"]}
+
+            # 080 & NGLP-008: no fabricated overdue, valid target 901 IS overdue
+            r80 = self.client.get(f"/api/v1/samples/{s080.id}", headers=admin_hdr).json()
+            self.assertFalse(r80["is_overdue"])
+            self.assertFalse(r80["is_draft_report_overdue"])
+            self.assertEqual(r80["dates"]["start"], "2026-12-10")
+            self.assertEqual(r80["dates"]["end"], "2026-01-18")
+            self.assertGreaterEqual(len(r80["date_inconsistency_warnings"]), 1)
+
+            self.assertFalse(by_code["NGLP-2026-008"]["is_overdue"])
+            self.assertIsNone(by_code["NGLP-2026-008"]["dates"]["draft_due"])
+            self.assertTrue(by_code["GLP2026-901"]["is_draft_report_overdue"])
+
+            # Implantation excluded
+            r30 = by_code["GLP2026-030"]
+            self.assertIsNone(r30["contract_commitment_date"])
+            self.assertTrue(r30["contract_commitment_excluded"])
+            self.assertFalse(r30["is_contract_deadline_exceeded"])
+            self.assertFalse(r30["is_overdue"])
+
+            # Membrane has NO Manşon contract leak & NO bogus Step 3 '+'
+            r84 = self.client.get(f"/api/v1/samples/{s084.id}", headers=admin_hdr).json()
+            self.assertIsNone(r84["study_agreement_date"])
+            self.assertIsNone(r84["contract_commitment_date"])
+            step3_84 = next(st for st in r84["workflow"] if st["no"] == 3)
+            self.assertFalse(step3_84["done"])
+            self.assertNotIn("marker", step3_84)
+            # While Manşon retains its real contract
+            self.assertEqual(by_code["GLP2026-068"]["study_agreement_date"], "2026-03-17")
+            self.assertEqual(by_code["GLP2026-068"]["contract_commitment_date"], "2026-12-10")
+
+            # Check on 11.12.2026 too: Membrane stays unaffected!
+            with patch.object(ss, "facility_today", return_value=date(2026, 12, 11)):
+                r84_dec11 = self.client.get(f"/api/v1/samples/{s084.id}", headers=admin_hdr).json()
+                self.assertFalse(r84_dec11["is_overdue"])
+                self.assertIsNone(r84_dec11["contract_commitment_date"])
+
+            # ToxLab 041: delivered on Excel U, final awaiting payment, commit passed separately, Steps 7 & 8 clean
+            r41 = self.client.get(f"/api/v1/samples/{s041.id}", headers=admin_hdr).json()
+            self.assertTrue(r41["report_status"]["draft_delivered"])
+            self.assertEqual(r41["report_status"]["draft_delivery_source_label"], "Excel U kaydı")
+            self.assertTrue(r41["report_status"]["final_payment_hold"])
+            self.assertEqual(r41["contract_deadline_status"], "PASSED_WHILE_AWAITING_PAYMENT")
+            self.assertTrue(r41["contract_deadline_passed_while_payment_hold"])
+            self.assertFalse(r41["is_contract_deadline_exceeded"])
+            self.assertFalse(r41["is_overdue"])
+            for st_no in (7, 8):
+                st = next(x for x in r41["workflow"] if x["no"] == st_no)
+                self.assertTrue(st["done"])
+                self.assertIsNone(st.get("marker"))
+
+            # 037: Step 10 DONE (Ödeme yapıldı.), Step 9 NOT done (teyit bekliyor), routed to SD/QA, REMAINS overdue!
+            r37 = self.client.get(f"/api/v1/samples/{s037.id}", headers=admin_hdr).json()
+            self.assertTrue(r37["is_overdue"])
+            self.assertTrue(r37["is_contract_deadline_exceeded"])
+            self.assertEqual(r37["contract_deadline_status"], "EXCEEDED")
+            self.assertEqual(r37["report_status"]["delivery_note_conflict_owner"], "SD_QA")
+            self.assertFalse(r37["report_status"]["draft_delivered"])
+            self.assertEqual(r37["report_status"]["excel_unconfirmed_draft_date"], "2026-10-19")
+            step9_37 = next(x for x in r37["workflow"] if x["no"] == 9)
+            step10_37 = next(x for x in r37["workflow"] if x["no"] == 10)
+            self.assertFalse(step9_37["done"])
+            self.assertIn("Teyit bekliyor", step9_37["status_note"])
+            self.assertTrue(step10_37["done"])
+            self.assertIsNone(step10_37.get("marker"))
+
+            # Sales CANNOT confirm 037 (SD_QA conflict), and payment-hold option on 037 returns 422
+            r37_sales = self.client.put(
+                f"/api/v1/samples/{s037.id}", headers=sales_hdr,
+                json={"sales_delivery_confirmation": "draft_sent_no_payment_hold"},
+            )
+            self.assertEqual(r37_sales.status_code, 403)
+            r37_bad_mode_sd = self.client.put(
+                f"/api/v1/samples/{s037.id}", headers=sd_hdr,
+                json={"sales_delivery_confirmation": "draft_sent_final_payment_hold"},
+            )
+            self.assertEqual(r37_bad_mode_sd.status_code, 403)
+            r37_bad_mode_admin = self.client.put(
+                f"/api/v1/samples/{s037.id}", headers=admin_hdr,
+                json={"sales_delivery_confirmation": "draft_sent_final_payment_hold"},
+            )
+            self.assertEqual(r37_bad_mode_admin.status_code, 422)
+            # QA CAN confirm 037 revision status
+            r37_qa_ok = self.client.put(
+                f"/api/v1/samples/{s037.id}", headers=qa_hdr,
+                json={"sales_delivery_confirmation": "draft_not_sent"},
+            )
+            self.assertEqual(r37_qa_ok.status_code, 200, r37_qa_ok.text)
+            self.assertFalse(r37_qa_ok.json()["report_status"]["delivery_note_conflict"])
+            self.assertFalse(r37_qa_ok.json()["report_status"]["draft_delivered"])
+
+            # 065: SD CANNOT confirm SALES conflict; SALES CAN confirm
+            r65_sd_forbidden = self.client.put(
+                f"/api/v1/samples/{s065.id}", headers=sd_hdr,
+                json={"sales_delivery_confirmation": "draft_sent_final_payment_hold"},
+            )
+            self.assertEqual(r65_sd_forbidden.status_code, 403)
+            r65_sales_ok = self.client.put(
+                f"/api/v1/samples/{s065.id}", headers=sales_hdr,
+                json={"sales_delivery_confirmation": "draft_sent_final_payment_hold"},
+            )
+            self.assertEqual(r65_sales_ok.status_code, 200, r65_sales_ok.text)
+            self.assertTrue(r65_sales_ok.json()["report_status"]["draft_delivered"])
+            self.assertEqual(r65_sales_ok.json()["report_status"]["draft_delivered_date"], "2026-11-10")
+            self.assertTrue(r65_sales_ok.json()["report_status"]["final_payment_hold"])
+
+            # Strict code-less workflow matcher MUST NOT guess when sponsor has multiple studies
+            all_samples = self.db.query(SampleRecord).all()
+            wf_rows = [
+                {"row_no": 11, "study_code": None, "sponsor_name": "Inceler Medikal", "sample_name": "İrritasyon"},
+                {"row_no": 25, "study_code": None, "sponsor_name": "Tekil Sponsor", "sample_name": "Tekil"},
+            ]
+            # Inceler has both s084 and s068_manson (>1 study) -> must return None
+            self.assertIsNone(match_excel_workflow_row(wf_rows, s084, all_samples))
+            # Single study sponsor -> matches deterministically
+            s_single = SampleRecord(study_code="GLP2026-SINGLE", sponsor_name="Tekil Sponsor", test_item_name="Tekil", workflow={})
+            self.assertIsNotNone(match_excel_workflow_row(wf_rows, s_single, all_samples + [s_single]))
 
 
 if __name__ == "__main__":

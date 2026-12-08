@@ -221,12 +221,26 @@ def update_sample(
         or "final_payment_hold" in payload.model_fields_set
         or "final_payment_hold_note" in payload.model_fields_set
     )
+    can_confirm_conflict = False
+    is_sd_qa_confirm = False
+    if has_sales_confirm:
+        cur_report = ss.resolve_report_delivery_state(db, sample, ss.find_study(db, sample.study_code))
+        is_sd_qa_confirm = bool(
+            cur_report.get("delivery_note_conflict_owner") == "SD_QA"
+            and payload.sales_delivery_confirmation in ("draft_sent_no_payment_hold", "draft_not_sent")
+            and payload.final_payment_hold is None
+            and payload.final_payment_hold_note is None
+        )
+        can_confirm_conflict = bool(
+            (is_sd_qa_confirm and perms.get("can_confirm_sd_qa_delivery"))
+            or (not is_sd_qa_confirm and perms.get("can_confirm_sales_delivery"))
+        )
     if not (
         perms["can_edit_sales"]
         or perms["can_edit_trm"]
         or perms["can_assign_planning"]
         or (has_draft_entry and perms.get("can_edit_draft_report_dates"))
-        or (has_sales_confirm and (perms["can_edit_sales"] or perms.get("can_edit_draft_report_dates")))
+        or (has_sales_confirm and can_confirm_conflict)
     ):
         raise HTTPException(status_code=403, detail="Numune kaydı düzenleme yetkiniz bulunmamaktadır.")
     data = _payload_dict(payload)
@@ -241,10 +255,14 @@ def update_sample(
             status_code=403,
             detail="Taslak rapor tarihlerini Plan Hazırlayan, atanmış Çalışma Yöneticisi veya sistem yöneticisi güncelleyebilir.",
         )
-    if has_sales_confirm and not (perms["can_edit_sales"] or perms.get("can_edit_draft_report_dates")):
+    if has_sales_confirm and not can_confirm_conflict:
         raise HTTPException(
             status_code=403,
-            detail="Teslimat ve ödeme bekleme teyidini yalnızca Satış veya yetkili sistem yöneticisi yapabilir.",
+            detail=(
+                "Teknik revizyon ve taslak teslim teyidini yalnızca Çalışma Yöneticisi, Kalite Güvence (QA) veya sistem yöneticisi yapabilir."
+                if is_sd_qa_confirm
+                else "Teslimat ve ödeme bekleme teyidini yalnızca Satış veya yetkili sistem yöneticisi yapabilir."
+            ),
         )
     _check_edit_perms(data, perms)
     try:

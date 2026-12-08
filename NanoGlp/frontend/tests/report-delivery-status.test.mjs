@@ -367,19 +367,25 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
   const s065 = {
     id: 29, study_code: 'GLP2026-065', glp_type: 'GLP', test_item_name: 'Test 65',
     sponsor_name: 'Sponsor 65', study_director_name: 'Ezgi Nur AKIN',
-    status: 'ONGOING', ongoing_phase: 'CUSTOMER_REVIEW', ongoing_phase_label: 'Müşteri incelemesinde',
+    status: 'ONGOING', ongoing_phase: 'CONFIRMATION_PENDING', ongoing_phase_label: 'Satış teyidi bekleniyor',
     is_draft_report_overdue: false, is_overdue: false, overdue_reasons: [],
     sample_note: 'Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
-    dates: { start: '2026-10-28', end: '2026-11-05', draft_report: '2026-11-10', draft_due: null, final_report: null, final_due: null },
+    sample_permissions: { can_confirm_sales_delivery: true, can_confirm_sd_qa_delivery: false },
+    dates: { start: '2026-10-28', end: '2026-11-05', draft_report: null, draft_due: null, final_report: null, final_due: null },
     report_status: {
-      draft_delivered: true, draft_delivered_date: '2026-11-10', draft_delivery_source: 'excel',
+      draft_delivered: false, draft_delivered_date: null, draft_delivery_source: null,
+      excel_unconfirmed_draft_date: '2026-11-10',
       draft_due_date: null, is_draft_overdue: false, customer_approved: false,
-      final_payment_hold: false, delivery_note_conflict: true,
-      delivery_note_conflict_reason: 'Taslak rapor tarihi ile kaynak notu çelişiyor; Satış teyidi bekleniyor.',
+      final_payment_hold: false, delivery_note_conflict: true, delivery_note_conflict_owner: 'SALES',
+      delivery_note_conflict_reason: 'Excel U taslak tarihi (10.11.2026) ile kaynak notu çelişiyor — Satış teyidi bekleniyor.',
       source_note_excerpt: 'Ödemenin tamamlanmasının ardından önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
       final_sent: false, final_sent_date: null,
     },
-    progress: 5, workflow_progress: { done: 5, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+    progress: 4, workflow_progress: { done: 4, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false,
+    workflow: [
+      { no: 7, title: 'Deney başladı', owner: 'ÇY', kind: 'auto_or_manual', done: true, state: 'done', marker: null },
+      { no: 9, title: 'Taslak rapor gönderildi', owner: 'ÇY', kind: 'auto_or_manual', done: false, state: 'current', status_note: 'Teyit bekliyor · Excel U: 10.11.2026 (Satış teyidi gerekli)' },
+    ],
   };
 
   globalThis.rdFixture = {
@@ -451,10 +457,139 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
     assert.ok(view.root.findByProps({ 'data-testid': 'drawer-payment-hold-badge' }));
     assert.match(text(view.root.findByProps({ 'data-testid': 'final-payment-hold-box' })), /Ham kaynak notu \(korunur\)/);
 
-    // 7. Inspect 065 drawer -> conflict alert shown for Sales confirmation
+    // 7. Inspect 065 drawer -> zero self-contradiction (NO doğrulanmış/Müşteri incelemesinde alongside Teyit bekliyor!)
     const row65 = bodyRows().find((r) => text(r).includes('GLP2026-065'));
     await act(async () => { row65.props.onClick(); });
+    const conflictDrawerText = text(view.root);
     assert.match(text(view.root.findByProps({ 'data-testid': 'delivery-note-conflict-box' })), /Satış teyidi bekleniyor/);
+    assert.doesNotMatch(conflictDrawerText, /doğrulandı/);
+    assert.doesNotMatch(view.root.findByProps({ 'data-testid': 'drawer-ongoing-phase' }).children.join(''), /Müşteri incelemesinde/);
+  } finally {
+    view.unmount();
+  }
+});
+
+test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routing, 041 final-only payment hold, 080 date warning, and no -Bekliyor on done steps', async () => {
+  const sOpen1 = {
+    id: 101, study_code: 'GLP2026-041', glp_type: 'GLP', test_item_name: 'PRP Syringe',
+    sponsor_name: 'T-LAB', study_director_name: 'Ezgi Nur AKIN',
+    status: 'ONGOING', ongoing_phase: 'CUSTOMER_REVIEW', ongoing_phase_label: 'Müşteri incelemesinde',
+    is_draft_report_overdue: false, is_overdue: false, overdue_reasons: [],
+    contract_commitment_date: '2026-11-10', contract_deadline_status: 'PASSED_WHILE_AWAITING_PAYMENT',
+    contract_deadline_passed_while_payment_hold: true, is_contract_deadline_exceeded: false,
+    dates: { start: '2026-09-11', end: '2026-09-25', draft_report: '2026-10-23', draft_due: null, final_report: null, final_due: null },
+    report_status: {
+      draft_delivered: true, draft_delivered_date: '2026-10-23', draft_delivery_source: 'excel',
+      draft_delivery_source_label: 'Excel U kaydı', final_payment_hold: true, final_payment_hold_source: 'source_note',
+      delivery_note_conflict: false, customer_approved: false, final_sent: false,
+      source_note_excerpt: 'Ödemenin tamamlanmasının ardından Final rapor müşteri ile paylaşılacaktır.',
+    },
+    progress: 6, workflow_progress: { done: 6, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false,
+    workflow: [
+      { no: 7, title: 'Deney başladı', owner: 'ÇY', kind: 'auto_or_manual', done: true, state: 'done', marker: '-' },
+      { no: 9, title: 'Taslak rapor gönderildi', owner: 'ÇY', kind: 'auto_or_manual', done: true, state: 'done', done_at: '2026-10-23', done_by: 'Excel U kaydı' },
+    ],
+  };
+  const sOpen2 = {
+    id: 102, study_code: 'GLP2026-037', glp_type: 'GLP', test_item_name: 'HME Filtre',
+    sponsor_name: 'Plasti-med', study_director_name: 'Ezgi Nur AKIN',
+    status: 'ONGOING', ongoing_phase: 'CONFIRMATION_PENDING', ongoing_phase_label: 'ÇY / QA teyidi bekleniyor',
+    is_draft_report_overdue: false, is_overdue: true, overdue_reasons: ['Sözleşme termini aşılıyor (Taahhüt: 28.10.2026)'],
+    contract_commitment_date: '2026-10-28', contract_deadline_status: 'EXCEEDED',
+    contract_deadline_passed_while_payment_hold: false, is_contract_deadline_exceeded: true,
+    payment_status: 'Ödeme yapıldı.',
+    sample_permissions: { can_confirm_sales_delivery: false, can_confirm_sd_qa_delivery: true },
+    dates: { start: '2026-09-10', end: '2026-09-21', draft_report: null, draft_due: null, final_report: null, final_due: null },
+    report_status: {
+      draft_delivered: false, draft_delivered_date: null, excel_unconfirmed_draft_date: '2026-10-19',
+      final_payment_hold: false, delivery_note_conflict: true, delivery_note_conflict_owner: 'SD_QA',
+      source_note_excerpt: 'Son düzenlemeler sonrası önce taslak rapor ardından final rapor müşteri ile paylaşılacaktır.',
+      customer_approved: false, final_sent: false,
+    },
+    progress: 5, workflow_progress: { done: 5, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false,
+    workflow: [
+      { no: 9, title: 'Taslak rapor gönderildi', owner: 'ÇY', kind: 'auto_or_manual', done: false, state: 'current', status_note: 'Teyit bekliyor · Excel U: 19.10.2026 (ÇY / QA teyidi gerekli)' },
+      { no: 10, title: 'Ödeme durumu', owner: 'Satış', kind: 'manual', done: true, state: 'done', payment_status: 'Ödeme yapıldı.', done_by: 'Ödeme durumu (Ödeme yapıldı.)' },
+    ],
+  };
+  const sDoneClosed = {
+    id: 103, study_code: 'GLP2026-010', glp_type: 'GLP', test_item_name: 'Kapalı Kayıt',
+    sponsor_name: 'Demo', study_director_name: 'Ezgi Nur AKIN',
+    status: 'COMPLETED', ongoing_phase: null, is_draft_report_overdue: false, is_overdue: false, overdue_reasons: [],
+    dates: { start: '2026-03-01', end: '2026-03-10', draft_report: '2026-03-12', final_report: '2026-03-20' },
+    report_status: { draft_delivered: true, draft_delivered_date: '2026-03-12', final_sent: true, final_sent_date: '2026-03-20' },
+    progress: 11, workflow_progress: { done: 11, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+  };
+  const s080Warn = {
+    id: 104, study_code: 'GLP2026-080', glp_type: 'GLP', test_item_name: 'Abdomen Seti',
+    sponsor_name: 'DB Medikal', study_director_name: 'Ayşe Özgür',
+    status: 'PLANNED', ongoing_phase: null, is_draft_report_overdue: false, is_overdue: false, overdue_reasons: [],
+    date_inconsistency_warnings: ['Tarih tutarsızlığı: Test bitiş tarihi (18.01.2026), başlangıç tarihinden (10.12.2026) önce.'],
+    dates: { start: '2026-12-10', end: '2026-01-18', draft_report: null, draft_due: null },
+    report_status: { draft_delivered: false, final_sent: false, date_inconsistency_warnings: ['Tarih tutarsızlığı: Test bitiş tarihi (18.01.2026), başlangıç tarihinden (10.12.2026) önce.'] },
+    progress: 2, workflow_progress: { done: 2, total: 11, abroad: 0 }, contacts: [], related: [], scheduled: false, workflow: [],
+  };
+
+  globalThis.rdFixture = {
+    request: async (name, args) => {
+      if (name === 'getSamples') {
+        return {
+          data: {
+            items: [sOpen1, sOpen2, sDoneClosed, s080Warn],
+            reference_today: '2026-12-08',
+            summary: {
+              expected: 0, planned: 1, planned_unscheduled: 1, ongoing: 2,
+              ongoing_in_experiment: 0, ongoing_in_reporting: 0, ongoing_in_customer_review: 1, ongoing_confirmation_pending: 1,
+              ongoing_overdue_draft: 0, overdue: 1, completed: 1, cancelled: 0, total: 4,
+              by_study_director: [
+                { name: 'Ezgi Nur AKIN', open_count: 2 },
+                { name: 'Ayşe Özgür', open_count: 1 },
+              ],
+            },
+            permissions: { can_view_sales: true, can_edit_sales: false, can_view_trm: true, can_view_planning: true, can_confirm_sd_qa_delivery: true },
+          },
+        };
+      }
+      if (name === 'getSample') {
+        const found = [sOpen1, sOpen2, sDoneClosed, s080Warn].find((x) => x.id === args[0]);
+        return { data: found };
+      }
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      throw new Error(`Unexpected API call: ${name}`);
+    },
+  };
+
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const bodyRows = () => view.root.findAllByType('tr').slice(1);
+    // Click Ezgi manager filter -> shows ONLY 2 open studies (excludes COMPLETED sDoneClosed!)
+    const ezgiBtn = view.root.findByProps({ 'data-testid': 'manager-filter-Ezgi Nur AKIN' });
+    assert.match(text(ezgiBtn), /2$/);
+    await act(async () => { ezgiBtn.props.onClick(); });
+    assert.equal(bodyRows().length, 2);
+    assert.ok(!bodyRows().some((r) => text(r).includes('GLP2026-010')));
+    // KPI card "Devam Eden Çalışma" matches Ezgi's 2 ongoing rows; "Planlanan Çalışma" shows 0 under Ezgi filter!
+    assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-ongoing' })), /2/);
+    assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-planned' })), /0/);
+
+    // Reset Ezgi filter and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + no - Bekliyor on done Step 7
+    await act(async () => { ezgiBtn.props.onClick(); });
+    await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-041')).props.onClick(); });
+    assert.match(text(view.root), /Excel U kaydı/);
+    assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-contract-passed-payment-badge' })), /Sözleşme tarihi geçti \(Ödeme bekleniyor\)/);
+    assert.doesNotMatch(text(view.root.findByProps({ 'data-testid': 'workflow-step-7' })), /- Bekliyor/);
+
+    // Open 037 drawer -> SD/QA conflict box without payment-hold button, Step 10 done, Step 9 waiting
+    await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-037')).props.onClick(); });
+    const box37Text = text(view.root.findByProps({ 'data-testid': 'delivery-note-conflict-box' }));
+    assert.match(box37Text, /ÇY \/ QA teyidi bekleniyor/);
+    assert.match(box37Text, /Taslak gönderildi \(revizyon tamamlandı\)/);
+    assert.doesNotMatch(box37Text, /Final ödeme bekliyor/);
+
+    // Open 080 drawer -> date inconsistency banner displayed cleanly
+    await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-080')).props.onClick(); });
+    assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-date-inconsistency-warning' })), /Test bitiş tarihi \(18\.01\.2026\)/);
   } finally {
     view.unmount();
   }

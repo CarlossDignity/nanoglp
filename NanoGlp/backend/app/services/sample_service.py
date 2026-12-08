@@ -301,6 +301,56 @@ def _workflow_step_date(state: Dict[str, Any]) -> Optional[date]:
 EXCEL_REFERENCE_SNAPSHOT_DATE = date(2026, 12, 8)
 
 
+def _is_payment_completed(raw_payment: Optional[str]) -> bool:
+    nk = norm_key(raw_payment)
+    if not nk:
+        return False
+    return "yapildi" in nk and "yapilmadi" not in nk
+
+
+def _is_implantation_study(sample: SampleRecord) -> bool:
+    ana = norm_key(sample.requested_analysis)
+    tpl = str(sample.template_code or "").upper()
+    return ("implant" in ana) or ("10993 6" in ana) or tpl.startswith("ISO_10993_6_IMP")
+
+
+def _is_not_started_in_source(sample: SampleRecord, ex_src: Dict[str, Any]) -> bool:
+    for val in (
+        ex_src.get("experiment_start_date"),
+        ex_src.get("raw_start"),
+        ex_src.get("raw_status_text"),
+        sample.raw_status_text,
+    ):
+        nk = norm_key(val)
+        if not nk:
+            continue
+        if "baslanmadi" in nk or "not started" in nk:
+            return True
+    return False
+
+
+def _detect_date_inconsistencies(sample: SampleRecord) -> Dict[str, Any]:
+    start_ref = sample.planned_start or sample.experiment_start_date
+    end_ref = sample.planned_end or sample.experiment_end_date
+    end_before_start = bool(start_ref is not None and end_ref is not None and end_ref < start_ref)
+    draft_before_start = bool(start_ref is not None and sample.draft_report_date is not None and sample.draft_report_date < start_ref)
+    warnings: List[str] = []
+    if end_before_start:
+        warnings.append(
+            f"Tarih tutarsızlığı: Test bitiş tarihi ({end_ref:%d.%m.%Y}), başlangıç tarihinden ({start_ref:%d.%m.%Y}) önce — ham tarihler korundu, bu tarihten taslak gecikmesi hesaplanmadı."
+        )
+    if draft_before_start:
+        warnings.append(
+            f"Tarih tutarsızlığı: Taslak tarihi ({sample.draft_report_date:%d.%m.%Y}), başlangıç tarihinden ({start_ref:%d.%m.%Y}) önce."
+        )
+    return {
+        "end_before_start": end_before_start,
+        "draft_before_start": draft_before_start,
+        "has_inconsistency": end_before_start or draft_before_start,
+        "warnings": warnings,
+    }
+
+
 def _analyze_report_source_note(sample_note: Optional[str], excel_note: Optional[str]) -> Dict[str, Any]:
     """Read raw Excel/sample notes without modifying them.
     NEVER uses payment_status debt text alone to deduce delivery or payment hold.
@@ -359,8 +409,8 @@ def resolve_report_delivery_state(
     today: Optional[date] = None,
 ) -> Dict[str, Any]:
     """Single source of truth separating:
-    1. Actual draft delivery (never assumed from system-calculated targets or advancing calendar),
-    2. Planned / committed draft due date (preserved even after actual delivery for variance),
+    1. Actual draft delivery (never assumed from system-calculated targets, advancing calendar, or unconfirmed conflicted notes),
+    2. Planned / committed draft due date (preserved even after actual delivery for variance; never computed from inverted/unstarted dates),
     3. Customer draft approval (never implies final report was sent),
     4. Actual final report dispatch (never fabricated via end+7 or draft+4).
     """
@@ -373,14 +423,23 @@ def resolve_report_delivery_state(
     stored = (sample.stored_status or "").upper()
     anim_info = classify_animal_consumable_status(sample.animal_consumable_status)
     q_days = anim_info["quarantine_days"]
+    start_ref = sample.planned_start or sample.experiment_start_date
     end_ref = sample.planned_end or sample.experiment_end_date
+    date_check = _detect_date_inconsistencies(sample)
+    not_started_src = _is_not_started_in_source(sample, ex_src)
+    payment_completed = _is_payment_completed(sample.payment_status)
 
     step9_abroad = bool(wf9.get("abroad") or wf9.get("marker") == "yurt dışı")
     step11_abroad = bool(wf11.get("abroad") or wf11.get("marker") == "yurt dışı")
     step9_undone = bool(wf9.get("undone") is True)
     step11_undone = bool(wf11.get("undone") is True)
 
-    # 1. Actual draft report delivery
+    note_info = _analyze_report_source_note(sample.sample_note, ex_src.get("sample_note"))
+    note_conflict_resolved = bool(rd.get("note_conflict_resolved") is True)
+    note_conflict_confirmed_by = rd.get("note_conflict_confirmed_by")
+    note_conflict_confirmed_at = rd.get("note_conflict_confirmed_at")
+
+    # 1. Actual draft report delivery candidate
     draft_delivered = False
     draft_delivered_date: Optional[date] = None
     draft_delivery_source: Optional[str] = None
@@ -405,40 +464,15 @@ def resolve_report_delivery_state(
         and stored not in ("EXPECTED", "PLANNED")
         and ex_draft <= excel_cutoff
         and ex_draft <= today
+        and (start_ref is None or ex_draft >= start_ref)
         and (sample.draft_report_date is None or sample.draft_report_date <= excel_cutoff)
     ):
-        # Confirmed actual draft delivery from legacy Excel column U ("Taslak Rapor Teslim Tarihi")
+        # Confirmed/historical Excel column U ("Taslak Rapor Teslim Tarihi")
         # anchored to the Excel snapshot cutoff so future planned targets (e.g. 081 -> 15.12.2026)
         # NEVER auto-convert into actual delivery when the calendar moves past them.
         draft_delivered = True
         draft_delivered_date = sample.draft_report_date or ex_draft
         draft_delivery_source = "excel"
-
-    # 2. Planned / committed draft due date (preserved alongside actual delivery for variance)
-    draft_due_source: Optional[str] = rd.get("draft_due_source")
-    if explicit_draft_due is not None:
-        draft_due_date = explicit_draft_due
-        draft_due_source = draft_due_source or "manual"
-    elif not draft_delivered and ex_draft is not None and ex_draft > excel_cutoff:
-        draft_due_date = sample.draft_report_date or ex_draft
-        draft_due_source = "excel"
-    elif not draft_delivered and sample.draft_report_date is not None:
-        # Unconfirmed/planned target date saved on sample_record (never treated as delivered)
-        draft_due_date = sample.draft_report_date
-        draft_due_source = "excel" if ex_src else "system"
-    elif not draft_delivered and end_ref is not None and stored != "EXPECTED":
-        draft_due_date = end_ref + timedelta(days=3 + q_days)
-        draft_due_source = "system"
-    else:
-        draft_due_date = None
-        draft_due_source = None
-
-    draft_delivery_variance_days: Optional[int] = (
-        (draft_delivered_date - draft_due_date).days
-        if (draft_delivered and draft_delivered_date is not None and draft_due_date is not None)
-        else None
-    )
-    draft_delivery_variance_label = format_draft_delivery_variance(draft_delivery_variance_days)
 
     # 3. Customer draft approval (strictly independent of final report sent)
     cust = _latest_customer_draft_approval(db, sample, study)
@@ -488,11 +522,6 @@ def resolve_report_delivery_state(
 
     # 5. Source-note analysis: separate final payment hold & date-vs-note conflict
     # (NEVER infer delivery or payment hold from payment_status debt text alone).
-    note_info = _analyze_report_source_note(sample.sample_note, ex_src.get("sample_note"))
-    note_conflict_resolved = bool(rd.get("note_conflict_resolved") is True)
-    note_conflict_confirmed_by = rd.get("note_conflict_confirmed_by")
-    note_conflict_confirmed_at = rd.get("note_conflict_confirmed_at")
-
     if is_closed or final_sent:
         final_payment_hold = False
         final_payment_hold_source = None
@@ -517,11 +546,85 @@ def resolve_report_delivery_state(
         and has_any_draft_date
         and not note_conflict_resolved
     )
-    delivery_note_conflict_reason = (
-        "Taslak rapor tarihi ile kaynak notu çelişiyor; Satış teyidi bekleniyor."
-        if delivery_note_conflict
+
+    delivery_note_conflict_owner: Optional[str] = None
+    delivery_note_conflict_reason: Optional[str] = None
+    excel_unconfirmed_draft_date: Optional[date] = None
+
+    if delivery_note_conflict:
+        excel_unconfirmed_draft_date = draft_delivered_date or ex_draft or sample.draft_report_date
+        # Zero self-contradiction rule: never display delivered/verified while waiting for conflict confirmation
+        draft_delivered = False
+        draft_delivered_date = None
+        draft_delivery_source = None
+
+        raw_nk = norm_key(note_info["raw_note"])
+        date_suffix = f" ({excel_unconfirmed_draft_date:%d.%m.%Y})" if excel_unconfirmed_draft_date else ""
+        if payment_completed or (
+            any(k in raw_nk for k in ("son duzenlemeler", "revizyon", "revision"))
+            and "odeme" not in raw_nk
+            and "payment" not in raw_nk
+        ):
+            delivery_note_conflict_owner = "SD_QA"
+            delivery_note_conflict_reason = (
+                f"Ödeme yapılmış; açık konu teknik revizyon ve taslak teslimi. "
+                f"Excel U tarihi{date_suffix} ile kaynak notu çelişiyor — Çalışma Yöneticisi / QA teyidi bekleniyor."
+            )
+        else:
+            delivery_note_conflict_owner = "SALES"
+            delivery_note_conflict_reason = (
+                f"Excel U taslak tarihi{date_suffix} ile kaynak notu çelişiyor — Satış teyidi bekleniyor."
+            )
+
+    # 2. Planned / committed draft due date (preserved alongside actual delivery for variance)
+    draft_due_source: Optional[str] = rd.get("draft_due_source")
+    if explicit_draft_due is not None:
+        draft_due_date = explicit_draft_due
+        draft_due_source = draft_due_source or "manual"
+    elif delivery_note_conflict:
+        draft_due_date = None
+        draft_due_source = None
+    elif not draft_delivered and ex_draft is not None and ex_draft > excel_cutoff and not date_check["has_inconsistency"]:
+        draft_due_date = sample.draft_report_date or ex_draft
+        draft_due_source = "excel"
+    elif not draft_delivered and sample.draft_report_date is not None and not date_check["has_inconsistency"]:
+        # Unconfirmed/planned target date saved on sample_record (never treated as delivered)
+        draft_due_date = sample.draft_report_date
+        draft_due_source = "excel" if ex_src else "system"
+    elif (
+        not draft_delivered
+        and end_ref is not None
+        and stored == "ONGOING"
+        and (sample.glp_type or "GLP").upper() != "NON-GLP"
+        and not date_check["end_before_start"]
+        and not not_started_src
+    ):
+        draft_due_date = end_ref + timedelta(days=3 + q_days)
+        draft_due_source = "system"
+    else:
+        draft_due_date = None
+        draft_due_source = None
+
+    draft_delivery_variance_days: Optional[int] = (
+        (draft_delivered_date - draft_due_date).days
+        if (draft_delivered and draft_delivered_date is not None and draft_due_date is not None)
         else None
     )
+    draft_delivery_variance_label = format_draft_delivery_variance(draft_delivery_variance_days)
+
+    draft_delivery_source_label: Optional[str] = None
+    if draft_delivered:
+        if draft_delivery_source == "user_confirmed":
+            draft_delivery_source_label = "Kullanıcı teyidi"
+        elif draft_delivery_source == "manual":
+            draft_delivery_source_label = "Elle kaydedildi"
+        elif draft_delivery_source == "excel" and note_info["draft_confirmed_by_note"]:
+            draft_delivery_source_label = "Excel U + kaynak notu"
+        elif draft_delivery_source == "excel":
+            draft_delivery_source_label = "Excel U kaydı"
+        else:
+            draft_delivery_source_label = "İş akışı kaydı"
+
     source_note_excerpt = (
         note_info["raw_note"]
         if (
@@ -539,7 +642,9 @@ def resolve_report_delivery_state(
     draft_overdue = bool(
         not is_closed
         and not draft_delivered
+        and not delivery_note_conflict
         and not step9_abroad
+        and not date_check["has_inconsistency"]
         and draft_due_date is not None
         and draft_due_date < today
     )
@@ -555,6 +660,7 @@ def resolve_report_delivery_state(
         "draft_delivered": draft_delivered,
         "draft_delivered_date": draft_delivered_date,
         "draft_delivery_source": draft_delivery_source,
+        "draft_delivery_source_label": draft_delivery_source_label,
         "draft_due_date": draft_due_date,
         "draft_due_source": draft_due_source,
         "draft_delivery_variance_days": draft_delivery_variance_days,
@@ -569,12 +675,17 @@ def resolve_report_delivery_state(
         "final_payment_hold_source": final_payment_hold_source,
         "final_payment_hold_note": rd.get("final_payment_hold_note"),
         "delivery_note_conflict": delivery_note_conflict,
+        "delivery_note_conflict_owner": delivery_note_conflict_owner,
         "delivery_note_conflict_reason": delivery_note_conflict_reason,
+        "excel_unconfirmed_draft_date": excel_unconfirmed_draft_date,
         "note_conflict_resolved": note_conflict_resolved,
         "note_conflict_confirmed_by": note_conflict_confirmed_by,
         "note_conflict_confirmed_at": note_conflict_confirmed_at,
         "source_note_excerpt": source_note_excerpt,
         "draft_confirmed_by_note": note_info["draft_confirmed_by_note"],
+        "payment_completed": payment_completed,
+        "has_date_inconsistency": date_check["has_inconsistency"],
+        "date_inconsistency_warnings": date_check["warnings"],
         "final_sent": final_sent,
         "final_sent_date": final_sent_date,
         "final_delivery_source": final_delivery_source,
@@ -607,8 +718,16 @@ def apply_sales_delivery_confirmation(
     if mode:
         if mode not in ("draft_sent_final_payment_hold", "draft_sent_no_payment_hold", "draft_not_sent"):
             raise ValueError("Geçersiz teyit seçeneği.")
+        if current_report.get("delivery_note_conflict_owner") == "SD_QA" and mode == "draft_sent_final_payment_hold":
+            raise ValueError("Bu çalışmada ödeme tamamlanmış görünüyor; ödeme bekleme seçeneği uygulanamaz.")
         if mode in ("draft_sent_final_payment_hold", "draft_sent_no_payment_hold"):
-            delivered_day = entry_date or current_report["draft_delivered_date"] or sample.draft_report_date or today
+            delivered_day = (
+                entry_date
+                or current_report["draft_delivered_date"]
+                or current_report.get("excel_unconfirmed_draft_date")
+                or sample.draft_report_date
+                or today
+            )
             if delivered_day > today:
                 raise ValueError("İleri bir tarih gerçekleşen taslak teslimi olarak teyit edilemez.")
             existing_due = parse_date_any(rd.get("draft_due_date")) or (
@@ -939,7 +1058,8 @@ def _legacy_sponsor_category(f: Any) -> str:
 
 
 def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
-    """Read saved contracts and retain historical deadlines on previously imported records."""
+    """Read saved contracts and retain historical deadlines on previously imported records
+    strictly within contract scope (no Manşon->Membrane leak, exclude 'İmplantasyon Hariç' on implantations)."""
     wf = dict(sample.workflow or {})
     stored_contract = wf.get("_contract") or {}
     ag_date = sample.study_agreement_date or parse_date_any(stored_contract.get("agreement_date"))
@@ -962,31 +1082,44 @@ def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
             elif "forenscope" in item_k:
                 fk = "forenscope"
 
+    matched_item = False
     if fk and fk in SPONSOR_AGREEMENT_CATALOG:
         cat = SPONSOR_AGREEMENT_CATALOG[fk]
-        if ag_date is None:
-            ag_date = cat.get("agreement_date")
-        if not person:
-            person = cat.get("person")
-        if not email:
-            email = cat.get("email")
         item_k = norm_key(sample.test_item_name)
         for tokens, dt, note in cat.get("items", ()):
             if any(tok in item_k for tok in tokens):
+                matched_item = True
                 if commit_date is None and dt is not None:
                     commit_date = dt
                 if not commit_note and note:
                     commit_note = note
                 break
-        if commit_date is None and commit_note is None and len(cat.get("items", ())) == 1:
-            _, dt, note = cat["items"][0]
-            commit_date = dt
-            commit_note = note
+
+        # Guard against mislinked legacy Excel agreement date on Inceler Medikal / Membrane
+        # (Saniter Manşon contract 17.03.2026 applies only to Manşon, never Membrane).
+        if fk == "saniter" and not matched_item and not stored_contract.get("agreement_date"):
+            if ag_date == cat.get("agreement_date"):
+                ag_date = None
+        else:
+            if ag_date is None:
+                ag_date = cat.get("agreement_date")
+            if not person:
+                person = cat.get("person")
+            if not email:
+                email = cat.get("email")
+
+    contract_commitment_excluded = False
+    if _is_implantation_study(sample) and commit_note:
+        cnk = norm_key(commit_note)
+        if "implantasyon haric" in cnk or "excluding implantation" in cnk:
+            commit_date = None
+            contract_commitment_excluded = True
 
     return {
         "agreement_date": ag_date,
         "commitment_date": commit_date,
         "commitment_note": commit_note,
+        "contract_commitment_excluded": contract_commitment_excluded,
         "person": person,
         "email": email,
     }
@@ -1043,7 +1176,20 @@ def build_stepper(
         if abroad:
             extra["abroad"] = True
         if no == 3:
-            done = bool(st.get("done") or marker == "+")
+            is_bogus_excel_expected = bool(
+                st.get("source") == "excel"
+                and marker == "+"
+                and not st.get("animal_tracking")
+                and (sample.stored_status or "").upper() == "EXPECTED"
+                and sample.animal_procurement_date is None
+                and (not sample.animal_consumable_status or sample.animal_consumable_status.strip() in ("", "-"))
+            )
+            if is_bogus_excel_expected:
+                done = False
+                extra.pop("marker", None)
+                extra.pop("source", None)
+            else:
+                done = bool(st.get("done") or marker == "+")
             extra["order_defaults"] = {"order_date": today.isoformat(), "estimated_delivery_days": 15}
             extra["animal_order"] = st if st.get("animal_tracking") is True else None
             if st.get("animal_tracking"):
@@ -1107,25 +1253,36 @@ def build_stepper(
         elif no == 9:
             done = bool(report["draft_delivered"])
             due = report["draft_due_date"]
-            if done:
+            if report["delivery_note_conflict"]:
+                done = False
+                due = None
+                done_at = None
+                done_by = None
+                extra.pop("marker", None)
+                unconf_dt = report.get("excel_unconfirmed_draft_date")
+                owner_lbl = "ÇY / QA" if report.get("delivery_note_conflict_owner") == "SD_QA" else "Satış"
+                extra["status_note"] = (
+                    f"Teyit bekliyor{f' · Excel U: {unconf_dt:%d.%m.%Y}' if unconf_dt else ''} ({owner_lbl} teyidi gerekli)"
+                )
+            elif done:
                 done_at = report["draft_delivered_date"].isoformat() if report["draft_delivered_date"] else done_at
-                if report["draft_delivery_source"] == "excel":
-                    done_by = done_by or "Excel kaydı (doğrulandı)"
-                    extra["source"] = "excel"
-                    if extra.get("marker") == "-":
-                        extra.pop("marker", None)
-                elif report["draft_delivery_source"] == "user_confirmed":
-                    done_by = done_by or report.get("note_conflict_confirmed_by") or "Kullanıcı teyidi"
-                    extra["source"] = "user_confirmed"
-                    if extra.get("marker") == "-":
-                        extra.pop("marker", None)
+                done_by = done_by or report.get("draft_delivery_source_label") or "Excel U kaydı"
+                if report["draft_delivery_source"]:
+                    extra["source"] = report["draft_delivery_source"]
+                if extra.get("marker") == "-":
+                    extra.pop("marker", None)
         elif no == 10:
-            done = bool(st.get("done") or marker == "+")
+            step10_undone = bool(st.get("undone") is True)
+            done = bool(not step10_undone and (st.get("done") or marker == "+" or report.get("payment_completed")))
+            if done and report.get("payment_completed") and not done_by:
+                done_by = "Ödeme durumu (Ödeme yapıldı.)"
             if sample.payment_status:
                 extra["payment_status"] = sample.payment_status
         else:
             done = bool(st.get("done") or marker == "+")
-        if st.get("source") == "excel" and not (no == 9 and done and report["draft_delivery_source"] == "excel") and not (no == 11 and done and report["final_delivery_source"] == "excel"):
+        if done and extra.get("marker") == "-":
+            extra.pop("marker", None)
+        if st.get("source") == "excel" and no not in (3, 7, 8, 9, 10, 11):
             done_at, done_by = st.get("done_at"), st.get("done_by")
             extra["source"] = "excel"
         step_overdue = (
@@ -1135,6 +1292,7 @@ def build_stepper(
             no in perms["workflow_steps"]
             and sd["kind"] in ("manual", "auto_or_manual")
             and not (no == 4 and bool(sample.lab_arrival_date))
+            and not (no == 9 and report["delivery_note_conflict"])
             and not (no == 9 and done and report["draft_delivery_source"] == "excel")
         )
         out.append(
@@ -1235,7 +1393,14 @@ def serialize_sample(
     ongoing_phase = None
     ongoing_phase_label = None
     if status == "ONGOING":
-        if report["draft_delivered"] and not report["final_sent"]:
+        if report["delivery_note_conflict"]:
+            ongoing_phase = "CONFIRMATION_PENDING"
+            ongoing_phase_label = (
+                "ÇY / QA teyidi bekleniyor"
+                if report.get("delivery_note_conflict_owner") == "SD_QA"
+                else "Satış teyidi bekleniyor"
+            )
+        elif report["draft_delivered"] and not report["final_sent"]:
             if report["customer_approved"]:
                 ongoing_phase = "CUSTOMER_APPROVED"
                 ongoing_phase_label = "Müşteri onayladı · Final bekleniyor"
@@ -1244,7 +1409,7 @@ def serialize_sample(
                 ongoing_phase_label = "Müşteri incelemesinde"
         else:
             end_ref = s.experiment_end_date or s.planned_end
-            if end_ref and end_ref < today:
+            if end_ref and end_ref < today and not report["has_date_inconsistency"]:
                 ongoing_phase = "IN_REPORTING_QA"
                 ongoing_phase_label = "Rapor / QA Bekliyor"
             else:
@@ -1256,19 +1421,34 @@ def serialize_sample(
     )
 
     sp_info = resolve_sponsor_agreement_info(s)
-    ag_dt = s.study_agreement_date or sp_info["agreement_date"]
+    ag_dt = sp_info["agreement_date"]
     commit_dt = sp_info["commitment_date"]
     commit_note = sp_info["commitment_note"]
-    is_contract_deadline_exceeded = bool(
-        status not in ("COMPLETED", "CANCELLED")
-        and commit_dt is not None
-        and (
+    contract_commitment_excluded = bool(sp_info.get("contract_commitment_excluded"))
+
+    contract_deadline_status: Optional[str] = None
+    is_contract_deadline_exceeded = False
+    contract_deadline_passed_while_payment_hold = False
+    if status not in ("COMPLETED", "CANCELLED") and commit_dt is not None:
+        draft_breached_commit = bool(
             (draft_dt is not None and draft_dt > commit_dt)
             or (draft_due_dt is not None and not report["draft_delivered"] and draft_due_dt > commit_dt)
             or (final_dt is not None and final_dt > commit_dt)
-            or (today > commit_dt)
         )
-    )
+        date_passed = bool(today > commit_dt)
+        if draft_breached_commit:
+            contract_deadline_status = "EXCEEDED"
+            is_contract_deadline_exceeded = True
+        elif date_passed:
+            if report["final_payment_hold"] and report["draft_delivered"]:
+                contract_deadline_status = "PASSED_WHILE_AWAITING_PAYMENT"
+                contract_deadline_passed_while_payment_hold = True
+            else:
+                contract_deadline_status = "EXCEEDED"
+                is_contract_deadline_exceeded = True
+        else:
+            contract_deadline_status = "ON_TRACK"
+
     if is_contract_deadline_exceeded:
         msg = f"Sözleşme termini aşılıyor (Taahhüt: {commit_dt:%d.%m.%Y})"
         if msg not in reasons:
@@ -1305,7 +1485,11 @@ def serialize_sample(
         "study_agreement_date": ag_dt.isoformat() if ag_dt else None,
         "contract_commitment_date": commit_dt.isoformat() if commit_dt else None,
         "contract_commitment_note": commit_note,
+        "contract_commitment_excluded": contract_commitment_excluded,
+        "contract_deadline_status": contract_deadline_status,
+        "contract_deadline_passed_while_payment_hold": contract_deadline_passed_while_payment_hold,
         "is_contract_deadline_exceeded": is_contract_deadline_exceeded,
+        "date_inconsistency_warnings": report["date_inconsistency_warnings"],
         "expected_arrival_date": s.expected_arrival_date.isoformat() if s.expected_arrival_date else None,
         "sample_status": s.sample_status,
         "test_item_code": s.test_item_code,
@@ -1358,6 +1542,7 @@ def serialize_sample(
             "draft_delivered": report["draft_delivered"],
             "draft_delivered_date": draft_dt.isoformat() if draft_dt else None,
             "draft_delivery_source": report["draft_delivery_source"],
+            "draft_delivery_source_label": report["draft_delivery_source_label"],
             "draft_due_date": draft_due_dt.isoformat() if draft_due_dt else None,
             "draft_due_source": report.get("draft_due_source"),
             "draft_delivery_variance_days": report.get("draft_delivery_variance_days"),
@@ -1371,12 +1556,19 @@ def serialize_sample(
             "final_payment_hold_source": report["final_payment_hold_source"],
             "final_payment_hold_note": report["final_payment_hold_note"],
             "delivery_note_conflict": report["delivery_note_conflict"],
+            "delivery_note_conflict_owner": report["delivery_note_conflict_owner"],
             "delivery_note_conflict_reason": report["delivery_note_conflict_reason"],
+            "excel_unconfirmed_draft_date": (
+                report["excel_unconfirmed_draft_date"].isoformat()
+                if report.get("excel_unconfirmed_draft_date")
+                else None
+            ),
             "note_conflict_resolved": report["note_conflict_resolved"],
             "note_conflict_confirmed_by": report["note_conflict_confirmed_by"],
             "note_conflict_confirmed_at": report["note_conflict_confirmed_at"],
             "source_note_excerpt": report["source_note_excerpt"],
             "draft_confirmed_by_note": report["draft_confirmed_by_note"],
+            "date_inconsistency_warnings": report["date_inconsistency_warnings"],
             "final_sent": report["final_sent"],
             "final_sent_date": final_dt.isoformat() if final_dt else None,
             "final_delivery_source": report["final_delivery_source"],
@@ -1441,11 +1633,15 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
             1 for i in items
             if i["status"] == "ONGOING" and i.get("ongoing_phase") in ("CUSTOMER_REVIEW", "CUSTOMER_APPROVED")
         ),
+        "ongoing_confirmation_pending": sum(
+            1 for i in items if i["status"] == "ONGOING" and i.get("ongoing_phase") == "CONFIRMATION_PENDING"
+        ),
         "ongoing_overdue_draft": sum(1 for i in items if i.get("is_draft_report_overdue")),
         "consumables_pending": sum(1 for i in items if i.get("animal_status_code") == "CONSUMABLES_PENDING"),
         "quarantine_count": sum(1 for i in items if i.get("animal_status_code") == "QUARANTINE"),
         "animal_reuse_count": sum(1 for i in items if i.get("animal_status_code") == "ANIMAL_REUSE"),
         "contract_deadline_exceeded": sum(1 for i in items if i.get("is_contract_deadline_exceeded")),
+        "contract_passed_awaiting_payment": sum(1 for i in items if i.get("contract_deadline_passed_while_payment_hold")),
         "completed": sum(1 for i in items if i["status"] == "COMPLETED"),
         "cancelled": sum(1 for i in items if i["status"] == "CANCELLED"),
         "overdue": sum(1 for i in items if i["is_overdue"]),

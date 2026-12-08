@@ -9,15 +9,25 @@ from app.services import sample_service as samples
 def tracking_permissions(user):
     permissions = samples.sample_permissions(user)
     screens = getattr(user, "screen_permissions", {}) or {}
+    samples_access = screens.get("samples", "WRITE")
     planning = screens.get("planning", "WRITE")
     admin = has_role(user, *samples.SUPER_ROLES)
     prepares = not permissions["is_read_only"] and (admin or has_role(user, "PLAN_PREPARER"))
+    is_qa = has_role(user, "QA")
+    can_confirm_sd_qa = bool(
+        admin
+        or (samples_access == "WRITE" and has_role(user, "STUDY_DIRECTOR"))
+        or (samples_access != "NONE" and is_qa)
+    )
     permissions.update(
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
+        can_confirm_sales_delivery=bool(permissions["can_edit_sales"]),
+        can_confirm_sd_qa_delivery=can_confirm_sd_qa,
         can_plan=prepares and planning == "WRITE",
         can_preview=planning != "NONE" and (admin or has_role(user, "PLAN_PREPARER", "TFM", "STUDY_DIRECTOR")),
         scoped_sd_id=user.id if not admin and has_role(user, "STUDY_DIRECTOR") else None,
+        scoped_qa_id=user.id if not admin and is_qa and not has_role(user, "STUDY_DIRECTOR") else None,
         actor_id=user.id,
         plan_signature_roles=[
             key for key, role in (("CY", "STUDY_DIRECTOR"), ("KG", "QA"))
@@ -42,20 +52,28 @@ def _owns_director_assignment(db, sample, study, actor_id):
 
 def permissions_for_sample(db, sample, permissions):
     signatures = list(permissions["plan_signature_roles"])
-    if not signatures and permissions["scoped_sd_id"] is None:
+    if not signatures and permissions["scoped_sd_id"] is None and permissions.get("scoped_qa_id") is None:
         return permissions
     result = {**permissions, "plan_signature_roles": signatures}
     study = samples.find_study(db, sample.study_code)
     actor = permissions["actor_id"]
-    if ("CY" in signatures or permissions["scoped_sd_id"] is not None) and not _owns_director_assignment(db, sample, study, actor):
+    owns_sd = True
+    if "CY" in signatures or permissions["scoped_sd_id"] is not None:
+        owns_sd = _owns_director_assignment(db, sample, study, actor)
+    if ("CY" in signatures or permissions["scoped_sd_id"] is not None) and not owns_sd:
         if "CY" in signatures:
             signatures.remove("CY")
         if permissions["scoped_sd_id"] is not None:
             result["workflow_steps"] = [n for n in permissions["workflow_steps"] if n not in (2, 3, 9)]
             result["approval_roles"] = [key for key in permissions["approval_roles"] if key != "CY"]
             result["can_edit_draft_report_dates"] = bool(result.get("can_assign_planning")) or (9 in result["workflow_steps"])
-    if "KG" in signatures and study is not None and study.qa_officer_id not in (None, actor):
-        signatures.remove("KG")
+            if not result.get("can_assign_planning") and not permissions.get("scoped_qa_id"):
+                result["can_confirm_sd_qa_delivery"] = False
+    if study is not None and study.qa_officer_id not in (None, actor):
+        if "KG" in signatures:
+            signatures.remove("KG")
+        if permissions.get("scoped_qa_id") is not None and not owns_sd:
+            result["can_confirm_sd_qa_delivery"] = False
     return result
 
 
@@ -86,6 +104,8 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     if kwargs.get("detailed", True):
         result["sample_permissions"] = {
             "can_edit_draft_report_dates": bool(permissions.get("can_edit_draft_report_dates")),
+            "can_confirm_sales_delivery": bool(permissions.get("can_confirm_sales_delivery")),
+            "can_confirm_sd_qa_delivery": bool(permissions.get("can_confirm_sd_qa_delivery")),
         }
     for step in result.get("workflow", []):
         allowed = permissions_for_step(permissions, step["no"])["approval_roles"]
