@@ -14,6 +14,7 @@ from app.models.study import Study
 from app.models.user import User
 from app.services import document_parser, sample_service
 from app.services import test_catalog_matcher as tcm
+from app.services.sample_document_state import assign_sample_template
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
 from app.utils.file_security import validate_and_sanitize_upload
 
@@ -199,12 +200,12 @@ def apply_document_autofill(
     )
     if not plan_locked and (auth_tests or auth_tests.selection_issue):
         if template_resolution.get("auto_bind") and template_resolution.get("matched_template_code"):
-            sample.template_code = template_resolution["matched_template_code"]
+            assign_sample_template(sample, template_resolution["matched_template_code"])
         elif template_resolution.get("status") in (
             tcm.STATUS_TEMPLATE_NOT_READY,
             tcm.STATUS_CONFIRMATION_REQUIRED,
         ):
-            sample.template_code = None
+            assign_sample_template(sample, None)
 
     sample.document_autofill = {
         "at": datetime.utcnow().isoformat(timespec="seconds"),

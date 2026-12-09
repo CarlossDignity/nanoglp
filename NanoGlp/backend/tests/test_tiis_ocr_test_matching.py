@@ -85,7 +85,7 @@ class TestCatalogMatcherUnitTests(unittest.TestCase):
                 self.assertEqual(m["status"], "TEMPLATE_NOT_READY")
                 self.assertEqual(m["status_label"], "Planlama şablonu hazır değil")
 
-    def test_sensitization_and_cytotoxicity_recognized_but_not_ready(self):
+    def test_sensitization_is_unready_and_cytotoxicity_can_be_planned_as_draft(self):
         sens = tcm.match_test_to_catalog(name="Sensitizasyon Testi", sub_method=None, standard="ISO 10993-10", strict_standard=True)
         self.assertEqual(sens["test_key"], "ISO_10993_10_SENS")
         self.assertEqual(sens["catalog_template_code"], "ISO_10993_10_SENS")
@@ -96,7 +96,7 @@ class TestCatalogMatcherUnitTests(unittest.TestCase):
         cyto = tcm.match_test_to_catalog(name="İn Vitro Sitotoksisite Testi", sub_method=None, standard="ISO 10993-5", strict_standard=True)
         self.assertEqual(cyto["test_key"], "ISO_10993_5_CYTO")
         self.assertEqual(cyto["catalog_template_code"], "ISO_10993_5_CYTO")
-        self.assertFalse(cyto["template_ready"])
+        self.assertTrue(cyto["template_ready"])
 
     def test_intracutaneous_with_wrong_or_missing_standard_does_not_auto_bind_in_strict_mode(self):
         wrong = tcm.match_test_to_catalog(name="İrritasyon Testi", sub_method="İntrakütanöz", standard="ISO 10993-10", strict_standard=True)
@@ -107,11 +107,13 @@ class TestCatalogMatcherUnitTests(unittest.TestCase):
         self.assertFalse(missing["template_ready"])
 
     def test_infer_template_code_never_maps_skin_exposure_or_bare_irritation_to_ic(self):
-        self.assertIsNone(ss.infer_template_code("İrritasyon Testi – Deri Maruziyeti · ISO 10993-23"))
-        self.assertIsNone(ss.infer_template_code("İrritasyon Testi - Oküler - ISO 10993-23"))
-        self.assertIsNone(ss.infer_template_code("İrritasyon Testi - ISO 10993-23"))
-        self.assertEqual(ss.infer_template_code("İntrakütanöz Reaktivite Testi — ISO 10993-23"), "ISO_10993_23_IC")
-        self.assertEqual(ss.infer_template_code("Sensitizasyon Testi — ISO 10993-10"), "ISO_10993_10_SENS")
+        from app.services.sample_document_state import infer_sample_template_code
+
+        self.assertIsNone(infer_sample_template_code("İrritasyon Testi – Deri Maruziyeti · ISO 10993-23"))
+        self.assertIsNone(infer_sample_template_code("İrritasyon Testi - Oküler - ISO 10993-23"))
+        self.assertIsNone(infer_sample_template_code("İrritasyon Testi - ISO 10993-23"))
+        self.assertEqual(infer_sample_template_code("İntrakütanöz Reaktivite Testi — ISO 10993-23"), "ISO_10993_23_IC")
+        self.assertEqual(infer_sample_template_code("Sensitizasyon Testi — ISO 10993-10"), "ISO_10993_10_SENS")
 
     def test_multi_test_resolution_ambiguity_and_tie_breakers(self):
         two_tests = [
@@ -485,6 +487,35 @@ class TiisOcrEndToEndIntegrationTests(unittest.TestCase):
         self.assertEqual(sched.status_code, 200, sched.text)
         self.assertEqual(sched.json()["study_code"], "GLP2026-083")
         self.assertEqual(len(sched.json()["steps"]), 6)
+
+    def test_cytotoxicity_tiis_is_routed_to_draft_only_and_not_to_ic(self):
+        sample = self._create_sample("SYNTH-TIIS-CYTO")
+        base = f"/api/v1/samples/{sample.id}"
+        pdf = _make_pdf([(600, 420, "Fixture TIIS")])
+        ocr = {"doc_category": "TIIS_FORM", "requested_tests": [{
+            "name": "In Vitro Sitotoksisite",
+            "standard": "ISO 10993-5",
+            "source_page": 1,
+            "mark_status": "CHECKED",
+        }]}
+        with patch.object(dp, "_llm_call", return_value=ocr):
+            uploaded = self.client.post(f"{base}/documents", files=[("files", ("cyto.pdf", pdf, "application/pdf"))])
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        current = uploaded.json()["sample"]
+        self.assertEqual(current["template_code"], "ISO_10993_5_CYTO")
+        self.assertEqual(current["protocol_readiness"]["lifecycle_status"], "DRAFT_TEST_MODE")
+        self.assertEqual(self.db.query(Study).count(), 0)
+        start = {"sample_id": sample.id, "acclimatization_start_date": "2029-02-05",
+                 "study_director_id": self.people["ezgi"].id}
+        wrong = self.client.post("/api/v1/planning/preview-schedule", json={**start, "template_code": "ISO_10993_23_IC"})
+        self.assertEqual(wrong.status_code, 422, wrong.text)
+        draft = self.client.post("/api/v1/planning/schedule-study", json=start)
+        self.assertEqual(draft.status_code, 200, draft.text)
+        scheduled = self.db.get(Study, draft.json()["study_id"])
+        self.assertEqual(scheduled.template_code, "ISO_10993_5_CYTO")
+        self.assertEqual(scheduled.status, StudyStatus.DRAFT)
+        approval = self.client.post(f"/api/v1/planning/studies/{draft.json()['study_id']}/approve")
+        self.assertEqual(approval.status_code, 409, approval.text)
 
     def test_unreadable_checkbox_mark_goes_to_confirmation_and_never_binds_template(self):
         sample = self._create_sample("GLP2026-084")

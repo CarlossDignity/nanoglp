@@ -528,6 +528,14 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     Eksik kaynaklara bağlı alanlar Word'de `TBD` bırakılır; referans çalışmanın eski sonuçları,
     yorumları ve değişiklik izleri yeni belgeye taşınmaz.
     """
+    from app.services.protocol_registry import require_protocol_capability
+
+    require_protocol_capability(
+        study,
+        "draft_report_docx",
+        action_label="Taslak Rapor (.docx) üretimi",
+        status_code=409,
+    )
     if not DRAFT_REPORT_TEMPLATE_PATH.exists():
         return build_weight_section(study.study_code, filename, rows or [])
 

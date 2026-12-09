@@ -88,11 +88,20 @@ _TFM_ONLY_FIELD_KEYS = {"management_name", "tfm_name", "tfm_signature_date"}
 
 
 def get_study(db: Session, study_id: int) -> Study:
+    from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
+
     study = db.get(Study, study_id)
     if not study:
         raise HTTPException(404, "Çalışma bulunamadı.")
-    if study.template_code != INTRACUTANEOUS_CODE:
-        raise HTTPException(422, "FM ham veri çıktı akışı bu aşamada intrakütanöz çalışmalar için açık.")
+    try:
+        require_protocol_capability(
+            study,
+            "fm084_legacy_routes",
+            action_label="FM.084 / İntrakütanöz ham veri akışı",
+            status_code=422,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
     return study
 
 
@@ -386,8 +395,12 @@ def export_study_draft_report(
     user: User = Depends(require_management_write),
 ):
     study = get_study(db, study_id)
-    if not is_pilot_template(study.template_code):
-        raise HTTPException(422, PILOT_TEMPLATE_UNAVAILABLE)
+    from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
+
+    try:
+        require_protocol_capability(study, "draft_report_docx", action_label="Taslak rapor (Draft Report) alma", status_code=409)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
     from app.services import raw_data_verification as raw_verif
 
     if raw_verif.is_dual_entry_study(db, study):
@@ -590,8 +603,12 @@ def export_fm084(
     user: User = Depends(require_management_write),
 ):
     study = get_study(db, study_id)
-    if not is_pilot_template(study.template_code):
-        raise HTTPException(422, PILOT_TEMPLATE_UNAVAILABLE)
+    from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
+
+    try:
+        require_protocol_capability(study, "draft_report_docx", action_label="Taslak rapor (Draft Report) alma", status_code=409)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
     from app.services import raw_data_verification as raw_verif
 
     source = source_query(db, study_id).filter(Document.id == document_id).first()

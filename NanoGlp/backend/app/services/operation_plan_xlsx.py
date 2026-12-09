@@ -134,6 +134,23 @@ def export_operation_plan(
             for day in acclimatization_observation_days(observation_start, min(end, application_date)):
                 daily_checks[day].append((study, (day - application_date).days))
 
+    from app.services.protocol_registry import resolve_protocol
+
+    scoped_studies = list({step.study for step in steps if step.study is not None})
+    has_ic_scope = bool(day_zero) or any(
+        (getattr(st, "template_code", None) or INTRACUTANEOUS_CODE) == INTRACUTANEOUS_CODE
+        for st in scoped_studies
+    )
+    has_provisional_scope = any(
+        resolve_protocol(st).schedule_mode == "DRAFT_PROVISIONAL"
+        for st in scoped_studies
+    )
+    day_note_parts = ["Saatler: Europe/Istanbul (UTC+03:00). Yalnız planlanan saatler gösterilir, gerçekleşmeler dahil değildir."]
+    if has_ic_scope:
+        day_note_parts.append("İntrakütanöz Gün 0, uygulama tarihidir.")
+    if has_provisional_scope:
+        day_note_parts.append("Taslak modundaki testlerin sabit görev günleri henüz teyit aşamasındadır.")
+
     wb = Workbook()
     ws = wb.active
     ws.title = "Operasyon Planı"
@@ -142,9 +159,10 @@ def export_operation_plan(
         title_prefix,
         f"Dönem: {start.isoformat()} – {(end - timedelta(days=1)).isoformat()} (dahil)",
         f"Çalışma filtresi: {study_code if study_code is not None else 'Tüm çalışmalar'}",
-        "Saatler: Europe/Istanbul (UTC+03:00). Yalnız planlanan saatler gösterilir, gerçekleşmeler dahil değildir. İntrakütanöz Gün 0, uygulama tarihidir.",
+        " ".join(day_note_parts),
         "Gece/hafta sınırını aşan görevler günlere bölünür; süre [başlangıç, bitiş) aralığına aittir.",
-        "Süre planlanan göreve aittir, cihaz rezervasyonu eklenmez. İptal kayıtları dahil değildir. Günlük aklimatizasyon gözleminin saati ve personeli ayrıca belirlenir.",
+        "Süre planlanan göreve aittir, cihaz rezervasyonu eklenmez. İptal kayıtları dahil değildir."
+        + (" Günlük aklimatizasyon gözleminin saati ve personeli ayrıca belirlenir." if has_ic_scope else ""),
     ]
     for row, value in enumerate(meta, 1):
         ws.cell(row, 1, value)

@@ -14,7 +14,6 @@ from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User, UserRole, user_role_codes
 from app.utils.security import is_yigit_kadir
 from app.utils.facility_time import FACILITY_TZ, facility_today
-from app.services import test_catalog_matcher as tcm
 from app.services.capacity_service import get_auto_schedule_notice, require_available_manual_start
 from app.services.templates import (
     DEFAULT_TEMPLATE_CODE,
@@ -24,10 +23,6 @@ from app.services.templates import (
     is_pilot_template,
     resolve_template_code,
 )
-
-
-class TemplateResolutionError(ValueError):
-    """Raised when a sample's template is not ready or awaits confirmation before planning."""
 
 SUPER_ROLES = {"SYSADMIN", "ADMIN"}
 PLAN_ROLES = {"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR"}
@@ -133,59 +128,28 @@ def parse_date_any(v: Any) -> Optional[date]:
     return None
 
 
+_TEMPLATE_PATTERNS = (
+    (r"(6\s*ay|26\s*hafta|26\s*week|6\s*month|180\s*gun).*implant|implant.*(6\s*ay|26\s*hafta|26\s*week|6\s*month|180\s*gun)", "ISO_10993_6_IMP_26W"),
+    (r"(3\s*ay|13\s*hafta|13\s*week|3\s*month|90\s*gun).*implant|implant.*(3\s*ay|13\s*hafta|13\s*week|3\s*month|90\s*gun)", "ISO_10993_6_IMP_13W"),
+    (r"implant", "ISO_10993_6_IMP"),
+    (r"pirojen|pyrogen|usp\s*151", "ISO_10993_11_PYRO"),
+    (r"hemol", "ISO_10993_4_HEMO"),
+    (r"subkronik|subchronic|(90\s*gun|13\s*hafta).*(toks|sistemik)|(toks|sistemik).*(90\s*gun|13\s*hafta)", "ISO_10993_11_SUBCHRONIC"),
+    (r"subakut|subacute|(14\s*gun|28\s*gun).*(toks|sistemik)|(toks|sistemik).*(14\s*gun|28\s*gun)", "ISO_10993_11_SUBACUTE"),
+    (r"intrakut|intracut|intradermal|irritasyon|irritation|reaktivite|reactivity|oral\s*mukoza|okuler|ocular", "ISO_10993_23_IC"),
+    (r"sitotoks|cytotox|in\s*vitro", "ISO_10993_5_CYTO"),
+    (r"sensiti|hassas|gpmt|maximi", "ISO_10993_10_SENS"),
+    (r"sistemik|systemic|\b(akut|acute)\b|vivoacute", "ISO_10993_11_ACUTE"),
+    (r"fiziksel|kimyasal|monogram|monograf|kalinti|tayin", "PHYS_CHEM_MONO"),
+)
+
+
 def infer_template_code(text: Optional[str]) -> Optional[str]:
-    if not text or not str(text).strip():
-        return None
-    matched = tcm.match_test_to_catalog(name=text, strict_standard=False)
-    return matched["catalog_template_code"]
-
-
-def resolve_sample_document_state(
-    db: Session,
-    sample: SampleRecord,
-    study: Optional[Study] = None,
-    dossier_docs: Optional[List[Any]] = None,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """
-    Derive fresh document-extracted tests and strict template resolution for a SampleRecord.
-    Reads live dossier Documents when available (preventing stale drawer data after document delete/reparse),
-    falling back to sample.document_autofill only when no Document rows exist for synthetic fixtures.
-    """
-    docs_loaded = dossier_docs
-    if docs_loaded is None:
-        if sample.study_code:
-            from app.models.document import Document
-
-            docs_loaded = (
-                db.query(Document)
-                .filter(Document.dossier_key == sample.study_code)
-                .order_by(Document.uploaded_at.desc(), Document.id.desc())
-                .all()
-            )
-        else:
-            docs_loaded = []
-
-    doc_tests, doc_mappings = tcm.extract_authoritative_dossier_tests(docs_loaded)
-    if not doc_tests and not docs_loaded and isinstance(sample.document_autofill, dict):
-        # Preserve synthetic/fixture autofill tests only if not tied to deleted Document IDs.
-        source_docs = sample.document_autofill.get("source_documents") or []
-        saved_tests = sample.document_autofill.get("requested_tests") or []
-        if saved_tests and not source_docs:
-            doc_tests = tcm.deduplicate_requested_tests(
-                [e for e in (tcm.enrich_requested_test(rt) for rt in saved_tests) if e is not None]
-            )
-
-    locked = tcm.is_study_plan_locked(db, sample, study)
-    resolution = tcm.resolve_sample_template_match(
-        sample_study_code=sample.study_code,
-        sample_requested_analysis=sample.requested_analysis,
-        sample_template_code=sample.template_code,
-        document_tests=doc_tests,
-        study_code_mappings=doc_mappings,
-        study=study,
-        locked_by_approved_plan=locked,
-    )
-    return doc_tests, resolution
+    t = norm_key(text)
+    for pattern, code in _TEMPLATE_PATTERNS:
+        if re.search(pattern, t):
+            return code
+    return None
 
 
 def find_study(db: Session, code: str) -> Optional[Study]:
@@ -1200,6 +1164,19 @@ def build_stepper(
     wf = _wf(sample)
     report = report_state or resolve_report_delivery_state(None, sample, study, today=today)
     start, end = sample.planned_start, sample.planned_end
+    from app.services.protocol_registry import resolve_protocol
+
+    stepper_proto_code = (
+        (study.template_code if study is not None and study.template_code else None)
+        or sample.template_code
+        or infer_template_code(sample.requested_analysis)
+    )
+    try:
+        stepper_proto = resolve_protocol(stepper_proto_code) if stepper_proto_code else resolve_protocol(None)
+    except Exception:
+        stepper_proto = resolve_protocol(None)
+    is_in_vitro_no_animals = not bool(stepper_proto.capabilities.get("uses_animals", True))
+
     out: List[Dict[str, Any]] = []
     for sd in WORKFLOW_STEPS:
         no, st = sd["no"], wf.get(str(sd["no"]), {})
@@ -1211,6 +1188,9 @@ def build_stepper(
             extra["marker"] = marker
         if abroad:
             extra["abroad"] = True
+        if no in (2, 3) and is_in_vitro_no_animals:
+            extra["not_applicable"] = True
+            extra["status_note"] = "In Vitro çalışma — hayvan/etik kurul adımı uygulanmaz"
         if no == 3:
             is_bogus_excel_expected = bool(
                 st.get("source") == "excel"
@@ -1255,6 +1235,17 @@ def build_stepper(
             else:
                 done = bool(_approvals_done(st) or st.get("done") or marker == "+")
                 due = start
+            step_sign_allowed = (
+                bool(stepper_proto.capabilities.get("sample_workflow_final_sign", True))
+                if no == 11
+                else bool(stepper_proto.capabilities.get("sample_workflow_plan_sign", True))
+            )
+            if not step_sign_allowed and not done:
+                extra["status_note"] = (
+                    "Bu protokol için onay adımları GLP Çalışmaları → Onaylar sekmesinden izlenir (teyit bekleyen taslak/hazır değil durumu)."
+                    if no == 6
+                    else "Bu protokol için final rapor serbest bırakma ve gönderim onayı henüz açılmamıştır."
+                )
             extra["approvals"] = [
                 {
                     "key": k,
@@ -1264,7 +1255,7 @@ def build_stepper(
                     "by": (ap.get(k) or {}).get("by"),
                     "at": (ap.get(k) or {}).get("at"),
                     "signed_on": approval_facility_date(ap.get(k)),
-                    "can_sign": k in perms["approval_roles"],
+                    "can_sign": step_sign_allowed and (k in perms["approval_roles"]),
                 }
                 for k, v in APPROVAL_ROLES.items()
             ]
@@ -1403,7 +1394,6 @@ def serialize_sample(
     detailed: bool = True,
     sync_schedule_dates: bool = True,
     today: Optional[date] = None,
-    dossier_docs: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
     today = today or facility_today()
     study = find_study(db, s.study_code)
@@ -1416,25 +1406,11 @@ def serialize_sample(
     reasons = overdue_reasons(s, status, stepper, today=today)
     end = s.planned_end
 
-    doc_tests, template_resolution = resolve_sample_document_state(db, s, study=study, dossier_docs=dossier_docs)
-
     anim_info = classify_animal_consumable_status(s.animal_consumable_status)
     q_days = anim_info["quarantine_days"]
-    tat_tpl_code = (
-        template_resolution.get("matched_template_code")
-        or template_resolution.get("catalog_template_code")
-        or (
-            resolve_template_code(s.template_code)
-            if (s.template_code and template_resolution.get("status") == tcm.STATUS_UNSET)
-            else None
-        )
-    )
-    tpl = TEMPLATES.get(tat_tpl_code) if tat_tpl_code else None
-    effective_tat_days = (
-        (tpl.tat_with_quarantine_days if anim_info["requires_quarantine"] else tpl.tat_without_quarantine_days)
-        if tpl is not None
-        else None
-    )
+    tpl_code = resolve_template_code(s.template_code) or infer_template_code(s.requested_analysis) or DEFAULT_TEMPLATE_CODE
+    tpl = TEMPLATES.get(tpl_code) or TEMPLATES[DEFAULT_TEMPLATE_CODE]
+    effective_tat_days = tpl.tat_with_quarantine_days if anim_info["requires_quarantine"] else tpl.tat_without_quarantine_days
 
     draft_dt = report["draft_delivered_date"]
     draft_due_dt = report["draft_due_date"]
@@ -1519,6 +1495,23 @@ def serialize_sample(
     if not contacts_out and (sp_info["person"] or sp_info["email"]):
         contacts_out = [{"name": sp_info["person"] or "", "email": sp_info["email"] or ""}]
 
+    from app.services.protocol_registry import build_readiness_payload, resolve_protocol
+
+    resolved_proto_code = (
+        (study.template_code if study is not None and study.template_code else None)
+        or s.template_code
+        or infer_template_code(s.requested_analysis)
+    )
+    resolved_proto_ver = (study.template_version if study is not None else None) or s.template_version
+    try:
+        proto_readiness = (
+            build_readiness_payload(resolved_proto_code, template_version=resolved_proto_ver)
+            if resolved_proto_code
+            else None
+        )
+    except Exception:
+        proto_readiness = None
+
     data = {
         "id": s.id,
         "serial_no": s.serial_no,
@@ -1526,6 +1519,8 @@ def serialize_sample(
         "test_laboratory": s.test_laboratory,
         "study_code": s.study_code,
         "template_code": s.template_code,
+        "template_version": resolved_proto_ver or (proto_readiness["template_version"] if proto_readiness else None),
+        "protocol_readiness": proto_readiness,
         "requested_analysis": s.requested_analysis,
         "test_item_name": s.test_item_name,
         "billing_company": s.billing_company,
@@ -1564,8 +1559,6 @@ def serialize_sample(
         "extraction_polar": s.extraction_polar,
         "extraction_non_polar": s.extraction_non_polar,
         "document_autofill": s.document_autofill,
-        "document_requested_tests": doc_tests,
-        "template_resolution": template_resolution,
         "study_director_name": s.study_director_name,
         "study_director_id": sd_user.id if sd_user else None,
         "payment_status": s.payment_status,
@@ -1579,7 +1572,15 @@ def serialize_sample(
         "legacy_archive": bool((s.workflow or {}).get("_legacy_archive")),
         "legacy_ongoing": bool((s.workflow or {}).get("_legacy_ongoing")),
         "study": (
-            {"id": study.id, "status": study.status.value, "has_schedule": has_schedule} if study is not None else None
+            {
+                "id": study.id,
+                "status": study.status.value,
+                "has_schedule": has_schedule,
+                "template_code": study.template_code,
+                "template_version": study.template_version,
+            }
+            if study is not None
+            else None
         ),
         "dates": {
             "start": s.planned_start.isoformat() if s.planned_start else None,
@@ -1841,25 +1842,23 @@ def plan_sample(
     if start_date is None:
         raise ValueError("Deney başlangıç tarihi seçilmelidir.")
 
-    _doc_tests, tpl_res = resolve_sample_document_state(db, sample, study=study)
-    if tpl_res["status"] == tcm.STATUS_CONFIRMATION_REQUIRED:
-        raise TemplateResolutionError(tpl_res.get("reason") or tcm.LABEL_CONFIRMATION_REQUIRED)
-    if tpl_res["status"] == tcm.STATUS_TEMPLATE_NOT_READY:
-        raise TemplateResolutionError(tpl_res.get("reason") or PILOT_TEMPLATE_UNAVAILABLE)
+    from app.services.protocol_registry import require_protocol_capability, resolve_protocol
 
-    tpl_code = (
-        tpl_res.get("matched_template_code")
-        or resolve_template_code(sample.template_code)
+    proto_code = (
+        (study.template_code if study is not None and study.template_code else None)
+        or sample.template_code
         or infer_template_code(sample.requested_analysis)
         or DEFAULT_TEMPLATE_CODE
     )
-    if (
-        not is_pilot_template(tpl_code)
-        or (study is not None and not is_pilot_template(study.template_code))
-    ):
-        raise TemplateResolutionError(PILOT_TEMPLATE_UNAVAILABLE)
-    if tpl_code not in TEMPLATES:
-        tpl_code = DEFAULT_TEMPLATE_CODE
+    proto_ver = (study.template_version if study is not None else None) or sample.template_version
+    proto_spec = require_protocol_capability(
+        proto_code,
+        "draft_schedule",
+        template_version=proto_ver,
+        action_label="Taslak takvim oluşturma",
+        status_code=409,
+    )
+    tpl_code = proto_spec.template_code
     tpl = get_template(tpl_code, db=db)
 
     require_available_manual_start(db, tpl.code, start_date)
@@ -1880,6 +1879,7 @@ def plan_sample(
     item_name = sample.test_item_name or "BELİRTİLMEDİ — SD tarafından girilecek"
     fields = dict(
         template_code=tpl.code,
+        template_version=proto_spec.template_version,
         title=f"{tpl.standard} {tpl.title} — {item_name} ({sample.study_code})",
         test_type=sample.requested_analysis or tpl.title,
         guideline=tpl.standard,
@@ -1918,9 +1918,11 @@ def plan_sample(
 
     db.refresh(study)
     sample.template_code = tpl.code
+    sample.template_version = proto_spec.template_version
     sample.planned_start = study.acclimatization_start_date
     sample.planned_end = study.target_end_date
-    sync_replan_report_dates(db, sample, sample.planned_end, study=study)
+    if proto_spec.schedule_mode != "DRAFT_PROVISIONAL":
+        sync_replan_report_dates(db, sample, sample.planned_end, study=study)
     if not sample.study_director_name and study.study_director:
         sample.study_director_name = study.study_director.full_name
     if not sample.raw_status_text and (sample.stored_status or "").upper() in ("", "EXPECTED"):

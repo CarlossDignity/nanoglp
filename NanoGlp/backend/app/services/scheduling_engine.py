@@ -484,6 +484,28 @@ def get_study_extraction_usage(study: Optional[Study], has_extraction_step: bool
             "status": "MISSING" if has_extraction_step else "NOT_APPLICABLE",
             "message": "Çalışmanın polar/apolar ekstraksiyon çözücü bilgisi henüz girilmedi.",
         }
+    from app.services.protocol_registry import resolve_protocol
+
+    try:
+        uses_wb_protocol = bool(resolve_protocol(study).capabilities.get("uses_water_bath_72h", True))
+    except Exception:
+        uses_wb_protocol = True
+    if not uses_wb_protocol:
+        polar = getattr(study, "extraction_polar", None)
+        apolar = getattr(study, "extraction_non_polar", None)
+        return {
+            "polar": polar,
+            "apolar": apolar,
+            "polar_known": polar is not None,
+            "apolar_known": apolar is not None,
+            "uses_polar": polar is True,
+            "uses_apolar": apolar is True,
+            "uses_water_bath": False,
+            "missing_components": [],
+            "missing_extraction_info": False,
+            "status": "NOT_APPLICABLE",
+            "message": "Bu test protokolü 72 saatlik in vivo su banyosu (EQ-WB-001) kullanmaz.",
+        }
     polar = getattr(study, "extraction_polar", None)
     apolar = getattr(study, "extraction_non_polar", None)
     polar_known = polar is not None
@@ -1973,7 +1995,11 @@ def schedule_new_study(
     ensure_no_execution_for_full_replan(db, study)
     resolved_template_code = template_code or getattr(study, "template_code", None) or DEFAULT_TEMPLATE_CODE
     template = get_template(resolved_template_code, db=db)
+    from app.services.protocol_registry import resolve_protocol as _resolve_proto
+
+    proto_spec = _resolve_proto(template.code)
     study.template_code = template.code
+    study.template_version = proto_spec.template_version
     requested_g0 = acclimatization_start_date
     if apply_restrictions:
         shift = apply_restriction_shift(db, template.code, acclimatization_start_date)
@@ -2207,6 +2233,11 @@ def _format_schedule_response(
     )
     ext_usage = get_study_extraction_usage(study, has_extraction_step=has_ext_step)
 
+    from app.services.protocol_registry import build_readiness_payload as _build_readiness, resolve_protocol as _resolve_proto
+
+    proto_spec = _resolve_proto(study)
+    proto_readiness = _build_readiness(study)
+
     return {
         "study_id": study.id,
         "study_code": study.study_code,
@@ -2225,7 +2256,15 @@ def _format_schedule_response(
         "extraction_info_message": ext_usage["message"],
         "study_director_id": study.study_director_id,
         "study_director_name": study.study_director.full_name if study.study_director else None,
-        "template": {"code": template.code, "standard": template.standard, "title": template.title},
+        "template": {
+            "code": template.code,
+            "version": proto_spec.template_version,
+            "standard": template.standard,
+            "title": template.title,
+            "lifecycle_status": proto_spec.lifecycle_status,
+            "schedule_mode": proto_spec.schedule_mode,
+        },
+        "protocol_readiness": proto_readiness,
         "acclimatization_start_date": acclimatization_start_date.isoformat(),
         "target_start_date": (study.target_start_date or acclimatization_start_date).isoformat(),
         "target_end_date": study.target_end_date.isoformat() if study.target_end_date else None,
@@ -2248,6 +2287,7 @@ def _format_schedule_response(
             and critical_count == 0
             and not cap_unverified
             and len(steps) > 0
+            and bool(proto_spec.capabilities.get("operational_plan_approval", False))
         ),
         "total_conflicts": len(active_findings),
         "critical_conflicts": critical_count,
@@ -2403,6 +2443,10 @@ def get_all_studies_calendar_details(
         warning_count = sum(1 for c in st_conflicts if c.severity == ConflictSeverity.WARNING)
         bio_info = compute_biological_dependency_info(study, st_steps, template)
         bio_by_step = bio_info["by_step_id"]
+        from app.services.protocol_registry import build_readiness_payload as _build_readiness, resolve_protocol as _resolve_proto
+
+        cal_proto = _resolve_proto(study)
+        cal_readiness = _build_readiness(study)
 
         results.append(
             {
@@ -2420,7 +2464,15 @@ def get_all_studies_calendar_details(
                 "extraction_non_polar_solvent": study.extraction_non_polar_solvent,
                 "study_director_id": study.study_director_id,
                 "study_director_name": study.study_director.full_name if study.study_director else None,
-                "template": {"code": template.code, "standard": template.standard, "title": template.title},
+                "template": {
+                    "code": template.code,
+                    "version": cal_proto.template_version,
+                    "standard": template.standard,
+                    "title": template.title,
+                    "lifecycle_status": cal_proto.lifecycle_status,
+                    "schedule_mode": cal_proto.schedule_mode,
+                },
+                "protocol_readiness": cal_readiness,
                 "acclimatization_start_date": base_day0.isoformat(),
                 "target_start_date": (study.target_start_date or base_day0).isoformat(),
                 "target_end_date": study.target_end_date.isoformat() if study.target_end_date else None,
@@ -2437,7 +2489,12 @@ def get_all_studies_calendar_details(
                     if critical_count > 0
                     else ("WARNINGS_DETECTED" if warning_count > 0 else "SCHEDULED_CLEAN")
                 ),
-                "can_approve": study.status == StudyStatus.DRAFT and critical_count == 0 and len(st_steps) > 0,
+                "can_approve": (
+                    study.status == StudyStatus.DRAFT
+                    and critical_count == 0
+                    and len(st_steps) > 0
+                    and bool(cal_proto.capabilities.get("operational_plan_approval", False))
+                ),
                 "total_conflicts": len(st_conflicts),
                 "critical_conflicts": critical_count,
                 "warning_conflicts": warning_count,
@@ -4546,11 +4603,18 @@ def _simulate_schedule_once(
         for s in step_objs
     ]
 
+    from app.services.protocol_registry import build_readiness_payload as _build_readiness, resolve_protocol as _resolve_proto
+
+    prev_proto = _resolve_proto(template.code)
+    prev_readiness = _build_readiness(template.code, template_version=prev_proto.template_version)
+
     return {
         "preview_only": True,
         "study_code": study_code,
         "template_code": template.code,
+        "template_version": prev_proto.template_version,
         "template_title": f"{template.standard} {template.title}",
+        "protocol_readiness": prev_readiness,
         "acclimatization_start_date": acclimatization_start_date.isoformat(),
         "target_end_date": temp_study.target_end_date.isoformat(),
         "extraction_start_offset_days": offset_days,
@@ -4560,7 +4624,12 @@ def _simulate_schedule_once(
         "warning_conflicts": warning_count,
         "total_conflicts": len(conflicts_out),
         "is_clean": critical_count == 0 and warning_count == 0 and not restricted,
-        "can_approve_immediately": critical_count == 0 and not restricted and bool(cap_info.get("verified", True)),
+        "can_approve_immediately": (
+            critical_count == 0
+            and not restricted
+            and bool(cap_info.get("verified", True))
+            and bool(prev_proto.capabilities.get("operational_plan_approval", False))
+        ),
         "capacity_info": cap_info,
         "steps": steps_out,
         "conflicts": conflicts_out,

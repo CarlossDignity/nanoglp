@@ -32,6 +32,7 @@ class SampleRecord(Base):
     id = Column(Integer, primary_key=True, index=True)
     study_code = Column(String(100), unique=True, index=True, nullable=False)
     template_code = Column(String(60), nullable=True)
+    template_version = Column(String(64), nullable=True)
 
     requested_analysis = Column(String(255), nullable=True)
     test_item_name = Column(String(255), nullable=True)

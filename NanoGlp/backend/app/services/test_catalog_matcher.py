@@ -7,7 +7,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.services.templates import TEMPLATES, is_pilot_template, resolve_template_code
+from app.services.protocol_registry import UnknownProtocolError, resolve_protocol
+from app.services.templates import TEMPLATES, resolve_template_code
+
+def supports_draft_schedule(code: str) -> bool:
+    try:
+        return bool(resolve_protocol(code).capabilities.get("draft_schedule"))
+    except UnknownProtocolError:
+        return False
+
 
 STATUS_MATCHED_ACTIVE = "MATCHED_ACTIVE"
 STATUS_TEMPLATE_NOT_READY = "TEMPLATE_NOT_READY"
@@ -288,7 +296,7 @@ def match_test_to_catalog(
             catalog_template_code = None
             recognized = True
 
-    template_ready = bool(catalog_template_code and is_pilot_template(catalog_template_code))
+    template_ready = bool(catalog_template_code and supports_draft_schedule(catalog_template_code))
     tpl_obj = TEMPLATES.get(catalog_template_code) if catalog_template_code else None
     status = STATUS_MATCHED_ACTIVE if template_ready else STATUS_TEMPLATE_NOT_READY
     status_label = f"{tpl_obj.standard} — {tpl_obj.title}" if (template_ready and tpl_obj) else LABEL_TEMPLATE_NOT_READY
@@ -550,7 +558,7 @@ def resolve_sample_template_match(
         existing_code = resolve_template_code(
             (getattr(study, "template_code", None) if study is not None else None) or sample_template_code
         )
-        if existing_code and is_pilot_template(existing_code):
+        if existing_code and supports_draft_schedule(existing_code):
             return {
                 "status": STATUS_MATCHED_ACTIVE,
                 "label": _template_label(existing_code) or existing_code,
@@ -745,7 +753,7 @@ def resolve_sample_template_match(
 
         # Evaluate selected single document test
         cat_code = selected.get("catalog_template_code")
-        if selected.get("template_ready") and cat_code and is_pilot_template(cat_code):
+        if selected.get("template_ready") and cat_code and supports_draft_schedule(cat_code):
             tpl_lbl = _template_label(cat_code) or cat_code
             return {
                 "status": STATUS_MATCHED_ACTIVE,
@@ -818,7 +826,7 @@ def resolve_sample_template_match(
 
     if study is not None and getattr(study, "template_code", None):
         st_code = resolve_template_code(study.template_code)
-        if st_code and is_pilot_template(st_code):
+        if st_code and supports_draft_schedule(st_code):
             tpl_lbl = _template_label(st_code) or st_code
             return {
                 "status": STATUS_MATCHED_ACTIVE,
@@ -853,7 +861,7 @@ def resolve_sample_template_match(
 
     if sample_template_code:
         resolved = resolve_template_code(sample_template_code)
-        if resolved and is_pilot_template(resolved):
+        if resolved and supports_draft_schedule(resolved):
             tpl_lbl = _template_label(resolved) or resolved
             return {
                 "status": STATUS_MATCHED_ACTIVE,

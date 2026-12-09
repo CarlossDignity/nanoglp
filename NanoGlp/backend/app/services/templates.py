@@ -168,44 +168,27 @@ ISO_10993_23_IC = StudyTemplate(
 ISO_10993_5_CYTO = StudyTemplate(
     code="ISO_10993_5_CYTO",
     standard="ISO 10993-5",
-    title="In Vitro Sitotoksisite Testi",
-    description="L929 memeli fibroblast hücre hattı üzerinde ekstrakt yöntemiyle in vitro sitotoksisite ve MTT canlılık analizi.",
+    title="In Vitro Sitotoksisite Testi — MTT (L929)",
+    description=(
+        "L929 memeli fibroblast hücre hattı üzerinde polar ve apolar ekstrakt yöntemiyle "
+        "in vitro sitotoksisite ve MTT canlılık analizi (Test ortamında taslak; sabit görev ofsetleri teyit bekliyor)."
+    ),
     steps=(
         TemplateStep(
-            order=1, day=0,
-            name="L929 Hücre Kültürü Pasajlama ve 96 Kuyucuklu Plak Ekimi",
-            step_type="Hazırlık",
-            start=time(9, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
-        ),
-        TemplateStep(
-            order=2, day=4,
-            name="Ekstraksiyon Kurulumu (ISO 10993-12 Kültür Besiyeri)",
-            step_type="Ekstraksiyon",
-            start=time(8, 30), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
-            is_biological_fixed_time=True, tolerance_minutes=30,
-            note="37 ± 1 °C'de 24/72 saatlik ekstraksiyon süreci başlatılır.",
-        ),
-        TemplateStep(
-            order=3, day=7,
-            name="Hücrelere Ekstrakt Dozlaması ve CO2 İnkübatörüne Alma",
-            step_type="Uygulama",
-            start=time(9, 30), duration_minutes=120,
+            order=1,
+            day=0,
+            name="Taslak Deney Başlangıcı — In Vitro Sitotoksisite (MTT / L929) [Görev Takvimi Teyit Bekliyor]",
+            step_type="Taslak Başlangıç",
+            start=time(9, 0),
+            duration_minutes=60,
             roles=(UserRole.STUDY_DIRECTOR, UserRole.TECHNICIAN),
-            is_biological_fixed_time=True, tolerance_minutes=15,
-            is_biological_reference=True,
-            reference_event_time=time(10, 0),
-        ),
-        TemplateStep(
-            order=4, day=8,
-            name="24. Saat Mikroskobik Morfoloji Değerlendirmesi ve MTT Spektrofotometrik Okuma",
-            step_type="Gözlem / Terminasyon",
-            start=time(10, 0), duration_minutes=120,
-            roles=(UserRole.STUDY_DIRECTOR, UserRole.TECHNICIAN),
-            is_biological_fixed_time=True, tolerance_minutes=30,
-            reference_step_order=3,
-            reference_offset_hours=24,
+            is_biological_fixed_time=False,
+            tolerance_minutes=0,
+            is_biological_reference=False,
+            note=(
+                "Katalogdaki eski 4 adımlı örnek ve GLP2026-035 tarihleri varsayılan iş kuralına çevrilmedi. "
+                "Sabit görev günleri ve cihaz pencereleri SOP.041 / ÇY teyidi sonrası tanımlanacaktır."
+            ),
         ),
     ),
 )
@@ -777,13 +760,13 @@ _TEMPLATE_META: Dict[str, Dict[str, Any]] = {
         reuse_allowed=False, animal_fate_tr=_NECROPSY_TR, animal_fate_en=_NECROPSY_EN,
     ),
     "ISO_10993_5_CYTO": dict(
-        animal_room="", cage_count=0, species_label="Hayvan yok — L929 hücre hattı (0 kafes)",
-        equipment_codes=("EQ-OVN-001", "EQ-INC-001"),
-        equipment_windows=(("EQ-OVN-001", 4, "08:30", 24), ("EQ-INC-001", 7, "09:30", 24)),
-        docx_title_en="In Vitro Cytotoxicity Test", docx_species_en="L929 Mouse Fibroblast Cell Line",
+        animal_room="", cage_count=0, species_label="In Vitro — Hayvan yok (L929 hücre hattı)",
+        equipment_codes=(),
+        equipment_windows=(),
+        docx_title_en="In Vitro Cytotoxicity Test (MTT / L929)", docx_species_en="L929 Mouse Fibroblast Cell Line",
         animal_count=0, cohorts=0, max_animals=0,
-        quarantine_days=0, acclimatization_days=0, experiment_days=8, qa_audit_days=3, report_days=2,
-        tat_without_quarantine_days=13, tat_with_quarantine_days=13,
+        quarantine_days=0, acclimatization_days=0, experiment_days=0, qa_audit_days=0, report_days=0,
+        tat_without_quarantine_days=0, tat_with_quarantine_days=0,
         reuse_allowed=False, animal_fate_tr="In vitro hücre kültürü (hayvan kullanılmaz)", animal_fate_en="In vitro cell culture (no animals used)",
     ),
     "ISO_10993_10_SENS": dict(
@@ -977,6 +960,15 @@ def get_template(code: str, db: Optional[Session] = None, commit_defaults: bool 
 
     if db is None:
         return base_tpl
+
+    try:
+        from app.services.protocol_registry import resolve_protocol
+
+        proto = resolve_protocol(base_tpl.code)
+        if not proto.capabilities.get("uses_system_calibration", False):
+            return base_tpl
+    except Exception:
+        pass
 
     try:
         from app.models.calibration import SystemCalibration

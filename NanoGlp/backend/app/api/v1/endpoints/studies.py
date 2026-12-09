@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.conflict import Conflict
+from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityPlateVersion
 from app.models.document import Document
 from app.models.raw_data_verification import (
     RawDraftApproval,
@@ -21,10 +22,17 @@ from app.models.raw_data_verification import (
 from app.models.sample import SampleRecord
 from app.models.notifications import RawDataComplianceAlert
 from app.models.study import Study, StudyStatus
+from app.models.study_approval import StudyApprovalStep
 from app.models.study_step import StudyStep
 from app.models.user import User, UserRole, has_role
 from app.schemas.study import StudyOut, StudyCreate
-from app.services.study_plan_docx import generate_study_plan_docx
+from app.services.protocol_registry import (
+    ProtocolReadinessError,
+    UnknownProtocolError,
+    build_study_plan_for_study,
+    require_protocol_capability,
+    resolve_protocol,
+)
 from app.utils.security import require_management_read, require_management_write, require_yigit_kadir
 
 router = APIRouter(prefix="/studies", tags=["GLP Çalışmaları (Studies)"])
@@ -63,7 +71,21 @@ def create_study(
                 detail="Çalışma Yöneticisi ataması için aktif ve Çalışma Yöneticisi rolü olan bir kullanıcı seçin.",
             )
 
-    study = Study(**study_in.model_dump())
+    payload_data = study_in.model_dump()
+    raw_tpl = payload_data.get("template_code")
+    raw_ver = payload_data.get("template_version")
+    try:
+        proto = resolve_protocol(raw_tpl, template_version=raw_ver)
+    except UnknownProtocolError as ue:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(ue))
+    payload_data["template_code"] = proto.template_code
+    payload_data["template_version"] = proto.template_version
+    if not payload_data.get("guideline"):
+        payload_data["guideline"] = proto.standard
+    if not payload_data.get("test_type"):
+        payload_data["test_type"] = proto.title
+
+    study = Study(**payload_data)
     study.dossier_metadata = {**(study.dossier_metadata or {}), "raw_data_mode": "DUAL_ENTRY"}
     db.add(study)
     db.commit()
@@ -96,7 +118,12 @@ def export_study_plan_docx(
     if not study:
         raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")
 
-    docx_bytes = generate_study_plan_docx(db, study)
+    try:
+        docx_bytes = build_study_plan_for_study(db, study)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    except UnknownProtocolError as ue:
+        raise HTTPException(status_code=422, detail=str(ue)) from ue
     safe_code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code or f"Study_{study.id}")
     filename = f"GLP_Study_Plan_Draft_{safe_code}.docx"
 
@@ -123,6 +150,12 @@ def purge_study_cascade(db: Session, study: Study, *, delete_linked_sample: bool
     """Bir GLP çalışmasını tüm bağlı adımlar, çakışmalar, ham veriler, taramalar ve belgeleriyle temizler."""
     sid = study.id
     scode = study.study_code
+
+    db.query(StudyApprovalStep).filter(StudyApprovalStep.study_id == sid).delete(synchronize_session=False)
+    plate_ids = [p[0] for p in db.query(CytotoxicityPlateRecord.id).filter(CytotoxicityPlateRecord.study_id == sid).all()]
+    if plate_ids:
+        db.query(CytotoxicityPlateVersion).filter(CytotoxicityPlateVersion.plate_record_id.in_(plate_ids)).delete(synchronize_session=False)
+        db.query(CytotoxicityPlateRecord).filter(CytotoxicityPlateRecord.id.in_(plate_ids)).delete(synchronize_session=False)
 
     db.query(RawReportApproval).filter(RawReportApproval.study_id == sid).delete(synchronize_session=False)
     db.query(RawDraftApproval).filter(RawDraftApproval.study_id == sid).delete(synchronize_session=False)
@@ -182,6 +215,9 @@ def reset_all_operational_data(
     samples_count = db.query(SampleRecord).count()
     docs_count = db.query(Document).count()
 
+    db.query(StudyApprovalStep).delete(synchronize_session=False)
+    db.query(CytotoxicityPlateVersion).delete(synchronize_session=False)
+    db.query(CytotoxicityPlateRecord).delete(synchronize_session=False)
     db.query(RawReportApproval).delete(synchronize_session=False)
     db.query(RawDraftApproval).delete(synchronize_session=False)
     db.query(RawDataComplianceAlert).delete(synchronize_session=False)
@@ -275,7 +311,17 @@ def complete_study(
     try:
         raw_svc.authorize_study_access(db, study, current_user, action="REPORT_RELEASE")
     except raw_svc.VerificationServiceError as exc:
-        raise HTTPException(exc.status_code, exc.message) from exc
+        raise HTTPException(exc.status_code, exc.detail_payload or exc.message) from exc
+
+    try:
+        require_protocol_capability(
+            study,
+            "final_report_release",
+            action_label="Çalışmayı sonlandırma",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
 
     if study.status == StudyStatus.COMPLETED:
         return {"status": "COMPLETED", "study_id": study.id, "study_code": study.study_code}

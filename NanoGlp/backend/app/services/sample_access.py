@@ -4,6 +4,10 @@ from app.models.sample import PLAN_SIGNERS, SampleRecord
 from app.models.role_permission import RolePolicyUpdate
 from app.models.user import User, UserRole, has_role
 from app.services import sample_service as samples
+from app.services.protocol_registry import CYTOTOXICITY_CODE, build_readiness_payload
+from app.services.templates import TEMPLATES
+from app.services.study_approvals import get_plan_approval_tracking
+from app.services.sample_document_state import resolve_sample_document_state
 
 
 def tracking_permissions(user):
@@ -100,14 +104,31 @@ def upgrade_plan_signature_progress(db):
 def serialize_for_user(db, sample, permissions, **kwargs):
     if kwargs.get("detailed", True):
         permissions = permissions_for_sample(db, sample, permissions)
+    dossier_docs = kwargs.pop("dossier_docs", None)
     result = samples.serialize_sample(db, sample, permissions, **kwargs)
+    study_id = (result.get("study") or {}).get("id")
+    study = db.get(samples.Study, study_id) if study_id is not None else None
+    rows, resolution = resolve_sample_document_state(db, sample, study=study, dossier_docs=dossier_docs)
+    result["document_requested_tests"] = rows
+    result["template_resolution"] = resolution
+    if not resolution["can_plan"] and resolution.get("match_basis") != "UNSET":
+        result["effective_tat_days"] = None
+    if study is None:
+        code = resolution["matched_template_code"] or resolution["catalog_template_code"]
+        result["protocol_readiness"] = build_readiness_payload(code) if code in TEMPLATES else None
     if kwargs.get("detailed", True):
         result["sample_permissions"] = {
             "can_edit_draft_report_dates": bool(permissions.get("can_edit_draft_report_dates")),
             "can_confirm_sales_delivery": bool(permissions.get("can_confirm_sales_delivery")),
             "can_confirm_sd_qa_delivery": bool(permissions.get("can_confirm_sd_qa_delivery")),
         }
+    readiness = result.get("protocol_readiness") or {}
     for step in result.get("workflow", []):
+        if step["no"] == 6 and readiness.get("template_code") == CYTOTOXICITY_CODE:
+            step["traceable_plan_approval"] = True
+            step["approvals"] = get_plan_approval_tracking(db, study)
+            step["status_note"] = "ÇY, QA, Yönetim ve Sponsor teyidi GLP Çalışmaları → Onaylar sekmesinden izlenir."
+            continue
         allowed = permissions_for_step(permissions, step["no"])["approval_roles"]
         if step["no"] == 6:
             # The original entry is retained for records signed under the previous policy.

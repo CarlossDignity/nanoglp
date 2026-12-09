@@ -28,6 +28,8 @@ from app.models.notifications import (
     RawDataNotificationConfig,
     RawDataComplianceAlert,
 )
+from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityPlateVersion
+from app.models.study_approval import StudyApprovalStep
 
 __all__ = [
     "Document",
@@ -47,6 +49,9 @@ __all__ = [
     "RawReportApproval",
     "RawDataNotificationConfig",
     "RawDataComplianceAlert",
+    "CytotoxicityPlateRecord",
+    "CytotoxicityPlateVersion",
+    "StudyApprovalStep",
     "User",
     "UserRole",
     "Room",

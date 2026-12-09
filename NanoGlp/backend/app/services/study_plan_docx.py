@@ -480,6 +480,14 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     Verilen Study kaydı için `nanolab_ic_study_plan_template.docx` şablonunu kullanarak
     resmi Nanolab GLP Study Plan (.docx) belgesini oluşturur ve byte olarak döner.
     """
+    from app.services.protocol_registry import require_protocol_capability
+
+    require_protocol_capability(
+        study,
+        "study_plan_docx",
+        action_label="Study Plan (.docx) üretimi",
+        status_code=409,
+    )
     code = study.study_code
     candidates = db.query(DbDocument).filter(
         or_(DbDocument.dossier_key == code, DbDocument.primary_study_code == code,

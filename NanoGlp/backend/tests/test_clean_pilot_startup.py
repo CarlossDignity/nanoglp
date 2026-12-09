@@ -494,6 +494,58 @@ class CleanPilotStartupTests(unittest.TestCase):
             self.assertEqual(mf["lot_batch_no"]["doc_category"], "TIIS_FORM")
             self.assertEqual(mf["lot_batch_no"]["source_filename"], "TIIS_Birincil.txt")
 
+    def test_production_upgrade_adds_template_version_and_cyto_tables_without_mutating_legacy_rows(self):
+        from app.models.calibration import SystemCalibration
+        from app.models.study import StudyStatus
+        from app.models.user import UserRole
+
+        self.db.add(User(
+            username="live_sd", email="live_sd@example.com", full_name="Live SD",
+            hashed_password=get_password_hash("Live1234!"), role=UserRole.STUDY_DIRECTOR, is_active=True,
+        ))
+        self.db.commit()
+        sd = self.db.query(User).filter_by(username="live_sd").one()
+
+        self.db.add(SampleRecord(
+            study_code="GLP2026-LIVE-IC", glp_type="GLP", template_code="ISO_10993_23_IC",
+            test_item_name="Live Item", stored_status="PLANNED",
+        ))
+        self.db.add(Study(
+            study_code="GLP2026-LIVE-IC", title="Live IC Study", test_item_name="Live Item",
+            template_code="ISO_10993_23_IC", study_director_id=sd.id, status=StudyStatus.APPROVED,
+        ))
+        for idx in range(1, 5):
+            self.db.add(SystemCalibration(
+                template_code="ISO_10993_5_CYTO", step_order=idx, study_day=idx - 1,
+                step_name=f"Legacy CYTO {idx}", category="LAB", start_time="09:00", duration_minutes=60,
+            ))
+        self.db.commit()
+
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE studies DROP COLUMN template_version")
+            conn.exec_driver_sql("ALTER TABLE sample_records DROP COLUMN template_version")
+            conn.exec_driver_sql("DROP TABLE cytotoxicity_plate_versions")
+            conn.exec_driver_sql("DROP TABLE cytotoxicity_plate_records")
+            conn.exec_driver_sql("DROP TABLE study_approval_steps")
+            cals_before = conn.execute(text("SELECT template_code, step_order, step_name FROM system_calibrations ORDER BY id")).all()
+
+        with patch.dict(os.environ, {"ENV": "production"}):
+            _initialize_database()
+
+        schema = inspect(self.engine)
+        self.assertIn("template_version", {c["name"] for c in schema.get_columns("studies")})
+        self.assertIn("template_version", {c["name"] for c in schema.get_columns("sample_records")})
+        self.assertTrue(schema.has_table("cytotoxicity_plate_records"))
+        self.assertTrue(schema.has_table("cytotoxicity_plate_versions"))
+        self.assertTrue(schema.has_table("study_approval_steps"))
+
+        with self.engine.connect() as conn:
+            cals_after = conn.execute(text("SELECT template_code, step_order, step_name FROM system_calibrations ORDER BY id")).all()
+            self.assertEqual(cals_before, cals_after)
+            st_row = conn.execute(text("SELECT study_code, template_code, template_version FROM studies WHERE study_code='GLP2026-LIVE-IC'")).one()
+            self.assertEqual(st_row[1], "ISO_10993_23_IC")
+            self.assertIsNone(st_row[2])
+
 
 if __name__ == "__main__":
     try:

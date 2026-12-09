@@ -1271,23 +1271,36 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             [template["code"] for template in response.json()["templates"]],
-            ["ISO_10993_23_IC"],
+            ["ISO_10993_23_IC", "ISO_10993_5_CYTO"],
         )
 
+        # Unready 3rd catalog test (ISO_10993_10_SENS) has empty forms and blocked draft-report
         study_id, _ = self._create_study("SYNTH-2026-PILOT-SCOPE", {})
         with SessionLocal() as db:
             study = db.get(Study, study_id)
-            study.template_code = "ISO_10993_5_CYTO"
+            study.template_code = "ISO_10993_10_SENS"
             db.commit()
             self.assertEqual(svc.list_form_templates(study), [])
             self.assertFalse(svc.check_study_raw_data_and_scan_completeness(db, study)[0])
-            self.assertEqual(study.template_code, "ISO_10993_5_CYTO")
+            self.assertEqual(study.template_code, "ISO_10993_10_SENS")
 
         draft = self.client.get(
             f"/api/v1/studies/{study_id}/raw-verification/draft-report",
             headers=self.sd_headers,
         )
         self.assertIn(draft.status_code, (409, 422))
+
+        # Cytotoxicity (draft mode) exposes FM244/FM245/FM246 and still gates Word draft-report with 409
+        with SessionLocal() as db:
+            study = db.get(Study, study_id)
+            study.template_code = "ISO_10993_5_CYTO"
+            db.commit()
+            self.assertEqual([f["form_code"] for f in svc.list_form_templates(study)], ["FM244", "FM245", "FM246"])
+        draft_cyto = self.client.get(
+            f"/api/v1/studies/{study_id}/raw-verification/draft-report",
+            headers=self.sd_headers,
+        )
+        self.assertEqual(draft_cyto.status_code, 409)
 
     def test_11_fm180_uses_five_verified_site_scores_without_legacy_scalar_fallback(self):
         spec = {"value_type": "site_scores"}

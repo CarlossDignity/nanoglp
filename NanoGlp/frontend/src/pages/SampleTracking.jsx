@@ -1,7 +1,7 @@
 import AnimalOrder from '../components/AnimalOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Calendar, Check, FileDown, Loader2, Plus, Trash2, UploadCloud, X } from 'lucide-react';
+import { Calendar, Check, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, X } from 'lucide-react';
 import {
   getSamples,
   getSample,
@@ -29,6 +29,7 @@ import {
   isPastDraftDate,
   isTodayDraftDate,
 } from '../utils/draftReportDate';
+import { getLifecycleBadge, hasProtocolCapability } from '../utils/protocolReadiness';
 
 
 const fmtD = (iso) => {
@@ -1322,12 +1323,21 @@ export default function SampleTracking() {
                           {busy[`plan-${r.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
                           İş Akışı &amp; Takvimi Gör / Planla
                         </button>
-                        {perms.can_export_study_plan && (
-                          <button type="button" onClick={() => handleDocx(r)} disabled={busy[`docx-${r.id}`]} className={ghostBtn}>
-                            {busy[`docx-${r.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
+                        {perms.can_export_study_plan && (() => {
+                          const rowCanDocx = hasProtocolCapability(r.protocol_readiness, 'study_plan_docx', true);
+                          return (
+                          <button
+                            type="button"
+                            onClick={() => handleDocx(r)}
+                            disabled={busy[`docx-${r.id}`] || !rowCanDocx}
+                            title={!rowCanDocx ? 'Bu test şablonu için Study Plan Word çıktısı henüz açılmamıştır.' : undefined}
+                            className={ghostBtn}
+                          >
+                            {busy[`docx-${r.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !rowCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
                             Study Plan İndir (.docx)
                           </button>
-                        )}
+                          );
+                        })()}
                         {isYigit && (
                           <button
                             type="button"
@@ -1497,6 +1507,8 @@ export default function SampleTracking() {
                                 {detail.document_requested_tests.map((rt, idx) => {
                                   const isUnclear = rt.mark_status === 'UNCLEAR';
                                   const isReady = !isUnclear && Boolean(rt.template_ready);
+                                  const isDraft = isReady && data?.templates?.some((tpl) =>
+                                    tpl.code === rt.catalog_template_code && tpl.lifecycle_status === 'DRAFT_TEST_MODE');
                                   return (
                                     <li
                                       key={`${rt.test_key || rt.display_label || idx}-${rt.source_page || ''}-${idx}`}
@@ -1530,7 +1542,7 @@ export default function SampleTracking() {
                                           {isUnclear
                                             ? t('İşaret okunamadı · Teyit bekliyor', 'Mark unreadable · Confirmation pending')
                                             : isReady
-                                            ? t('Şablon hazır', 'Template ready')
+                                            ? (isDraft ? t('Taslak / Test Modu', 'Draft / Test Mode') : t('Şablon hazır', 'Template ready'))
                                             : t('Planlama şablonu hazır değil', 'Planning template not ready')}
                                         </span>
                                       </span>
@@ -2433,6 +2445,24 @@ export default function SampleTracking() {
                             )}
                           </div>
                         )}
+                        {detail.protocol_readiness && detail.protocol_readiness.lifecycle_status !== 'PRODUCTION' && (
+                          <div
+                            data-testid="sample-protocol-readiness-box"
+                            className="mt-3 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-950 space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                              <span>
+                                {detail.protocol_readiness.standard} — {getLifecycleBadge(detail.protocol_readiness).label} ({detail.protocol_readiness.template_version})
+                              </span>
+                              <span className="font-mono text-[10px] rounded border border-amber-300 bg-white px-1.5 py-0.5 text-amber-900">
+                                {detail.protocol_readiness.readiness_status}
+                              </span>
+                            </div>
+                            {detail.protocol_readiness.blocking_reasons?.[0] && (
+                              <p className="text-[11px] leading-relaxed">{detail.protocol_readiness.blocking_reasons[0]}</p>
+                            )}
+                          </div>
+                        )}
                         {detail.auto_schedule_notice && (
                           <p className="mt-3 border-l-2 border-amber-500 pl-3 text-xs text-slate-800">{detail.auto_schedule_notice}</p>
                         )}
@@ -2469,12 +2499,21 @@ export default function SampleTracking() {
                               Operasyonel Takvimi Aç →
                             </button>
                           )}
-                          {perms.can_export_study_plan && (
-                            <button type="button" className={ghostBtn} onClick={() => handleDocx(detail)} disabled={busy[`docx-${detail.id}`]}>
-                              {busy[`docx-${detail.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
+                          {perms.can_export_study_plan && (() => {
+                            const detailCanDocx = hasProtocolCapability(detail.protocol_readiness, 'study_plan_docx', true);
+                            return (
+                            <button
+                              type="button"
+                              className={ghostBtn}
+                              onClick={() => handleDocx(detail)}
+                              disabled={busy[`docx-${detail.id}`] || !detailCanDocx}
+                              title={!detailCanDocx ? 'Bu test şablonu için temiz Word Study Plan şablonu henüz doğrulanmadığından indirme kapalıdır.' : undefined}
+                            >
+                              {busy[`docx-${detail.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !detailCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
                               Study Plan İndir (.docx)
                             </button>
-                          )}
+                            );
+                          })()}
                         </div>
                         {perms.can_plan && !detail.scheduled && (
                           <p className="mt-2 text-[11px] text-slate-500">
@@ -2497,7 +2536,9 @@ export default function SampleTracking() {
                           {(detail.workflow || []).map((s, idx) => {
                             const last = idx === detail.workflow.length - 1;
                             const stateCls =
-                              s.state === 'done'
+                              s.not_applicable
+                                ? 'bg-slate-100 border-slate-200 text-slate-400'
+                                : s.state === 'done'
                                 ? 'bg-slate-900 border-slate-900 text-white'
                                 : s.overdue
                                 ? 'bg-white border-red-500'
@@ -2508,15 +2549,20 @@ export default function SampleTracking() {
                               <li key={s.no} data-testid={`workflow-step-${s.no}`} className="flex gap-3">
                                 <div className="flex flex-col items-center">
                                   <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${stateCls}`}>
-                                    {s.state === 'done' && <Check className="w-2.5 h-2.5" />}
+                                    {s.state === 'done' && !s.not_applicable && <Check className="w-2.5 h-2.5" />}
                                   </span>
                                   {!last && <span className={`w-px flex-1 my-1 ${s.state === 'done' ? 'bg-slate-400' : 'bg-slate-200'}`} />}
                                 </div>
                                 <div className="pb-5 flex-1 min-w-0">
                                   <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                                    <p className={`text-xs ${s.state === 'done' ? 'text-slate-500' : 'text-slate-900 font-medium'}`}>
+                                    <p className={`text-xs ${s.not_applicable ? 'text-slate-400' : s.state === 'done' ? 'text-slate-500' : 'text-slate-900 font-medium'}`}>
                                       <span className="font-mono text-slate-400 mr-1.5">{String(s.no).padStart(2, '0')}</span>
                                       {s.title}
+                                      {s.not_applicable && (
+                                        <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-500">
+                                          Uygulanmaz (In Vitro)
+                                        </span>
+                                      )}
                                       {s.marker && !(s.done && s.marker === '-') && (
                                         <span className={`ml-2 font-mono text-[10px] px-1.5 py-0.5 rounded border ${
                                           s.marker === '+'
@@ -2561,7 +2607,7 @@ export default function SampleTracking() {
                                       : ''}
                                   </p>
 
-                                  {s.no === 6 && (
+                                  {s.no === 6 && !s.traceable_plan_approval && (
                                     <p className="mt-1.5 text-[11px] text-slate-600">
                                       Resmî çalışma planı, Çalışma Yöneticisi ve Kalite Güvence imzaladığında tamamlanır. Bu adım operasyonel takvim onayından ayrıdır.
                                       {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
@@ -2583,7 +2629,7 @@ export default function SampleTracking() {
                                       </p>
                                     );
                                   })()}
-                                  {s.no === 3 ? (
+                                  {s.not_applicable ? null : s.no === 3 ? (
                                     <AnimalOrder key={detail.id} step={s} busy={busy['wf-3']} onAction={body => doWorkflow(3, body)} />
                                   ) : s.kind === 'approval' ? (
                                     <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -2616,7 +2662,7 @@ export default function SampleTracking() {
                                               {a.label} Onayla
                                             </button>
                                           ) : (
-                                            <span className="text-slate-400">{a.full} bekleniyor</span>
+                                            <span className="text-slate-400">{a.status === 'REJECTED' ? 'Reddedildi' : a.status === 'REVOKED' ? 'Geri alındı' : `${a.full} bekleniyor`}</span>
                                           )}
                                         </span>
                                       ))}

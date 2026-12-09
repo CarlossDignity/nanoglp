@@ -29,7 +29,7 @@ await build({
     name: 'raw-review-boundaries',
     setup(builder) {
       builder.onResolve({
-        filter: /services\/api$|state\/AuthContext$|^\.\/(FormManualEntrySheet|SdReportWorkspace)$/,
+        filter: /services\/api$|state\/AuthContext$|^\.\/(FormManualEntrySheet|SdReportWorkspace|CytotoxicityWorkspace|StudyApprovalsPanel)$/,
       }, args => ({ path: args.path, namespace: 'raw-review' }));
       builder.onLoad({ filter: /.*/, namespace: 'raw-review' }, ({ path }) => {
         if (path.endsWith('AuthContext')) {

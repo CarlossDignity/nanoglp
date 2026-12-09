@@ -416,6 +416,148 @@ FORM_TEMPLATES: dict[str, dict[str, Any]] = {
             {"field_key": "sex", "label": "Cinsiyet", "unit": None, "value_type": "enum", "options": ["Erkek", "Dişi", "Karışık"], "required": True},
         ],
     },
+    "FM244": {
+        "form_code": "FM244",
+        "short_name": "FM.244",
+        "title": "FM.244 — Hücre Canlılığı Absorbans Değerleri (MTT / 96 Kuyucuklu Plak)",
+        "entry_mode": "MANUAL_TASK",
+        "managed_by_workspace": "cytotoxicity_mtt",
+        "shared_scope": None,
+        "report_section": "11.2 & 18.1–18.2",
+        "report_section_title": "Bölüm 11.2 & Tablo 18.1–18.2 Polar / Apolar Absorbans Özetleri",
+        "row_mode": "FIXED_ROWS",
+        "pages": [
+            {
+                "page_key": "FM244-POLAR",
+                "page_label": "FM.244 Polar Absorbans Özeti (s.2)",
+                "day": None,
+                "step_order": None,
+                "day_offset": None,
+                "unconfirmed_schedule_date": True,
+                "rows": [
+                    {"row_key": "EXTRACTION_MEDIUM", "row_label": "Ekstraksiyon Besiyeri (%100 Referans)"},
+                    {"row_key": "POSITIVE_CONTROL", "row_label": "Pozitif Kontrol"},
+                    {"row_key": "NEGATIVE_CONTROL", "row_label": "Negatif Kontrol"},
+                    {"row_key": "TEST_100", "row_label": "Test Özütü %100"},
+                    {"row_key": "TEST_50", "row_label": "Test Özütü %50"},
+                    {"row_key": "TEST_25", "row_label": "Test Özütü %25"},
+                    {"row_key": "TEST_12_5", "row_label": "Test Özütü %12,5"},
+                ],
+            },
+            {
+                "page_key": "FM244-APOLAR",
+                "page_label": "FM.244 Apolar Absorbans Özeti (s.1)",
+                "day": None,
+                "step_order": None,
+                "day_offset": None,
+                "unconfirmed_schedule_date": True,
+                "rows": [
+                    {"row_key": "EXTRACTION_MEDIUM", "row_label": "Ekstraksiyon Besiyeri (%100 Referans)"},
+                    {"row_key": "POSITIVE_CONTROL", "row_label": "Pozitif Kontrol"},
+                    {"row_key": "NEGATIVE_CONTROL", "row_label": "Negatif Kontrol"},
+                    {"row_key": "TEST_100", "row_label": "Test Özütü %100"},
+                    {"row_key": "TEST_50", "row_label": "Test Özütü %50"},
+                    {"row_key": "TEST_25", "row_label": "Test Özütü %25"},
+                    {"row_key": "TEST_12_5", "row_label": "Test Özütü %12,5"},
+                ],
+            },
+        ],
+        "fields": [
+            {"field_key": "mean_absorbance", "label": "Grup Ortalama Absorbans (3 ondalık)", "unit": "OD", "value_type": "decimal_od", "required": True, "allow_negative": False},
+        ],
+    },
+    "FM245": {
+        "form_code": "FM245",
+        "short_name": "FM.245",
+        "title": "FM.245 — Hücre Canlılığı Hesaplama ve Değerlendirme (% Canlılık)",
+        "entry_mode": "MANUAL_TASK",
+        "managed_by_workspace": "cytotoxicity_mtt",
+        "shared_scope": None,
+        "report_section": "11.3 & 18.3–18.4",
+        "report_section_title": "Bölüm 11.3 & Tablo 18.3–18.4 Polar / Apolar Canlılık Yüzdeleri",
+        "row_mode": "FIXED_ROWS",
+        "pages": [
+            {
+                "page_key": "FM245-POLAR",
+                "page_label": "FM.245 Polar Canlılık % (s.1)",
+                "day": None,
+                "step_order": None,
+                "day_offset": None,
+                "unconfirmed_schedule_date": True,
+                "rows": [
+                    {"row_key": "POSITIVE_CONTROL", "row_label": "Pozitif Kontrol"},
+                    {"row_key": "NEGATIVE_CONTROL", "row_label": "Negatif Kontrol"},
+                    {"row_key": "TEST_100", "row_label": "Test Özütü %100"},
+                    {"row_key": "TEST_50", "row_label": "Test Özütü %50"},
+                    {"row_key": "TEST_25", "row_label": "Test Özütü %25"},
+                    {"row_key": "TEST_12_5", "row_label": "Test Özütü %12,5"},
+                ],
+            },
+            {
+                "page_key": "FM245-APOLAR",
+                "page_label": "FM.245 Apolar Canlılık % (s.2)",
+                "day": None,
+                "step_order": None,
+                "day_offset": None,
+                "unconfirmed_schedule_date": True,
+                "rows": [
+                    {"row_key": "POSITIVE_CONTROL", "row_label": "Pozitif Kontrol"},
+                    {"row_key": "NEGATIVE_CONTROL", "row_label": "Negatif Kontrol"},
+                    {"row_key": "TEST_100", "row_label": "Test Özütü %100"},
+                    {"row_key": "TEST_50", "row_label": "Test Özütü %50"},
+                    {"row_key": "TEST_25", "row_label": "Test Özütü %25"},
+                    {"row_key": "TEST_12_5", "row_label": "Test Özütü %12,5"},
+                ],
+            },
+        ],
+        "fields": [
+            {"field_key": "viability_pct", "label": "Hücre Canlılığı (%)", "unit": "%", "value_type": "decimal_pct", "required": True, "allow_negative": False},
+        ],
+    },
+    "FM246": {
+        "form_code": "FM246",
+        "short_name": "FM.246",
+        "title": "FM.246 — Test Geçerlilik Kriterleri ve Blank Kontrolü (SOP.041 Teyit Bekliyor)",
+        "entry_mode": "MANUAL_TASK",
+        "managed_by_workspace": "cytotoxicity_mtt",
+        "shared_scope": None,
+        "report_section": "11.4",
+        "report_section_title": "Bölüm 11.4 Test Geçerliliği ve Blank Kontrolü",
+        "row_mode": "FIXED_ROWS",
+        "pages": [
+            {
+                "page_key": "FM246-POLAR",
+                "page_label": "FM.246 Polar Blank / Geçerlilik (s.2)",
+                "day": None,
+                "step_order": None,
+                "day_offset": None,
+                "unconfirmed_schedule_date": True,
+                "rows": [
+                    {"row_key": "BLANK_ALL_WELLS", "row_label": "Blank Ortalaması (Tüm Kuyular Eşit Ağırlık)"},
+                    {"row_key": "BLANK_EDGE_4GROUPS", "row_label": "Blank Ortalaması (4 Kenar Grubu Eşit Ağırlık)"},
+                    {"row_key": "BLANK_LEFT", "row_label": "Blank Sol Kenar Ortalaması"},
+                    {"row_key": "BLANK_RIGHT", "row_label": "Blank Sağ Kenar Ortalaması"},
+                ],
+            },
+            {
+                "page_key": "FM246-APOLAR",
+                "page_label": "FM.246 Apolar Blank / Geçerlilik (s.1)",
+                "day": None,
+                "step_order": None,
+                "day_offset": None,
+                "unconfirmed_schedule_date": True,
+                "rows": [
+                    {"row_key": "BLANK_ALL_WELLS", "row_label": "Blank Ortalaması (Tüm Kuyular Eşit Ağırlık)"},
+                    {"row_key": "BLANK_EDGE_4GROUPS", "row_label": "Blank Ortalaması (4 Kenar Grubu Eşit Ağırlık)"},
+                    {"row_key": "BLANK_LEFT", "row_label": "Blank Sol Kenar Ortalaması"},
+                    {"row_key": "BLANK_RIGHT", "row_label": "Blank Sağ Kenar Ortalaması"},
+                ],
+            },
+        ],
+        "fields": [
+            {"field_key": "blank_absorbance", "label": "Blank Ortalama Absorbans (3 ondalık)", "unit": "OD", "value_type": "decimal_od", "required": True, "allow_negative": False},
+        ],
+    },
 }
 
 PROTOCOL_FORM_PROFILES: dict[str, dict[str, list[str]]] = {
@@ -424,6 +566,12 @@ PROTOCOL_FORM_PROFILES: dict[str, dict[str, list[str]]] = {
         "shared_or_manual_forms": ["FM024", "FM083"],
         "derived_forms": ["FM177"],
         "supporting_docs": ["ANIMAL_ORIGIN", "HADYEK", "STUDY_PLAN"],
+    },
+    "ISO_10993_5_CYTO": {
+        "manual_forms": ["FM244", "FM245", "FM246"],
+        "shared_or_manual_forms": [],
+        "derived_forms": [],
+        "supporting_docs": [],
     },
 }
 
@@ -442,6 +590,9 @@ def normalize_form_code(form_code: str | None) -> str:
         "FM_024": "FM024",
         "FM_083": "FM083",
         "FM_177": "FM177",
+        "FM_244": "FM244",
+        "FM_245": "FM245",
+        "FM_246": "FM246",
     }
     return aliases.get(code, code or "FM084")
 
@@ -456,7 +607,14 @@ def _role_str(user: User) -> str:
 
 def get_study_form_profile(study: Study) -> dict[str, list[str]]:
     """Çalışmanın protokolüne (veya çalışmaya özel şablon ayarına) göre gereken form setini döner."""
-    if not is_pilot_template(study.template_code):
+    from app.services.protocol_registry import resolve_protocol
+
+    try:
+        proto = resolve_protocol(study)
+    except Exception:
+        return {"manual_forms": [], "shared_or_manual_forms": [], "derived_forms": [], "supporting_docs": []}
+
+    if not proto.capabilities.get("raw_data_verification", False):
         return {"manual_forms": [], "shared_or_manual_forms": [], "derived_forms": [], "supporting_docs": []}
 
     dmeta = study.dossier_metadata if isinstance(study.dossier_metadata, dict) else {}
@@ -480,7 +638,9 @@ def get_study_form_profile(study: Study) -> dict[str, list[str]]:
                 "supporting_docs": list(dmeta.get("required_supporting_docs", [])),
             }
 
-    base = PROTOCOL_FORM_PROFILES[DEFAULT_TEMPLATE_CODE]
+    base = PROTOCOL_FORM_PROFILES.get(proto.template_code)
+    if not base:
+        return {"manual_forms": [], "shared_or_manual_forms": [], "derived_forms": [], "supporting_docs": []}
     return {k: list(v) for k, v in base.items()}
 
 
@@ -564,9 +724,6 @@ def authorize_study_access(
     if roles <= {"PLANNING_COORDINATOR", "PLAN_PREPARER", "EXECUTIVE"}:
         raise VerificationServiceError("Bu rol ham verileri yalnızca görüntüleyebilir.", status_code=403)
 
-    if not is_pilot_template(study.template_code):
-        raise VerificationServiceError(PILOT_TEMPLATE_UNAVAILABLE, status_code=422)
-
     if action == "MANUAL_ENTRY":
         if not operator_roles or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol manuel ham veri girişi veya düzeltmesi yapamaz.", status_code=403)
@@ -578,35 +735,83 @@ def authorize_study_access(
                 )
             if step_id is None and not assigned_step_ids:
                 raise VerificationServiceError("Bu çalışmada size atanmış bir görev bulunmuyor.", status_code=403)
-        return
-
-    if action == "SCAN_UPLOAD":
+    elif action == "SCAN_UPLOAD":
         if not operator_roles or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol tarama yükleyemez.", status_code=403)
         if assigned_operator_only and not assigned_step_ids:
             raise VerificationServiceError("Yalnızca görevli olduğunuz çalışmalara tarama yükleyebilirsiniz.", status_code=403)
-        return
-
-    if action == "REVIEW":
+    elif action == "REVIEW":
         if not roles.difference(NON_REVIEWER_ROLES):
             raise VerificationServiceError("Bu rol ikinci kişi veri doğrulama veya inceleme yapamaz.", status_code=403)
-        return
-
-    if action in ("LINK_SHARED", "DATE_AMEND"):
+    elif action in ("LINK_SHARED", "DATE_AMEND"):
         if not (is_mgmt or is_assigned_sd):
             raise VerificationServiceError(
                 "Bu işlem yalnızca Çalışma Direktörü (SD) veya yetkili yönetim rolleri tarafından yapılabilir.",
                 status_code=403,
             )
-        return
-
-    if action == "REPORT_RELEASE":
+    elif action == "REPORT_RELEASE":
         if not (is_mgmt or is_assigned_sd):
             raise VerificationServiceError(
                 "Rapor onayı ve serbest bırakma yalnızca çalışmanın SD'si veya yetkili yönetim tarafından yapılabilir.",
                 status_code=403,
             )
-        return
+
+    from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
+
+    required_cap = "final_report_release" if action == "REPORT_RELEASE" else "raw_data_verification"
+    try:
+        require_protocol_capability(
+            study,
+            required_cap,
+            action_label="Ham veri / rapor işlemi",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise VerificationServiceError(
+            pre.message,
+            status_code=pre.status_code,
+            detail_payload=pre.to_detail(),
+        ) from pre
+
+
+def _require_form_allowed_for_study(study: Study, norm_code: str) -> None:
+    """Enforce that the study's protocol supports raw_data_verification AND includes `norm_code` in its form profile."""
+    from app.services.protocol_registry import ProtocolReadinessError, build_readiness_payload, require_protocol_capability
+
+    try:
+        spec = require_protocol_capability(
+            study,
+            "raw_data_verification",
+            action_label="Ham veri çalışma alanı",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise VerificationServiceError(
+            pre.message,
+            status_code=pre.status_code,
+            detail_payload=pre.to_detail(),
+        ) from pre
+
+    profile = get_study_form_profile(study)
+    allowed_forms = set(profile.get("manual_forms") or []) | set(profile.get("shared_or_manual_forms") or [])
+    if norm_code not in allowed_forms:
+        readiness = build_readiness_payload(study, capability="raw_data_verification")
+        msg = (
+            f"'{norm_code}' formu '{study.study_code}' çalışmasının protokol profilinde "
+            f"({spec.template_code} · {spec.template_version}) yer almıyor. "
+            f"İzin verilen formlar: {', '.join(sorted(allowed_forms)) or 'yok'}."
+        )
+        raise VerificationServiceError(
+            msg,
+            status_code=409,
+            detail_payload={
+                "code": "FORM_NOT_ALLOWED_FOR_PROTOCOL",
+                "message": msg,
+                "form_code": norm_code,
+                "allowed_forms": sorted(allowed_forms),
+                "readiness": readiness,
+            },
+        )
 
 
 def resolve_expected_slots(
@@ -687,10 +892,11 @@ def resolve_expected_slots(
     for page in tpl["pages"]:
         step_obj = step_by_order.get(page.get("step_order"))
         exp_date: date | None = None
-        if step_obj and step_obj.planned_start:
-            exp_date = step_obj.planned_start.date() + timedelta(days=page.get("days_after_step", 0))
-        elif base_date is not None:
-            exp_date = base_date + timedelta(days=int(page.get("day_offset") or 0))
+        if not page.get("unconfirmed_schedule_date"):
+            if step_obj and step_obj.planned_start:
+                exp_date = step_obj.planned_start.date() + timedelta(days=page.get("days_after_step", 0))
+            elif base_date is not None:
+                exp_date = base_date + timedelta(days=int(page.get("day_offset") or 0))
 
         if tpl.get("row_mode") == "FIXED_ROWS":
             page_rows = page.get("rows") or [{"row_key": "ROW-01", "row_label": "Kayıt 1"}]
@@ -833,6 +1039,24 @@ def parse_strict_value(
             return ParsedValue(False, True, None, None, norm_unit, f"Negatif tam sayı girilemez: '{text}'")
         return ParsedValue(True, False, dec, None, norm_unit)
 
+    if vtype in ("decimal_od", "decimal_pct"):
+        if re.search(r"[A-Za-z?~/\\]", text):
+            return ParsedValue(False, True, None, None, norm_unit, f"Sayısal alanda geçersiz veya belirsiz karakter var: '{text}'")
+        if ("," in text and "." in text) or text.count(",") > 1 or text.count(".") > 1 or " " in text:
+            return ParsedValue(False, True, None, None, norm_unit, f"Belirsiz ondalık sayı biçimi: '{text}'")
+        decimal_str = text.replace(",", ".")
+        if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", decimal_str):
+            return ParsedValue(False, True, None, None, norm_unit, f"Geçersiz ondalık sayı biçimi: '{text}'")
+        try:
+            dec = Decimal(decimal_str)
+        except InvalidOperation:
+            return ParsedValue(False, True, None, None, norm_unit, f"Sayıya çevrilemedi: '{text}'")
+        if not dec.is_finite():
+            return ParsedValue(False, True, None, None, norm_unit, f"Geçersiz sayısal değer: '{text}'")
+        if not field_spec.get("allow_negative", False) and dec < 0:
+            return ParsedValue(False, True, None, None, norm_unit, f"Negatif değer girilemez: '{text}'")
+        return ParsedValue(True, False, dec, decimal_str, norm_unit)
+
     if re.search(r"[A-Za-z?~/\\]", text):
         return ParsedValue(False, True, None, None, norm_unit, f"Sayısal alanda geçersiz veya belirsiz karakter var: '{text}'")
     if ("," in text and "." in text) or text.count(",") > 1 or text.count(".") > 1 or " " in text:
@@ -946,7 +1170,7 @@ def compare_field_values(
         )
 
     vtype = str(field_spec.get("value_type") or "number").lower()
-    if vtype in ("number", "integer", "score_0_4"):
+    if vtype in ("number", "integer", "score_0_4", "decimal_od", "decimal_pct"):
         assert m_parsed.canonical_number is not None and o_parsed.canonical_number is not None
         if m_parsed.canonical_number != o_parsed.canonical_number:
             return (
@@ -1015,9 +1239,19 @@ def _get_entry_block_info(
     local_today: date,
 ) -> tuple[str | None, str | None]:
     """Çalışma planı onayı veya görev tarihi girişe engelse (block_code, türkçe_sebep) döner."""
+    from app.services.protocol_registry import resolve_protocol
+
+    allow_draft_test = False
+    try:
+        allow_draft_test = bool(resolve_protocol(study).capabilities.get("raw_data_in_draft_test_mode", False))
+    except Exception:
+        allow_draft_test = False
+
     if study.status not in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS):
         status_val = study.status.value if hasattr(study.status, "value") else str(study.status)
         if status_val == "DRAFT":
+            if allow_draft_test:
+                return None, None
             return (
                 "PLAN_NOT_APPROVED",
                 "Çalışma planı henüz onaylanmadığı (Taslak) için manuel ham veri girişi yapılamaz. Önce operasyonel planı onaylayın.",
@@ -1199,7 +1433,14 @@ def create_manual_entry(
 ) -> RawManualEntry:
     """Tek alan manuel girişi (beklenen slot, yetki ve sunucu saati denetimli)."""
     norm_code = normalize_form_code(form_code)
-    get_form_template(norm_code)
+    authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=step_id)
+    _require_form_allowed_for_study(study, norm_code)
+    tpl = get_form_template(norm_code)
+    if tpl.get("managed_by_workspace") == "cytotoxicity_mtt":
+        raise VerificationServiceError(
+            f"{tpl['short_name']} değerleri doğrudan elle ezilemez; Sitotoksisite 8×12 plaka çalışma alanından kaydedilmelidir.",
+            status_code=409,
+        )
 
     slots = resolve_expected_slots(db, study, norm_code)
     matched_slot = next(
@@ -1247,12 +1488,17 @@ def batch_save_manual_entries(
     - Boş bırakılan zorunlu alanlar ayrıca raporlanır (kısmi kaydı engellemez).
     """
     norm_code = normalize_form_code(form_code)
-    get_form_template(norm_code)
+    authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=step_id)
+    _require_form_allowed_for_study(study, norm_code)
+    tpl = get_form_template(norm_code)
+    if tpl.get("managed_by_workspace") == "cytotoxicity_mtt":
+        raise VerificationServiceError(
+            f"{tpl['short_name']} değerleri doğrudan elle ezilemez; Sitotoksisite 8×12 plaka çalışma alanından kaydedilmelidir.",
+            status_code=409,
+        )
 
     slots = resolve_expected_slots(db, study, norm_code)
     slot_map = {(s["page_key"], s["row_key"], s["field_key"]): s for s in slots}
-
-    authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=step_id)
 
     local_today = _server_facility_today()
 
@@ -1447,6 +1693,12 @@ def correct_manual_entry(
         raise VerificationServiceError("Manuel veri kaydı bulunamadı.", status_code=404)
 
     authorize_study_access(db, study, user, action="MANUAL_ENTRY", step_id=entry.step_id)
+    tpl_corr = get_form_template(entry.form_code)
+    if tpl_corr.get("managed_by_workspace") == "cytotoxicity_mtt":
+        raise VerificationServiceError(
+            f"{tpl_corr['short_name']} düzeltmeleri Sitotoksisite 8×12 plaka çalışma alanından (gerekçeli yeni sürüm olarak) yapılmalıdır.",
+            status_code=409,
+        )
 
     if int(expected_version) != int(entry.current_version):
         raise VerificationServiceError(
@@ -1766,6 +2018,25 @@ def extract_scan_pages(
             "Do not supply column_day for FM.180. The ocr_unit is 'skor'. "
             "Never repeat a number to fill an unmarked site. If a site value or its location is unclear, "
             "return null for ocr_value and mark the reading as ambiguous. Preserve the transcription in ocr_raw_text. "
+        )
+
+    if norm_code == "FM244":
+        form_ocr_rules = (
+            "For FM.244 absorbance sheets, strictly distinguish Polar (FM244-POLAR) and Apolar (FM244-APOLAR) pages. "
+            "Transcribe each group summary mean absorbance with 3 decimal places (unit 'OD') into mean_absorbance for "
+            "EXTRACTION_MEDIUM, POSITIVE_CONTROL, NEGATIVE_CONTROL, TEST_100, TEST_50, TEST_25, and TEST_12_5. "
+            "Do not mix polar and apolar pages or confuse blank wells with EXTRACTION_MEDIUM. "
+        )
+    if norm_code == "FM245":
+        form_ocr_rules = (
+            "For FM.245 viability sheets, strictly distinguish Polar (FM245-POLAR) and Apolar (FM245-APOLAR) pages. "
+            "Transcribe % viability (2 decimal places, unit '%') into viability_pct for POSITIVE_CONTROL, NEGATIVE_CONTROL, "
+            "TEST_100, TEST_50, TEST_25, and TEST_12_5. Ignore the dash '-' in the extraction medium % row. "
+        )
+    if norm_code == "FM246":
+        form_ocr_rules = (
+            "For FM.246 test validity sheets, strictly distinguish Polar (FM246-POLAR) and Apolar (FM246-APOLAR) pages. "
+            "Transcribe blank absorbance averages (3 decimal places, unit 'OD') into blank_absorbance without guessing unprinted formulas. "
         )
 
     for start_idx in range(0, total_pages, chunk_size):
@@ -2117,6 +2388,7 @@ def ingest_scan_batch(
     authorize_study_access(db, study, user, action="SCAN_UPLOAD")
 
     norm_code = normalize_form_code(form_code)
+    _require_form_allowed_for_study(study, norm_code)
     tpl = get_form_template(norm_code)
 
     if not pdf_bytes:
@@ -2806,6 +3078,7 @@ def build_verification_workspace(
 ) -> dict[str, Any]:
     """Belirli bir form için sayfa bazlı biriken kaynaklar ve karşılaştırma çalışma alanını üretir."""
     norm_code = normalize_form_code(form_code)
+    _require_form_allowed_for_study(study, norm_code)
     tpl = get_form_template(norm_code)
     today_local = _server_facility_today()
 
@@ -2823,7 +3096,11 @@ def build_verification_workspace(
         .filter(RawManualEntry.study_id == study.id, RawManualEntry.form_code == norm_code)
         .all()
     )
-    manual_by_key = {(e.page_key, e.row_key, e.field_key): e for e in manual_entries}
+    manual_by_key = {
+        (e.page_key, e.row_key, e.field_key): e
+        for e in manual_entries
+        if e.entry_status != "CLEARED"
+    }
 
     batches = (
         db.query(RawScanBatch)
@@ -3456,8 +3733,15 @@ def check_study_raw_data_and_scan_completeness(
     study: Study,
 ) -> tuple[bool, list[str]]:
     """Çalışmadaki tüm uygulanabilir formlar için zorunlu ham verilerin VE taranmış PDF kaynaklarının eksiksiz olduğunu denetler."""
-    if not is_pilot_template(study.template_code):
+    from app.services.protocol_registry import build_readiness_payload, resolve_protocol
+
+    try:
+        proto = resolve_protocol(study)
+    except Exception:
         return False, [PILOT_TEMPLATE_UNAVAILABLE]
+    if not proto.capabilities.get("raw_data_verification", False):
+        readiness = build_readiness_payload(study, capability="raw_data_verification")
+        return False, readiness["blocking_reasons"] or [PILOT_TEMPLATE_UNAVAILABLE]
 
     prof = get_study_form_profile(study)
     all_entry_codes = prof["manual_forms"] + prof["shared_or_manual_forms"]
@@ -3521,11 +3805,17 @@ def build_study_report_readiness(
     prof = get_study_form_profile(study)
     all_entry_codes = prof["manual_forms"] + prof["shared_or_manual_forms"]
 
+    from app.services.protocol_registry import build_readiness_payload, resolve_protocol
+
+    proto_spec = resolve_protocol(study)
+    proto_readiness = build_readiness_payload(study)
+
     forms_summary: list[dict[str, Any]] = []
     all_trace_fields: list[dict[str, Any]] = []
     blocking_items: list[dict[str, Any]] = []
-    if not is_pilot_template(study.template_code):
-        blocking_items.append({"form_code": None, "section": None, "message": PILOT_TEMPLATE_UNAVAILABLE})
+    if not proto_spec.capabilities.get("raw_data_verification", False):
+        for rmsg in proto_readiness.get("blocking_reasons") or [PILOT_TEMPLATE_UNAVAILABLE]:
+            blocking_items.append({"form_code": None, "section": None, "message": rmsg})
     fingerprint_parts: list[str] = []
 
     for code in all_entry_codes:
@@ -3675,20 +3965,36 @@ def build_study_report_readiness(
     blocking_reasons = [b["message"] for b in blocking_items]
     raw_scan_ok, missing_raw_or_scan_reasons = check_study_raw_data_and_scan_completeness(db, study)
 
+    ref_forms_pending: list[dict[str, Any]] = []
+    if proto_spec.capabilities.get("cytotoxicity_mtt_workspace", False):
+        from app.services.cytotoxicity_mtt import CYTO_REFERENCE_FORMS_PENDING
+
+        ref_forms_pending = [dict(x) for x in CYTO_REFERENCE_FORMS_PENDING]
+
     return {
         "study_id": study.id,
         "study_code": study.study_code,
         "study_title": study.title,
         "template_code": study.template_code,
-        "pilot_protocol_supported": is_pilot_template(study.template_code),
+        "template_version": proto_spec.template_version,
+        "protocol_readiness": proto_readiness,
+        "pilot_protocol_supported": bool(proto_spec.capabilities.get("raw_data_verification", False)),
+        "reference_forms_pending_confirmation": ref_forms_pending,
         "raw_data_mode": "DUAL_ENTRY" if is_dual_entry_study(db, study) else "LEGACY_PDF_ONLY",
         "draft_fingerprint": draft_fingerprint,
         "raw_data_and_scans_complete": raw_scan_ok,
         "missing_raw_or_scan_reasons": missing_raw_or_scan_reasons,
         "internal_verification_ready": internal_verification_ready,
         "customer_approval_valid": customer_approval_valid_for_current_draft,
-        "can_release_final_report": internal_verification_ready and customer_approval_valid_for_current_draft,
-        "can_approve_final_report": internal_verification_ready,
+        "can_release_final_report": (
+            internal_verification_ready
+            and customer_approval_valid_for_current_draft
+            and bool(proto_spec.capabilities.get("final_report_release", False))
+        ),
+        "can_approve_final_report": (
+            internal_verification_ready
+            and bool(proto_spec.capabilities.get("final_report_release", False))
+        ),
         "is_early_preview": not internal_verification_ready,
         "blocking_items": blocking_items,
         "blocking_reasons": blocking_reasons,

@@ -253,6 +253,7 @@ def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]
     from app.models.sample import SampleRecord
     from app.services import sample_service as ss
     from app.services import test_catalog_matcher as tcm
+    from app.services.sample_document_state import assign_sample_template
 
     sample = db.query(SampleRecord).filter(SampleRecord.study_code == dossier_key).first()
     if sample is None:
@@ -276,9 +277,7 @@ def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]
         locked_by_approved_plan=locked,
     )
     if not locked:
-        sample.template_code = (
-            res["matched_template_code"] if res["status"] == tcm.STATUS_MATCHED_ACTIVE else None
-        )
+        assign_sample_template(sample, res["matched_template_code"] if res["status"] == tcm.STATUS_MATCHED_ACTIVE else None)
     if isinstance(sample.document_autofill, dict):
         updated_af = dict(sample.document_autofill)
         updated_af["requested_tests"] = doc_tests
