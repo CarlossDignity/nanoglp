@@ -52,7 +52,7 @@ CYTO_STAGE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         ),
     },
     STAGE_REPORT: {
-        "title": "Rapor İç Onayları (Draft / Final Report)",
+        "title": "Taslak Rapor İç Onayları",
         "default_document_type": "DRAFT_REPORT",
         "roles": (
             ("STUDY_DIRECTOR", "Çalışma Yöneticisi (ÇY / SD)", 1),
@@ -61,8 +61,8 @@ CYTO_STAGE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         ),
     },
     STAGE_DISPATCH: {
-        "title": "Müşteriye Gönderim (Plan ve Rapor Onayından Ayrı Olay)",
-        "default_document_type": "CUSTOMER_DISPATCH",
+        "title": "Müşteriye Gönderim Kayıtları",
+        "default_document_type": "DRAFT_REPORT",
         "roles": (
             ("CUSTOMER_DISPATCH", "Müşteriye Gönderim Kaydı", 1),
         ),
@@ -87,6 +87,31 @@ APPROVAL_POLICIES: Dict[str, Any] = {
         "birinin tamamlanması diğerini kendiliğinden onaylamaz."
     ),
 }
+
+
+def get_plan_approval_tracking(db: Optional[Session], study: Optional[Study]) -> List[Dict[str, Any]]:
+    rows = (
+        db.query(StudyApprovalStep)
+        .filter_by(study_id=study.id, workflow_stage=STAGE_PLAN)
+        .all()
+        if db is not None and study is not None else []
+    )
+    active = max((row.document_version for row in rows), key=_version_sort_key, default=None)
+    by_role = {row.role_code: row for row in rows if row.document_version == active}
+    approvals = []
+    for role, label, _ in CYTO_STAGE_DEFINITIONS[STAGE_PLAN]["roles"]:
+        row = by_role.get(role)
+        approvals.append({
+            "key": role,
+            "label": label,
+            "full": label,
+            "signed": row is not None and row.status == "APPROVED",
+            "status": row.status if row is not None else "PENDING",
+            "by": row.approver_name if row is not None else None,
+            "at": row.approved_at.isoformat() if row is not None and row.approved_at else None,
+            "can_sign": False,
+        })
+    return approvals
 
 
 def _version_sort_key(ver: str) -> Tuple[int, str]:
@@ -200,6 +225,7 @@ def ensure_default_approval_steps(db: Session, study: Study) -> None:
 
 def _serialize_step(step: StudyApprovalStep, study: Study, user: User) -> Dict[str, Any]:
     can_act, reason = _can_user_act_on_step(study, user, step.role_code)
+    can_approve_document = step.workflow_stage == STAGE_PLAN or step.document_type == "DRAFT_REPORT"
     return {
         "id": step.id,
         "study_id": step.study_id,
@@ -222,6 +248,7 @@ def _serialize_step(step: StudyApprovalStep, study: Study, user: User) -> Dict[s
         "metadata": step.metadata_json or {},
         "can_act": can_act,
         "can_act_reason": reason,
+        "can_approve": can_act and can_approve_document,
         "requires_external_evidence": step.role_code in ("SPONSOR", "CUSTOMER_DISPATCH"),
     }
 
@@ -508,6 +535,8 @@ def act_on_approval_step(
     }
 
     if act == "APPROVE":
+        if step.workflow_stage in (STAGE_REPORT, STAGE_DISPATCH) and step.document_type != "DRAFT_REPORT":
+            raise ValueError("Bu protokolde yalnızca taslak rapor onayı veya gönderimi kaydedilebilir.")
         if step.role_code == "SPONSOR":
             if not ext_name_clean or not ext_ref_clean:
                 raise ValueError(
@@ -635,6 +664,8 @@ def create_approval_version(
 
     cfg = CYTO_STAGE_DEFINITIONS[stage]
     doc_type = (document_type or cfg["default_document_type"]).strip().upper()
+    if stage in (STAGE_REPORT, STAGE_DISPATCH) and doc_type != "DRAFT_REPORT":
+        raise ValueError("Bu protokolde yalnızca taslak rapor onay veya gönderim sürümü açılabilir.")
     ensure_default_approval_steps(db, study)
 
     exists = (

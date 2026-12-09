@@ -280,6 +280,24 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         self.assertTrue(ap_body["stages"]["PLAN_APPROVAL"]["all_approved"])
         self.assertFalse(ap_body["stages"]["CUSTOMER_DISPATCH"]["all_approved"])
 
+    def test_tracking_shows_actual_cyto_approvers_and_official_dispatch_remains_closed(self):
+        url = f"/api/v1/studies/{self.cyto_study_id}/approvals"
+        approval = self.client.get(url, headers=self.h_sd).json()["stages"]["PLAN_APPROVAL"]["steps"][0]
+        signed = self.client.post(f"{url}/steps/{approval['id']}/act", headers=self.h_sd,
+                                  json={"action": "APPROVE"})
+        self.assertEqual(signed.status_code, 200, signed.text)
+        sample = self.client.get(f"/api/v1/samples/{self.cyto_sample_id}", headers=self.h_admin)
+        self.assertEqual(sample.status_code, 200, sample.text)
+        step = next(s for s in sample.json()["workflow"] if s["no"] == 6)
+        self.assertEqual([a["key"] for a in step["approvals"]], ["STUDY_DIRECTOR", "QA", "MANAGEMENT", "SPONSOR"])
+        self.assertTrue(step["approvals"][0]["signed"])
+        self.assertFalse(any(a["can_sign"] for a in step["approvals"]))
+        for stage in ("REPORT_APPROVAL", "CUSTOMER_DISPATCH"):
+            official = self.client.post(f"{url}/versions", headers=self.h_sd, json={
+                "workflow_stage": stage, "document_version": "v2", "document_type": "FINAL_REPORT",
+            })
+            self.assertEqual(official.status_code, 422, official.text)
+
     def test_04_sales_dispatch_view_qa_version_guard_and_revoke_reject_cleanup(self):
         sales = User(username="ap_sales", email="sales@example.com", full_name="AP Sales", hashed_password=get_password_hash("Test1234!"), role="SALES", is_active=True)
         other_qa = User(username="ap_qa2", email="qa2@example.com", full_name="Other QA", hashed_password=get_password_hash("Test1234!"), role=UserRole.QA, is_active=True)
@@ -303,6 +321,7 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         self.assertFalse(s_body["can_create_version"])
         disp_step = s_body["stages"]["CUSTOMER_DISPATCH"]["steps"][0]
         self.assertTrue(disp_step["can_act"])
+        self.assertEqual(disp_step["document_type"], "DRAFT_REPORT")
         r_s_disp = self.client.post(
             f"/api/v1/studies/{self.cyto_study_id}/approvals/steps/{disp_step['id']}/act",
             headers=h_sales,

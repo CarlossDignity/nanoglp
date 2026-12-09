@@ -427,7 +427,7 @@ export default function CytotoxicityWorkspace({ study, overview, canEdit, onSave
                   <tr key={row.group_key} className="border-b border-[#F2F4F7]">
                     <td className="py-1.5 text-[#101828]">{row.label}</td>
                     <td className="py-1.5 text-right font-mono">{row.mean_absorbance_3dp}</td>
-                    <td className={`py-1.5 text-right font-mono font-semibold ${row.group_key === 'TEST_100' && row.below_70 ? 'text-[#B42318]' : 'text-[#101828]'}`}>
+                    <td className={`py-1.5 text-right font-mono font-semibold ${'text-[#101828]'}`}>
                       %{row.viability_pct}
                     </td>
                   </tr>
@@ -435,10 +435,10 @@ export default function CytotoxicityWorkspace({ study, overview, canEdit, onSave
               </tbody>
             </table>
             <p className="text-[11px] text-[#475467] bg-[#F9FAFB] rounded-md p-2 border border-[#EAECF0]">
-              <strong>%70 Sitotoksisite Sinyali (%100 Özüt):</strong>{' '}
-              {computed.fm245.cytotoxicity_evaluation.undiluted_100_below_70
-                ? '%70 altında (sitotoksik potansiyel — sınır ifadesi SOP.041 teyidi bekler)'
-                : '%70 veya üzeri (sınır ifadesi SOP.041 teyidi bekler)'}
+              <strong>%100 Ekstrakt Canlılığı:</strong>{' '}
+              {computed.fm245.cytotoxicity_evaluation.primary_viability_pct == null
+                ? 'Değerlendirilemedi — %100 ekstrakt ölçümü eksik.'
+                : computed.fm245.cytotoxicity_evaluation.primary_viability_pct + '% · Eşik değerlendirmesi SOP.041 teyidini bekliyor.'}
             </p>
           </div>
 
@@ -459,10 +459,19 @@ export default function CytotoxicityWorkspace({ study, overview, canEdit, onSave
                 <strong className="font-mono">{computed.fm246.blank_four_edge_groups_mean_3dp ?? '—'} OD</strong>
               </div>
               <div className="flex justify-between rounded bg-[#F9FAFB] px-2.5 py-1.5 border border-[#EAECF0]">
-                <span>Sağ / Sol Kenar Farkı (Ortalama / Sol / Sağ Payda)</span>
-                <strong className="font-mono">
-                  {computed.fm246.right_vs_left_edge.diff_pct_vs_mean_of_edges ?? '—'}% / {computed.fm246.right_vs_left_edge.diff_pct_vs_left ?? '—'}% / {computed.fm246.right_vs_left_edge.diff_pct_vs_right ?? '—'}%
-                </strong>
+                <span>Tüm blank ortalamasından sapma (taslak)</span>
+                <div className="text-right tabular-nums">
+                  {['left', 'right'].map((side) => {
+                    const deviation = computed.fm246.edge_deviation_pct?.[side];
+                    return (
+                      <div key={side}>
+                        {side === 'left' ? 'Sol' : 'Sağ'}{' · '}
+                        Kuyu bazlı: {deviation?.all_wells == null ? '—' : deviation.all_wells + '%'}{' · '}
+                        Dört kenar: {deviation?.four_edge_groups == null ? '—' : deviation.four_edge_groups + '%'}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
             <p className="text-[11px] text-[#93370D] bg-[#FFFAEB] rounded-md p-2 border border-[#FEDF89]">

@@ -216,6 +216,7 @@ export default function StudyApprovalsPanel({ study, onChanged }) {
                   <p className="text-[11px] text-[#667085]">
                     Aktif Belge Sürümü: <strong className="font-mono">{stg.active_version}</strong> ·{' '}
                     Durum: <strong>{stg.all_approved ? 'Tümü Onaylı' : 'Tamamlanmadı'}</strong>
+                    {stageKey === 'CUSTOMER_DISPATCH' && data.mode === 'TRACEABLE_WORKFLOW' && ' · Resmî rapor gönderimi kapalı.'}
                   </p>
                 </div>
               </div>
@@ -308,14 +309,14 @@ export default function StudyApprovalsPanel({ study, onChanged }) {
                     {data.mode === 'TRACEABLE_WORKFLOW' && step.id != null && (
                       step.can_act ? (
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          {step.status !== 'APPROVED' && (
+                          {step.status !== 'APPROVED' && step.can_approve !== false && (
                             <button
                               type="button"
                               data-testid={`approve-btn-${stageKey}-${step.role_code}`}
                               onClick={() => openActionForm(step, 'APPROVE')}
                               className="rounded-md bg-[#027A48] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#05603A]"
                             >
-                              {step.role_code === 'CUSTOMER_DISPATCH' ? 'Gönderim Kaydet' : step.role_code === 'SPONSOR' ? 'Harici Sponsor Onayı Gir' : 'Onayla'}
+                              {step.role_code === 'CUSTOMER_DISPATCH' ? 'Taslak Gönderimi Kaydet' : step.role_code === 'SPONSOR' ? 'Harici Sponsor Onayı Gir' : 'Onayla'}
                             </button>
                           )}
                           {step.status === 'APPROVED' && (

@@ -4,6 +4,8 @@ from app.models.sample import PLAN_SIGNERS, SampleRecord
 from app.models.role_permission import RolePolicyUpdate
 from app.models.user import User, UserRole, has_role
 from app.services import sample_service as samples
+from app.services.protocol_registry import CYTOTOXICITY_CODE
+from app.services.study_approvals import get_plan_approval_tracking
 
 
 def tracking_permissions(user):
@@ -107,7 +109,14 @@ def serialize_for_user(db, sample, permissions, **kwargs):
             "can_confirm_sales_delivery": bool(permissions.get("can_confirm_sales_delivery")),
             "can_confirm_sd_qa_delivery": bool(permissions.get("can_confirm_sd_qa_delivery")),
         }
+    readiness = result.get("protocol_readiness") or {}
     for step in result.get("workflow", []):
+        if step["no"] == 6 and readiness.get("template_code") == CYTOTOXICITY_CODE:
+            study = kwargs.get("study") or samples.find_study(db, sample.study_code)
+            step["traceable_plan_approval"] = True
+            step["approvals"] = get_plan_approval_tracking(db, study)
+            step["status_note"] = "ÇY, QA, Yönetim ve Sponsor teyidi GLP Çalışmaları → Onaylar sekmesinden izlenir."
+            continue
         allowed = permissions_for_step(permissions, step["no"])["approval_roles"]
         if step["no"] == 6:
             # The original entry is retained for records signed under the previous policy.

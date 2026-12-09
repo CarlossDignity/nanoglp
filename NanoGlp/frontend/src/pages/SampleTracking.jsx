@@ -2423,7 +2423,7 @@ export default function SampleTracking() {
                                       : ''}
                                   </p>
 
-                                  {s.no === 6 && (
+                                  {s.no === 6 && !s.traceable_plan_approval && (
                                     <p className="mt-1.5 text-[11px] text-slate-600">
                                       Resmî çalışma planı, Çalışma Yöneticisi ve Kalite Güvence imzaladığında tamamlanır. Bu adım operasyonel takvim onayından ayrıdır.
                                       {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
@@ -2478,7 +2478,7 @@ export default function SampleTracking() {
                                               {a.label} Onayla
                                             </button>
                                           ) : (
-                                            <span className="text-slate-400">{a.full} bekleniyor</span>
+                                            <span className="text-slate-400">{a.status === 'REJECTED' ? 'Reddedildi' : a.status === 'REVOKED' ? 'Geri alındı' : `${a.full} bekleniyor`}</span>
                                           )}
                                         </span>
                                       ))}

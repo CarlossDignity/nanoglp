@@ -235,12 +235,11 @@ def compute_plate_metrics(
         }
 
     t100 = fm245_groups.get("TEST_100")
-    t100_below_70 = bool(t100 and t100["below_70"])
     cytotoxicity_eval = {
         "primary_concentration_key": "TEST_100",
         "primary_viability_pct": t100["viability_pct"] if t100 else None,
         "threshold_pct": "70.00",
-        "undiluted_100_below_70": t100_below_70,
+        "undiluted_100_below_70": t100["below_70"] if t100 else None,
         "boundary_wording_status": "PENDING_SOP_041_CONFIRMATION",
         "note": (
             "ISO 10993-5 %70 canlılık değerlendirmesi FM.246 test geçerliliğinden ayrı izlenir. "
@@ -262,7 +261,7 @@ def compute_plate_metrics(
     blank_all_sd = _sample_sd(all_blank_vals) if len(all_blank_vals) >= 2 else (Decimal("0") if all_blank_vals else None)
     blank_4edge_mean = (
         sum(edge_means.values(), Decimal("0")) / Decimal(len(edge_means))
-        if edge_means
+        if len(edge_means) == len(BLANK_EDGE_GROUPS)
         else None
     )
 
@@ -286,6 +285,15 @@ def compute_plate_metrics(
         if right_mean > 0:
             right_vs_left["diff_pct_vs_right"] = _q2((abs_diff / right_mean) * Decimal("100"))
 
+    edge_deviations = {
+        side: {
+            basis: _q2((value - mean) / mean * Decimal("100"))
+            if value is not None and mean is not None and mean > 0 else None
+            for basis, mean in (("all_wells", blank_all_mean), ("four_edge_groups", blank_4edge_mean))
+        }
+        for side, value in (("left", left_mean), ("right", right_mean))
+    }
+
     fm246 = {
         "validity_status": "PROVISIONAL_PENDING_SOP_CONFIRMATION",
         "blank_formula_confirmation_status": "PENDING_CONFIRMATION",
@@ -301,6 +309,7 @@ def compute_plate_metrics(
             for k, v in edge_means.items()
         },
         "right_vs_left_edge": right_vs_left,
+        "edge_deviation_pct": edge_deviations,
         "pending_confirmations": ["blank_formula", "control_thresholds"],
         "note": (
             "FM.246 geçerlilik değerlendirmesi, FM.245 %70 sitotoksisite kararından ayrı tutulur. "

@@ -259,6 +259,18 @@ class CytotoxicityMttTests(unittest.TestCase):
         self.assertEqual(nr_calc["fm244"]["groups"]["TEST_100"]["mean_3dp"], "0.552")
         self.assertEqual(nr_calc["fm245"]["groups"]["TEST_100"]["viability_pct"], "84.67")
 
+    def test_missing_extract_and_blank_edge_deviation_are_draft_diagnostics(self):
+        metrics = cyto_svc.compute_plate_metrics(
+            {"A1": "1.00", "A2": "0.20", "A3": "0.25", "A4": "0.25", "A5": "0.30", "A6": "0.25"},
+            {"EXTRACTION_MEDIUM": ["A1"], "BLANK_LEFT": ["A2"], "BLANK_RIGHT": ["A3", "A4"],
+             "BLANK_TOP": ["A5"], "BLANK_BOTTOM": ["A6"]},
+        )
+        self.assertIsNone(metrics["fm245"]["cytotoxicity_evaluation"]["undiluted_100_below_70"])
+        self.assertEqual(metrics["fm246"]["edge_deviation_pct"]["left"],
+                         {"all_wells": "-20.00", "four_edge_groups": "-20.00"})
+        self.assertEqual(metrics["fm246"]["edge_deviation_pct"]["right"],
+                         {"all_wells": "0.00", "four_edge_groups": "0.00"})
+
     def test_02_parse_strict_value_accepts_3dp_od_while_protecting_fm084_weights(self):
         od_spec = {"value_type": "decimal_od", "allow_negative": False}
         for txt, expected in (("0.242", "0.242"), ("0,256", "0.256"), ("0.206", "0.206"), ("1.045", "1.045")):
