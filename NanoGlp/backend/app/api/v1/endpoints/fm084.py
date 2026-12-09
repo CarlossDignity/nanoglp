@@ -425,7 +425,7 @@ def export_study_draft_report(
         )
     )
     db.commit()
-    code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code)
+    code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code)
     return Response(
         blob,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -508,7 +508,7 @@ def upload_fm084(
     if existing:
         return preview(existing, db=db, study=study)
     try:
-        rows = fm084.extract_fm084(file_content, raw_filename, study.study_code)
+        rows = fm084.extract_fm084(file_content, raw_filename, study.display_study_code)
     except DocumentParsingError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
     except ValueError as exc:
@@ -635,7 +635,7 @@ def export_fm084(
         new_values={"study_id": study_id, "sha256": source.sha256, "rows": rows},
     ))
     db.commit()
-    code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code)
+    code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code)
     return Response(
         blob, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{code}_Draft_Report.docx"'},

@@ -1829,33 +1829,33 @@ def extract_raw_form(
     validate_raw_form_selection(code, filename, content)
     animal_count = study.animal_count or 3
     if code == "FM090":
-        return extract_fm090(content, filename, study.study_code, animal_count=animal_count)
+        return extract_fm090(content, filename, study.display_study_code, animal_count=animal_count)
     if code == "FM091":
-        return extract_fm091(content, filename, study.study_code)
+        return extract_fm091(content, filename, study.display_study_code)
     if code == "FM219":
-        return extract_fm219(content, filename, study.study_code)
+        return extract_fm219(content, filename, study.display_study_code)
     if code == "FM180":
-        return extract_fm180(content, filename, study.study_code)
+        return extract_fm180(content, filename, study.display_study_code)
     if code == "FM177":
-        return extract_fm177(content, filename, study.study_code)
+        return extract_fm177(content, filename, study.display_study_code)
     if code == "FM225":
-        return extract_fm225(content, filename, study.study_code)
+        return extract_fm225(content, filename, study.display_study_code)
     if code == "FM083":
-        return extract_fm083(content, filename, study.study_code, acclim_days=acclim_days)
+        return extract_fm083(content, filename, study.display_study_code, acclim_days=acclim_days)
     if code == "ANIMAL_ORIGIN":
-        return extract_animal_origin(content, filename, study.study_code)
+        return extract_animal_origin(content, filename, study.display_study_code)
     if code == "FM024":
         return extract_fm024(
             content,
             filename,
-            study.study_code,
+            study.display_study_code,
             start_date=getattr(study, "acclimatization_start_date", None) or getattr(study, "target_start_date", None),
             end_date=getattr(study, "target_end_date", None),
         )
     if code == "HADYEK":
-        return extract_hadyek(content, filename, study.study_code)
+        return extract_hadyek(content, filename, study.display_study_code)
     if code == "STUDY_PLAN":
-        return extract_study_plan_doc(content, filename, study.study_code)
+        return extract_study_plan_doc(content, filename, study.display_study_code)
     raise ValueError(f"Desteklenmeyen ham veri formu kodu: {form_code}")
 
 
@@ -2600,7 +2600,7 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
 
     sd_workspace = {
         "study_id": study.id,
-        "study_code": study.study_code,
+        "study_code": study.display_study_code,
         "study_director_id": study.study_director_id,
         "study_director_name": study.study_director.full_name if getattr(study, "study_director", None) else "TBD",
         "study_plan_linked": plan_doc is not None,
@@ -2641,7 +2641,7 @@ def build_report_sources_status(db: Session, study: Study) -> dict[str, Any]:
 
     return {
         "study_id": study.id,
-        "study_code": study.study_code,
+        "study_code": study.display_study_code,
         "forms": items,
         "tbd_fields": tbd_fields,
         "missing_sources": missing_sources,

@@ -13,7 +13,7 @@ const temp = await mkdtemp(join(root, '.sample-status-'));
 after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'tracking.mjs');
 const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
-  'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction',
+  'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark'];
 await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outfile: entry,
   bundle: true, platform: 'node', format: 'esm', packages: 'external', define: { 'import.meta.env': '{}' },

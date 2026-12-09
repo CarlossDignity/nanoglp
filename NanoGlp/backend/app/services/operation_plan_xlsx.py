@@ -50,14 +50,12 @@ HEADERS = [
 def export_operation_plan(
     db: Session, target_date: date, view: str, study_code: str | None = None
 ):
+    selected_study = (
+        db.query(Study).filter(Study.study_code == study_code, Study.status != StudyStatus.CANCELLED).first()
+        if study_code else None
+    )
     if view == "study":
-        st_obj = (
-            db.query(Study)
-            .filter(Study.study_code == study_code, Study.status != StudyStatus.CANCELLED)
-            .first()
-            if study_code
-            else None
-        )
+        st_obj = selected_study
         st_steps = (
             db.query(StudyStep)
             .filter(StudyStep.study_id == st_obj.id, StudyStep.status != StepStatus.CANCELLED)
@@ -158,7 +156,7 @@ def export_operation_plan(
     meta = [
         title_prefix,
         f"Dönem: {start.isoformat()} – {(end - timedelta(days=1)).isoformat()} (dahil)",
-        f"Çalışma filtresi: {study_code if study_code is not None else 'Tüm çalışmalar'}",
+        f"Çalışma filtresi: {selected_study.display_study_code if selected_study else 'Tüm çalışmalar'}",
         " ".join(day_note_parts),
         "Gece/hafta sınırını aşan görevler günlere bölünür; süre [başlangıç, bitiş) aralığına aittir.",
         "Süre planlanan göreve aittir, cihaz rezervasyonu eklenmez. İptal kayıtları dahil değildir."
@@ -186,7 +184,7 @@ def export_operation_plan(
             ws.append(
                 [
                     day,
-                    step.study.study_code,
+                    step.study.display_study_code,
                     step.step_name,
                     display_day,
                     step.planned_start,
@@ -202,7 +200,7 @@ def export_operation_plan(
         for study, display_day in daily_checks[day]:
             study_status = study.status.value
             ws.append([
-                day, study.study_code, "Günlük aklimatizasyon gözlemi", display_day,
+                day, study.display_study_code, "Günlük aklimatizasyon gözlemi", display_day,
                 None, None, None, None, None, "Belirlenecek",
                 f"{STUDY_LABELS.get(study_status, 'Bilinmeyen')} ({study_status})",
                 "Plan kontrolü",

@@ -63,6 +63,11 @@ def _initialize_database() -> None:
         if sqlite:
             _ensure_sqlite_columns(connection, inspector)
         Base.metadata.create_all(bind=connection)
+        if sqlite:
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_requested_test "
+                "ON sample_records (parent_sample_id, requested_test_key)"
+            )
         from sqlalchemy.orm import Session
         from app.models.role_permission import apply_planning_role_update, clear_temporary_emine_eda_overrides
         from app.services.sample_access import upgrade_plan_signature_progress

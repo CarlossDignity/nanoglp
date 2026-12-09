@@ -237,6 +237,7 @@ def _serialize_step(s: StudyStep, study_steps: Optional[List[StudyStep]] = None)
         "id": s.id,
         "study_id": s.study_id,
         "study_code": s.study.study_code,
+        "display_study_code": s.study.display_study_code,
         "study_title": s.study.title,
         "study_status": s.study.status.value,
         "study_day": s.study_day,
@@ -364,11 +365,14 @@ def _validate_sample_template_for_planning(
     """Enforce strict sample template resolution before preview or schedule creation."""
     from app.services.sample_document_state import resolve_sample_document_state
     from app.services import test_catalog_matcher as tcm
+    from app.services.sample_requested_tests import confirmation_token, is_container_only
     from app.services.templates import resolve_template_code
 
     req_norm = resolve_template_code(requested_template_code) if requested_template_code else None
     if sample is not None:
-        _doc_tests, res = resolve_sample_document_state(db, sample, study=study)
+        if is_container_only(db, sample):
+            raise HTTPException(409, "Takvim için ana numune kaydından ilgili testi seçin.")
+        doc_tests, res = resolve_sample_document_state(db, sample, study=study)
         if res["status"] == tcm.STATUS_CONFIRMATION_REQUIRED:
             raise HTTPException(status_code=422, detail=res.get("reason") or tcm.LABEL_CONFIRMATION_REQUIRED)
         if res["status"] == tcm.STATUS_TEMPLATE_NOT_READY:
@@ -379,6 +383,8 @@ def _validate_sample_template_for_planning(
                     raise exc.to_http_exception() from exc
             raise HTTPException(status_code=422, detail=res.get("reason") or PILOT_TEMPLATE_UNAVAILABLE)
         if res["status"] == tcm.STATUS_MATCHED_ACTIVE:
+            if study is None and not sample.confirmed_test and len(doc_tests) > 1 and confirmation_token(db, sample, doc_tests):
+                raise HTTPException(409, "Önce talep edilen testleri onaylayın ve planlanacak test kaydını seçin.")
             matched = res["matched_template_code"]
             if req_norm and req_norm != matched:
                 raise HTTPException(
@@ -458,7 +464,7 @@ def _resolve_or_create_draft_study(
         ensure_no_execution_for_full_replan(db, study)
         if study.status == StudyStatus.DRAFT:
             if payload.study_id is None and not payload.title:
-                study.title = f"{template.standard} {template.title} ({code})"
+                study.title = f"{template.standard} {template.title} ({sample.display_study_code})"
             study.template_code = proto_spec.template_code
             study.template_version = proto_spec.template_version
             _apply_dossier_fields_to_study(study, payload)
@@ -471,9 +477,10 @@ def _resolve_or_create_draft_study(
 
     study = Study(
         study_code=code,
+        request_study_code=sample.display_study_code if sample.parent_sample_id else None,
         template_code=proto_spec.template_code,
         template_version=proto_spec.template_version,
-        title=payload.title or f"{template.standard} {template.title} ({code})",
+        title=payload.title or f"{template.standard} {template.title} ({sample.display_study_code})",
         test_item_name=payload.test_item_name or "BELİRTİLMEDİ — SD tarafından girilecek",
         study_director_id=director_id,
         status=StudyStatus.DRAFT,
@@ -581,8 +588,9 @@ def api_preview_schedule(
         raise pre.to_http_exception() from pre
     template_code = proto_spec.template_code
 
+    display_code = srec.display_study_code if srec is not None else None
     try:
-        return preview_study_schedule(
+        result = preview_study_schedule(
             db=db,
             acclimatization_start_date=payload.acclimatization_start_date,
             template_code=template_code,
@@ -597,6 +605,9 @@ def api_preview_schedule(
             extraction_non_polar_solvent=extraction_non_polar_solvent,
             find_clean_suggestion=payload.find_clean_suggestion,
         )
+        if display_code:
+            result["display_study_code"] = display_code
+        return result
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
 
@@ -626,6 +637,8 @@ def api_schedule_new_study(
         )
 
     linked_sample = _require_tracking_sample(db, payload.sample_id, payload.study_id, payload.study_code)
+    if linked_sample.parent_sample_id and (payload.source_document_ids or payload.source_document_id is not None):
+        raise HTTPException(422, "Ortak TIIS belgesi numunede kalır. Planlamayı ilgili test kaydından başlatın.")
     existing_study = db.query(Study).filter_by(study_code=linked_sample.study_code).first()
     payload.template_code = _validate_sample_template_for_planning(
         db, linked_sample, existing_study,
@@ -789,6 +802,8 @@ def api_schedule_new_study(
         if unresolved_critical == 0:
             return api_approve_study_plan(study_id=study.id, db=db, current_user=current_user)
 
+    result["display_study_code"] = study.display_study_code
+    result["export_study_code"] = study.export_study_code
     return result
 
 
@@ -1602,6 +1617,7 @@ def api_get_my_tasks(
                 **sl,
                 "study_id": t_item["study_id"],
                 "study_code": t_item["study_code"],
+                "display_study_code": t_item.get("display_study_code"),
                 "step_id": t_item["id"],
                 "step_name": t_item["step_name"],
                 "step_status": t_item["status"],

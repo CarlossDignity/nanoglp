@@ -676,7 +676,7 @@ def save_plate_record(
             entity_id=rec.id,
             action="SAVE_CYTO_PLATE",
             new_values={
-                "study_code": study.study_code,
+                "study_code": study.display_study_code,
                 "solvent_phase": phase,
                 "version": next_ver,
                 "change_reason": reason_clean,
@@ -702,7 +702,7 @@ def build_cytotoxicity_workspace(db: Session, study: Study) -> Dict[str, Any]:
 
     return {
         "study_id": study.id,
-        "study_code": study.study_code,
+        "study_code": study.display_study_code,
         "template_code": study.template_code or CYTOTOXICITY_CODE,
         "template_version": study.template_version,
         "protocol_readiness": build_readiness_payload(study),
@@ -773,7 +773,7 @@ def build_cytotoxicity_report_data(db: Session, study: Study) -> Dict[str, Any]:
 
     return {
         "study_id": study.id,
-        "study_code": study.study_code,
+        "study_code": study.display_study_code,
         "template_code": study.template_code,
         "template_version": study.template_version,
         "source_policy": "VERIFIED_ELECTRONIC_RECORDS_ONLY",

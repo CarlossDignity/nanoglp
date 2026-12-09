@@ -346,6 +346,8 @@ export const deleteSample = (id, cascadeStudy = true) =>
 export const planSample = (id, data = {}) => api.post(`/samples/${id}/plan`, data, { timeout: 120000 });
 export const autoScheduleAllSamples = () => api.post('/samples/auto-schedule-all', {}, { timeout: 300000 });
 export const sampleWorkflowAction = (id, step, data) => api.post(`/samples/${id}/workflow/${step}`, data);
+export const confirmRequestedTests = (id, token) =>
+  api.post(`/samples/${id}/confirm-requested-tests`, { confirmation_token: token });
 export const downloadSampleStudyPlan = async (sampleId, studyCode = '') => {
   const res = await api.get(`/samples/${sampleId}/study-plan-docx`, { responseType: 'blob', timeout: 180000 });
   const blob = new Blob([res.data], {

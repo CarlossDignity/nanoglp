@@ -148,6 +148,7 @@ function fmtWeekRangeTR(mondayIso) {
 }
 
 function awaitingPlanning(sample) {
+  if (sample.request_only) return false;
   if (sample.legacy_archive || sample.legacy_ongoing) return false;
   if (['CANCELLED', 'COMPLETED'].includes(sample.status)) return false;
   if (sample.study?.status) return sample.study.status === 'DRAFT';
@@ -342,7 +343,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     try {
       const res = await getSamples();
       const items = res.data?.items || res.data || [];
-      const samples = Array.isArray(items) ? items : [];
+      const samples = Array.isArray(items) ? items.flatMap((item) => [item, ...(item.test_records || [])]) : [];
       setTrackingSamples(samples);
       return samples.filter(awaitingPlanning);
     } catch {
@@ -689,7 +690,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       setResult(res.data);
       setResolutionNotice(
         res.data?.approval_message ||
-          `'${result.study_code}' çalışma planı onaylandı ve Aktif Çalışmalar (APPROVED) listesine alındı.`
+          `'${result.display_study_code || result.study_code}' çalışma planı onaylandı ve Aktif Çalışmalar (APPROVED) listesine alındı.`
       );
       await Promise.all([loadCalendar(res.data?.study_id), loadPendingSamples()]);
       onScheduled?.();
@@ -705,7 +706,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     setDownloadingDocx(true);
     setError(null);
     try {
-      await downloadStudyPlanDocx(result.study_id, result.study_code);
+      await downloadStudyPlanDocx(result.study_id, result.export_study_code || result.study_code);
     } catch (err) {
       setError(await extractBlobError(err, 'Study Plan (.docx) indirilemedi.'));
     } finally {
@@ -784,7 +785,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       await loadCalendar(result.study_id);
       onScheduled?.();
       setResolutionNotice(
-        `'${result.study_code}' için SD biyolojik plan revizyonu onaylandı ve uygun bekleyen adımların yeni saatleri resmî takvime işlendi.`
+        `'${result.display_study_code || result.study_code}' için SD biyolojik plan revizyonu onaylandı ve uygun bekleyen adımların yeni saatleri resmî takvime işlendi.`
       );
     } catch (err) {
       setBioRevisionError(extractError(err, 'Biyolojik plan revizyonu onaylanırken hata oluştu.'));
@@ -919,7 +920,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       <option value="ALL">Tüm Çalışmalar ({calendarData.studies.length})</option>
       {calendarData.studies.map((st) => (
         <option key={st.study_id} value={st.study_code}>
-          {st.study_code} ({st.study_status === 'DRAFT' ? 'TASLAK' : st.study_status || 'Bilinmiyor'})
+          {st.display_study_code || st.study_code} {st.display_study_code && st.display_study_code !== st.study_code && st.title ? `· ${st.title}` : ''} ({st.study_status === 'DRAFT' ? 'TASLAK' : st.study_status || 'Bilinmiyor'})
         </option>
       ))}
     </select>
@@ -1059,7 +1060,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
             </h3>
             {result?.study_code && (
               <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                Seçili: {result.study_code}
+                Seçili: {result.display_study_code || result.study_code}
               </span>
             )}
           </div>
@@ -1152,9 +1153,9 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                         <div className="flex items-start justify-between gap-2">
                           <span
                             className="font-mono text-xs font-bold text-slate-900 truncate max-w-[165px]"
-                            title={st.study_code}
+                            title={st.display_study_code || st.study_code}
                           >
-                            {st.study_code}
+                            {st.display_study_code || st.study_code}
                           </span>
                           <div className="shrink-0 flex flex-wrap items-center justify-end gap-1">
                             {st.critical_conflicts > 0 ? (
@@ -1434,7 +1435,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-bold text-[#101828]">{sm.study_code}</span>
+                    <span className="font-mono text-xs font-bold text-[#101828]">{sm.display_study_code || sm.study_code}</span>
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F4EBFF] text-[#6941C6]">
                       {sm.scheduled ? 'Taslak' : 'Planlamak İçin Seç →'}
                     </span>
@@ -1483,7 +1484,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   <dl>
                     <dt className="mb-1.5 text-xs font-medium text-slate-700">Seçili Çalışma</dt>
                     <dd id="studyCode" className="py-2 text-sm font-mono text-slate-900 cursor-default">
-                      {(selectedSample || formStudy) && studyCode ? studyCode : '—'}
+                      {(selectedSample || formStudy) && studyCode ? (activeSampleContext?.display_study_code || formStudy?.display_study_code || studyCode) : '—'}
                     </dd>
                   </dl>
                   {!selectedSampleId && (
@@ -1832,7 +1833,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
           <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-base font-bold text-slate-900">{result.study_code}</span>
+                <span className="font-mono text-base font-bold text-slate-900">{result.display_study_code || result.study_code}</span>
                 <span
                   className={`text-xs font-bold px-2.5 py-0.5 rounded border ${
                     result.study_status === 'DRAFT'
@@ -1990,11 +1991,11 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               title={
                 result.critical_conflicts > 0
                   ? canResolveConflicts
-                    ? `${result.study_code}: ${result.critical_conflicts} kritik çakışma — tek tık çözüm seçin`
-                    : `${result.study_code}: ${result.critical_conflicts} kritik çakışma tespit edildi`
+                    ? `${result.display_study_code || result.study_code}: ${result.critical_conflicts} kritik çakışma — tek tık çözüm seçin`
+                    : `${result.display_study_code || result.study_code}: ${result.critical_conflicts} kritik çakışma tespit edildi`
                   : canResolveConflicts
-                    ? `${result.study_code}: ${result.warning_conflicts || result.total_conflicts} HAFTA SONU / MESAİ UYARISI — KARAR DESTEK SEÇENEKLERİ`
-                    : `${result.study_code}: ${result.warning_conflicts || result.total_conflicts} HAFTA SONU / MESAİ UYARISI`
+                    ? `${result.display_study_code || result.study_code}: ${result.warning_conflicts || result.total_conflicts} HAFTA SONU / MESAİ UYARISI — KARAR DESTEK SEÇENEKLERİ`
+                    : `${result.display_study_code || result.study_code}: ${result.warning_conflicts || result.total_conflicts} HAFTA SONU / MESAİ UYARISI`
               }
             />
           ) : (
@@ -2002,7 +2003,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               <div className="flex items-center gap-3">
                 <CheckCircle2 className="w-5 h-5 text-[#047857] dark:text-[#a7f3d0]" />
                 <p className="text-sm text-[#065f46] dark:text-[#ecfdf5]">
-                  <strong>{result.study_code}</strong> çakışmasız planlandı ({result.template?.standard}).{' '}
+                  <strong>{result.display_study_code || result.study_code}</strong> çakışmasız planlandı ({result.template?.standard}).{' '}
                   {result.total_new_steps} adım takvime yerleştirildi
                   {result.study_director_name && (
                     <>
@@ -2390,7 +2391,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
           <div className="bg-white border border-slate-200 rounded-lg shadow-xs">
             <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-800">
-                Üretilen Takvim — {result.study_code} ({result.template?.standard} {result.template?.title})
+                Üretilen Takvim — {result.display_study_code || result.study_code} ({result.template?.standard} {result.template?.title})
               </h3>
               <div className="flex items-center gap-2">
                 <button
@@ -2634,7 +2635,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-800">
-                              {s.study_code}
+                              {s.display_study_code || s.study_code}
                             </span>
                             <span className="text-[10px] font-semibold text-slate-600">
                               {fmtTime(s.planned_start)}–{fmtTime(s.planned_end)}
@@ -2757,7 +2758,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                         }`}
                       >
                         <span className="font-mono font-bold text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200">
-                          {s.study_code}
+                          {s.display_study_code || s.study_code}
                         </span>
                         <span className="font-semibold flex items-center gap-1">
                           {s.is_biological_fixed_time && <Lock className="w-3.5 h-3.5 text-slate-500" />}

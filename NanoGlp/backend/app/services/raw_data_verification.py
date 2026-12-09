@@ -2237,7 +2237,7 @@ def _persist_scan_batch_pages(
             return key if (key, row) in allowed_page_rows else None
         return _resolve_reading_page_key(reading, valid_page_keys, day_to_page_key, fallback)
 
-    target_study_norm = normalize_study_code(study.study_code)
+    target_study_norm = normalize_study_code(study.display_study_code)
 
     page_resolved_keys: list[tuple[list[str], bool]] = []
     page_key_counts: dict[str, int] = {}
@@ -2303,7 +2303,7 @@ def _persist_scan_batch_pages(
             m_detail = "Çalışma kodu okunamadı — belgede çalışma kodu eksik veya okunaksız; değerler karşılaştırmaya bağlanmadı."
         elif det_study_norm != target_study_norm:
             m_status = PAGE_WRONG_STUDY
-            m_detail = f"Yanlış çalışma · Belgede {det_study_clean} (seçili çalışma: {study.study_code}); değerler karşılaştırmaya bağlanmadı."
+            m_detail = f"Yanlış çalışma · Belgede {det_study_clean} (seçili çalışma: {study.display_study_code}); değerler karşılaştırmaya bağlanmadı."
         elif len(candidates) > 1 and not resolved_from_readings:
             m_status = PAGE_AMBIGUOUS
             m_detail = f"Birden fazla form/sayfa adayı tespit edildi: {', '.join(candidates)}."
@@ -2428,7 +2428,7 @@ def ingest_scan_batch(
 
     extractor = ocr_extractor or extract_scan_pages
     try:
-        extracted = extractor(pdf_bytes, safe_name, study.study_code, norm_code, expected_slots)
+        extracted = extractor(pdf_bytes, safe_name, study.display_study_code, norm_code, expected_slots)
     except Exception as exc:
         extracted = {
             "page_count": 1,
@@ -2569,7 +2569,7 @@ def retry_scan_batch_ocr(
 
     extractor = ocr_extractor or extract_scan_pages
     try:
-        extracted = extractor(pdf_bytes, batch.filename, study.study_code, norm_code, expected_slots)
+        extracted = extractor(pdf_bytes, batch.filename, study.display_study_code, norm_code, expected_slots)
     except Exception as exc:
         extracted = {
             "page_count": batch.page_count or 1,
@@ -3241,7 +3241,7 @@ def build_verification_workspace(
     return {
         "study": {
             "id": study.id,
-            "study_code": study.study_code,
+            "study_code": study.display_study_code,
             "title": study.title,
             "status": study.status.value if hasattr(study.status, "value") else str(study.status),
             "template_code": study.template_code,
@@ -3720,7 +3720,7 @@ def build_reviewer_queue(db: Session, study: Study) -> dict[str, Any]:
 
     return {
         "study_id": study.id,
-        "study_code": study.study_code,
+        "study_code": study.display_study_code,
         "total_pending": len(items),
         "mismatch_count": sum(1 for r in items if r["comparison_status"] == COMP_MISMATCHED),
         "unmatched_pages": unmatched_pages_all,
@@ -3973,7 +3973,7 @@ def build_study_report_readiness(
 
     return {
         "study_id": study.id,
-        "study_code": study.study_code,
+        "study_code": study.display_study_code,
         "study_title": study.title,
         "template_code": study.template_code,
         "template_version": proto_spec.template_version,
@@ -4207,7 +4207,7 @@ def build_report_traceability(
         fields = [f for f in readiness["fields"] if f.get("form_code") == norm_code]
         return {
             "study_id": study.id,
-            "study_code": study.study_code,
+            "study_code": study.display_study_code,
             "form_code": norm_code,
             "report_section": ws["form_template"]["report_section"],
             "is_early_preview": not ws["form_ready"],

@@ -588,7 +588,7 @@ def api_download_unified_draft_report(
         )
     )
     db.commit()
-    code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code)
+    code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code)
     return Response(
         blob,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

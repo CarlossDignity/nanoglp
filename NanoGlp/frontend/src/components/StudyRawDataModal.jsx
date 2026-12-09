@@ -482,7 +482,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     setBusy('Taslak rapor hazırlanıyor…');
     setError('');
     try {
-      await downloadUnifiedDraftReportDocx(study.id, study.study_code);
+      await downloadUnifiedDraftReportDocx(study.id, study.export_study_code || study.study_code);
     } catch (err) {
       setError(await extractBlobError(err, 'Eksik ham veri veya tarama olduğu için taslak rapor indirilemedi.'));
     } finally {
@@ -496,7 +496,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
     setNotice('');
     try {
       await completeStudy(study.id);
-      setNotice(`'${study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı.`);
+      setNotice(`'${study.display_study_code || study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı.`);
       await loadAll();
     } catch (err) {
       const detail = err?.response?.data?.detail;
@@ -537,7 +537,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md border border-[#D6BBFB] bg-[#F9F5FF] px-2 py-0.5 font-mono text-xs font-semibold text-[#6941C6]">
-                {study.study_code}
+                {study.display_study_code || study.study_code}
               </span>
               {(readiness?.template_code || study.template_code) && (
                 <span
@@ -723,7 +723,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                     <FormManualEntrySheet
                       key={`${entryFormWs.form_template.form_code}-${selectedPageKey}`}
                       studyId={study.id}
-                      studyCode={study.study_code}
+                      studyCode={study.display_study_code || study.study_code}
                       formCode={entryFormWs.form_template.form_code}
                       formTitle={entryFormWs.form_template.title}
                       pageKey={selectedPageKey}
@@ -1174,7 +1174,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                         </h3>
                         <p className="text-xs text-[#7A271A] mt-1">{selectedUnmatchedPage.match_detail}</p>
                         <p className="text-[11px] text-[#667085] mt-1">
-                          Bu sayfadaki değerler seçili çalışmanın ({study.study_code}) manuel kayıtlarıyla karşılaştırmaya bağlanmadı.
+                          Bu sayfadaki değerler seçili çalışmanın ({study.display_study_code || study.study_code}) manuel kayıtlarıyla karşılaştırmaya bağlanmadı.
                         </p>
                       </div>
                       <button

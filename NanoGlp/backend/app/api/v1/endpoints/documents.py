@@ -276,7 +276,7 @@ def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]
         study=study,
         locked_by_approved_plan=locked,
     )
-    if not locked:
+    if not locked and not sample.confirmed_test:
         assign_sample_template(sample, res["matched_template_code"] if res["status"] == tcm.STATUS_MATCHED_ACTIVE else None)
     if isinstance(sample.document_autofill, dict):
         updated_af = dict(sample.document_autofill)

@@ -2,6 +2,7 @@ import AnimalOrder from '../components/AnimalOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Calendar, Check, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, X } from 'lucide-react';
+import * as sampleApi from '../services/api';
 import {
   getSamples,
   getSample,
@@ -46,6 +47,19 @@ const STATUS_META = {
   CANCELLED: { label: 'İptal', dot: 'bg-red-400' },
 };
 const STATUS_ORDER = ['ONGOING', 'PLANNED', 'EXPECTED', 'COMPLETED', 'CANCELLED'];
+
+function trackingTestNames(sample) {
+  const confirmed = [
+    sample.requested_test_label,
+    ...(sample.test_records || []).map((test) => test.requested_test_label),
+  ].filter(Boolean);
+  const readFromDocument = (sample.document_requested_tests || [])
+    .filter((test) => test.mark_status === 'CHECKED')
+    .map((test) => test.display_label || test.raw_label || test.name)
+    .filter(Boolean);
+  const names = confirmed.length ? confirmed : readFromDocument;
+  return [...new Set(names.length ? names : [sample.requested_analysis].filter(Boolean))];
+}
 
 
 const OPERATIONAL_STATUS_LABELS = new Map([
@@ -355,6 +369,7 @@ export default function SampleTracking() {
     return [
       i.study_code,
       i.requested_analysis,
+      ...trackingTestNames(i),
       i.test_item_name,
       i.sponsor_name,
       i.billing_company,
@@ -629,6 +644,15 @@ export default function SampleTracking() {
           extraction_non_polar_solvent: form.extraction_non_polar_solvent,
           apply_to_related: Boolean(applyRelated && detail?.related?.length),
         };
+        if (detail?.parent_sample_id || detail?.request_only) {
+          const testFields = new Set([
+            'animal_consumable_status', 'animal_procurement_date', 'extraction_polar',
+            'extraction_polar_solvent', 'extraction_non_polar', 'extraction_non_polar_solvent',
+          ]);
+          payload = Object.fromEntries(Object.entries(payload).filter(([key]) =>
+            detail.parent_sample_id ? testFields.has(key) : !testFields.has(key),
+          ));
+        }
       } else if (editing === 'draft_date') {
         const entryDate = (form.draft_report_entry_date || '').trim();
         const entryType = (form.draft_report_entry_type || '').trim();
@@ -819,6 +843,10 @@ export default function SampleTracking() {
   const handleWorkflowOrPlan = async (row) => {
     setError(null);
     setNotice(null);
+    if (row.request_only) {
+      await openDrawer(row.id);
+      return;
+    }
     if (row.scheduled && row.study?.id) {
       if (canOpenPlanning) navigate('/planning', { state: { selectedStudyId: row.study.id } });
       else openDrawer(row.id);
@@ -837,7 +865,10 @@ export default function SampleTracking() {
     setError(null);
     setBusyKey(`docx-${row.id}`, true);
     try {
-      await downloadSampleStudyPlan(row.id, row.study_code);
+      const filenameCode = row.parent_sample_id
+        ? `${row.display_study_code}_${row.template_code}_${row.study?.id || row.id}`
+        : row.study_code;
+      await downloadSampleStudyPlan(row.id, filenameCode);
       await load();
     } catch (err) {
       setError(await extractBlobError(err, 'Study Plan indirilemedi.'));
@@ -1018,7 +1049,7 @@ export default function SampleTracking() {
           type="search"
           value={filter.q}
           onChange={(e) => setFilter({ ...filter, q: e.target.value })}
-          placeholder="GLP no, test maddesi, sponsor, TI kodu ara…"
+          placeholder="GLP no, test adı, numune veya sponsor ara…"
           className="w-72 border border-slate-300 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
         />
         <div className="inline-flex items-center border border-slate-200 bg-white rounded p-0.5 text-xs">
@@ -1165,6 +1196,7 @@ export default function SampleTracking() {
               filtered.map((r) => {
                 const sm = STATUS_META[r.status];
                 const prog = r.workflow_progress || { done: r.progress, total: 11 };
+                const testNames = trackingTestNames(r);
                 return (
                   <tr key={r.id} onClick={() => openDrawer(r.id)} className="hover:bg-slate-50/80 cursor-pointer">
                     <td className="px-4 py-2.5 align-top">
@@ -1184,9 +1216,13 @@ export default function SampleTracking() {
                           </span>
                         )}
                       </div>
-                      <p className="text-slate-500 mt-0.5 max-w-[230px] truncate" title={r.requested_analysis}>
-                        {r.requested_analysis || '—'}
-                      </p>
+                      <div className="mt-0.5 max-w-[230px] space-y-0.5 text-slate-500">
+                        {testNames.length ? testNames.map((name) => (
+                          <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
+                            {name}
+                          </p>
+                        )) : <p>—</p>}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 align-top">
                       <p className="text-slate-900">{r.test_item_name || '—'}</p>
@@ -1215,10 +1251,14 @@ export default function SampleTracking() {
                       )}
                     </td>
                     <td className="px-3 py-2.5 align-top text-slate-800 whitespace-nowrap">
-                      {r.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
+                      {r.test_records?.length
+                        ? <span className="text-slate-600">Test bazında</span>
+                        : r.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
                     </td>
                     <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono tabular-nums text-slate-700">
-                      {r.dates.start ? (
+                      {r.test_records?.length ? (
+                        <span className="font-sans text-slate-600">Test bazında</span>
+                      ) : r.dates.start ? (
                         <>
                           {fmtD(r.dates.start)} → {fmtD(r.dates.end)}
                           {!r.scheduled && <p className="font-sans text-[10px] text-slate-400">tarihler elle girilmiş</p>}
@@ -1323,7 +1363,7 @@ export default function SampleTracking() {
                           {busy[`plan-${r.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
                           İş Akışı &amp; Takvimi Gör / Planla
                         </button>
-                        {perms.can_export_study_plan && (() => {
+                        {!r.request_only && perms.can_export_study_plan && (() => {
                           const rowCanDocx = hasProtocolCapability(r.protocol_readiness, 'study_plan_docx', true);
                           return (
                           <button
@@ -1338,7 +1378,7 @@ export default function SampleTracking() {
                           </button>
                           );
                         })()}
-                        {isYigit && (
+                        {isYigit && !r.test_records?.length && (
                           <button
                             type="button"
                             data-testid={`delete-sample-btn-${r.id}`}
@@ -1377,7 +1417,7 @@ export default function SampleTracking() {
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-semibold text-slate-900">{detail?.study_code}</span>
+                      <span className="font-mono text-sm font-semibold text-slate-900">{detail?.display_study_code || detail?.study_code}</span>
                       {detail?.status && (
                         <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
                           <Dot cls={STATUS_META[detail.status].dot} />
@@ -1481,7 +1521,7 @@ export default function SampleTracking() {
                 <p className="p-8 text-center text-xs text-slate-400">Yükleniyor…</p>
               ) : (
                 <>
-                  {drawerId !== 'new' && perms.can_upload_documents && (
+                  {drawerId !== 'new' && !detail.parent_sample_id && perms.can_upload_documents && (
                     <DocUpload
                       busy={docBusy}
                       onFiles={handleDocFiles}
@@ -1490,6 +1530,57 @@ export default function SampleTracking() {
                       canApplyDiff={canApplyDiff}
                       onApplyDiff={applyDiff}
                     />
+                  )}
+
+                  {detail.parent_sample_id && (
+                    <Section title={detail.requested_test_label}>
+                      <LinkBtn onClick={() => openDrawer(detail.parent_sample_id)}>Ana numune kaydına dön</LinkBtn>
+                      {detail.study?.id && (
+                        <LinkBtn onClick={() => navigate(`/studies?study_id=${detail.study.id}`)}>
+                          GLP çalışmalarını aç
+                        </LinkBtn>
+                      )}
+                    </Section>
+                  )}
+
+                  {(detail.test_records?.length > 0 || detail.requested_tests_confirmation_token) && (
+                    <Section title="Talep Edilen Testler" hint="Her testin takvimi, veri girişleri ve raporları kendi kaydında izlenir.">
+                      {detail.test_records?.map((test) => (
+                        <button
+                          key={test.id}
+                          type="button"
+                          className="mb-2 flex w-full items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50"
+                          onClick={() => openDrawer(test.id)}
+                        >
+                          <span className="font-semibold">{test.requested_test_label}</span>
+                          <span className="text-slate-600">
+                            {test.template_resolution?.status === 'TEMPLATE_NOT_READY' ? 'Planlama şablonu hazır değil' : test.status_label}
+                          </span>
+                        </button>
+                      ))}
+                      {detail.test_records?.length > 0 && detail.requested_test_label && (
+                        <p className="mb-2 text-xs text-slate-600">
+                          Bu ekranda açık olan mevcut test · {detail.requested_test_label}
+                        </p>
+                      )}
+                      {detail.requested_tests_confirmation_token && (
+                        <LinkBtn strong disabled={docBusy} onClick={async () => {
+                          setDocBusy(true);
+                          setDrawerError(null);
+                          try {
+                            const res = await sampleApi.confirmRequestedTests(detail.id, detail.requested_tests_confirmation_token);
+                            setDetail(res.data);
+                            await load();
+                          } catch (err) {
+                            setDrawerError(extractError(err, 'Talep edilen testler onaylanamadı.'));
+                          } finally {
+                            setDocBusy(false);
+                          }
+                        }}>
+                          Talep edilen testleri onayla
+                        </LinkBtn>
+                      )}
+                    </Section>
                   )}
 
                   {drawerId !== 'new' && (
@@ -1585,7 +1676,7 @@ export default function SampleTracking() {
                   )}
 
                   {/* a) Satış bilgileri */}
-                  {(drawerId === 'new' || perms.can_view_sales) && (
+                  {(drawerId === 'new' || (!detail.parent_sample_id && perms.can_view_sales)) && (
                   <Section
                     title="a) Satış Bilgileri"
                     hint="Satış bilgilerini Satış veya sistem yöneticisi düzenler."
@@ -1787,7 +1878,7 @@ export default function SampleTracking() {
                       {perms.can_view_trm && (
                       <Section
                         title="b) Numune Kabul — Test ve Referans Madde"
-                        hint="Kabul bilgilerini Numune Kabul veya sistem yöneticisi düzenler."
+                        hint={detail.parent_sample_id ? 'Ortak numune bilgileri ana kayıtta düzenlenir.' : 'Kabul bilgilerini Numune Kabul veya sistem yöneticisi düzenler.'}
                         actions={
                           editing === 'trm' ? (
                             <>
@@ -1801,11 +1892,12 @@ export default function SampleTracking() {
                           )
                         }
                       >
-                        {perms.can_edit_trm && perms.can_upload_documents && editing !== 'trm' && (
+                        {!detail.parent_sample_id && perms.can_edit_trm && perms.can_upload_documents && editing !== 'trm' && (
                           <DocUpload busy={docBusy} onFiles={handleDocFiles} compact canApplyDiff={canApplyDiff} onApplyDiff={applyDiff} />
                         )}
                         {editing === 'trm' ? (
                           <div className="grid grid-cols-2 gap-3">
+                            {!detail.parent_sample_id && <>
                             <FormField label="Numune durumu">
                               <select className={inputCls} value={form.sample_status || ''} onChange={(e) => setForm({ ...form, sample_status: e.target.value })}>
                                 <option value="Bekleniyor">Bekleniyor</option>
@@ -1824,6 +1916,8 @@ export default function SampleTracking() {
                             <FormField label="Teslim alınan miktar">
                               <input className={inputCls} value={form.received_quantity || ''} onChange={(e) => setForm({ ...form, received_quantity: e.target.value })} placeholder="30 adet / 30 pieces" />
                             </FormField>
+                            </>}
+                            {!detail.request_only && <>
                             <FormField label="Hayvan / sarf malzeme durumu">
                               <select className={inputCls} value={form.animal_consumable_status || ''} onChange={(e) => setForm({ ...form, animal_consumable_status: e.target.value })}>
                                 <option value="">Belirtilmedi</option>
@@ -1836,6 +1930,8 @@ export default function SampleTracking() {
                             <FormField label="Hayvan / sarf temin tarihi">
                               <input type="date" className={inputCls} value={form.animal_procurement_date || ''} onChange={(e) => setForm({ ...form, animal_procurement_date: e.target.value })} />
                             </FormField>
+                            </>}
+                            {!detail.parent_sample_id && <>
                             <FormField label="Lot / seri no">
                               <input className={`${inputCls} font-mono`} value={form.lot_no || ''} onChange={(e) => setForm({ ...form, lot_no: e.target.value })} />
                             </FormField>
@@ -1848,6 +1944,8 @@ export default function SampleTracking() {
                             <FormField label="Üretim tarihi">
                               <input className={inputCls} value={form.manufacture_date || ''} onChange={(e) => setForm({ ...form, manufacture_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY (örn. 01.06.2026)" />
                             </FormField>
+                            </>}
+                            {!detail.request_only && <>
                             <FormField label="Polar ekstraksiyon çözücüsü">
                               <div className="space-y-1">
                                 <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
@@ -1914,6 +2012,8 @@ export default function SampleTracking() {
                                 />
                               </div>
                             </FormField>
+                            </>}
+                            {!detail.parent_sample_id && <>
                             <FormField label="Numune notu" wide>
                               <textarea rows={2} className={inputCls} value={form.sample_note || ''} onChange={(e) => setForm({ ...form, sample_note: e.target.value })} />
                             </FormField>
@@ -1926,6 +2026,7 @@ export default function SampleTracking() {
                                 </span>
                               </label>
                             )}
+                            </>}
                           </div>
                         ) : (
                           <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
@@ -2019,7 +2120,7 @@ export default function SampleTracking() {
                       )}
 
                       {/* c) Otomatik takvim ve rapor tarihleri */}
-                      {perms.can_view_planning && (() => {
+                      {!detail.request_only && perms.can_view_planning && (() => {
                         const todayIso = getFacilityTodayIso(detail.reference_today || data?.reference_today);
                         const canEditDraftDates = Boolean(
                           detail.sample_permissions?.can_edit_draft_report_dates ??
@@ -2473,7 +2574,7 @@ export default function SampleTracking() {
                           </p>
                         )}
                         <div className="mt-4 flex flex-wrap items-center gap-2">
-                          {(perms.can_preview || perms.can_plan) && canOpenPlanning && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
+                          {(perms.can_preview || perms.can_plan) && canOpenPlanning && detail.template_resolution?.status !== 'TEMPLATE_NOT_READY' && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
                             <button
                               type="button"
                               className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
@@ -2500,7 +2601,8 @@ export default function SampleTracking() {
                             </button>
                           )}
                           {perms.can_export_study_plan && (() => {
-                            const detailCanDocx = hasProtocolCapability(detail.protocol_readiness, 'study_plan_docx', true);
+                            const detailCanDocx = (!detail.parent_sample_id || Boolean(detail.study?.id))
+                              && hasProtocolCapability(detail.protocol_readiness, 'study_plan_docx', true);
                             return (
                             <button
                               type="button"

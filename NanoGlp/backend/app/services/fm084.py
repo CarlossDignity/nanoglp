@@ -537,7 +537,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
         status_code=409,
     )
     if not DRAFT_REPORT_TEMPLATE_PATH.exists():
-        return build_weight_section(study.study_code, filename, rows or [])
+        return build_weight_section(study.display_study_code, filename, rows or [])
 
     code = study.study_code or ""
     raw_prefixes = tuple(f"{s['dossier_prefix']}:" for s in raw_forms.FORM_SPECS)
@@ -654,7 +654,7 @@ def build_draft_report(db: Session, study: Study, filename: str = "", rows: list
     def sd_val(key: str, fp: str | None = None) -> str:
         return raw_forms.get_active_sd_field_value(study, key, fp)
 
-    study_code = _val(code)
+    study_code = _val(study.display_study_code)
     test_item_name = _val(sd_val("test_item_name"), value("test_item_name", "test_item_name", "test_item_name"))
     study_title = f"Intracutaneous Reactivity Test (ISO 10993-23) — {test_item_name}"
 

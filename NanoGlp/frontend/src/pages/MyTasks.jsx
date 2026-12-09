@@ -270,7 +270,7 @@ export default function MyTasks() {
               {isActive && (
                 <FormManualEntrySheet
                   studyId={task.study_id}
-                  studyCode={task.study_code}
+                  studyCode={task.display_study_code || task.study_code}
                   formCode={inst.form_code}
                   formTitle={inst.form_title}
                   pageKey={inst.page_key}
@@ -693,7 +693,7 @@ export default function MyTasks() {
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                          {task.study_code}
+                          {task.display_study_code || task.study_code}
                         </span>
                         <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                           Gün {task.study_day}
@@ -832,7 +832,7 @@ export default function MyTasks() {
                         )}
                       </td>
                       <td className="px-5 py-3 font-mono text-xs text-slate-700">
-                        {t.study_code}
+                        {t.display_study_code || t.study_code}
                         {!canExecuteTask(t) && (
                           <p className="mt-1 font-sans text-xs text-amber-800">{executionRestriction(t)}</p>
                         )}

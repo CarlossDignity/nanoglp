@@ -526,7 +526,7 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     sd_phone = _val(study.study_director.phone if study.study_director else None)
     sd_email = _val(study.study_director.email if study.study_director else None)
     qa_name = _val(study.qa_officer.full_name if study.qa_officer else None)
-    study_code = _val(code)
+    study_code = _val(study.display_study_code)
     sponsor_name = value("sponsor_name", "sponsor_name", "sponsor_name")
     sample_contacts = "; ".join(" ".join(str(c.get(k) or "") for k in ("name", "email", "phone"))
                                 for c in (sample.contacts or []) if isinstance(c, dict)) if sample else None

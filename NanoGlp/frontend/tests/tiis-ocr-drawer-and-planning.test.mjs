@@ -14,7 +14,7 @@ after(() => rm(temp, { recursive: true, force: true }));
 const trackingEntry = join(temp, 'tracking.mjs');
 const apiNames = [
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
-  'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction',
+  'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark',
 ];
 await build({
@@ -96,6 +96,57 @@ const DRAPE_TWO_TESTS = [
     status_label: 'Planlama şablonu hazır değil',
   },
 ];
+
+test('confirms two TIIS tests and opens one under the shared study code', async () => {
+  const base = { id: 82, study_code: 'GLP2026-082', status: 'PLANNED', dates: {}, contacts: [], workflow: [], related: [] };
+  const imported = { ...base, id: 59, study_code: 'GLP2026-059', requested_analysis: 'İn Vitro Sitotoksisite Testi' };
+  const child = {
+    ...base, id: 93, study_code: 'TEST-INTERNAL', display_study_code: base.study_code, parent_sample_id: base.id,
+    requested_test_label: DRAPE_TWO_TESTS[0].display_label, status_label: 'Planlanan',
+    template_resolution: { status: 'TEMPLATE_NOT_READY' },
+  };
+  const second = { ...child, id: 94, requested_test_label: DRAPE_TWO_TESTS[1].display_label };
+  let parent = { ...base, requested_tests_confirmation_token: 'current-token', document_requested_tests: DRAPE_TWO_TESTS };
+  let confirmation;
+  globalThis.tiisTrackingFixture = {
+    auth: { allowedMenus: ['samples', 'planning'], user: { username: 'admin', role: 'ADMIN' } },
+    routes: [],
+    request: async (name, args) => {
+      if (name === 'getSamples') return { data: { items: [parent, imported], permissions: { can_view_planning: true, can_plan: true } } };
+      if (name === 'getSample') return { data: args[0] === child.id ? child : parent };
+      if (name === 'confirmRequestedTests') {
+        confirmation = args;
+        parent = { ...base, request_only: true, test_records: [child, second], document_requested_tests: DRAPE_TWO_TESTS };
+        return { data: parent };
+      }
+      return { data: {} };
+    },
+  };
+  let component;
+  await act(async () => { component = create(React.createElement(SampleTracking)); });
+  const rowFor = (code) => component.root.findAllByType('tr').find(node => node.props.onClick && text(node).includes(code));
+  const parentLink = rowFor(base.study_code);
+  assert.ok(parentLink);
+  const visibleNames = () => rowFor(base.study_code).findAllByType('p')
+    .map((node) => text(node)).filter((name) => DRAPE_TWO_TESTS.some((test) => test.display_label === name));
+  assert.deepEqual(visibleNames(), DRAPE_TWO_TESTS.map((test) => test.display_label));
+  assert.ok(text(rowFor(imported.study_code)).includes(imported.requested_analysis));
+  const search = component.root.findByProps({ type: 'search' });
+  await act(async () => { search.props.onChange({ target: { value: 'Sensitizasyon' } }); });
+  assert.ok(rowFor(base.study_code));
+  assert.equal(rowFor(imported.study_code), undefined);
+  await act(async () => { search.props.onChange({ target: { value: '' } }); });
+  await act(async () => { await rowFor(base.study_code).props.onClick(); });
+  const confirm = component.root.findAllByType('button').find(node => text(node) === 'Talep edilen testleri onayla');
+  await act(async () => { await confirm.props.onClick(); });
+  assert.deepEqual(confirmation, [base.id, 'current-token']);
+  assert.deepEqual(visibleNames(), DRAPE_TWO_TESTS.map((test) => test.display_label));
+  const firstTest = component.root.findAllByType('button').find(node => text(node).startsWith(child.requested_test_label));
+  await act(async () => { await firstTest.props.onClick(); });
+  assert.match(text(component.root), /Ana numune kaydına dön/);
+  assert.doesNotMatch(text(component.root), /TEST-INTERNAL/);
+  await act(async () => component.unmount());
+});
 
 test('drawer shows Çalışma Bilgileri -> Belgeden Okunan Testler after upload and across reload, and Section C is read-only SD-only', async () => {
   let currentSample = {

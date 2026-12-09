@@ -198,7 +198,7 @@ def apply_document_autofill(
         study=study,
         locked_by_approved_plan=plan_locked,
     )
-    if not plan_locked and (auth_tests or auth_tests.selection_issue):
+    if not plan_locked and not sample.confirmed_test and (auth_tests or auth_tests.selection_issue):
         if template_resolution.get("auto_bind") and template_resolution.get("matched_template_code"):
             assign_sample_template(sample, template_resolution["matched_template_code"])
         elif template_resolution.get("status") in (

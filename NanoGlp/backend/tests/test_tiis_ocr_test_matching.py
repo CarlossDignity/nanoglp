@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from io import BytesIO
 import os
 from datetime import date, datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 _TMP = tempfile.TemporaryDirectory(prefix="nanoglp_tiis_ocr_")
 os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(_TMP.name) / "tiis_ocr.db")
@@ -431,6 +433,122 @@ class TiisOcrEndToEndIntegrationTests(unittest.TestCase):
         plan_btn = self.client.post(f"/api/v1/samples/{sample.id}/plan", json={"start_date": "2029-02-05"})
         self.assertEqual(plan_btn.status_code, 422, plan_btn.text)
         self.assertEqual(self.db.query(Study).count(), 0)
+
+        path = f"/api/v1/samples/{sample.id}/confirm-requested-tests"
+        token = self.client.get(f"/api/v1/samples/{sample.id}").json()["requested_tests_confirmation_token"]
+        self.assertEqual(self.client.post(path, json={"confirmation_token": "x" * 64}).status_code, 409)
+        confirmed = self.client.post(path, json={"confirmation_token": token})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        body = confirmed.json()
+        self.assertTrue(body["request_only"])
+        tests = body["test_records"]
+        self.assertEqual(len(tests), 2)
+        self.assertEqual({row["display_study_code"] for row in tests}, {sample.study_code})
+        self.assertEqual(len({row["id"] for row in tests}), 2)
+        self.assertEqual({row["template_resolution"]["status"] for row in tests}, {"TEMPLATE_NOT_READY"})
+        self.assertEqual(self.client.post(path, json={"confirmation_token": token}).status_code, 200)
+        listed = self.client.get("/api/v1/samples").json()["items"]
+        self.assertEqual([row["id"] for row in listed], [sample.id])
+        self.assertEqual(len(listed[0]["test_records"]), 2)
+        for row in tests:
+            preview = self.client.post("/api/v1/planning/preview-schedule", json={
+                "sample_id": row["id"], "acclimatization_start_date": "2029-02-05",
+                "study_director_id": self.people["ezgi"].id, "template_code": "ISO_10993_23_IC",
+            })
+            self.assertIn(preview.status_code, (409, 422), preview.text)
+        self.assertEqual(self.db.query(Study).count(), 0)
+
+    def test_confirmed_tests_create_independent_study_drafts_and_preserve_public_code(self):
+        sample = self._create_sample("GLP2026-121")
+        self.db.add(Document(
+            original_filename="TIIS.pdf", stored_filename="tiis.pdf", status="PARSED",
+            size_bytes=1, sha256="0" * 64,
+            dossier_key=sample.study_code, doc_category="TIIS_FORM",
+            extracted_data={
+                "doc_category": "TIIS_FORM",
+                "requested_tests": [
+                    {"name": "Intracutaneous Reactivity", "standard": "ISO 10993-23", "mark_status": "CHECKED"},
+                    {"name": "In Vitro Cytotoxicity", "sub_method": "MTT", "standard": "ISO 10993-5", "mark_status": "CHECKED"},
+                ],
+            },
+        ))
+        self.db.commit()
+        result = self.client.get(f"/api/v1/samples/{sample.id}").json()
+        confirmed = self.client.post(f"/api/v1/samples/{sample.id}/confirm-requested-tests", json={
+            "confirmation_token": result["requested_tests_confirmation_token"],
+        })
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        records = confirmed.json()["test_records"]
+        result = self.client.put(f"/api/v1/samples/{sample.id}", json={"sponsor_name": "Shared Sponsor"})
+        self.assertEqual(result.status_code, 200, result.text)
+        drafts = []
+        for record, start in zip(records, ("2029-02-05", "2029-03-05")):
+            scheduled = self.client.post("/api/v1/planning/schedule-study", json={
+                "sample_id": record["id"], "acclimatization_start_date": start,
+                "study_director_id": self.people["ezgi"].id,
+                "template_code": record["template_resolution"]["matched_template_code"],
+            })
+            self.assertEqual(scheduled.status_code, 200, scheduled.text)
+            drafts.append(scheduled.json())
+        self.assertEqual(len({row["study_id"] for row in drafts}), 2)
+        self.assertEqual({row["display_study_code"] for row in drafts}, {sample.study_code})
+        self.assertEqual({row.template_code for row in self.db.query(Study)}, {"ISO_10993_23_IC", "ISO_10993_5_CYTO"})
+        self.assertEqual({row.sponsor_name for row in self.db.query(Study)}, {"Shared Sponsor"})
+        self.assertEqual({row.study_id for row in self.db.query(StudyStep)}, {row["study_id"] for row in drafts})
+        forbidden = self.client.put(f"/api/v1/samples/{records[0]['id']}", json={"sponsor_name": "Different Sponsor"})
+        self.assertEqual(forbidden.status_code, 409, forbidden.text)
+        ic_record = next(row for row in records if row["template_code"] == "ISO_10993_23_IC")
+        cyto_record = next(row for row in records if row["template_code"] == "ISO_10993_5_CYTO")
+        docx = self.client.get(f"/api/v1/samples/{ic_record['id']}/study-plan-docx")
+        self.assertEqual(docx.status_code, 200, docx.text if docx.status_code != 200 else "")
+        with ZipFile(BytesIO(docx.content)) as archive:
+            xml = archive.read("word/document.xml")
+            self.assertIn(sample.study_code.encode(), xml)
+            self.assertNotIn(ic_record["study_code"].encode(), xml)
+        self.assertIn(sample.study_code, docx.headers["content-disposition"])
+        report_date = self.client.put(f"/api/v1/samples/{ic_record['id']}", json={
+            "draft_report_entry_type": "planned", "draft_report_entry_date": "2029-03-02",
+        })
+        self.assertEqual(report_date.status_code, 200, report_date.text)
+        cyto_detail = self.client.get(f"/api/v1/samples/{cyto_record['id']}").json()
+        self.assertNotEqual(cyto_detail["report_status"]["draft_due_date"], "2029-03-02")
+
+    def test_confirming_additional_test_keeps_the_existing_approved_study_and_history(self):
+        sample = self._create_sample("GLP2026-122", template_code="ISO_10993_23_IC")
+        sample.workflow = {"9": {"done": True, "done_at": "2026-12-01"}}
+        study = Study(
+            study_code=sample.study_code, template_code="ISO_10993_23_IC",
+            title="Approved study", test_item_name="Existing product", status=StudyStatus.APPROVED,
+            study_director_id=self.people["ezgi"].id,
+        )
+        self.db.add_all([study, Document(
+            original_filename="TIIS.pdf", stored_filename="tiis.pdf", status="PARSED",
+            size_bytes=1, sha256="0" * 64, dossier_key=sample.study_code, doc_category="TIIS_FORM",
+            extracted_data={
+                "doc_category": "TIIS_FORM",
+                "requested_tests": [
+                    {"name": "Intracutaneous Reactivity", "standard": "ISO 10993-23", "mark_status": "CHECKED"},
+                    {"name": "Sensitization Test", "standard": "ISO 10993-10", "mark_status": "CHECKED"},
+                ],
+            },
+        )])
+        self.db.commit()
+        path = f"/api/v1/samples/{sample.id}"
+        original = self.client.get(path).json()
+        response = self.client.post(f"{path}/confirm-requested-tests", json={
+            "confirmation_token": original["requested_tests_confirmation_token"],
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["study"]["id"], study.id)
+        self.assertEqual(data["study"]["status"], "APPROVED")
+        self.assertFalse(data["request_only"])
+        self.assertEqual(len(data["test_records"]), 1)
+        child = self.client.get(f"/api/v1/samples/{data['test_records'][0]['id']}").json()
+        self.assertFalse(child["report_status"]["draft_delivered"])
+        self.db.refresh(sample)
+        self.assertEqual(sample.workflow, {"9": {"done": True, "done_at": "2026-12-01"}})
+        self.assertEqual(self.db.query(Study).count(), 1)
 
     def test_single_exact_intracutaneous_tiis_auto_binds_without_creating_study_and_plans_normally(self):
         sample = self._create_sample("GLP2026-083")

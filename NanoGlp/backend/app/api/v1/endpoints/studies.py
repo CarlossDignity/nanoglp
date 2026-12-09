@@ -56,6 +56,11 @@ def create_study(
 ):
     if has_role(current_user, "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "PLAN_PREPARER") and not has_role(current_user, "SYSADMIN", "ADMIN"):
         raise HTTPException(403, "Taslak planı Numune & Çalışma Takip kaydından Plan Hazırlayan açabilir.")
+    from app.services.sample_requested_tests import children_for
+
+    sample = db.query(SampleRecord).filter_by(study_code=study_in.study_code.strip().upper()).first()
+    if sample is not None and (sample.parent_sample_id or children_for(db, sample)):
+        raise HTTPException(409, "Taslak planı Numune Takip üzerinden ilgili test için hazırlayın.")
     existing = db.query(Study).filter(Study.study_code == study_in.study_code).first()
     if existing:
         raise HTTPException(
@@ -124,7 +129,7 @@ def export_study_plan_docx(
         raise pre.to_http_exception() from pre
     except UnknownProtocolError as ue:
         raise HTTPException(status_code=422, detail=str(ue)) from ue
-    safe_code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code or f"Study_{study.id}")
+    safe_code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code or f"Study_{study.id}")
     filename = f"GLP_Study_Plan_Draft_{safe_code}.docx"
 
     db.add(
@@ -276,6 +281,11 @@ def delete_study_by_id(
     study = db.query(Study).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")
+    from app.services.sample_requested_tests import children_for
+
+    sample = db.query(SampleRecord).filter_by(study_code=study.study_code).first()
+    if sample is not None and (sample.parent_sample_id or children_for(db, sample)):
+        raise HTTPException(409, "Birden fazla test içeren çalışmalar tekil kayıt silme işlemiyle silinemez.")
 
     summary = purge_study_cascade(db, study, delete_linked_sample=delete_linked_sample)
     db.add(

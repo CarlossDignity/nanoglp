@@ -67,7 +67,7 @@ await build({
           return {
             contents: `
               export const useLocation = () => ({ pathname: '/planning', search: '', state: null });
-              export const useNavigate = () => () => {};
+              export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams(), () => {}];
             `,
           };
         }

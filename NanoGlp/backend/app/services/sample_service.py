@@ -49,6 +49,14 @@ TRM_FIELDS = (
     "animal_consumable_status", "animal_procurement_date",
 )
 PLANNING_FIELDS = ("template_code", "study_director_name", "glp_type", "test_laboratory")
+REQUEST_SHARED_FIELDS = tuple(
+    field for field in SALES_FIELDS + TRM_FIELDS if field not in {
+        "requested_analysis", "extraction_polar", "extraction_polar_solvent",
+        "extraction_non_polar", "extraction_non_polar_solvent",
+        "animal_consumable_status", "animal_procurement_date",
+    }
+) + ("glp_type",)
+REQUEST_SHARED_STEPS = (1, 4, 10)
 DATE_FIELDS = {
     "expected_arrival_date", "istanbul_arrival_date", "lab_arrival_date", "planned_start", "planned_end",
     "animal_procurement_date", "experiment_start_date", "experiment_end_date", "draft_report_date",
@@ -434,7 +442,9 @@ def resolve_report_delivery_state(
     step9_undone = bool(wf9.get("undone") is True)
     step11_undone = bool(wf11.get("undone") is True)
 
-    note_info = _analyze_report_source_note(sample.sample_note, ex_src.get("sample_note"))
+    note_info = _analyze_report_source_note(
+        sample.sample_note if not sample.parent_sample_id else None, ex_src.get("sample_note"),
+    )
     note_conflict_resolved = bool(rd.get("note_conflict_resolved") is True)
     note_conflict_confirmed_by = rd.get("note_conflict_confirmed_by")
     note_conflict_confirmed_at = rd.get("note_conflict_confirmed_at")
@@ -1162,6 +1172,8 @@ def build_stepper(
 ) -> List[Dict[str, Any]]:
     today = today or facility_today()
     wf = _wf(sample)
+    if sample.parent_sample is not None:
+        wf = {**wf, **{str(no): _wf(sample.parent_sample).get(str(no), {}) for no in REQUEST_SHARED_STEPS}}
     report = report_state or resolve_report_delivery_state(None, sample, study, today=today)
     start, end = sample.planned_start, sample.planned_end
     from app.services.protocol_registry import resolve_protocol
@@ -1484,10 +1496,10 @@ def serialize_sample(
     related: List[Dict[str, Any]] = []
     if s.test_item_code:
         pool = all_samples if all_samples is not None else db.query(SampleRecord).filter(
-            SampleRecord.test_item_code == s.test_item_code
+            SampleRecord.test_item_code == s.test_item_code, SampleRecord.parent_sample_id.is_(None)
         ).all()
         for o in pool:
-            if o.id != s.id and (o.test_item_code or "").strip().lower() == s.test_item_code.strip().lower():
+            if o.id not in (s.id, s.parent_sample_id) and (o.test_item_code or "").strip().lower() == s.test_item_code.strip().lower():
                 related.append({"id": o.id, "study_code": o.study_code, "requested_analysis": o.requested_analysis})
     sd_user = match_study_director(db, s.study_director_name, include_inactive=True)
 
@@ -1518,6 +1530,8 @@ def serialize_sample(
         "glp_type": s.glp_type or "GLP",
         "test_laboratory": s.test_laboratory,
         "study_code": s.study_code,
+        "display_study_code": s.display_study_code,
+        "parent_sample_id": s.parent_sample_id,
         "template_code": s.template_code,
         "template_version": resolved_proto_ver or (proto_readiness["template_version"] if proto_readiness else None),
         "protocol_readiness": proto_readiness,
@@ -1648,6 +1662,29 @@ def serialize_sample(
     return data
 
 
+def apply_request_summary(parent, children):
+    if parent["status"] == "CANCELLED":
+        return
+    tests = children if parent["request_only"] else [dict(parent), *children]
+    statuses = {test["status"] for test in tests}
+    status = next(state for state in ("ONGOING", "PLANNED", "EXPECTED", "COMPLETED", "CANCELLED") if state in statuses)
+    parent["status"] = status
+    parent["status_label"] = STATUS_LABELS[status]
+    if parent["request_only"]:
+        parent["scheduled"] = all(test["scheduled"] or test["status"] in ("COMPLETED", "CANCELLED") for test in tests)
+    phases = {test.get("ongoing_phase"): test for test in tests if test["status"] == "ONGOING"}
+    phase = next(
+        (phases[key] for key in ("IN_EXPERIMENT", "IN_REPORTING_QA", "CONFIRMATION_PENDING", "CUSTOMER_REVIEW", "CUSTOMER_APPROVED")
+         if key in phases), {},
+    )
+    parent["ongoing_phase"] = phase.get("ongoing_phase")
+    parent["ongoing_phase_label"] = phase.get("ongoing_phase_label")
+    parent["report_status"]["is_draft_overdue"] = any(test["report_status"]["is_draft_overdue"] for test in tests)
+    parent["is_draft_report_overdue"] = parent["report_status"]["is_draft_overdue"]
+    parent["overdue_reasons"] = list(dict.fromkeys(reason for test in tests for reason in test.get("overdue_reasons", [])))
+    parent["is_overdue"] = any(test.get("is_overdue") for test in tests)
+
+
 def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> Dict[str, Any]:
     open_items = [i for i in items if i["status"] not in ("COMPLETED", "CANCELLED")]
     sd_counts: Dict[str, int] = {}
@@ -1711,12 +1748,23 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
 def summarize_sample_report_metrics(db: Session, today: Optional[date] = None) -> Dict[str, int]:
     """Shared dashboard + SampleTracking summary metrics using identical report/overdue rules."""
     today = today or facility_today()
-    samples = db.query(SampleRecord).all()
+    samples = db.query(SampleRecord).filter(SampleRecord.parent_sample_id.is_(None)).all()
     ro_perms = {"workflow_steps": [], "approval_roles": []}
+    test_summaries = {}
+    for child in db.query(SampleRecord).filter(SampleRecord.parent_sample_id.is_not(None)):
+        test_summaries.setdefault(child.parent_sample_id, []).append(
+            serialize_sample(db, child, ro_perms, all_samples=samples, detailed=False,
+                             sync_schedule_dates=False, today=today)
+        )
     items = [
         serialize_sample(db, s, ro_perms, all_samples=samples, detailed=False, sync_schedule_dates=False, today=today)
         for s in samples
     ]
+    for sample, item in zip(samples, items):
+        children = test_summaries.get(sample.id)
+        if children:
+            item["request_only"] = not bool(sample.confirmed_test)
+            apply_request_summary(item, children)
     summary = build_summary(items)
     return {
         "ongoing_studies": summary["ongoing"],
@@ -1794,6 +1842,8 @@ def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_field
     remains required. The caller owns the transaction for all affected records.
     """
     fields = set(submitted_fields) & (set(_SAMPLE_TO_STUDY_FIELDS) | {"contacts"})
+    if sample.confirmed_test:
+        fields.discard("requested_analysis")
     if not fields:
         return []
     code = re.sub(r"\s+", "", sample.study_code or "").upper()
@@ -1825,6 +1875,16 @@ def sync_sample_shared_fields(db: Session, sample: SampleRecord, submitted_field
             setattr(study, target, value)
             changed.append(target)
     return changed
+
+
+def sync_requested_test_shared_fields(db: Session, parent: SampleRecord, submitted_fields) -> None:
+    fields = set(submitted_fields) & set(REQUEST_SHARED_FIELDS)
+    if parent.parent_sample_id or not fields:
+        return
+    for child in db.query(SampleRecord).filter_by(parent_sample_id=parent.id):
+        for name in fields:
+            setattr(child, name, getattr(parent, name))
+        sync_sample_shared_fields(db, child, fields)
 
 
 def plan_sample(
@@ -1880,7 +1940,7 @@ def plan_sample(
     fields = dict(
         template_code=tpl.code,
         template_version=proto_spec.template_version,
-        title=f"{tpl.standard} {tpl.title} — {item_name} ({sample.study_code})",
+        title=f"{tpl.standard} {tpl.title} - {item_name} ({sample.display_study_code})",
         test_type=sample.requested_analysis or tpl.title,
         guideline=tpl.standard,
         sponsor_name=sample.sponsor_name or sample.billing_company,
@@ -1896,7 +1956,11 @@ def plan_sample(
         extraction_non_polar_solvent=sample.extraction_non_polar_solvent,
     )
     if study is None:
-        study = Study(study_code=sample.study_code, study_director_id=sd.id, status=StudyStatus.DRAFT, **fields)
+        study = Study(
+            study_code=sample.study_code,
+            request_study_code=sample.display_study_code if sample.parent_sample_id else None,
+            study_director_id=sd.id, status=StudyStatus.DRAFT, **fields,
+        )
         study.dossier_metadata = {"raw_data_mode": "DUAL_ENTRY"}
         db.add(study)
         db.flush()

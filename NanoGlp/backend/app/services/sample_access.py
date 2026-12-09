@@ -8,6 +8,7 @@ from app.services.protocol_registry import CYTOTOXICITY_CODE, build_readiness_pa
 from app.services.templates import TEMPLATES
 from app.services.study_approvals import get_plan_approval_tracking
 from app.services.sample_document_state import resolve_sample_document_state
+from app.services import sample_requested_tests as requested_tests
 
 
 def tracking_permissions(user):
@@ -105,12 +106,40 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     if kwargs.get("detailed", True):
         permissions = permissions_for_sample(db, sample, permissions)
     dossier_docs = kwargs.pop("dossier_docs", None)
+    test_children = kwargs.pop("test_children", None)
     result = samples.serialize_sample(db, sample, permissions, **kwargs)
     study_id = (result.get("study") or {}).get("id")
     study = db.get(samples.Study, study_id) if study_id is not None else None
     rows, resolution = resolve_sample_document_state(db, sample, study=study, dossier_docs=dossier_docs)
     result["document_requested_tests"] = rows
     result["template_resolution"] = resolution
+    detailed = kwargs.get("detailed", True)
+    if sample.parent_sample_id:
+        result["requested_test_label"] = sample.confirmed_test["display_label"]
+        for step in result.get("workflow", []):
+            if step["no"] in samples.REQUEST_SHARED_STEPS or not resolution["can_plan"]:
+                step["can_edit"] = False
+    else:
+        if sample.confirmed_test:
+            result["requested_test_label"] = sample.confirmed_test["display_label"]
+        children = requested_tests.children_for(db, sample) if test_children is None else test_children
+        result["request_only"] = bool(children and not sample.confirmed_test)
+        if children:
+            result["test_records"] = [
+                serialize_for_user(db, child, permissions, detailed=False, sync_schedule_dates=False,
+                                   today=kwargs.get("today"), dossier_docs=[])
+                for child in children
+            ]
+            if not detailed or result["request_only"]:
+                samples.apply_request_summary(result, result["test_records"])
+        if detailed and (permissions["can_edit_sales"] or permissions["can_assign_planning"]):
+            known = {child.requested_test_key for child in children}
+            if sample.confirmed_test:
+                known.add(requested_tests.test_identity(sample.confirmed_test))
+            if (len(rows) > 1 or children) and any(requested_tests.test_identity(row) not in known for row in rows):
+                result["requested_tests_confirmation_token"] = requested_tests.confirmation_token(db, sample, rows)
+        if result["request_only"]:
+            result["workflow"] = [step for step in result.get("workflow", []) if step["no"] in samples.REQUEST_SHARED_STEPS]
     if not resolution["can_plan"] and resolution.get("match_basis") != "UNSET":
         result["effective_tat_days"] = None
     if study is None:
@@ -137,5 +166,7 @@ def serialize_for_user(db, sample, permissions, **kwargs):
                 approval["can_sign"] = False
             step["approvals"] = [a for a in step["approvals"] if a["key"] in PLAN_SIGNERS]
         for approval in step.get("approvals", []):
-            approval["can_sign"] = approval["key"] in allowed
+            approval["can_sign"] = approval["key"] in allowed and (
+                not sample.confirmed_test or resolution["can_plan"]
+            )
     return result

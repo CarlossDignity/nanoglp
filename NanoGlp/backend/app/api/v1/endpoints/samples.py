@@ -21,7 +21,7 @@ from app.services import document_ingest as di
 from app.services import sample_service as ss
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
-from app.services import sample_access
+from app.services import sample_access, sample_requested_tests as requested_tests
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.protocol_registry import (
     ProtocolReadinessError,
@@ -138,10 +138,14 @@ def _check_edit_perms(data: Dict[str, Any], perms: Dict[str, Any]) -> None:
 def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
     samples = (
         db.query(SampleRecord)
+        .filter(SampleRecord.parent_sample_id.is_(None))
         .order_by(SampleRecord.serial_no.asc().nullslast(), SampleRecord.study_code.desc())
         .all()
     )
     today = ss.facility_today()
+    tests_by_parent = {}
+    for test in db.query(SampleRecord).filter(SampleRecord.parent_sample_id.is_not(None)).order_by(SampleRecord.id):
+        tests_by_parent.setdefault(test.parent_sample_id, []).append(test)
     codes = [s.study_code for s in samples if s.study_code]
     docs_by_code: Dict[str, List[Document]] = {}
     if codes:
@@ -162,6 +166,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
             detailed=False,
             today=today,
             dossier_docs=docs_by_code.get(s.study_code, []),
+            test_children=tests_by_parent.get(s.id, []),
         )
         for s in samples
     ]
@@ -276,6 +281,53 @@ def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User
     return sample_access.serialize_for_user(db, sample, perms)
 
 
+class RequestedTestsConfirmationIn(BaseModel):
+    confirmation_token: str = Field(min_length=64, max_length=64)
+
+
+@router.post("/{sample_id}/confirm-requested-tests", summary="TIIS testlerini aynı numuneye bağlı ayrı kayıtlar olarak onayla")
+def confirm_sample_requested_tests(
+    sample_id: int,
+    payload: RequestedTestsConfirmationIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not (perms["can_edit_sales"] or perms["can_assign_planning"]):
+        raise HTTPException(403, "Talep edilen testleri Satış veya planlama yetkilisi onaylayabilir.")
+    query = db.query(SampleRecord).filter_by(id=sample_id)
+    if db.get_bind().dialect.name == "sqlite":
+        query.update({SampleRecord.updated_at: SampleRecord.updated_at}, synchronize_session=False)
+    sample = query.with_for_update().populate_existing().one_or_none()
+    if sample is None or sample.parent_sample_id:
+        raise HTTPException(404, "Ana numune kaydı bulunamadı.")
+    if (sample.stored_status or "").upper() in ("CANCELLED", "COMPLETED"):
+        raise HTTPException(409, "Kapalı numune kaydına yeni test eklenemez.")
+    tests, _ = resolve_sample_document_state(db, sample)
+    token = requested_tests.confirmation_token(db, sample, tests)
+    if not token or token != payload.confirmation_token:
+        raise HTTPException(409, "Belgedeki işaretleri teyit edin ve güncel test listesini yeniden açın.")
+    if len(tests) < 2 and not requested_tests.children_for(db, sample):
+        raise HTTPException(409, "Ayrı test kayıtları açmak için birden fazla talep gerekir.")
+    had_confirmed_test = bool(sample.confirmed_test)
+    try:
+        created = requested_tests.confirm_requested_tests(db, sample, tests, current_user.id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if created or bool(sample.confirmed_test) != had_confirmed_test:
+        db.add(AuditLog(
+            user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id,
+            action="CONFIRM_REQUESTED_TESTS",
+            new_values={
+                "study_code": sample.study_code,
+                "tests": [{"test_key": row["test_key"], "source_doc_id": row["source_doc_id"]} for row in tests],
+                "created_sample_ids": [child.id for child in created],
+            },
+        ))
+    db.commit()
+    return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
+
+
 @router.put("/{sample_id}", summary="Numune / Çalışma Bilgilerini Güncelle (Rol Bazlı)")
 def update_sample(
     sample_id: int, payload: SampleIn, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
@@ -317,6 +369,16 @@ def update_sample(
     sales_confirmation = data.pop("sales_delivery_confirmation", None)
     final_payment_hold = data.pop("final_payment_hold", None)
     final_payment_hold_note = data.pop("final_payment_hold_note", None)
+    if sample.parent_sample_id and (set(data) & (set(ss.REQUEST_SHARED_FIELDS) | {"requested_analysis", "template_code"})):
+        raise HTTPException(409, "Ortak numune bilgilerini ana kayıttan düzenleyin. Onaylanan test değiştirilemez.")
+    if sample.confirmed_test and "template_code" in data:
+        raise HTTPException(409, "Onaylanan testin şablonu belgedeki test türüyle belirlenir.")
+    if requested_tests.is_container_only(db, sample) and (
+        has_draft_entry or has_sales_confirm
+        or set(data) & (set(ss.TRM_FIELDS) - set(ss.REQUEST_SHARED_FIELDS))
+        or set(data) & {"template_code", "study_director_name", "test_laboratory"}
+    ):
+        raise HTTPException(409, "Plan ve rapor işlemlerinden önce ilgili testi açın.")
     if has_draft_entry and not has_sales_confirm and not perms.get("can_edit_draft_report_dates"):
         raise HTTPException(
             status_code=403,
@@ -400,17 +462,23 @@ def update_sample(
             )
         sync_keys = set(data.keys()) | set(changed)
         study_changed = ss.sync_sample_shared_fields(db, sample, sync_keys)
+        ss.sync_requested_test_shared_fields(db, sample, sync_keys)
         propagated: List[str] = []
         trm_changes = {k: v for k, v in data.items() if k in ss.TRM_FIELDS}
-        if payload.apply_to_related and trm_changes and sample.test_item_code:
+        if payload.apply_to_related and trm_changes and sample.test_item_code and not sample.parent_sample_id:
             related = (
                 db.query(SampleRecord)
-                .filter(SampleRecord.test_item_code == sample.test_item_code, SampleRecord.id != sample.id)
+                .filter(SampleRecord.test_item_code == sample.test_item_code, SampleRecord.id != sample.id,
+                        SampleRecord.parent_sample_id.is_(None))
                 .all()
             )
             for other in related:
-                related_changed = ss.apply_field_updates(other, trm_changes, ss.TRM_FIELDS)
-                related_study_changed = ss.sync_sample_shared_fields(db, other, set(trm_changes.keys()) | set(related_changed))
+                other_fields = trm_changes
+                if sample.confirmed_test or other.confirmed_test or requested_tests.is_container_only(db, other):
+                    other_fields = {key: value for key, value in trm_changes.items() if key in ss.REQUEST_SHARED_FIELDS}
+                related_changed = ss.apply_field_updates(other, other_fields, ss.TRM_FIELDS)
+                related_study_changed = ss.sync_sample_shared_fields(db, other, set(other_fields) | set(related_changed))
+                ss.sync_requested_test_shared_fields(db, other, set(other_fields) | set(related_changed))
                 if related_changed or related_study_changed:
                     propagated.append(other.study_code)
         if "lab_arrival_date" in changed and sample.lab_arrival_date and (sample.stored_status or "").upper() in ("", "EXPECTED"):
@@ -456,6 +524,8 @@ def delete_sample(
         )
     sample = _get_or_404(db, sample_id)
     code = sample.study_code
+    if sample.parent_sample_id or requested_tests.children_for(db, sample):
+        raise HTTPException(409, "Birden fazla test içeren kayıtlar Numune Takip üzerinden silinemez.")
     deleted_study = False
     if cascade_study and code:
         linked_study = ss.find_study(db, code)
@@ -535,6 +605,14 @@ def workflow_action(
     sample = rows.with_for_update().populate_existing().one_or_none()
     if sample is None:
         raise HTTPException(404, "Numune / çalışma kaydı bulunamadı.")
+    if (sample.parent_sample_id and step_no in ss.REQUEST_SHARED_STEPS) or (
+        step_no not in ss.REQUEST_SHARED_STEPS and requested_tests.is_container_only(db, sample)
+    ):
+        raise HTTPException(409, "Bu adımı ait olduğu numune veya test kaydında açın.")
+    if sample.confirmed_test and step_no not in ss.REQUEST_SHARED_STEPS:
+        _, resolution = resolve_sample_document_state(db, sample)
+        if not resolution["can_plan"]:
+            raise HTTPException(409, resolution["reason"])
     perms = sample_access.tracking_permissions(current_user)
     step_perms = sample_access.permissions_for_step(
         sample_access.permissions_for_sample(db, sample, perms), step_no
@@ -821,6 +899,8 @@ def upload_sample_documents(
     if not perms["can_upload_documents"]:
         raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok.")
     sample = _get_or_404(db, sample_id)
+    if sample.parent_sample_id:
+        raise HTTPException(409, "Ortak talep belgelerini ana numune kaydına yükleyin.")
     if not files:
         raise HTTPException(status_code=400, detail="En az bir dosya seçin.")
 
@@ -859,7 +939,8 @@ def upload_sample_documents(
     study = ss.find_study(db, sample.study_code)
     related = (
         db.query(SampleRecord)
-        .filter(SampleRecord.test_item_code == sample.test_item_code, SampleRecord.id != sample.id)
+        .filter(SampleRecord.test_item_code == sample.test_item_code, SampleRecord.id != sample.id,
+                SampleRecord.parent_sample_id.is_(None))
         .all()
         if sample.test_item_code
         else []
@@ -867,6 +948,8 @@ def upload_sample_documents(
     autofill = di.apply_document_autofill(
         db, sample, _dossier_docs(db, sample), current_user, study, related, overwrite=overwrite
     )
+    for shared_sample in (sample, *related):
+        ss.sync_requested_test_shared_fields(db, shared_sample, ss.REQUEST_SHARED_FIELDS)
     db.commit()
     out = sample_access.serialize_for_user(db, sample, perms)
     db.commit()
@@ -902,7 +985,7 @@ def download_study_plan(
         raise pre.to_http_exception() from pre
     except UnknownProtocolError as ue:
         raise HTTPException(status_code=422, detail=str(ue)) from ue
-    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code)
     filename = f"GLP_Study_Plan_Draft_{safe}.docx"
     db.add(
         AuditLog(

@@ -37,7 +37,7 @@ await build({
           return { contents: 'export const usePreferences = () => ({ formatStatusBadge: value => value });' };
         }
         if (path === 'react-router-dom') {
-          return { contents: 'export const useNavigate = () => () => {};' };
+          return { contents: 'export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams(), () => {}];' };
         }
         return { contents: 'export default function ReportModal() { return null; }' };
       });

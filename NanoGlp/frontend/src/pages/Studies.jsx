@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -69,6 +69,8 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedStudyId = searchParams.get('study_id');
   const [deletingStudy, setDeletingStudy] = useState(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -210,11 +212,12 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   };
 
   const filteredStudies = useMemo(() => {
+    const candidates = selectedStudyId ? studies.filter((study) => String(study.id) === selectedStudyId) : studies;
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
-    if (!q) return studies;
-    return studies.filter((study) => {
+    if (!q) return candidates;
+    return candidates.filter((study) => {
       const fields = [
-        study.study_code,
+        study.display_study_code || study.study_code,
         study.sponsor_name,
         study.title,
         study.test_item_name,
@@ -227,10 +230,15 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
         String(val || '').toLocaleLowerCase('tr-TR').includes(q)
       );
     });
-  }, [studies, searchQuery]);
+  }, [studies, searchQuery, selectedStudyId]);
 
   return (
     <div className="space-y-6">
+      {selectedStudyId && (
+        <button type="button" onClick={() => setSearchParams({})} className="text-sm font-medium text-purple-700">
+          Tüm GLP çalışmalarını göster
+        </button>
+      )}
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-800">GLP Çalışmaları</h2>
@@ -320,12 +328,12 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
           const canReportDocx = hasProtocolCapability(readiness, 'draft_report_docx', true);
           const isNonProd = Boolean(readiness && readiness.lifecycle_status !== 'PRODUCTION');
           return (
-          <div key={study.id} data-testid={`study-card-${study.study_code}`} className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs space-y-3">
+          <div key={study.id} data-testid={`study-card-${study.display_study_code || study.study_code}`} className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] font-bold text-blue-700 uppercase bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                    {study.study_code}
+                    {study.display_study_code || study.study_code}
                   </span>
                   {protoCode && (
                     <span
@@ -427,7 +435,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   setDownloadingId(study.id);
                   setPlanErrors((prev) => ({ ...prev, [study.id]: '' }));
                   try {
-                    await downloadStudyPlanDocx(study.id, study.study_code);
+                    await downloadStudyPlanDocx(study.id, study.export_study_code || study.study_code);
                   } catch (err) {
                     const msg = await extractBlobError(err, 'Study Plan (.docx) indirilemedi.');
                     setPlanErrors((prev) => ({ ...prev, [study.id]: msg }));
@@ -518,9 +526,9 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   let error = '';
                   try {
                     if (isIc) {
-                      await downloadStudyReportDocx(study.id, study.study_code);
+                      await downloadStudyReportDocx(study.id, study.export_study_code || study.study_code);
                     } else {
-                      await downloadUnifiedDraftReportDocx(study.id, study.study_code);
+                      await downloadUnifiedDraftReportDocx(study.id, study.export_study_code || study.study_code);
                     }
                   } catch (err) {
                     error = await extractBlobError(err, 'Taslak rapor indirilemedi.');
@@ -788,7 +796,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               <div className="flex flex-wrap items-center gap-2">
                 <Calendar className="w-4 h-4 text-slate-600" />
                 <span className="font-mono text-sm font-bold text-slate-900">
-                  {scheduleModalStudy.study_code}
+                  {scheduleModalStudy.display_study_code || scheduleModalStudy.study_code}
                 </span>
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded border bg-white text-slate-700 border-slate-300">
                   {formatStatusBadge(scheduleDetail?.study_status || scheduleModalStudy.status)}
@@ -834,7 +842,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                     GLP Kodu
                   </span>
                   <span className="font-mono font-bold text-slate-900 mt-0.5 block">
-                    {scheduleModalStudy.study_code}
+                    {scheduleModalStudy.display_study_code || scheduleModalStudy.study_code}
                   </span>
                 </div>
                 <div className="border border-slate-200 rounded-md p-2.5 bg-slate-50/50">
@@ -1013,7 +1021,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   setDownloadingId(scheduleModalStudy.id);
                   setScheduleError(null);
                   try {
-                    await downloadStudyPlanDocx(scheduleModalStudy.id, scheduleModalStudy.study_code);
+                    await downloadStudyPlanDocx(scheduleModalStudy.id, scheduleModalStudy.export_study_code || scheduleModalStudy.study_code);
                   } catch (err) {
                     setScheduleError(await extractBlobError(err, 'Study Plan (.docx) indirilemedi.'));
                   } finally {

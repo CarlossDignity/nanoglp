@@ -87,6 +87,8 @@ class StudyUpdate(BaseModel):
 
 class StudyOut(StudyBase):
     id: int
+    display_study_code: Optional[str] = None
+    export_study_code: Optional[str] = None
     template_code: Optional[str] = None
     template_version: Optional[str] = None
     created_at: datetime

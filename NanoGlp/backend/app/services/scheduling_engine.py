@@ -1545,7 +1545,7 @@ def evaluate_study_conflicts(
                             conflict_type=ConflictType.EQUIPMENT_OVERLAP,
                             severity=ConflictSeverity.CRITICAL,
                             title=f"Cihaz Çakışması: Gün {step.study_day} — Ekipman #{step.equipment_id}",
-                            description=f"Cihaz, {ex.study.study_code} çalışmasının '{ex.step_name}' adımında kullanımda.",
+                            description=f"Cihaz, {ex.study.display_study_code} çalışmasının '{ex.step_name}' adımında kullanımda.",
                             study_id=study.id,
                             step_id=step.id,
                             related_study_id=ex.study_id,
@@ -1561,7 +1561,7 @@ def evaluate_study_conflicts(
                 if eq_peak_info["peak_total"] > eq_cap:
                     peak_steps: List[StudyStep] = eq_peak_info["peak_items"] or eq_peak_info["overlapping_items"]
                     other_labels = ", ".join(
-                        f"{ps.study.study_code if getattr(ps, 'study', None) else study.study_code} ('{ps.step_name}')"
+                        f"{ps.study.display_study_code if getattr(ps, 'study', None) else study.display_study_code} ('{ps.step_name}')"
                         for ps in peak_steps
                     )
                     eq_label = f"{eq_obj.name} ({eq_obj.code})" if eq_obj else f"Ekipman #{step.equipment_id}"
@@ -2241,6 +2241,8 @@ def _format_schedule_response(
     return {
         "study_id": study.id,
         "study_code": study.study_code,
+        "display_study_code": study.display_study_code,
+        "export_study_code": study.export_study_code,
         "study_status": study.status.value,
         "title": study.title,
         "sponsor_name": study.sponsor_name,
@@ -2452,6 +2454,8 @@ def get_all_studies_calendar_details(
             {
                 "study_id": study.id,
                 "study_code": study.study_code,
+                "display_study_code": study.display_study_code,
+                "export_study_code": study.export_study_code,
                 "study_status": study.status.value,
                 "title": study.title,
                 "sponsor_name": study.sponsor_name,
@@ -4163,6 +4167,7 @@ def classify_conflict_record(
         "missing_info_badges": [r["badge"] for r in reasons],
         "missing_info_tags": [r["tag"] for r in reasons],
         "study_code": study.study_code if study else None,
+        "display_study_code": study.display_study_code if study else None,
         "study_title": study.title if study else None,
         "sample_id": sample.id if sample else None,
         "related_study_code": related_study.study_code if related_study else None,

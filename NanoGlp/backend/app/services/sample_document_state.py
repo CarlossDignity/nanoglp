@@ -43,17 +43,24 @@ def resolve_sample_document_state(
                 [e for e in (tcm.enrich_requested_test(rt) for rt in saved_tests) if e is not None]
             )
 
+    tests_for_match = doc_tests
+    if sample.confirmed_test:
+        confirmed = sample.confirmed_test
+        test = tcm.enrich_requested_test({**confirmed, "study_code": None})
+        if test is not None:
+            tests_for_match = [test]
+        doc_mappings = []
     locked = tcm.is_study_plan_locked(db, sample, study)
     resolution = tcm.resolve_sample_template_match(
         sample_study_code=sample.study_code,
         sample_requested_analysis=sample.requested_analysis,
         sample_template_code=sample.template_code,
-        document_tests=doc_tests,
+        document_tests=tests_for_match,
         study_code_mappings=doc_mappings,
         study=study,
         locked_by_approved_plan=locked,
     )
-    return doc_tests, resolution
+    return tests_for_match if sample.parent_sample_id else doc_tests, resolution
 
 
 def assign_sample_template(sample: SampleRecord, code: Optional[str]) -> None:

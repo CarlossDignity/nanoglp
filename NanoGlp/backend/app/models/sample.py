@@ -1,5 +1,6 @@
 from datetime import datetime
-from sqlalchemy import Boolean, Column, Date, DateTime, Integer, JSON, String, Text
+from sqlalchemy import Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy.orm import relationship
 from app.database import Base
 
 WORKFLOW_STEPS = [
@@ -28,9 +29,19 @@ APPROVAL_ROLES = {
 class SampleRecord(Base):
 
     __tablename__ = "sample_records"
+    __table_args__ = (Index("ux_sample_requested_test", "parent_sample_id", "requested_test_key", unique=True),)
 
     id = Column(Integer, primary_key=True, index=True)
     study_code = Column(String(100), unique=True, index=True, nullable=False)
+    parent_sample_id = Column(Integer, ForeignKey("sample_records.id"), nullable=True)
+    requested_test_key = Column(String(255), nullable=True)
+    confirmed_test = Column(JSON, nullable=True)
+    parent_sample = relationship("SampleRecord", remote_side=[id], foreign_keys=[parent_sample_id])
+
+    @property
+    def display_study_code(self):
+        return self.parent_sample.study_code if self.parent_sample_id else self.study_code
+
     template_code = Column(String(60), nullable=True)
     template_version = Column(String(64), nullable=True)
 

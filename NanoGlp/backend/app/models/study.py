@@ -19,6 +19,18 @@ class Study(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     study_code = Column(String(100), unique=True, index=True, nullable=False)
+    request_study_code = Column(String(100), nullable=True)
+
+    @property
+    def display_study_code(self):
+        return self.request_study_code or self.study_code
+
+    @property
+    def export_study_code(self):
+        if self.request_study_code:
+            return f"{self.request_study_code}_{self.template_code}_{self.id}"
+        return self.study_code
+
     title = Column(String(255), nullable=False)
     template_code = Column(String(60), nullable=True, default="ISO_10993_23_IC")
     template_version = Column(String(64), nullable=True)
