@@ -21,6 +21,7 @@ class Study(Base):
     study_code = Column(String(100), unique=True, index=True, nullable=False)
     title = Column(String(255), nullable=False)
     template_code = Column(String(60), nullable=True, default="ISO_10993_23_IC")
+    template_version = Column(String(64), nullable=True)
     test_type = Column(String(255), nullable=True)
     guideline = Column(String(255), nullable=True)
 

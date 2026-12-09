@@ -119,7 +119,7 @@ def detect_form_code_from_filename(filename: str) -> str | None:
     upper = (filename or "").upper()
     if "DRAFT REPORT" in upper or "STUDY REPORT" in upper or "FINAL REPORT" in upper:
         return "STUDY_REPORT_FORBIDDEN"
-    for code in ("090", "091", "084", "219", "180", "177", "225", "083", "024"):
+    for code in ("090", "091", "084", "219", "180", "177", "225", "083", "024", "244", "245", "246", "235", "237", "240", "241", "242", "243", "088", "027"):
         if f"FM.{code}" in upper or f"FM{code}" in upper or f"FM {code}" in upper:
             return f"FM{code}"
     if "STUDY PLAN" in upper or "ÇALIŞMA PLANI" in upper or "CALISMA PLANI" in upper:
@@ -146,7 +146,7 @@ def detect_form_code_from_pdf_bytes(content: bytes) -> str | None:
         return None
     if "STUDY REPORT" in text and "STUDY PLAN" not in text[:600]:
         return "STUDY_REPORT_FORBIDDEN"
-    for code in ("090", "091", "084", "219", "180", "177", "225", "083", "024"):
+    for code in ("090", "091", "084", "219", "180", "177", "225", "083", "024", "244", "245", "246", "235", "237", "240", "241", "242", "243", "088", "027"):
         if re.search(rf"\bFM[.\s-]*{code}\b", text):
             return f"FM{code}"
     if "HAYVAN DENEYLERİ YEREL ETİK KURULU" in text or "HADYEK" in text:

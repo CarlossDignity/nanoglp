@@ -396,22 +396,28 @@ class DocxIsolation(unittest.TestCase):
         self.assertEqual(len(Document(io.BytesIO(blob)).tables), 8)
 
     def test_non_ic_export_is_read_only_and_keeps_template_protocol(self):
-        self.a.template_code = "ISO_10993_6_IMP"
-        self.db.commit()
-        before = {
-            t.name: [dict(r) for r in self.db.execute(t.select()).mappings()]
-            for t in Base.metadata.sorted_tables
-        }
-        blob = self.output()
-        self.db.commit()
-        after = {
-            t.name: [dict(r) for r in self.db.execute(t.select()).mappings()]
-            for t in Base.metadata.sorted_tables
-        }
-        self.assertEqual(before, after)
-        self.assertIn("ISO 10993-6", xml_text(blob))
-        self.assertIn("ANNEX A", xml_text(blob))
-        self.assertEqual(media(blob), media(export.TEMPLATE_PATH.read_bytes()))
+        from app.services.protocol_registry import ProtocolReadinessError
+
+        for tpl_code, expected_status in (
+            ("ISO_10993_6_IMP", "PROTOCOL_NOT_READY"),
+            ("ISO_10993_5_CYTO", "DRAFT_PENDING_CONFIRMATION"),
+        ):
+            self.a.template_code = tpl_code
+            self.db.commit()
+            before = {
+                t.name: [dict(r) for r in self.db.execute(t.select()).mappings()]
+                for t in Base.metadata.sorted_tables
+            }
+            with self.assertRaises(ProtocolReadinessError) as ctx:
+                self.output()
+            self.assertEqual(ctx.exception.readiness["template_code"], tpl_code)
+            self.assertEqual(ctx.exception.readiness["readiness_status"], expected_status)
+            self.db.commit()
+            after = {
+                t.name: [dict(r) for r in self.db.execute(t.select()).mappings()]
+                for t in Base.metadata.sorted_tables
+            }
+            self.assertEqual(before, after)
 
     def test_sample_download_without_schedule_does_not_plan(self):
         from app.api.v1.endpoints.samples import download_study_plan

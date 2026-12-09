@@ -47,6 +47,13 @@ from app.services.scheduling_engine import (
     sync_historical_completion_and_conflicts,
     MAX_DAILY_WORKLOAD_MINUTES,
 )
+from app.services.protocol_registry import (
+    ProtocolReadinessError,
+    UnknownProtocolError,
+    list_catalog_protocols,
+    require_protocol_capability,
+    resolve_protocol,
+)
 from app.services.templates import (
     TEMPLATES,
     DEFAULT_TEMPLATE_CODE,
@@ -54,6 +61,7 @@ from app.services.templates import (
     is_pilot_template,
     PILOT_TEMPLATE_UNAVAILABLE,
     get_template,
+    resolve_template_code,
 )
 from app.utils.security import get_current_user, require_management_read, require_management_write
 from app.utils.facility_time import FACILITY_TZ, facility_now, facility_today
@@ -353,7 +361,13 @@ def _resolve_or_create_draft_study(
 ) -> Study:
     code = sample.study_code
     code_hint = code.upper()
-    if code_hint in CANONICAL_STUDY_CODE_MAPPINGS:
+    study = db.query(Study).filter_by(study_code=code).first()
+    recorded_code = resolve_template_code(
+        (study.template_code if study and study.template_code else None)
+        or sample.template_code
+        or ""
+    )
+    if code_hint in CANONICAL_STUDY_CODE_MAPPINGS and not recorded_code:
         canon = CANONICAL_STUDY_CODE_MAPPINGS[code_hint]
         if payload.template_code == DEFAULT_TEMPLATE_CODE and canon["suggested_template_code"] != DEFAULT_TEMPLATE_CODE:
             payload.template_code = canon["suggested_template_code"]
@@ -362,12 +376,43 @@ def _resolve_or_create_draft_study(
         if not payload.guideline:
             payload.guideline = canon["guideline"]
 
-    if not is_pilot_template(payload.template_code):
-        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    try:
+        req_proto = resolve_protocol(payload.template_code)
+    except UnknownProtocolError as ue:
+        raise HTTPException(status_code=422, detail=str(ue))
 
-    study = db.query(Study).filter_by(study_code=code).first()
-    if study is not None and not is_pilot_template(study.template_code):
-        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    if study is not None and study.template_code:
+        existing_proto = resolve_protocol(study)
+        if existing_proto.template_code != req_proto.template_code:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"'{code}' çalışması '{existing_proto.template_code}' şablonuna bağlıdır; "
+                    f"farklı bir şablon ('{req_proto.template_code}') ile ezilemez."
+                ),
+            )
+    elif sample.template_code:
+        sample_proto = resolve_protocol(sample.template_code)
+        if sample_proto.template_code != req_proto.template_code:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"'{code}' numune kaydı '{sample_proto.template_code}' şablonuna bağlıdır; "
+                    f"farklı bir şablon ('{req_proto.template_code}') ile planlanamaz."
+                ),
+            )
+
+    try:
+        proto_spec = require_protocol_capability(
+            req_proto.template_code,
+            "draft_schedule",
+            action_label="Taslak takvim oluşturma",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+
+    payload.template_code = proto_spec.template_code
 
     try:
         template = get_template(payload.template_code, db=db)
@@ -392,6 +437,8 @@ def _resolve_or_create_draft_study(
         if study.status == StudyStatus.DRAFT:
             if payload.study_id is None and not payload.title:
                 study.title = f"{template.standard} {template.title} ({code})"
+            study.template_code = proto_spec.template_code
+            study.template_version = proto_spec.template_version
             _apply_dossier_fields_to_study(study, payload)
             db.flush()
         return study
@@ -402,7 +449,8 @@ def _resolve_or_create_draft_study(
 
     study = Study(
         study_code=code,
-        template_code=template.code,
+        template_code=proto_spec.template_code,
+        template_version=proto_spec.template_version,
         title=payload.title or f"{template.standard} {template.title} ({code})",
         test_item_name=payload.test_item_name or "BELİRTİLMEDİ — SD tarafından girilecek",
         study_director_id=director_id,
@@ -452,6 +500,7 @@ def api_preview_schedule(
     extraction_non_polar = payload.extraction_non_polar
     extraction_non_polar_solvent = payload.extraction_non_polar_solvent
 
+    srec = None
     if payload.sample_id is not None:
         srec = _require_tracking_sample(db, payload.sample_id, study_id, study_code)
         study_code = srec.study_code
@@ -473,8 +522,42 @@ def api_preview_schedule(
             extraction_non_polar = True
 
     existing = db.get(Study, study_id) if study_id is not None else None
-    if not is_pilot_template(template_code) or (existing is not None and not is_pilot_template(existing.template_code)):
-        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    try:
+        req_proto = resolve_protocol(template_code)
+    except UnknownProtocolError as ue:
+        raise HTTPException(status_code=422, detail=str(ue))
+
+    if existing is not None and existing.template_code:
+        existing_proto = resolve_protocol(existing)
+        if existing_proto.template_code != req_proto.template_code:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"'{existing.study_code}' çalışması '{existing_proto.template_code}' şablonuna bağlıdır; "
+                    f"'{req_proto.template_code}' ile önizlenemez."
+                ),
+            )
+    elif srec is not None and srec.template_code:
+        srec_proto = resolve_protocol(srec.template_code)
+        if srec_proto.template_code != req_proto.template_code:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"'{srec.study_code}' kaydı '{srec_proto.template_code}' şablonuna bağlıdır; "
+                    f"'{req_proto.template_code}' ile önizlenemez."
+                ),
+            )
+
+    try:
+        proto_spec = require_protocol_capability(
+            req_proto.template_code,
+            "planning_preview",
+            action_label="Takvim önizleme",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    template_code = proto_spec.template_code
 
     try:
         return preview_study_schedule(
@@ -522,11 +605,32 @@ def api_schedule_new_study(
 
     linked_sample = _require_tracking_sample(db, payload.sample_id, payload.study_id, payload.study_code)
     from app.services.sample_service import infer_template_code
-    from app.services.templates import resolve_template_code
 
     sample_protocol = resolve_template_code(linked_sample.template_code) or infer_template_code(linked_sample.requested_analysis)
-    if sample_protocol and not is_pilot_template(sample_protocol):
-        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    if sample_protocol:
+        try:
+            require_protocol_capability(
+                sample_protocol,
+                "draft_schedule",
+                action_label="Taslak takvim oluşturma",
+                status_code=409,
+            )
+        except UnknownProtocolError as ue:
+            raise HTTPException(status_code=422, detail=str(ue))
+        except ProtocolReadinessError as pre:
+            raise pre.to_http_exception() from pre
+    if payload.auto_approve:
+        try:
+            require_protocol_capability(
+                sample_protocol or payload.template_code,
+                "operational_plan_approval",
+                action_label="Operasyonel plan onayı",
+                status_code=409,
+            )
+        except UnknownProtocolError as ue:
+            raise HTTPException(status_code=422, detail=str(ue))
+        except ProtocolReadinessError as pre:
+            raise pre.to_http_exception() from pre
     if not payload.sponsor_name and (linked_sample.sponsor_name or linked_sample.billing_company):
         payload.sponsor_name = linked_sample.sponsor_name or linked_sample.billing_company
     if not payload.test_item_name and linked_sample.test_item_name:
@@ -572,13 +676,15 @@ def api_schedule_new_study(
 
     assigned_sd = db.query(User).filter(User.id == study.study_director_id).first() if study.study_director_id else None
     linked_sample.template_code = study.template_code
+    linked_sample.template_version = study.template_version
     if assigned_sd and linked_sample.study_director_name != assigned_sd.full_name:
         linked_sample.study_director_name = assigned_sd.full_name
     if study.acclimatization_start_date:
         linked_sample.planned_start = study.acclimatization_start_date
     if study.target_end_date:
         linked_sample.planned_end = study.target_end_date
-        sync_replan_report_dates(db, linked_sample, study.target_end_date, study=study)
+        if resolve_protocol(study).schedule_mode != "DRAFT_PROVISIONAL":
+            sync_replan_report_dates(db, linked_sample, study.target_end_date, study=study)
     if (linked_sample.stored_status or "").upper() in ("", "EXPECTED"):
         linked_sample.stored_status = "PLANNED"
     db.commit()
@@ -1014,6 +1120,16 @@ def api_approve_study_plan(
             detail=f"'{study.study_code}' çalışması zaten '{study.status.value}' durumundadır; yalnızca DRAFT çalışmalar onaylanabilir.",
         )
 
+    try:
+        require_protocol_capability(
+            study,
+            "operational_plan_approval",
+            action_label="Operasyonel çalışma planı onayı",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+
     _require_tracking_sample(db, study_code=study.study_code)
 
     step_count = (
@@ -1138,11 +1254,14 @@ def _build_calibration_response(db: Session) -> dict:
     ensure_default_calibrations(db)
     seed_default_equipment(db)
 
-    cal_rows = (
-        db.query(SystemCalibration)
-        .order_by(SystemCalibration.template_code.asc(), SystemCalibration.step_order.asc())
-        .all()
-    )
+    cal_rows = [
+        r for r in (
+            db.query(SystemCalibration)
+            .order_by(SystemCalibration.template_code.asc(), SystemCalibration.step_order.asc())
+            .all()
+        )
+        if resolve_protocol(r.template_code).capabilities.get("uses_system_calibration", False)
+    ]
     eq_rows = db.query(Equipment).order_by(Equipment.id.asc()).all()
     audit_rows = (
         db.query(AuditLog)
@@ -1263,6 +1382,15 @@ def api_update_calibration(
             )
         if not row:
             raise HTTPException(status_code=404, detail="Güncellenecek kalibrasyon adımı bulunamadı.")
+        try:
+            require_protocol_capability(
+                row.template_code,
+                "uses_system_calibration",
+                action_label="Sistem kalibrasyonu güncelleme",
+                status_code=409,
+            )
+        except ProtocolReadinessError as pre:
+            raise pre.to_http_exception() from pre
 
         old_vals = {
             "template_code": row.template_code,
@@ -1352,10 +1480,11 @@ def api_get_templates(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    """Planlama formunda gösterilecek şablonlar ve veritabanı kalibrasyonuyla güncel gün/adım/rol tanımları."""
+    """Planlama formunda gösterilecek protokoller (üretim + test/taslak) ve tüm katalog hazırlık durumu."""
     return {
         "default": DEFAULT_TEMPLATE_CODE,
-        "templates": [get_template(DEFAULT_TEMPLATE_CODE, db=db).to_dict()],
+        "templates": list_catalog_protocols(db=db, include_unready=False),
+        "catalog_templates": list_catalog_protocols(db=db, include_unready=True),
     }
 
 

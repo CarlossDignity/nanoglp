@@ -1,6 +1,6 @@
 from datetime import datetime, date
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from app.models.study import StudyStatus
 from app.schemas.study_step import StudyStepOut
 from app.schemas.user import UserOut
@@ -43,12 +43,15 @@ class StudyBase(BaseModel):
 
 
 class StudyCreate(StudyBase):
-    pass
+    template_code: Optional[str] = None
+    template_version: Optional[str] = None
 
 
 class StudyUpdate(BaseModel):
     study_code: Optional[str] = None
     title: Optional[str] = None
+    template_code: Optional[str] = None
+    template_version: Optional[str] = None
     test_type: Optional[str] = None
     guideline: Optional[str] = None
     sponsor_name: Optional[str] = None
@@ -85,11 +88,31 @@ class StudyUpdate(BaseModel):
 class StudyOut(StudyBase):
     id: int
     template_code: Optional[str] = None
+    template_version: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     study_director: Optional[UserOut] = None
     qa_officer: Optional[UserOut] = None
     steps: List[StudyStepOut] = []
+
+    @computed_field
+    @property
+    def protocol_readiness(self) -> Dict[str, Any]:
+        from app.services.protocol_registry import build_readiness_payload
+
+        try:
+            return build_readiness_payload(self.template_code, template_version=self.template_version)
+        except Exception:
+            return {
+                "template_code": self.template_code,
+                "template_version": self.template_version,
+                "lifecycle_status": "NOT_READY",
+                "readiness_status": "PROTOCOL_NOT_READY",
+                "ready": False,
+                "capabilities": {},
+                "blocking_reasons": ["Tanımsız test şablonu."],
+                "pending_confirmations": [],
+            }
 
     class Config:
         from_attributes = True

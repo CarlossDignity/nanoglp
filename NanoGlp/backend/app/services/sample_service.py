@@ -1164,6 +1164,19 @@ def build_stepper(
     wf = _wf(sample)
     report = report_state or resolve_report_delivery_state(None, sample, study, today=today)
     start, end = sample.planned_start, sample.planned_end
+    from app.services.protocol_registry import resolve_protocol
+
+    stepper_proto_code = (
+        (study.template_code if study is not None and study.template_code else None)
+        or sample.template_code
+        or infer_template_code(sample.requested_analysis)
+    )
+    try:
+        stepper_proto = resolve_protocol(stepper_proto_code) if stepper_proto_code else resolve_protocol(None)
+    except Exception:
+        stepper_proto = resolve_protocol(None)
+    is_in_vitro_no_animals = not bool(stepper_proto.capabilities.get("uses_animals", True))
+
     out: List[Dict[str, Any]] = []
     for sd in WORKFLOW_STEPS:
         no, st = sd["no"], wf.get(str(sd["no"]), {})
@@ -1175,6 +1188,9 @@ def build_stepper(
             extra["marker"] = marker
         if abroad:
             extra["abroad"] = True
+        if no in (2, 3) and is_in_vitro_no_animals:
+            extra["not_applicable"] = True
+            extra["status_note"] = "In Vitro çalışma — hayvan/etik kurul adımı uygulanmaz"
         if no == 3:
             is_bogus_excel_expected = bool(
                 st.get("source") == "excel"
@@ -1219,6 +1235,17 @@ def build_stepper(
             else:
                 done = bool(_approvals_done(st) or st.get("done") or marker == "+")
                 due = start
+            step_sign_allowed = (
+                bool(stepper_proto.capabilities.get("sample_workflow_final_sign", True))
+                if no == 11
+                else bool(stepper_proto.capabilities.get("sample_workflow_plan_sign", True))
+            )
+            if not step_sign_allowed and not done:
+                extra["status_note"] = (
+                    "Bu protokol için onay adımları GLP Çalışmaları → Onaylar sekmesinden izlenir (teyit bekleyen taslak/hazır değil durumu)."
+                    if no == 6
+                    else "Bu protokol için final rapor serbest bırakma ve gönderim onayı henüz açılmamıştır."
+                )
             extra["approvals"] = [
                 {
                     "key": k,
@@ -1228,7 +1255,7 @@ def build_stepper(
                     "by": (ap.get(k) or {}).get("by"),
                     "at": (ap.get(k) or {}).get("at"),
                     "signed_on": approval_facility_date(ap.get(k)),
-                    "can_sign": k in perms["approval_roles"],
+                    "can_sign": step_sign_allowed and (k in perms["approval_roles"]),
                 }
                 for k, v in APPROVAL_ROLES.items()
             ]
@@ -1468,6 +1495,23 @@ def serialize_sample(
     if not contacts_out and (sp_info["person"] or sp_info["email"]):
         contacts_out = [{"name": sp_info["person"] or "", "email": sp_info["email"] or ""}]
 
+    from app.services.protocol_registry import build_readiness_payload, resolve_protocol
+
+    resolved_proto_code = (
+        (study.template_code if study is not None and study.template_code else None)
+        or s.template_code
+        or infer_template_code(s.requested_analysis)
+    )
+    resolved_proto_ver = (study.template_version if study is not None else None) or s.template_version
+    try:
+        proto_readiness = (
+            build_readiness_payload(resolved_proto_code, template_version=resolved_proto_ver)
+            if resolved_proto_code
+            else None
+        )
+    except Exception:
+        proto_readiness = None
+
     data = {
         "id": s.id,
         "serial_no": s.serial_no,
@@ -1475,6 +1519,8 @@ def serialize_sample(
         "test_laboratory": s.test_laboratory,
         "study_code": s.study_code,
         "template_code": s.template_code,
+        "template_version": resolved_proto_ver or (proto_readiness["template_version"] if proto_readiness else None),
+        "protocol_readiness": proto_readiness,
         "requested_analysis": s.requested_analysis,
         "test_item_name": s.test_item_name,
         "billing_company": s.billing_company,
@@ -1526,7 +1572,15 @@ def serialize_sample(
         "legacy_archive": bool((s.workflow or {}).get("_legacy_archive")),
         "legacy_ongoing": bool((s.workflow or {}).get("_legacy_ongoing")),
         "study": (
-            {"id": study.id, "status": study.status.value, "has_schedule": has_schedule} if study is not None else None
+            {
+                "id": study.id,
+                "status": study.status.value,
+                "has_schedule": has_schedule,
+                "template_code": study.template_code,
+                "template_version": study.template_version,
+            }
+            if study is not None
+            else None
         ),
         "dates": {
             "start": s.planned_start.isoformat() if s.planned_start else None,
@@ -1788,14 +1842,23 @@ def plan_sample(
     if start_date is None:
         raise ValueError("Deney başlangıç tarihi seçilmelidir.")
 
-    tpl_code = resolve_template_code(sample.template_code) or infer_template_code(sample.requested_analysis) or DEFAULT_TEMPLATE_CODE
-    if (
-        not is_pilot_template(tpl_code)
-        or (study is not None and not is_pilot_template(study.template_code))
-    ):
-        raise ValueError(PILOT_TEMPLATE_UNAVAILABLE)
-    if tpl_code not in TEMPLATES:
-        tpl_code = DEFAULT_TEMPLATE_CODE
+    from app.services.protocol_registry import require_protocol_capability, resolve_protocol
+
+    proto_code = (
+        (study.template_code if study is not None and study.template_code else None)
+        or sample.template_code
+        or infer_template_code(sample.requested_analysis)
+        or DEFAULT_TEMPLATE_CODE
+    )
+    proto_ver = (study.template_version if study is not None else None) or sample.template_version
+    proto_spec = require_protocol_capability(
+        proto_code,
+        "draft_schedule",
+        template_version=proto_ver,
+        action_label="Taslak takvim oluşturma",
+        status_code=409,
+    )
+    tpl_code = proto_spec.template_code
     tpl = get_template(tpl_code, db=db)
 
     require_available_manual_start(db, tpl.code, start_date)
@@ -1816,6 +1879,7 @@ def plan_sample(
     item_name = sample.test_item_name or "BELİRTİLMEDİ — SD tarafından girilecek"
     fields = dict(
         template_code=tpl.code,
+        template_version=proto_spec.template_version,
         title=f"{tpl.standard} {tpl.title} — {item_name} ({sample.study_code})",
         test_type=sample.requested_analysis or tpl.title,
         guideline=tpl.standard,
@@ -1854,9 +1918,11 @@ def plan_sample(
 
     db.refresh(study)
     sample.template_code = tpl.code
+    sample.template_version = proto_spec.template_version
     sample.planned_start = study.acclimatization_start_date
     sample.planned_end = study.target_end_date
-    sync_replan_report_dates(db, sample, sample.planned_end, study=study)
+    if proto_spec.schedule_mode != "DRAFT_PROVISIONAL":
+        sync_replan_report_dates(db, sample, sample.planned_end, study=study)
     if not sample.study_director_name and study.study_director:
         sample.study_director_name = study.study_director.full_name
     if not sample.raw_status_text and (sample.stored_status or "").upper() in ("", "EXPECTED"):

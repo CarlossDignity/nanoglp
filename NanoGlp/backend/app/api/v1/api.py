@@ -4,6 +4,7 @@ from app.api.v1.endpoints import (
     auth,
     access_logs,
     capacity,
+    cytotoxicity,
     documents,
     equipment,
     fm084,
@@ -14,6 +15,7 @@ from app.api.v1.endpoints import (
     restrictions,
     samples,
     studies,
+    study_approvals,
     users,
 )
 
@@ -27,6 +29,8 @@ api_router.include_router(personnel.router)
 api_router.include_router(studies.router)
 api_router.include_router(fm084.router)
 api_router.include_router(raw_data_verification.router)
+api_router.include_router(cytotoxicity.router)
+api_router.include_router(study_approvals.router)
 api_router.include_router(equipment.router)
 api_router.include_router(documents.router)
 api_router.include_router(restrictions.router)

@@ -234,6 +234,24 @@ export const recordCustomerDraftApproval = (studyId, data) =>
 export const approveFinalReportRawData = (studyId, data = {}) =>
   api.post(`/studies/${studyId}/raw-verification/final-report-approve`, data);
 
+export const getCytotoxicityWorkspace = (studyId) =>
+  api.get(`/studies/${studyId}/cytotoxicity/workspace`);
+
+export const saveCytotoxicityPlate = (studyId, solventPhase, data) =>
+  api.put(`/studies/${studyId}/cytotoxicity/plates/${solventPhase}`, data);
+
+export const getCytotoxicityReportData = (studyId) =>
+  api.get(`/studies/${studyId}/cytotoxicity/report-data`);
+
+export const getStudyApprovals = (studyId, params = {}) =>
+  api.get(`/studies/${studyId}/approvals`, { params });
+
+export const actOnStudyApprovalStep = (studyId, stepId, data) =>
+  api.post(`/studies/${studyId}/approvals/steps/${stepId}/act`, data);
+
+export const createStudyApprovalVersion = (studyId, data) =>
+  api.post(`/studies/${studyId}/approvals/versions`, data);
+
 export const downloadUnifiedDraftReportDocx = async (studyId, studyCode = '') => {
   const res = await api.get(`/studies/${studyId}/raw-verification/draft-report`, { responseType: 'blob' });
   const blob = new Blob([res.data], {

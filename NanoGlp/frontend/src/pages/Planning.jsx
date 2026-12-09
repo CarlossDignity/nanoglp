@@ -49,6 +49,7 @@ import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { fmtDateTime, fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 import { directorIdFromDocument } from '../utils/planningIdentity';
+import { getLifecycleBadge, hasProtocolCapability, isIntracutaneousProtocol } from '../utils/protocolReadiness';
 
 const Chip = ({ children, tone = 'slate' }) => (
   <span
@@ -155,6 +156,8 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const [prefill, setPrefill] = useState(() => location.state?.prefill || null);
 
   const [templates, setTemplates] = useState([]);
+  const [catalogTemplates, setCatalogTemplates] = useState([]);
+  const [defaultTemplateCode, setDefaultTemplateCode] = useState('ISO_10993_23_IC');
   const [templateCode, setTemplateCode] = useState('');
   const [showTemplate, setShowTemplate] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -297,10 +300,12 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               if (matched.study_code) setStudyCode(matched.study_code);
               if (matched.acclimatization_start_date) setStartDate(matched.acclimatization_start_date);
               const tplCode =
+                matched.template_code ||
                 matched.template?.code ||
-                STUDY_CODE_TEMPLATE_MAP[(matched.study_code || '').toUpperCase()];
-              if (tplCode) setTemplateCode(tplCode);
-              if (matched.study_director_id) setSelectedSdId(String(matched.study_director_id));
+                STUDY_CODE_TEMPLATE_MAP[(matched.study_code || '').toUpperCase()] ||
+                defaultTemplateCode;
+              setTemplateCode(tplCode);
+              setSelectedSdId(matched.study_director_id ? String(matched.study_director_id) : '');
             }
           }
         }
@@ -310,7 +315,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
         setLoadingCalendar(false);
       }
     },
-    [initialFocusApplied, location.state, location.search, result?.study_id, prefill]
+    [initialFocusApplied, location.state, location.search, result?.study_id, prefill, defaultTemplateCode]
   );
 
   const loadPendingSamples = useCallback(async () => {
@@ -347,10 +352,12 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       setLivePreviewError(null);
 
       const candidateTpl =
-        sample.template_code || STUDY_CODE_TEMPLATE_MAP[(sample.study_code || '').toUpperCase()];
-      if (candidateTpl && (!tplList.length || tplList.some((x) => x.code === candidateTpl))) {
-        setTemplateCode(candidateTpl);
-      }
+        sample.template_code ||
+        study?.template_code ||
+        study?.template?.code ||
+        STUDY_CODE_TEMPLATE_MAP[(sample.study_code || '').toUpperCase()] ||
+        defaultTemplateCode;
+      setTemplateCode(candidateTpl);
       if (sample.dates?.start || sample.planned_start) {
         setStartDate(sample.dates?.start || sample.planned_start);
       } else {
@@ -367,7 +374,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
         if (matchedSd) setSelectedSdId(String(matchedSd.id));
       }
     },
-    [activeSds, templates, calendarData.studies, prefill]
+    [activeSds, templates, calendarData.studies, prefill, defaultTemplateCode]
   );
 
   useEffect(() => {
@@ -378,10 +385,14 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     Promise.allSettled([getTemplates(), getPersonnel(), loadPendingSamples()]).then(([tplRes, persRes, pendRes]) => {
       if (tplRes.status === 'fulfilled') {
         mountedTpls = tplRes.value.data.templates || [];
+        const mountedCatalog = tplRes.value.data.catalog_templates || mountedTpls;
+        const mountedDefault = tplRes.value.data.default || 'ISO_10993_23_IC';
         setTemplates(mountedTpls);
+        setCatalogTemplates(mountedCatalog);
+        setDefaultTemplateCode(mountedDefault);
         const suggested = incomingSample?.template_code || prefill?.template_code;
-        const exists = suggested && mountedTpls.some((t) => t.code === suggested);
-        setTemplateCode(exists ? suggested : tplRes.value.data.default);
+        const exists = suggested && mountedCatalog.some((t) => t.code === suggested);
+        setTemplateCode(exists ? suggested : mountedDefault);
       } else {
         setError(extractError(tplRes.reason, 'Şablonlar alınamadı.'));
       }
@@ -478,7 +489,18 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const prefillEdited =
     prefill && (studyCode !== (prefill.study_code || '') || startDate !== (prefill.start_date || todayISO()));
 
-  const template = templates.find((t) => t.code === templateCode);
+  const allSelectableTemplates = catalogTemplates.length > 0 ? catalogTemplates : templates;
+  const template = allSelectableTemplates.find((t) => t.code === templateCode) || templates.find((t) => t.code === templateCode);
+  const selectedTemplateReadiness = livePreview?.protocol_readiness || template?.protocol_readiness || null;
+  const canDraftSelectedProtocol = hasProtocolCapability(selectedTemplateReadiness, 'draft_schedule', true);
+  const canApproveSelectedProtocol = hasProtocolCapability(selectedTemplateReadiness, 'operational_plan_approval', true);
+  const resultReadiness =
+    result?.protocol_readiness ||
+    allSelectableTemplates.find((t) => t.code === (result?.template_code || result?.template?.code))?.protocol_readiness ||
+    null;
+  const resultLifecycleBadge = getLifecycleBadge(resultReadiness || result);
+  const canApproveResultProtocol = hasProtocolCapability(resultReadiness, 'operational_plan_approval', true);
+  const canExportResultPlanDocx = hasProtocolCapability(resultReadiness, 'study_plan_docx', true);
 
   const matchedFormStudy = useMemo(() => {
     const codeUpper = (studyCode || '').trim().toUpperCase();
@@ -668,7 +690,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     try {
       await downloadStudyPlanDocx(result.study_id, result.study_code);
     } catch (err) {
-      setError(extractError(err, 'Study Plan (.docx) indirilemedi.'));
+      setError(await extractBlobError(err, 'Study Plan (.docx) indirilemedi.'));
     } finally {
       setDownloadingDocx(false);
     }
@@ -761,12 +783,17 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       setStartDate(st.acclimatization_start_date);
       setDailyDate(st.acclimatization_start_date);
       setWeekStart(toMondayISO(st.acclimatization_start_date));
+    } else {
+      setStartDate('');
     }
     const tplCode =
+      st.template_code ||
       st.template?.code ||
-      STUDY_CODE_TEMPLATE_MAP[(st.study_code || '').toUpperCase()];
-    if (tplCode) setTemplateCode(tplCode);
-    if (st.study_director_id) setSelectedSdId(String(st.study_director_id));
+      STUDY_CODE_TEMPLATE_MAP[(st.study_code || '').toUpperCase()] ||
+      defaultTemplateCode;
+    setTemplateCode(tplCode);
+    setSelectedSdId(st.study_director_id ? String(st.study_director_id) : '');
+    setLivePreviewError(null);
   };
 
   const handleSelectStudyCard = (st) => {
@@ -1140,6 +1167,16 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                         <p className="text-xs font-medium text-slate-700 truncate" title={st.title}>
                           {st.title}
                         </p>
+                        {(st.template_code || st.template?.code) && (() => {
+                          const stBadge = getLifecycleBadge(st.protocol_readiness || st);
+                          return (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${stBadge.cls}`}>
+                                {st.template_code || st.template?.code} · {stBadge.shortLabel}
+                              </span>
+                            </div>
+                          );
+                        })()}
                         {st.sponsor_name && (
                           <p className="text-[11px] text-slate-500 truncate">Sponsor: {st.sponsor_name}</p>
                         )}
@@ -1230,14 +1267,14 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                       <span className="font-medium text-slate-800">
                         Polar:{' '}
                         {prefill.extraction_polar === true
-                          ? `Evet (${prefill.extraction_polar_solvent || 'Salin'})`
+                          ? `Evet (${prefill.extraction_polar_solvent || (isIntracutaneousProtocol(template) ? 'Salin' : 'Belirtilmedi')})`
                           : prefill.extraction_polar === false
                             ? 'Hayır'
                             : '—'}
                         {' · '}
                         Apolar:{' '}
                         {prefill.extraction_non_polar === true
-                          ? `Evet (${prefill.extraction_non_polar_solvent || 'Yağ'})`
+                          ? `Evet (${prefill.extraction_non_polar_solvent || (isIntracutaneousProtocol(template) ? 'Yağ' : 'Belirtilmedi')})`
                           : prefill.extraction_non_polar === false
                             ? 'Hayır'
                             : '—'}
@@ -1444,15 +1481,24 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   </label>
                   <select
                     id="template"
+                    data-testid="planning-template-select"
                     value={templateCode}
-                    onChange={(e) => setTemplateCode(e.target.value)}
+                    onChange={(e) => {
+                      setTemplateCode(e.target.value);
+                      setLivePreview(null);
+                      setLivePreviewError(null);
+                    }}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
                   >
-                    {templates.map((tpl) => (
-                      <option key={tpl.code} value={tpl.code}>
-                        {tpl.standard} — {tpl.title}
-                      </option>
-                    ))}
+                    {allSelectableTemplates.map((tpl) => {
+                      const badge = getLifecycleBadge(tpl);
+                      const suffix = tpl.lifecycle_status && tpl.lifecycle_status !== 'PRODUCTION' ? ` [${badge.shortLabel}]` : '';
+                      return (
+                        <option key={tpl.code} value={tpl.code}>
+                          {tpl.standard} — {tpl.title}{suffix}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -1499,6 +1545,38 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   </select>
                 </div>
               </div>
+
+              {/* Protokol Hazırlık Durumu Bandı (Taslak / Hazır Değil) */}
+              {selectedTemplateReadiness && selectedTemplateReadiness.lifecycle_status !== 'PRODUCTION' && (
+                <div className="px-5 pb-3">
+                  <div
+                    data-testid="planning-template-readiness-banner"
+                    className={`rounded-xl border px-4 py-3 text-xs space-y-1.5 ${
+                      selectedTemplateReadiness.lifecycle_status === 'DRAFT_TEST_MODE'
+                        ? 'border-amber-300 bg-amber-50 text-amber-950'
+                        : 'border-slate-300 bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        {selectedTemplateReadiness.standard} — {selectedTemplateReadiness.title} ({selectedTemplateReadiness.template_version})
+                      </span>
+                      <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-current/20">
+                        {selectedTemplateReadiness.readiness_status}
+                      </span>
+                    </div>
+                    {selectedTemplateReadiness.blocking_reasons?.length > 0 && (
+                      <p className="leading-relaxed">{selectedTemplateReadiness.blocking_reasons[0]}</p>
+                    )}
+                    {selectedTemplateReadiness.schedule_mode === 'DRAFT_PROVISIONAL' && (
+                      <p className="text-[11px] opacity-90">
+                        Sabit görev gün ofsetleri teyit beklediği için yalnızca deney başlangıç çapası ile taslak takvim oluşturulur; operasyonel onay ve resmî Word üretimi teyit sonrası açılır.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Canlı Uygunluk Önizleme Kutusu (Salt-Okunur — DB'ye Kaydetmez) */}
               <div className="px-5 pb-5 space-y-3">
@@ -1655,8 +1733,9 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   <div className="flex flex-wrap items-center gap-2">
                     {canDraftPlan && (<button
                       type="button"
-                      disabled={!canDraftPlan || submitting || !canSaveSelection || !templateCode || !startDate || !selectedSdId}
+                      disabled={!canDraftPlan || !canDraftSelectedProtocol || submitting || !canSaveSelection || !templateCode || !startDate || !selectedSdId}
                       onClick={() => commitSchedule(false)}
+                      title={!canDraftSelectedProtocol ? 'Bu test protokolü henüz taslak planlama için hazır değildir.' : undefined}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white hover:bg-[#F9FAFB] disabled:opacity-45 text-[#344054] text-xs font-semibold px-4 py-2.5 transition"
                     >
                       {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarPlus className="w-3.5 h-3.5" />}
@@ -1667,6 +1746,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                       type="button"
                       disabled={
                         !canDraftPlan ||
+                        !canApproveSelectedProtocol ||
                         submitting ||
                         !canSaveSelection ||
                         !templateCode ||
@@ -1675,7 +1755,11 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                         (livePreview && !livePreview.can_approve_immediately)
                       }
                       onClick={() => commitSchedule(true)}
-                      title="Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir."
+                      title={
+                        !canApproveSelectedProtocol
+                          ? 'Bu test şablonu için operasyonel plan onayı teyit bekleyen maddeler doğrulanana kadar kapalıdır.'
+                          : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir.'
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 shadow-xs transition"
                     >
                       {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
@@ -1716,6 +1800,17 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                 >
                   {result.study_status === 'DRAFT' ? 'TASLAK (DRAFT)' : 'ONAYLI / AKTİF (APPROVED)'}
                 </span>
+                {(result.template_code || result.template?.code) && (
+                  <span
+                    data-testid="planning-result-protocol-badge"
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${resultLifecycleBadge.cls}`}
+                  >
+                    {result.template_code || result.template?.code}
+                    {(result.template_version || resultReadiness?.template_version) ? ` · ${result.template_version || resultReadiness?.template_version}` : ''}
+                    {' · '}
+                    {resultLifecycleBadge.shortLabel}
+                  </span>
+                )}
                 {result.study_director_name && (
                   <span className="text-xs text-slate-600">
                     · Aktif SD: <strong>{result.study_director_name}</strong>
@@ -1733,10 +1828,13 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               {result.study_status === 'DRAFT' && canApprovePlan && (
                 <button
                   type="button"
-                  disabled={approving || !calendarData.studies.some((s) => s.study_id === result.study_id && s.tracking_sample_id) || result.critical_conflicts > 0 || !result.steps?.length}
+                  data-testid="planning-approve-study-btn"
+                  disabled={!canApproveResultProtocol || approving || !calendarData.studies.some((s) => s.study_id === result.study_id && s.tracking_sample_id) || result.critical_conflicts > 0 || !result.steps?.length}
                   onClick={handleApproveStudy}
                   title={
-                    result.critical_conflicts > 0
+                    !canApproveResultProtocol
+                      ? 'Bu test şablonu için operasyonel plan onayı teyit bekleyen maddeler doğrulanana kadar kapalıdır.'
+                      : result.critical_conflicts > 0
                       ? 'Planı onaylamak için önce aşağıdaki kritik çakışmaları çözün.'
                       : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir.'
                   }
@@ -1744,6 +1842,8 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                 >
                   {approving ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : !canApproveResultProtocol ? (
+                    <Lock className="w-4 h-4" />
                   ) : (
                     <CheckCheck className="w-4 h-4" />
                   )}
@@ -1753,12 +1853,20 @@ export default function Planning({ onScheduled, mode = 'all' }) {
 
               <button
                 type="button"
-                disabled={downloadingDocx}
+                data-testid="planning-download-study-plan-btn"
+                disabled={downloadingDocx || !canExportResultPlanDocx}
                 onClick={handleDownloadStudyPlan}
+                title={
+                  !canExportResultPlanDocx
+                    ? 'Bu test şablonu için temiz Word Study Plan şablonu teyit beklediği için indirme kapalıdır.'
+                    : 'Study Plan Taslağı İndir (.docx)'
+                }
                 className="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-xs transition disabled:opacity-50"
               >
                 {downloadingDocx ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : !canExportResultPlanDocx ? (
+                  <Lock className="w-3.5 h-3.5" />
                 ) : (
                   <FileDown className="w-3.5 h-3.5" />
                 )}
@@ -1781,6 +1889,31 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               </button>
             </div>
           </div>
+
+          {resultReadiness && resultReadiness.lifecycle_status !== 'PRODUCTION' && (
+            <div
+              data-testid="planning-result-readiness-banner"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span>
+                  {resultReadiness.standard} — {resultLifecycleBadge.label} ({resultReadiness.template_version})
+                </span>
+                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900">
+                  {resultReadiness.readiness_status}
+                </span>
+              </div>
+              {resultReadiness.blocking_reasons?.length > 0 && (
+                <p>{resultReadiness.blocking_reasons[0]}</p>
+              )}
+              {resultReadiness.pending_confirmations?.length > 0 && (
+                <div className="text-[11px] text-amber-900">
+                  <strong>Teyit bekleyenler:</strong>{' '}
+                  {resultReadiness.pending_confirmations.map((pc) => pc.title).join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
 
           {result.auto_schedule_notice?.text && (
             <div className="bg-white border border-slate-200 border-l-2 border-l-amber-500 rounded-lg px-4 py-2.5 text-xs text-slate-800">
@@ -1836,7 +1969,9 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                     </>
                   )}
                   {result.study_status === 'DRAFT'
-                    ? '; onaylanarak aktif çalışmalara alınmaya hazırdır.'
+                    ? (!canApproveResultProtocol
+                        ? '; geçici taslak takvim oluşturuldu (operasyonel onay ve resmî Word üretimi teyit beklemektedir).'
+                        : '; onaylanarak aktif çalışmalara alınmaya hazırdır.')
                     : '; çalışma ONAYLI (APPROVED) statüsündedir.'}
                 </p>
               </div>

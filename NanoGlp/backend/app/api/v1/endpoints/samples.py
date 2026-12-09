@@ -19,7 +19,15 @@ from app.services import document_ingest as di
 from app.services import sample_service as ss
 from app.services import sample_access
 from app.services.document_parser import SUPPORTED_EXTENSIONS
-from app.services.study_plan_docx import generate_study_plan_docx
+from app.services.protocol_registry import (
+    ProtocolReadinessError,
+    UnknownProtocolError,
+    build_readiness_payload,
+    build_study_plan_for_study,
+    list_catalog_protocols,
+    require_protocol_capability,
+    resolve_protocol,
+)
 from app.utils.file_security import validate_and_sanitize_upload
 from app.utils.security import get_current_user
 
@@ -137,16 +145,37 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         "study_directors": [u.full_name for u in sds],
         "templates": [
             {
-                "code": t.code,
-                "label": f"{t.standard} — {t.title}",
-                "cage_count": t.cage_count,
-                "species": t.species_label,
-                "animal_count": t.animal_count,
-                "tat_without_quarantine_days": t.tat_without_quarantine_days,
-                "tat_with_quarantine_days": t.tat_with_quarantine_days,
-                "animal_fate_tr": t.animal_fate_tr,
+                "code": item["code"],
+                "template_version": item["template_version"],
+                "label": f"{item['standard']} — {item['title']}",
+                "cage_count": item["cage_count"],
+                "species": item["species_label"],
+                "animal_count": item["animal_count"],
+                "tat_without_quarantine_days": item["tat_without_quarantine_days"],
+                "tat_with_quarantine_days": item["tat_with_quarantine_days"],
+                "animal_fate_tr": item["animal_fate_tr"],
+                "category": item["category"],
+                "lifecycle_status": item["lifecycle_status"],
+                "readiness_status": item["readiness_status"],
+                "schedule_mode": item["schedule_mode"],
+                "capabilities": item["capabilities"],
+                "pending_confirmations": item["pending_confirmations"],
             }
-            for t in (ss.TEMPLATES[ss.DEFAULT_TEMPLATE_CODE],)
+            for item in list_catalog_protocols(db=db, include_unready=False)
+        ],
+        "catalog_templates": [
+            {
+                "code": item["code"],
+                "template_version": item["template_version"],
+                "label": f"{item['standard']} — {item['title']}",
+                "cage_count": item["cage_count"],
+                "species": item["species_label"],
+                "category": item["category"],
+                "lifecycle_status": item["lifecycle_status"],
+                "readiness_status": item["readiness_status"],
+                "capabilities": item["capabilities"],
+            }
+            for item in list_catalog_protocols(db=db, include_unready=True)
         ],
     }
 
@@ -176,6 +205,15 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
     if not sample.template_code:
         sample.template_code = ss.infer_template_code(sample.requested_analysis)
+    if sample.template_code:
+        from app.services.protocol_registry import UnknownProtocolError, resolve_protocol
+
+        try:
+            proto_spec = resolve_protocol(sample.template_code)
+            sample.template_code = proto_spec.template_code
+            sample.template_version = proto_spec.template_version
+        except UnknownProtocolError as ue:
+            raise HTTPException(status_code=422, detail=str(ue)) from ue
     if sample.lab_arrival_date:
         sample.stored_status = "PLANNED"
     db.flush()
@@ -386,6 +424,10 @@ def plan_one(
         raise HTTPException(422, "Tesis Yöneticisi çalışmanın sorumlusu olarak atanamaz.")
     try:
         plan = ss.plan_sample(db, sample, current_user, start_date=payload.start_date)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    except UnknownProtocolError as ue:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(ue)) from ue
     except PermissionError as pe:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(pe))
     except ValueError as ve:
@@ -425,6 +467,47 @@ def workflow_action(
     step_def = next((s for s in WORKFLOW_STEPS if s["no"] == step_no), None)
     if step_def is None:
         raise HTTPException(status_code=404, detail="Geçersiz iş akışı adımı.")
+
+    linked_study = ss.find_study(db, sample.study_code)
+    proto_code = (
+        (linked_study.template_code if linked_study and linked_study.template_code else None)
+        or sample.template_code
+        or ss.infer_template_code(sample.requested_analysis)
+    )
+    proto_ver = (linked_study.template_version if linked_study else None) or sample.template_version
+    sample_proto = resolve_protocol(proto_code, template_version=proto_ver) if proto_code else resolve_protocol(None)
+
+    if step_no in (2, 3) and not sample_proto.capabilities.get("uses_animals", True):
+        raise ProtocolReadinessError(
+            code="PROTOCOL_WORKFLOW_STEP_NOT_APPLICABLE",
+            message=f"{sample_proto.standard} in vitro bir testtir; '{step_def['title']}' adımı hayvanlı testler içindir ve bu çalışma için uygulanmaz.",
+            capability="uses_animals",
+            readiness=build_readiness_payload(sample_proto.template_code, template_version=sample_proto.template_version, capability="uses_animals"),
+            status_code=409,
+        ).to_http_exception()
+    if step_no == 6 and not sample_proto.capabilities.get("sample_workflow_plan_sign", False):
+        try:
+            require_protocol_capability(
+                sample_proto.template_code,
+                "sample_workflow_plan_sign",
+                template_version=sample_proto.template_version,
+                action_label="Resmî Study Plan imzası",
+                status_code=409,
+            )
+        except ProtocolReadinessError as pre:
+            raise pre.to_http_exception() from pre
+    if step_no == 11 and not sample_proto.capabilities.get("sample_workflow_final_sign", False):
+        try:
+            require_protocol_capability(
+                sample_proto.template_code,
+                "sample_workflow_final_sign",
+                template_version=sample_proto.template_version,
+                action_label="Final rapor imzası ve gönderimi",
+                status_code=409,
+            )
+        except ProtocolReadinessError as pre:
+            raise pre.to_http_exception() from pre
+
     wf = copy.deepcopy(sample.workflow or {})
     state = wf.get(str(step_no), {})
     now = datetime.utcnow().isoformat(timespec="seconds")
@@ -659,7 +742,12 @@ def download_study_plan(
             status_code=409,
             detail="Önce deney başlangıcını ve Çalışma Yöneticisini seçerek plan oluşturun; belge indirmek planlama başlatmaz.",
         )
-    docx_bytes = generate_study_plan_docx(db, study)
+    try:
+        docx_bytes = build_study_plan_for_study(db, study)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    except UnknownProtocolError as ue:
+        raise HTTPException(status_code=422, detail=str(ue)) from ue
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.study_code)
     filename = f"GLP_Study_Plan_Draft_{safe}.docx"
     db.add(

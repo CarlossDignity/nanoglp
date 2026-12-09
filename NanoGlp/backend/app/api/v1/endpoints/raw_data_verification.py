@@ -12,7 +12,11 @@ from app.models.audit_log import AuditLog
 from app.models.raw_data_verification import RawScanBatch
 from app.models.study import Study
 from app.models.user import User
-from app.services import fm084 as fm084_service
+from app.services.protocol_registry import (
+    ProtocolReadinessError,
+    build_draft_report_for_study,
+    require_protocol_capability,
+)
 from app.services import raw_data_verification as svc
 from app.utils.security import get_current_user
 
@@ -497,6 +501,14 @@ def api_link_shared_source(
 ):
     study = _get_study_or_404(db, study_id)
     try:
+        svc.authorize_study_access(db, study, current_user, action="LINK_SHARED")
+    except svc.VerificationServiceError as exc:
+        _raise_service_error(exc)
+    try:
+        require_protocol_capability(study, "shared_sources", action_label="Ortak kaynak bağlama", status_code=409)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    try:
         link = svc.link_shared_source(
             db,
             study,
@@ -543,11 +555,28 @@ def api_download_unified_draft_report(
     study = _get_study_or_404(db, study_id)
     try:
         svc.authorize_study_access(db, study, current_user, action="READ")
+    except svc.VerificationServiceError as exc:
+        _raise_service_error(exc)
+
+    try:
+        require_protocol_capability(
+            study,
+            "draft_report_docx",
+            action_label="Taslak rapor (Draft Report) alma",
+            status_code=409,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+
+    try:
         svc.enforce_raw_data_and_scan_complete(db, study, action_label="Taslak rapor (Draft Report) alma")
     except svc.VerificationServiceError as exc:
         _raise_service_error(exc)
 
-    blob = fm084_service.build_draft_report(db, study)
+    try:
+        blob = build_draft_report_for_study(db, study)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
     db.add(
         AuditLog(
             user_id=current_user.id,
@@ -575,6 +604,14 @@ def api_record_customer_draft_approval(
     current_user: User = Depends(get_current_user),
 ):
     study = _get_study_or_404(db, study_id)
+    try:
+        svc.authorize_study_access(db, study, current_user, action="REPORT_RELEASE")
+    except svc.VerificationServiceError as exc:
+        _raise_service_error(exc)
+    try:
+        require_protocol_capability(study, "customer_draft_approval", action_label="Müşteri taslak onayı", status_code=409)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
     try:
         rec = svc.record_customer_draft_approval(
             db,
@@ -605,6 +642,14 @@ def api_approve_final_report(
     current_user: User = Depends(get_current_user),
 ):
     study = _get_study_or_404(db, study_id)
+    try:
+        svc.authorize_study_access(db, study, current_user, action="REPORT_RELEASE")
+    except svc.VerificationServiceError as exc:
+        _raise_service_error(exc)
+    try:
+        require_protocol_capability(study, "final_report_release", action_label="Nihai rapor serbest bırakma", status_code=409)
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
     try:
         approval = svc.approve_final_report(
             db,

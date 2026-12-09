@@ -20,8 +20,10 @@ import {
   resetAllOperationalData,
   downloadStudyPlanDocx,
   downloadStudyReportDocx,
+  downloadUnifiedDraftReportDocx,
   downloadOperationPlanExcel,
   getStudySchedule,
+  getTemplates,
   extractError,
   extractBlobError,
 } from '../services/api';
@@ -29,6 +31,13 @@ import { getUserRoles, useAuth } from '../state/AuthContext';
 import { usePreferences } from '../state/PreferencesContext';
 import StudyRawDataModal from '../components/StudyRawDataModal';
 import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
+import {
+  getLifecycleBadge,
+  getProtocolCode,
+  getProtocolVersion,
+  hasProtocolCapability,
+  isIntracutaneousProtocol,
+} from '../utils/protocolReadiness';
 
 
 const STEP_STATUS_BADGE = {
@@ -66,15 +75,18 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   const [actionNotice, setActionNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
+  const [planErrors, setPlanErrors] = useState({});
   const [reportDownloads, setReportDownloads] = useState({});
+  const [catalogTemplates, setCatalogTemplates] = useState([]);
   const [fm084Study, setFm084Study] = useState(null);
-  const [fm084InitialTab, setFm084InitialTab] = useState('FM084');
+  const [fm084InitialTab, setFm084InitialTab] = useState('ham_veriler');
   const [scheduleModalStudy, setScheduleModalStudy] = useState(null);
   const [scheduleDetail, setScheduleDetail] = useState(null);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState(null);
   const [formData, setFormData] = useState({
     study_code: '',
+    template_code: 'ISO_10993_23_IC',
     title: '',
     sponsor_name: '',
     test_item_name: '',
@@ -87,6 +99,18 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const handleOpenCreateModal = async () => {
+    setShowModal(true);
+    if (catalogTemplates.length === 0) {
+      try {
+        const res = await getTemplates();
+        setCatalogTemplates(res.data?.catalog_templates || res.data?.templates || []);
+      } catch {
+        setCatalogTemplates([]);
+      }
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -102,6 +126,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
       setShowModal(false);
       setFormData({
         study_code: '',
+        template_code: 'ISO_10993_23_IC',
         title: '',
         sponsor_name: '',
         test_item_name: '',
@@ -245,7 +270,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
           )}
           {canCreateStudy && (
             <button
-              onClick={() => setShowModal(true)}
+              onClick={handleOpenCreateModal}
               className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center space-x-2 shadow-xs transition"
             >
               <Plus className="w-4 h-4" />
@@ -285,19 +310,57 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
         </div>
       ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredStudies.map((study) => (
-          <div key={study.id} className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs space-y-3">
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="text-[10px] font-bold text-blue-700 uppercase bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                  {study.study_code}
-                </span>
+        {filteredStudies.map((study) => {
+          const readiness = study.protocol_readiness || null;
+          const protoCode = getProtocolCode(study);
+          const protoVersion = getProtocolVersion(study);
+          const lifecycleBadge = getLifecycleBadge(study);
+          const isIc = isIntracutaneousProtocol(study);
+          const canPlanDocx = hasProtocolCapability(readiness, 'study_plan_docx', true);
+          const canReportDocx = hasProtocolCapability(readiness, 'draft_report_docx', true);
+          const isNonProd = Boolean(readiness && readiness.lifecycle_status !== 'PRODUCTION');
+          return (
+          <div key={study.id} data-testid={`study-card-${study.study_code}`} className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-blue-700 uppercase bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    {study.study_code}
+                  </span>
+                  {protoCode && (
+                    <span
+                      data-testid={`study-card-protocol-${study.id}`}
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${lifecycleBadge.cls}`}
+                    >
+                      {protoCode}{protoVersion ? ` · ${protoVersion}` : ''} · {lifecycleBadge.shortLabel}
+                    </span>
+                  )}
+                </div>
                 <h3 className="font-bold text-slate-900 text-sm mt-1">{study.title}</h3>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                 {formatStatusBadge(study.status)}
               </span>
             </div>
+
+            {isNonProd && (
+              <div
+                data-testid={`study-card-readiness-${study.id}`}
+                className={`rounded-lg border px-2.5 py-2 text-[11px] space-y-0.5 ${
+                  readiness.lifecycle_status === 'DRAFT_TEST_MODE'
+                    ? 'border-amber-200 bg-amber-50 text-amber-900'
+                    : 'border-slate-200 bg-slate-50 text-slate-700'
+                }`}
+              >
+                <div className="font-semibold flex items-center justify-between gap-1">
+                  <span>{lifecycleBadge.label}</span>
+                  <span className="font-mono text-[10px]">{readiness.readiness_status}</span>
+                </div>
+                {readiness.blocking_reasons?.[0] && (
+                  <p className="leading-snug">{readiness.blocking_reasons[0]}</p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-1.5 text-xs text-slate-600">
               <p><strong>Sponsor:</strong> {study.sponsor_name || 'Belirtilmedi'}</p>
@@ -319,9 +382,9 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               (study.extraction_non_polar !== null && study.extraction_non_polar !== undefined) ? (
                 <p>
                   <strong>Ekstraksiyon:</strong>{' '}
-                  Polar: {study.extraction_polar ? `Evet (${study.extraction_polar_solvent || 'Salin'})` : 'Hayır'}
+                  Polar: {study.extraction_polar ? `Evet (${study.extraction_polar_solvent || (isIc ? 'Salin' : 'Belirtilmedi')})` : 'Hayır'}
                   {' · '}
-                  Apolar: {study.extraction_non_polar ? `Evet (${study.extraction_non_polar_solvent || 'Yağ'})` : 'Hayır'}
+                  Apolar: {study.extraction_non_polar ? `Evet (${study.extraction_non_polar_solvent || (isIc ? 'Yağ' : 'Belirtilmedi')})` : 'Hayır'}
                 </p>
               ) : null}
               {(study.animal_species_strain || study.animal_count) && (
@@ -353,11 +416,21 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               </button>
               <button
                 type="button"
-                disabled={downloadingId === study.id}
+                data-testid={`study-plan-docx-btn-${study.id}`}
+                disabled={downloadingId === study.id || !canPlanDocx}
+                title={
+                  !canPlanDocx
+                    ? 'Bu test şablonu için temiz Word Study Plan şablonu henüz doğrulanmadığından indirme kapalıdır.'
+                    : 'Study Plan Taslağı İndir (.docx)'
+                }
                 onClick={async () => {
                   setDownloadingId(study.id);
+                  setPlanErrors((prev) => ({ ...prev, [study.id]: '' }));
                   try {
                     await downloadStudyPlanDocx(study.id, study.study_code);
+                  } catch (err) {
+                    const msg = await extractBlobError(err, 'Study Plan (.docx) indirilemedi.');
+                    setPlanErrors((prev) => ({ ...prev, [study.id]: msg }));
                   } finally {
                     setDownloadingId(null);
                   }
@@ -366,11 +439,18 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               >
                 {downloadingId === study.id ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : !canPlanDocx ? (
+                  <Lock className="w-3.5 h-3.5" />
                 ) : (
                   <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>Study Plan Taslağı İndir (.docx)</span>
               </button>
+              {planErrors[study.id] && (
+                <p className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
+                  {planErrors[study.id]}
+                </p>
+              )}
               <button
                 type="button"
                 onClick={async () => {
@@ -389,11 +469,11 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 <FileDown className="w-3.5 h-3.5" />
                 <span>Study Schedule İndir (.xlsx)</span>
               </button>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   data-testid={`study-ham-veriler-btn-${study.id}`}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D6BBFB] bg-[#F9F5FF] px-3 py-2 text-xs font-semibold text-[#6941C6] hover:bg-[#F4EBFF] transition"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#D6BBFB] bg-[#F9F5FF] px-2.5 py-2 text-xs font-semibold text-[#6941C6] hover:bg-[#F4EBFF] transition"
                   onClick={() => {
                     setFm084InitialTab('ham_veriler');
                     setFm084Study(study);
@@ -403,8 +483,19 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 </button>
                 <button
                   type="button"
+                  data-testid={`study-onaylar-btn-${study.id}`}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
+                  onClick={() => {
+                    setFm084InitialTab('onaylar');
+                    setFm084Study(study);
+                  }}
+                >
+                  <span>Onaylar</span>
+                </button>
+                <button
+                  type="button"
                   data-testid={`study-rapor-btn-${study.id}`}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] transition"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] transition"
                   onClick={() => {
                     setFm084InitialTab('rapor');
                     setFm084Study(study);
@@ -415,12 +506,22 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               </div>
               <button
                 type="button"
-                disabled={reportDownloads[study.id]?.pending}
+                data-testid={`study-report-docx-btn-${study.id}`}
+                disabled={reportDownloads[study.id]?.pending || !canReportDocx}
+                title={
+                  !canReportDocx
+                    ? 'Bu test şablonu için resmî Word rapor üretimi henüz açılmamıştır.'
+                    : 'Study Report İndir (.docx)'
+                }
                 onClick={async () => {
                   setReportDownloads(current => ({ ...current, [study.id]: { pending: true } }));
                   let error = '';
                   try {
-                    await downloadStudyReportDocx(study.id, study.study_code);
+                    if (isIc) {
+                      await downloadStudyReportDocx(study.id, study.study_code);
+                    } else {
+                      await downloadUnifiedDraftReportDocx(study.id, study.study_code);
+                    }
                   } catch (err) {
                     error = await extractBlobError(err, 'Taslak rapor indirilemedi.');
                   } finally {
@@ -431,6 +532,8 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               >
                 {reportDownloads[study.id]?.pending ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : !canReportDocx ? (
+                  <Lock className="w-3.5 h-3.5" />
                 ) : (
                   <FileDown className="w-3.5 h-3.5" />
                 )}
@@ -454,7 +557,8 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
       )}
 
@@ -568,6 +672,31 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                     placeholder="Nanolab Pharma"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-medium mb-1">Test Şablonu *</label>
+                <select
+                  value={formData.template_code}
+                  onChange={(e) => setFormData({ ...formData, template_code: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
+                >
+                  {(catalogTemplates.length > 0
+                    ? catalogTemplates
+                    : [
+                        { code: 'ISO_10993_23_IC', standard: 'ISO 10993-23', title: 'İntrakütanöz Reaktivite Testi', lifecycle_status: 'PRODUCTION' },
+                        { code: 'ISO_10993_5_CYTO', standard: 'ISO 10993-5', title: 'İn Vitro Sitotoksisite (MTT - L929)', lifecycle_status: 'DRAFT_TEST_MODE' },
+                      ]
+                  ).map((tpl) => {
+                    const badge = getLifecycleBadge(tpl);
+                    const suffix = tpl.lifecycle_status && tpl.lifecycle_status !== 'PRODUCTION' ? ` [${badge.shortLabel}]` : '';
+                    return (
+                      <option key={tpl.code} value={tpl.code}>
+                        {tpl.standard} — {tpl.title}{suffix}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
 
               <div>
@@ -839,7 +968,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                               <td className="px-3.5 py-2.5 text-slate-600 whitespace-nowrap">
                                 {st.equipment_id ? (
                                   <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 mr-1.5">
-                                    EQ-WB-001
+                                    {st.equipment_code || (isIntracutaneousProtocol(scheduleDetail || scheduleModalStudy) ? 'EQ-WB-001' : `Cihaz #${st.equipment_id}`)}
                                   </span>
                                 ) : null}
                                 {st.is_biological_fixed_time ? (
@@ -869,13 +998,24 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
 
 
             <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+              {(() => {
+                const modalCanPlanDocx = hasProtocolCapability(
+                  scheduleDetail?.protocol_readiness || scheduleModalStudy.protocol_readiness,
+                  'study_plan_docx',
+                  true
+                );
+                return (
               <button
                 type="button"
-                disabled={downloadingId === scheduleModalStudy.id}
+                disabled={downloadingId === scheduleModalStudy.id || !modalCanPlanDocx}
+                title={!modalCanPlanDocx ? 'Bu test şablonu için temiz Word Study Plan şablonu henüz doğrulanmadığından indirme kapalıdır.' : undefined}
                 onClick={async () => {
                   setDownloadingId(scheduleModalStudy.id);
+                  setScheduleError(null);
                   try {
                     await downloadStudyPlanDocx(scheduleModalStudy.id, scheduleModalStudy.study_code);
+                  } catch (err) {
+                    setScheduleError(await extractBlobError(err, 'Study Plan (.docx) indirilemedi.'));
                   } finally {
                     setDownloadingId(null);
                   }
@@ -884,11 +1024,15 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
               >
                 {downloadingId === scheduleModalStudy.id ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : !modalCanPlanDocx ? (
+                  <Lock className="w-3.5 h-3.5" />
                 ) : (
                   <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>Study Plan İndir (.docx)</span>
               </button>
+                );
+              })()}
 
               <button
                 type="button"
