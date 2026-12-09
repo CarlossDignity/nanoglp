@@ -124,7 +124,29 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         .all()
     )
     today = ss.facility_today()
-    items = [sample_access.serialize_for_user(db, s, perms, all_samples=samples, detailed=False, today=today) for s in samples]
+    codes = [s.study_code for s in samples if s.study_code]
+    docs_by_code: Dict[str, List[Document]] = {}
+    if codes:
+        all_docs = (
+            db.query(Document)
+            .filter(Document.dossier_key.in_(codes))
+            .order_by(Document.uploaded_at.desc(), Document.id.desc())
+            .all()
+        )
+        for d in all_docs:
+            docs_by_code.setdefault(d.dossier_key, []).append(d)
+    items = [
+        sample_access.serialize_for_user(
+            db,
+            s,
+            perms,
+            all_samples=samples,
+            detailed=False,
+            today=today,
+            dossier_docs=docs_by_code.get(s.study_code, []),
+        )
+        for s in samples
+    ]
     sds = (
         db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), ~User.with_role(UserRole.TFM), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
@@ -174,8 +196,19 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     sample = SampleRecord(study_code=code, workflow={}, stored_status="EXPECTED")
     db.add(sample)
     ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
+    if data.get("template_code") and sample.requested_analysis:
+        am = ss.tcm.match_test_to_catalog(name=sample.requested_analysis, strict_standard=False)
+        req_tpl = ss.resolve_template_code(sample.template_code)
+        if not am["template_ready"] or am["catalog_template_code"] != req_tpl:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{sample.requested_analysis}: {ss.tcm.LABEL_TEMPLATE_NOT_READY}.",
+            )
     if not sample.template_code:
-        sample.template_code = ss.infer_template_code(sample.requested_analysis)
+        inferred = ss.infer_template_code(sample.requested_analysis)
+        if inferred and ss.is_pilot_template(inferred):
+            sample.template_code = inferred
     if sample.lab_arrival_date:
         sample.stored_status = "PLANNED"
     db.flush()
@@ -265,8 +298,46 @@ def update_sample(
             ),
         )
     _check_edit_perms(data, perms)
+    existing_study = ss.find_study(db, sample.study_code)
+    plan_locked = ss.tcm.is_study_plan_locked(db, sample, existing_study)
+    explicit_template_submitted = "template_code" in data
+    if explicit_template_submitted:
+        req_tpl = ss.resolve_template_code(data.get("template_code")) if data.get("template_code") else None
+        cur_tpl = ss.resolve_template_code(sample.template_code) if sample.template_code else None
+        if req_tpl != cur_tpl:
+            if plan_locked:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Onaylı veya yürütülmüş çalışmanın şablonu değiştirilemez.",
+                )
+            _cur_docs, cur_res = ss.resolve_sample_document_state(db, sample, study=existing_study)
+            if cur_res["status"] in (ss.tcm.STATUS_TEMPLATE_NOT_READY, ss.tcm.STATUS_CONFIRMATION_REQUIRED) and req_tpl:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=cur_res.get("reason") or cur_res["label"],
+                )
+            if cur_res["status"] == ss.tcm.STATUS_MATCHED_ACTIVE and req_tpl and req_tpl != cur_res["matched_template_code"]:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Test şablonu otomatik eşleşme ({cur_res['matched_template_code']}) ile çelişemez.",
+                )
     try:
         changed = ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
+        if "requested_analysis" in changed and not plan_locked:
+            _res_docs, refreshed_res = ss.resolve_sample_document_state(db, sample, study=existing_study)
+            if explicit_template_submitted and data.get("template_code"):
+                req_tpl = ss.resolve_template_code(data.get("template_code"))
+                if refreshed_res["status"] != ss.tcm.STATUS_MATCHED_ACTIVE or refreshed_res["matched_template_code"] != req_tpl:
+                    raise ValueError(refreshed_res.get("reason") or refreshed_res["label"])
+            next_tpl = (
+                refreshed_res["matched_template_code"]
+                if refreshed_res.get("status") == ss.tcm.STATUS_MATCHED_ACTIVE
+                else None
+            )
+            if sample.template_code != next_tpl:
+                sample.template_code = next_tpl
+                if "template_code" not in changed:
+                    changed.append("template_code")
         if has_sales_confirm:
             changed.extend(
                 ss.apply_sales_delivery_confirmation(
@@ -388,6 +459,8 @@ def plan_one(
         plan = ss.plan_sample(db, sample, current_user, start_date=payload.start_date)
     except PermissionError as pe:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(pe))
+    except ss.TemplateResolutionError as tre:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(tre))
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     if payload.start_date is not None and sample.planned_start is not None:
@@ -642,6 +715,8 @@ def upload_sample_documents(
         "applied": autofill["applied"],
         "differences": autofill["differences"],
         "propagated_to": autofill["propagated_to"],
+        "requested_tests": autofill.get("requested_tests", []),
+        "template_resolution": autofill.get("template_resolution"),
         "sample": out,
     }
 

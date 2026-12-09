@@ -13,6 +13,7 @@ from app.models.sample import SampleRecord
 from app.models.study import Study
 from app.models.user import User
 from app.services import document_parser, sample_service
+from app.services import test_catalog_matcher as tcm
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
 from app.utils.file_security import validate_and_sanitize_upload
 
@@ -140,9 +141,23 @@ def apply_document_autofill(
     """
     usable = [d for d in dossier_docs if d.extracted_data and d.status != "FAILED"]
     if not usable:
-        return {"applied": [], "differences": [], "fields": {}, "propagated_to": []}
+        return {
+            "applied": [],
+            "differences": [],
+            "fields": {},
+            "propagated_to": [],
+            "requested_tests": [],
+            "template_resolution": None,
+        }
 
-    merged = aggregate_dossier(usable, dossier_key=sample.study_code).get("fields", {})
+    dossier_agg = aggregate_dossier(usable, dossier_key=sample.study_code) or {}
+    merged = dossier_agg.get("fields", {})
+    auth_tests, doc_mappings = tcm.extract_authoritative_dossier_tests(usable)
+    if not auth_tests and isinstance(dossier_agg.get("requested_tests"), list):
+        auth_tests = tcm.deduplicate_requested_tests(
+            [e for e in (tcm.enrich_requested_test(rt) for rt in dossier_agg["requested_tests"]) if e is not None]
+        )
+
     applied: List[Dict[str, Any]] = []
     differences: List[Dict[str, Any]] = []
     changed_attrs: List[str] = []
@@ -176,6 +191,25 @@ def apply_document_autofill(
             else:
                 differences.append({"field": s_attr, "label": label, "current": current, "document_value": value, "source_filename": source})
 
+    plan_locked = tcm.is_study_plan_locked(db, sample, study)
+    template_resolution = tcm.resolve_sample_template_match(
+        sample_study_code=sample.study_code,
+        sample_requested_analysis=sample.requested_analysis,
+        sample_template_code=sample.template_code,
+        document_tests=auth_tests,
+        study_code_mappings=doc_mappings,
+        study=study,
+        locked_by_approved_plan=plan_locked,
+    )
+    if not plan_locked and auth_tests:
+        if template_resolution.get("auto_bind") and template_resolution.get("matched_template_code"):
+            sample.template_code = template_resolution["matched_template_code"]
+        elif template_resolution.get("status") in (
+            tcm.STATUS_TEMPLATE_NOT_READY,
+            tcm.STATUS_CONFIRMATION_REQUIRED,
+        ):
+            sample.template_code = None
+
     sample.document_autofill = {
         "at": datetime.utcnow().isoformat(timespec="seconds"),
         "by": user.full_name,
@@ -184,6 +218,8 @@ def apply_document_autofill(
             for d in usable
         ],
         "fields": found,
+        "requested_tests": auth_tests,
+        "template_resolution": template_resolution,
     }
 
     if study is not None:
@@ -207,13 +243,28 @@ def apply_document_autofill(
     db.add(
         AuditLog(
             user_id=user.id, entity_name="SampleRecord", entity_id=sample.id, action="SAMPLE_DOCUMENT_AUTOFILL",
-            new_values={"applied": [a["field"] for a in applied], "differences": [d["field"] for d in differences],
-                        "propagated_to": propagated},
-            reason=(f"{user.username}: '{sample.study_code}' için belgelerden {len(applied)} alan otomatik dolduruldu, "
-                    f"{len(differences)} alanda belge ile kayıt farklı."),
+            new_values={
+                "applied": [a["field"] for a in applied],
+                "differences": [d["field"] for d in differences],
+                "propagated_to": propagated,
+                "requested_tests_count": len(auth_tests),
+                "template_resolution_status": template_resolution.get("status"),
+                "template_code": sample.template_code,
+            },
+            reason=(
+                f"{user.username}: '{sample.study_code}' için belgelerden {len(applied)} alan otomatik dolduruldu, "
+                f"{len(auth_tests)} test okundu, {len(differences)} alanda belge ile kayıt farklı."
+            ),
         )
     )
-    return {"applied": applied, "differences": differences, "fields": found, "propagated_to": propagated}
+    return {
+        "applied": applied,
+        "differences": differences,
+        "fields": found,
+        "propagated_to": propagated,
+        "requested_tests": auth_tests,
+        "template_resolution": template_resolution,
+    }
 
 
 def _sync_study(study: Study, sample: SampleRecord, attrs: List[str], autofill_meta: Optional[Dict[str, Any]]) -> None:

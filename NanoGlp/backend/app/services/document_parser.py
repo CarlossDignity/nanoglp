@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from app.config import settings
 
 SUPPORTED_EXTENSIONS = {"pdf", "xlsx", "txt", "csv", "png", "jpg", "jpeg"}
-VISION_DPI = 175
+VISION_DPI = 200
 MAX_VISION_PAGES = 6
 MAX_SCAN_VISION_PAGES = 30
 VISION_CHUNK_SIZE = 5
@@ -72,6 +72,8 @@ class ExtractedContent:
     method: str
     text: str = ""
     page_images_b64: List[str] = field(default_factory=list)
+    page_texts: List[str] = field(default_factory=list)
+    page_rotations_applied: Dict[str, int] = field(default_factory=dict)
     truncated: bool = False
     page_count: Optional[int] = None
     warnings: List[str] = field(default_factory=list)
@@ -94,6 +96,80 @@ def _ext(filename: str) -> str:
     return filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
 
 
+def rotate_image_bytes_cw(image_bytes: bytes, cw_degrees: int, filetype: str = "png") -> bytes:
+    """Rotate raster image bytes clockwise by 0/90/180/270 degrees using PyMuPDF, preserving pixel dimensions."""
+    ft = (filetype or "png").strip().lower().lstrip(".")
+    if ft == "jpg":
+        ft = "jpeg"
+    deg = int(cw_degrees or 0) % 360
+    if deg not in (90, 180, 270):
+        deg = 0
+    if deg == 0 and ft == "png":
+        return image_bytes
+    import fitz
+
+    raw_pix = fitz.Pixmap(image_bytes)
+    img_doc = fitz.open(stream=image_bytes, filetype=ft)
+    try:
+        page = img_doc[0]
+        sx = raw_pix.width / max(page.rect.width, 1.0)
+        sy = raw_pix.height / max(page.rect.height, 1.0)
+        mat = fitz.Matrix(sx, sy).prerotate(deg) if deg else fitz.Matrix(sx, sy)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
+        return pix.tobytes("png")
+    finally:
+        img_doc.close()
+
+
+def _downscale_png_for_orientation(png_bytes: bytes, max_dim: int = 768) -> bytes:
+    import fitz
+
+    img_doc = fitz.open(stream=png_bytes, filetype="png")
+    try:
+        page = img_doc[0]
+        rect = page.rect
+        longest = max(rect.width, rect.height, 1.0)
+        scale = min(1.0, float(max_dim) / longest)
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        return pix.tobytes("png")
+    finally:
+        img_doc.close()
+
+
+def _detect_embedded_text_rotation_cw(page: Any) -> int:
+    """Detect clockwise rotation needed to make rotated embedded PDF text upright."""
+    try:
+        raw = page.get_text("dict") or {}
+    except Exception:
+        return 0
+    buckets: Dict[int, int] = {0: 0, 90: 0, 180: 0, 270: 0}
+    total = 0
+    for block in raw.get("blocks") or []:
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines") or []:
+            direction = line.get("dir")
+            if not direction or len(direction) != 2:
+                continue
+            dx, dy = float(direction[0]), float(direction[1])
+            chars = sum(len((sp.get("text") or "").strip()) for sp in (line.get("spans") or []))
+            if chars == 0:
+                continue
+            total += chars
+            if abs(dx) >= abs(dy):
+                rot = 0 if dx >= 0 else 180
+            else:
+                # Top-to-bottom (dy > 0) means rotated 90° CW -> needs 270° CW (90° CCW) to upright.
+                rot = 270 if dy > 0 else 90
+            buckets[rot] += chars
+    if total < 40:
+        return 0
+    best_rot, best_chars = max(buckets.items(), key=lambda kv: kv[1])
+    if best_rot != 0 and best_chars / total >= 0.65:
+        return best_rot
+    return 0
+
+
 def _extract_pdf_vision(content: bytes) -> ExtractedContent:
     try:
         import fitz
@@ -110,16 +186,24 @@ def _extract_pdf_vision(content: bytes) -> ExtractedContent:
         pages_to_render = min(total_pages, MAX_VISION_PAGES)
         images_b64: List[str] = []
         text_parts: List[str] = []
+        page_texts: List[str] = []
+        rotations_applied: Dict[str, int] = {}
+        scale = VISION_DPI / 72.0
 
         for idx in range(total_pages):
             page = doc[idx]
             page_text = (page.get_text("text") or "").strip()
+            page_texts.append(page_text)
             if page_text:
                 text_parts.append(f"--- Sayfa {idx + 1} ---\n{page_text}")
             if idx < pages_to_render:
-                pix = page.get_pixmap(dpi=VISION_DPI, alpha=False)
+                embedded_rot = _detect_embedded_text_rotation_cw(page)
+                mat = fitz.Matrix(scale, scale).prerotate(embedded_rot) if embedded_rot else fitz.Matrix(scale, scale)
+                pix = page.get_pixmap(matrix=mat, alpha=False)
                 png_bytes = pix.tobytes("png")
                 images_b64.append(base64.b64encode(png_bytes).decode("ascii"))
+                if embedded_rot:
+                    rotations_applied[str(idx + 1)] = embedded_rot
 
         doc.close()
         full_text = "\n\n".join(text_parts)
@@ -137,6 +221,8 @@ def _extract_pdf_vision(content: bytes) -> ExtractedContent:
             method="PDF_VISION",
             text=full_text,
             page_images_b64=images_b64,
+            page_texts=page_texts,
+            page_rotations_applied=rotations_applied,
             truncated=truncated,
             page_count=total_pages,
             warnings=warnings,
@@ -191,10 +277,15 @@ def extract_all_pdf_page_images(
         raise DocumentParsingError(f"PDF sayfaları görsele dönüştürülemedi: {exc}")
 
 
-def _extract_image_vision(content: bytes) -> ExtractedContent:
+def _extract_image_vision(content: bytes, ext: str = "png") -> ExtractedContent:
+    try:
+        png_bytes = rotate_image_bytes_cw(content, 0, filetype=ext)
+    except Exception as exc:
+        raise DocumentParsingError(f"Görüntü dosyası işlenemedi: {exc}")
     return ExtractedContent(
         method="IMAGE_VISION",
-        page_images_b64=[base64.b64encode(content).decode("ascii")],
+        page_images_b64=[base64.b64encode(png_bytes).decode("ascii")],
+        page_texts=[""],
         page_count=1,
     )
 
@@ -249,7 +340,7 @@ def extract_content(content: bytes, filename: str) -> ExtractedContent:
     if ext == "pdf":
         return _extract_pdf_vision(content)
     if ext in {"png", "jpg", "jpeg"}:
-        return _extract_image_vision(content)
+        return _extract_image_vision(content, ext=ext)
     if ext == "xlsx":
         return _extract_xlsx(content)
     return _extract_plain(content)
@@ -271,18 +362,117 @@ GÖREVİN:
    - TIIS formunda Polar ekstraksiyon kutucuğu işaretliyse `extraction_polar = true` ve çözücü adını (`%0.9 NaCl`, `Saline` vb.) yaz.
    - Apolar / Non-polar kutucuğu işaretliyse `extraction_non_polar = true` ve çözücü adını (`Cottonseed oil`, `Sesame oil`, `Bitkisel yağ` vb.) yaz.
 3. Belgede bir sözleşme veya çalışma listesi tablosu varsa:
-   - Tüm çalışma kodlarını `study_codes` listesine ekle (örn: `["GLP2026-024", "GLP2026-026", "GLP2026-031", "GLP2026-034"]`).
+   - Tüm çalışma kodlarını `study_codes` listesine ekle (örn: `["GLP2026-024", "GLP2026-026"]`).
    - Her çalışma kodunun karşısındaki test adını `study_code_mappings` listesine ekle.
-   - İntrakütanöz Reaktivite (ISO 10993-23) çalışmasının kodunu `primary_study_code` olarak seç (yoksa ilk çalışma kodunu seç).
-4. Tarihler:
+   - Belgede açıkça tek bir çalışma kodu varsa onu `primary_study_code` olarak seç; birden fazla varsa ilkini seç. Belgede olmayan bir çalışma kodunu ASLA uydurma.
+4. TALEP EDİLEN TESTLER (`requested_tests`) — ÖZELLİKLE TIIS "Toksikolojik Testler (Toxicological Tests)" TABLOSU:
+   - Sayfadaki test seçim tablosunu satır satır incele; her kutucuğu (☐ boş / ☑ ☒ ✓ X işaretli) KESİNLİKLE AYNI YATAY SATIRDAKİ test metniyle eşleştir.
+   - YALNIZCA kutucuğu açıkça İŞARETLENMİŞ satırları `mark_status: "CHECKED"` ile listeye ekle.
+   - Kutucuğu BOŞ (☐) olan basılı satırları ASLA `requested_tests` listesine EKLEME!
+   - Bir satırdaki kutucuk işareti silik, karalanmış, yarım veya okunaksızsa tahmin yürütme; o satırı `mark_status: "UNCLEAR"` olarak ekle ve `warnings` içine belirt.
+   - Her satır için alanları ayrı ve eksiksiz doldur:
+     * `name`: Belgedeki ana test adı (örn. `"İrritasyon Testi"`, `"Sensitizasyon Testi"`, `"İn Vitro Sitotoksisite Testi"`, `"İmplantasyon Testi"`).
+     * `sub_method`: Varsa belgedeki alt yöntem/maruziyet yolu (örn. `"Deri Maruziyeti"`, `"İntrakütanöz"`, `"Oküler"`, `"Oral Mukoza"`, `"Penil"`, `"Rektal"`, `"Vajinal"`, `"Kas İçi"`, `"Deri Altı"`, `"Kemik İçi"`, `"AMES Testi"`, `"Mikronukleus Testi"`); alt yöntem yoksa `null`. `"Deri Maruziyeti (Skin Exposure)"` ile `"İntrakütanöz (Intracutaneous)"` satırlarını ASLA birbirine karıştırma!
+     * `standard`: Satırda geçen ISO/OECD/USP/EP standardı (örn. `"ISO 10993-23"`, `"ISO 10993-10"`, `"ISO 10993-5"`, `"ISO 10993-11"`, `"ISO 10993-6"`, `"ISO 10993-4"`, `"USP 151, EP 2.6.8"`, `"OECD 471"`, `"OECD 487"`).
+     * `source_page`: Testin bulunduğu sayfanın 1-tabanlı numarası (görüntülerin üstündeki `--- Sayfa N ---` başlığından al).
+     * `raw_label`: Satırın belgedeki tam metni.
+     * `study_code`: Yalnızca o test satırının yanında açıkça yazılı bir çalışma kodu varsa yaz, yoksa `null`.
+   - Test seçim (checkbox) tablosunun bulunduğu 1-tabanlı sayfa numaralarını `test_table_pages` listesine ekle (örn. `[3]`; tabloda test kutucuğu yoksa `[]`).
+5. Tarihler:
    - `acclimatization_start_date`: Hayvan kabul / aklimatizasyon başlangıç tarihi (FM.083 veya kabul formundaki tarih). Mutlaka `YYYY-MM-DD` formatında döndür.
    - `animal_birth_date`: Hayvanların doğum tarihi veya yaşı (Menşei sertifikası veya FM.083'te yazdığı gibi, örn: `"10.05.2026"` veya `"12 haftalık"`).
    - `manufacture_date` ve `expiry_date`: Test maddesi üretim ve son kullanma tarihleri.
-5. KESİN GLP KURALI:
+6. KESİN GLP KURALI:
    - Her belgede her alan OLMAZ! Örneğin CoA belgesinde hayvan doğum tarihi olmaz; Hayvan Menşei belgesinde Lot No olmaz.
    - Belgede OLMAYAN alanları `null` bırak ve bunlar için ASLA uyarı (`warnings`) üretme!
-   - `warnings` listesini YALNIZCA belgenin kendi içinde gerçek bir çelişki veya okunaksız kritik bir yazı varsa kullan.
+   - `warnings` listesini YALNIZCA belgenin kendi içinde gerçek bir çelişki veya okunaksız kritik bir yazı/işaret varsa kullan.
 """
+
+ORIENTATION_SCHEMA: Dict[str, Any] = {
+    "name": "glp_page_orientation_check",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "pages": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "header_edge": {"type": "string", "enum": ["TOP", "RIGHT", "BOTTOM", "LEFT"]},
+                        "orientation_status": {"type": "string", "enum": ["UPRIGHT", "SIDEWAYS", "UPSIDE_DOWN"]},
+                    },
+                    "required": ["page", "header_edge", "orientation_status"],
+                },
+            }
+        },
+        "required": ["pages"],
+    },
+}
+
+UPRIGHT_CHOICE_SCHEMA: Dict[str, Any] = {
+    "name": "glp_upright_candidate_choice",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "choices": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "page": {"type": "integer"},
+                        "upright_candidate": {"type": "string", "enum": ["A", "B"]},
+                    },
+                    "required": ["page", "upright_candidate"],
+                },
+            }
+        },
+        "required": ["choices"],
+    },
+}
+
+CHECKBOX_TABLE_SCHEMA: Dict[str, Any] = {
+    "name": "glp_tiis_checkbox_table_extraction",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "name": {"type": "string"},
+                        "sub_method": {"type": ["string", "null"]},
+                        "standard": {"type": ["string", "null"]},
+                        "source_page": {"type": "integer"},
+                        "checkbox_state": {"type": "string", "enum": ["CHECKED", "UNCHECKED", "UNCLEAR"]},
+                        "raw_label": {"type": ["string", "null"]},
+                        "study_code": {"type": ["string", "null"]},
+                    },
+                    "required": [
+                        "name",
+                        "sub_method",
+                        "standard",
+                        "source_page",
+                        "checkbox_state",
+                        "raw_label",
+                        "study_code",
+                    ],
+                },
+            }
+        },
+        "required": ["rows"],
+    },
+}
 
 RESPONSE_SCHEMA: Dict[str, Any] = {
     "name": "glp_dossier_document_extraction",
@@ -318,6 +508,32 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
                     "required": ["study_code", "test_type"],
                 },
             },
+            "requested_tests": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "name": {"type": "string"},
+                        "sub_method": {"type": ["string", "null"]},
+                        "standard": {"type": ["string", "null"]},
+                        "source_page": {"type": ["integer", "null"]},
+                        "mark_status": {"type": "string", "enum": ["CHECKED", "UNCLEAR"]},
+                        "raw_label": {"type": ["string", "null"]},
+                        "study_code": {"type": ["string", "null"]},
+                    },
+                    "required": [
+                        "name",
+                        "sub_method",
+                        "standard",
+                        "source_page",
+                        "mark_status",
+                        "raw_label",
+                        "study_code",
+                    ],
+                },
+            },
+            "test_table_pages": {"type": "array", "items": {"type": "integer"}},
             "test_type": {"type": ["string", "null"]},
             "guideline": {"type": ["string", "null"]},
             "sponsor_name": {"type": ["string", "null"]},
@@ -351,6 +567,8 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
             "primary_study_code",
             "study_codes",
             "study_code_mappings",
+            "requested_tests",
+            "test_table_pages",
             "test_type",
             "guideline",
             "sponsor_name",
@@ -396,7 +614,8 @@ def _build_messages(extracted: ExtractedContent, filename: str) -> List[Dict[str
                 ),
             }
         ]
-        for b64 in extracted.page_images_b64:
+        for idx, b64 in enumerate(extracted.page_images_b64):
+            content_parts.append({"type": "text", "text": f"--- Sayfa {idx + 1} ---"})
             content_parts.append(
                 {
                     "type": "image_url",
@@ -502,6 +721,295 @@ LLMCall = Callable[[List[Dict[str, Any]]], Dict[str, Any]]
 _llm_call: LLMCall = _call_openai
 
 
+def _detect_orientations_vision(pages: List[Tuple[int, str]]) -> Dict[int, int]:
+    """
+    Two-stage Vision orientation detection without relying on LLM angle arithmetic:
+    1) Detect whether each scanned page is UPRIGHT, SIDEWAYS, or UPSIDE_DOWN (plus header_edge).
+    2) For any SIDEWAYS page, generate BOTH Candidate A (270° CW) and Candidate B (90° CW)
+       and ask Vision which candidate is right-side up (header/logo at TOP, text upright).
+    """
+    if not pages or _llm_call is not _call_openai:
+        return {}
+    page_map = {pno: b64 for pno, b64 in pages}
+    content_parts: List[Dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": (
+                "Inspect each scanned document page carefully.\n"
+                "1) Set `header_edge` to where the page header/logo/title sits in the image: TOP, RIGHT, BOTTOM, or LEFT.\n"
+                "2) Set `orientation_status` to:\n"
+                "   - UPRIGHT if the header/logo is at the TOP and lines of text run horizontally left-to-right.\n"
+                "   - SIDEWAYS if lines of text run vertically (header on LEFT or RIGHT edge).\n"
+                "   - UPSIDE_DOWN if text is inverted with the header at the BOTTOM."
+            ),
+        }
+    ]
+    for page_no, b64 in pages:
+        try:
+            thumb = _downscale_png_for_orientation(base64.b64decode(b64), max_dim=1024)
+            thumb_b64 = base64.b64encode(thumb).decode("ascii")
+        except Exception:
+            thumb_b64 = b64
+        content_parts.append({"type": "text", "text": f"--- Sayfa {page_no} ---"})
+        content_parts.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{thumb_b64}", "detail": "low"},
+            }
+        )
+    resp = _call_openai(
+        [
+            {
+                "role": "system",
+                "content": "You inspect scanned document pages and report their visual orientation accurately as strict JSON.",
+            },
+            {"role": "user", "content": content_parts},
+        ],
+        response_schema=ORIENTATION_SCHEMA,
+    )
+
+    out: Dict[int, int] = {}
+    sideways_pages: List[int] = []
+    for entry in resp.get("pages") or []:
+        if not isinstance(entry, dict):
+            continue
+        pno = entry.get("page")
+        if not isinstance(pno, int) or pno not in page_map:
+            continue
+        status_val = entry.get("orientation_status")
+        edge = entry.get("header_edge")
+        if status_val == "UPSIDE_DOWN" or edge == "BOTTOM":
+            out[pno] = 180
+        elif status_val == "SIDEWAYS" or edge in ("LEFT", "RIGHT"):
+            sideways_pages.append(pno)
+        else:
+            out[pno] = 0
+
+    if sideways_pages:
+        choice_parts: List[Dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    "For each sideways page below, TWO rotated candidates (Candidate A and Candidate B) are shown.\n"
+                    "One is RIGHT-SIDE UP (normal readable text, header/logo at the TOP) and the other is UPSIDE DOWN.\n"
+                    "Return `upright_candidate`: 'A' or 'B' for the RIGHT-SIDE UP image."
+                ),
+            }
+        ]
+        for pno in sideways_pages:
+            raw_bytes = base64.b64decode(page_map[pno])
+            try:
+                cand_a = _downscale_png_for_orientation(rotate_image_bytes_cw(raw_bytes, 270, filetype="png"), max_dim=1024)
+                cand_b = _downscale_png_for_orientation(rotate_image_bytes_cw(raw_bytes, 90, filetype="png"), max_dim=1024)
+            except Exception:
+                out[pno] = 270
+                continue
+            choice_parts.append({"type": "text", "text": f"--- Sayfa {pno} · Candidate A ---"})
+            choice_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{base64.b64encode(cand_a).decode('ascii')}", "detail": "low"},
+                }
+            )
+            choice_parts.append({"type": "text", "text": f"--- Sayfa {pno} · Candidate B ---"})
+            choice_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{base64.b64encode(cand_b).decode('ascii')}", "detail": "low"},
+                }
+            )
+
+        choice_resp = _call_openai(
+            [
+                {
+                    "role": "system",
+                    "content": "Choose which candidate image (A or B) is right-side up and normally readable. Return strict JSON.",
+                },
+                {"role": "user", "content": choice_parts},
+            ],
+            response_schema=UPRIGHT_CHOICE_SCHEMA,
+        )
+        for ch in choice_resp.get("choices") or []:
+            if not isinstance(ch, dict):
+                continue
+            pno = ch.get("page")
+            pick = ch.get("upright_candidate")
+            if isinstance(pno, int) and pick in ("A", "B"):
+                out[pno] = 270 if pick == "A" else 90
+    return out
+
+
+def _crop_checkbox_table_tiles(png_bytes: bytes) -> List[Tuple[str, str]]:
+    """
+    Create zoomed overlapping high-detail tiles from an upright checkbox-table page
+    so small printed checkboxes (~16px at 200 DPI) are large and unmistakable for Vision OCR.
+    Generic across landscape (e.g. TIIS) and portrait forms.
+    """
+    import fitz
+
+    raw_pix = fitz.Pixmap(png_bytes)
+    img_doc = fitz.open(stream=png_bytes, filetype="png")
+    try:
+        page = img_doc[0]
+        w, h = page.rect.width, page.rect.height
+        sx = raw_pix.width / max(w, 1.0)
+        sy = raw_pix.height / max(h, 1.0)
+        is_landscape = raw_pix.width > raw_pix.height
+        x_end = w * 0.60 if is_landscape else w
+        clips = [
+            ("Üst Bölüm", fitz.Rect(0, h * 0.12, x_end, h * 0.54)),
+            ("Alt Bölüm", fitz.Rect(0, h * 0.44, x_end, h * 0.88)),
+        ]
+        tiles: List[Tuple[str, str]] = []
+        for lbl, rect in clips:
+            cpix = page.get_pixmap(matrix=fitz.Matrix(sx, sy), clip=rect, alpha=False)
+            tiles.append((lbl, base64.b64encode(cpix.tobytes("png")).decode("ascii")))
+        return tiles
+    finally:
+        img_doc.close()
+
+
+def _render_pdf_page_upright_png(pdf_bytes: bytes, page_no: int, rotation_cw: int, dpi: int = 300) -> Optional[bytes]:
+    try:
+        import fitz
+
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            if not (1 <= page_no <= len(doc)):
+                return None
+            page = doc[page_no - 1]
+            scale = dpi / 72.0
+            deg = int(rotation_cw or 0) % 360
+            mat = fitz.Matrix(scale, scale).prerotate(deg) if deg in (90, 180, 270) else fitz.Matrix(scale, scale)
+            pix = page.get_pixmap(matrix=mat, alpha=False)
+            return pix.tobytes("png")
+        finally:
+            doc.close()
+    except Exception:
+        return None
+
+
+def _extract_checkbox_tests_vision(pages: List[Tuple[int, str]]) -> List[Dict[str, Any]]:
+    """
+    Focused high-detail row-by-row Vision extraction on upright test-selection checkbox pages (e.g. TIIS Page 3).
+    Zooms the table region into overlapping high-detail tiles, inspects EVERY printed checkbox row as
+    CHECKED / UNCHECKED / UNCLEAR, and deterministically filters out UNCHECKED rows in Python.
+    """
+    if not pages or _llm_call is not _call_openai:
+        return []
+    content_parts: List[Dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": (
+                "Aşağıda test seçim (checkbox) tablosunun yakınlaştırılmış yüksek çözünürlüklü üst ve alt kesitleri yer almaktadır.\n"
+                "GÖREVİN: Tablodaki HER BİR ana test satırını yukarıdan aşağıya tek tek listele ve her satırın "
+                "SOLUNDAKİ küçük kare kutucuğa (☐ boş vs ☑/☒/✓/X işaretli) yakından bakarak `checkbox_state` değerini belirle:\n"
+                "- Kutu tamamen boş beyaz bir kareyse (☐) → `UNCHECKED`\n"
+                "- Kutunun içinde açıkça çarpı (X / ☒), tik (✓ / ☑) veya dolgu işareti varsa → `CHECKED`\n"
+                "- YALNIZCA kutu karenin İÇİNDE veya ÜZERİNDE silik/karalanmış/yarım/belirsiz bir işaret varsa → `UNCLEAR`\n"
+                "ÖNEMLİ KURALLAR:\n"
+                "1) `Diğer (Other) .........` satırındaki kutu boş (☐) ve noktalı çizgide el yazısı/metin yoksa `UNCHECKED` olarak işaretle; "
+                "boş noktalı çizgiyi asla `UNCLEAR` sayma!\n"
+                "2) Her kutucuğu KESİNLİKLE aynı yatay satırdaki metinle eşleştir; bir üst veya alt satıra kaydırma!\n"
+                "3) Üst ve alt kesitte örtüşen (aynı) satırları iki kez değil yalnızca bir kez raporla.\n"
+                "4) `name` alanına ana test adını (örn. 'İrritasyon Testi', 'Sensitizasyon Testi'), "
+                "`sub_method` alanına varsa alt yöntemi (örn. 'Deri Maruziyeti', 'İntrakütanöz', 'Oküler', 'Oral Mukoza', 'Kas İçi', 'Deri Altı', 'Kemik İçi', yoksa null), "
+                "`standard` alanına satırdaki standardı (örn. 'ISO 10993-23', 'ISO 10993-10', 'ISO 10993-5') ve "
+                "`raw_label` alanına satırın belgedeki tam metnini yaz.\n"
+                "5) Sistemik toksisite satırlarındaki yan maruziyet yolu alt kutucuklarını ayrı satır yapma; yalnız ana test satırını listele."
+            ),
+        }
+    ]
+    for page_no, b64 in pages:
+        try:
+            tiles = _crop_checkbox_table_tiles(base64.b64decode(b64))
+        except Exception:
+            tiles = []
+        if tiles:
+            for tile_label, tile_b64 in tiles:
+                content_parts.append({"type": "text", "text": f"--- Sayfa {page_no} ({tile_label}) ---"})
+                content_parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{tile_b64}", "detail": "high"},
+                    }
+                )
+        else:
+            content_parts.append({"type": "text", "text": f"--- Sayfa {page_no} ---"})
+            content_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{b64}", "detail": "high"},
+                }
+            )
+    resp = _call_openai(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "You are a precision GLP form checkbox inspector. Inspect every main test row top-to-bottom "
+                    "on the zoomed table crops, classify each row's left checkbox strictly as CHECKED, UNCHECKED, or UNCLEAR, "
+                    "and return strict JSON."
+                ),
+            },
+            {"role": "user", "content": content_parts},
+        ],
+        response_schema=CHECKBOX_TABLE_SCHEMA,
+    )
+    selected: List[Dict[str, Any]] = []
+    for row in resp.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        state = str(row.get("checkbox_state") or "").strip().upper()
+        if state not in ("CHECKED", "UNCLEAR"):
+            continue
+        selected.append(
+            {
+                "name": row.get("name"),
+                "sub_method": row.get("sub_method"),
+                "standard": row.get("standard"),
+                "source_page": row.get("source_page"),
+                "mark_status": state,
+                "raw_label": row.get("raw_label"),
+                "study_code": row.get("study_code"),
+            }
+        )
+    return selected
+
+
+OrientationCall = Callable[[List[Tuple[int, str]]], Dict[int, int]]
+_orientation_call: OrientationCall = _detect_orientations_vision
+
+CheckboxTestsCall = Callable[[List[Tuple[int, str]]], List[Dict[str, Any]]]
+_checkbox_tests_call: CheckboxTestsCall = _extract_checkbox_tests_vision
+
+
+def _normalize_scanned_page_orientations(extracted: ExtractedContent) -> None:
+    if not extracted.page_images_b64:
+        return
+    candidates: List[Tuple[int, str]] = []
+    for idx, b64 in enumerate(extracted.page_images_b64):
+        page_no = idx + 1
+        if str(page_no) in extracted.page_rotations_applied:
+            continue
+        ptext = extracted.page_texts[idx] if idx < len(extracted.page_texts) else ""
+        if len(ptext.strip()) >= 40:
+            continue
+        candidates.append((page_no, b64))
+    if not candidates:
+        return
+    rotations = _orientation_call(candidates) or {}
+    for page_no, raw_deg in rotations.items():
+        if not isinstance(page_no, int) or not (1 <= page_no <= len(extracted.page_images_b64)):
+            continue
+        deg = int(raw_deg or 0) % 360
+        if deg in (90, 180, 270):
+            orig_bytes = base64.b64decode(extracted.page_images_b64[page_no - 1])
+            upright_bytes = rotate_image_bytes_cw(orig_bytes, deg, filetype="png")
+            extracted.page_images_b64[page_no - 1] = base64.b64encode(upright_bytes).decode("ascii")
+            extracted.page_rotations_applied[str(page_no)] = deg
+
+
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).casefold()
     return re.sub(r"[\s\-_./:]+", "", s)
@@ -556,22 +1064,16 @@ def suggest_template(
     guideline: Optional[str] = None,
     study_code: Optional[str] = None,
 ) -> Optional[str]:
-    combined = _norm(f"{test_type or ''} {guideline or ''}")
-    if "109935" in combined or "sitotoks" in combined or "cytotox" in combined:
-        return "ISO_10993_5_CYTO"
-    if "109936" in combined or "implant" in combined:
-        return "ISO_10993_6_IMP"
-    if "1099310" in combined or "sensitiz" in combined:
-        return "ISO_10993_10_SENS"
-    if "1099311" in combined or "akutsistemik" in combined or "acutesystemic" in combined or "sistemiktoks" in combined:
-        return "ISO_10993_11_ACUTE"
-    if "1099323" in combined or "intrak" in combined or "intracut" in combined or "intraderm" in combined or "irrit" in combined:
-        return "ISO_10993_23_IC"
-    if not combined and study_code:
-        sc_upper = study_code.strip().upper()
-        if sc_upper in CANONICAL_STUDY_CODE_MAPPINGS:
-            return CANONICAL_STUDY_CODE_MAPPINGS[sc_upper]["suggested_template_code"]
-    return None
+    from app.services.test_catalog_matcher import match_test_to_catalog
+
+    if not _clean_str(test_type) and not _clean_str(guideline):
+        return None
+    matched = match_test_to_catalog(
+        name=test_type,
+        standard=guideline,
+        strict_standard=False,
+    )
+    return matched["catalog_template_code"]
 
 
 def _clean_str(val: Any) -> Optional[str]:
@@ -619,10 +1121,22 @@ def _normalize_llm_output(raw: Dict[str, Any]) -> Dict[str, Any]:
     test_type = _clean_str(raw.get("test_type"))
     guideline = _clean_str(raw.get("guideline"))
 
+    from app.services.test_catalog_matcher import deduplicate_requested_tests, enrich_requested_test
+
+    raw_req_tests = raw.get("requested_tests") or []
+    requested_tests: List[Dict[str, Any]] = []
+    if isinstance(raw_req_tests, list):
+        for item in raw_req_tests:
+            enriched = enrich_requested_test(item)
+            if enriched is not None:
+                requested_tests.append(enriched)
+    requested_tests = deduplicate_requested_tests(requested_tests)
+
     fields: Dict[str, Any] = {
         "primary_study_code": primary_code,
         "study_codes": study_codes,
         "study_code_mappings": raw.get("study_code_mappings") or [],
+        "requested_tests": requested_tests,
         "test_type": test_type,
         "guideline": guideline,
         "sponsor_name": _clean_str(raw.get("sponsor_name")),
@@ -824,6 +1338,7 @@ def supplement_tiis_fields_from_stored_doc(doc: Any) -> Dict[str, str]:
 
 def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     extracted = extract_content(content, filename)
+    _normalize_scanned_page_orientations(extracted)
     raw = _llm_call(_build_messages(extracted, filename))
     if (raw.get("doc_category") == "TIIS_FORM" or "Test Maddesi Bilgi Formu" in (extracted.text or "")):
         tiis_extra = extract_tiis_text_fields(extracted.text or content)
@@ -831,13 +1346,53 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
             if not _clean_str(raw.get(k)):
                 raw[k] = v
 
+    if extracted.page_images_b64:
+        table_pages: List[int] = [
+            p for p in (raw.get("test_table_pages") or [])
+            if isinstance(p, int) and 1 <= p <= len(extracted.page_images_b64)
+        ]
+        if not table_pages and raw.get("doc_category") == "TIIS_FORM":
+            for rt in raw.get("requested_tests") or []:
+                sp = rt.get("source_page") if isinstance(rt, dict) else None
+                if isinstance(sp, int) and 1 <= sp <= len(extracted.page_images_b64) and sp not in table_pages:
+                    table_pages.append(sp)
+            if not table_pages and len(extracted.page_images_b64) >= 3:
+                table_pages = [3]
+            elif not table_pages:
+                table_pages = list(range(1, len(extracted.page_images_b64) + 1))
+        if table_pages:
+            is_pdf = _ext(filename) == "pdf"
+            focused_pages: List[Tuple[int, str]] = []
+            for p in sorted(set(table_pages)):
+                hi_b64 = extracted.page_images_b64[p - 1]
+                if is_pdf:
+                    rot_cw = extracted.page_rotations_applied.get(str(p), 0)
+                    hi_png = _render_pdf_page_upright_png(content, p, rot_cw, dpi=300)
+                    if hi_png:
+                        hi_b64 = base64.b64encode(hi_png).decode("ascii")
+                focused_pages.append((p, hi_b64))
+            focused_rows = _checkbox_tests_call(focused_pages)
+            if focused_rows:
+                raw["requested_tests"] = focused_rows
+
     normalized = _normalize_llm_output(raw)
     field_pages = _detect_field_pages(extracted, normalized)
     warnings: List[str] = list(extracted.warnings)
     warnings.extend(w for w in (raw.get("warnings") or []) if isinstance(w, str) and w.strip())
 
+    req_tests: List[Dict[str, Any]] = normalized.get("requested_tests") or []
+    unclear_tests = [t for t in req_tests if t.get("mark_status") == "UNCLEAR"]
+    checked_tests = [t for t in req_tests if t.get("mark_status") == "CHECKED"]
+
     needs_review = False
-    if not normalized["populated_fields"] and normalized["doc_category"] != "OTHER":
+    if unclear_tests:
+        needs_review = True
+        for ut in unclear_tests:
+            pg = f" (Sayfa {ut['source_page']})" if ut.get("source_page") else ""
+            msg = f"İşaret okunamadı — teyit bekliyor: {ut.get('display_label')}{pg}"
+            if msg not in warnings:
+                warnings.append(msg)
+    if not normalized["populated_fields"] and not req_tests and normalized["doc_category"] != "OTHER":
         needs_review = True
         warnings.append("Belgeden yapılandırılmış alan çıkarılamadı; görsel kalitesini kontrol edin.")
     if not extracted.page_images_b64 and extracted.text.strip() and normalized.get("primary_study_code"):
@@ -847,16 +1402,23 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
                 f"Çıkarılan çalışma kodu ({normalized['primary_study_code']}) belge metninde doğrulanamadı; manuel kontrol önerilir."
             )
 
-    return {
-        **normalized,
-        "field_pages": field_pages,
-        "warnings": warnings,
-        "suggested_template_code": suggest_template(
+    suggested_tpl: Optional[str] = None
+    if req_tests:
+        if len(checked_tests) == 1 and not unclear_tests:
+            suggested_tpl = checked_tests[0].get("catalog_template_code")
+    else:
+        suggested_tpl = suggest_template(
             normalized.get("test_type"),
             normalized.get("guideline"),
             normalized.get("primary_study_code"),
         )
-        or "ISO_10993_23_IC",
+
+    return {
+        **normalized,
+        "field_pages": field_pages,
+        "warnings": warnings,
+        "suggested_template_code": suggested_tpl,
+        "page_rotations_applied": dict(extracted.page_rotations_applied),
         "needs_review": needs_review,
         "extraction_method": extracted.method,
         "ai_model": settings.OPENAI_MODEL,
@@ -1103,7 +1665,14 @@ def aggregate_dossier(
     Her alanın yanında hangi PDF'ten geldiği (kaynak rozeti) ve tüm alternatif kaynaklar yer alır.
     Ayrıca ANIMAL_ORIGIN_CERT <-> FM083_ACCLIMATIZATION çapraz kontrolü ve SD aktif personel eşleştirmesi yapar.
     """
-    valid_docs = [d for d in documents if getattr(d, "extracted_data", None) and getattr(d, "status", "") != "FAILED"]
+    valid_docs = [
+        d for d in documents
+        if isinstance(getattr(d, "extracted_data", None), dict) and getattr(d, "status", "") != "FAILED"
+    ]
+
+    from app.services.test_catalog_matcher import extract_authoritative_dossier_tests
+
+    dossier_requested_tests, _doc_mappings = extract_authoritative_dossier_tests(valid_docs)
 
     resolved_dossier_key = dossier_key or (
         next((getattr(d, "dossier_key", None) for d in valid_docs if getattr(d, "dossier_key", None)), None)
@@ -1131,7 +1700,7 @@ def aggregate_dossier(
                     "study_code": c_clean,
                     "test_type": tt_val,
                     "guideline": gl_val,
-                    "suggested_template_code": suggest_template(tt_val, gl_val, c_clean) or "ISO_10993_23_IC",
+                    "suggested_template_code": suggest_template(tt_val, gl_val, c_clean),
                     "source_doc_id": doc.id,
                     "source_filename": doc.original_filename,
                 }
@@ -1147,15 +1716,14 @@ def aggregate_dossier(
                     "study_code": sc,
                     "test_type": final_tt,
                     "guideline": final_gl,
-                    "suggested_template_code": suggest_template(final_tt, final_gl, sc) or "ISO_10993_23_IC",
+                    "suggested_template_code": suggest_template(final_tt, final_gl, sc),
                     "source_doc_id": doc.id,
                     "source_filename": doc.original_filename,
                 }
 
     default_study_code = all_study_codes[0] if all_study_codes else None
     for sc, info in code_mappings.items():
-        tt_norm = _norm(info.get("test_type") or "")
-        if "intrak" in tt_norm or "intracut" in tt_norm or "1099323" in tt_norm or "irrit" in tt_norm:
+        if info.get("suggested_template_code") == "ISO_10993_23_IC":
             default_study_code = sc
             break
 
@@ -1300,6 +1868,17 @@ def aggregate_dossier(
     if sd_resolution.get("status") == "MULTIPLE_CANDIDATES" and merged_fields.get("study_director"):
         merged_fields["study_director"]["value"] = sd_resolution["document_sd_name"]
 
+    checked_dossier_tests = [t for t in dossier_requested_tests if t.get("mark_status") == "CHECKED"]
+    unclear_dossier_tests = [t for t in dossier_requested_tests if t.get("mark_status") == "UNCLEAR"]
+    if dossier_requested_tests:
+        dossier_suggested_tpl = (
+            checked_dossier_tests[0].get("catalog_template_code")
+            if len(checked_dossier_tests) == 1 and not unclear_dossier_tests
+            else None
+        )
+    else:
+        dossier_suggested_tpl = suggest_template(test_type_val, guideline_val, default_study_code)
+
     return {
         "dossier_key": resolved_dossier_key,
         "dossier_label": resolved_dossier_label,
@@ -1307,7 +1886,8 @@ def aggregate_dossier(
         "study_codes": all_study_codes,
         "default_study_code": default_study_code,
         "study_code_mappings": list(code_mappings.values()),
-        "suggested_template_code": suggest_template(test_type_val, guideline_val, default_study_code) or "ISO_10993_23_IC",
+        "requested_tests": dossier_requested_tests,
+        "suggested_template_code": dossier_suggested_tpl,
         "sd_resolution": sd_resolution,
         "fields": merged_fields,
         "merged_fields": merged_fields,

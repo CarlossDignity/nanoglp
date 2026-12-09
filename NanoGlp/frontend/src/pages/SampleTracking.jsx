@@ -176,7 +176,25 @@ function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff,
               )}
             </div>
           )}
-          {result.applied.length === 0 && result.differences.length === 0 && result.ok_count > 0 && (
+          {result.requested_tests?.length > 0 && (
+            <div className="px-3 py-2">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-1">
+                Belgeden okunan testler ({result.requested_tests.length})
+              </p>
+              <ul className="space-y-0.5">
+                {result.requested_tests.map((rt, idx) => (
+                  <li key={`${rt.display_label || idx}-${idx}`} className="flex flex-wrap items-center gap-x-2 text-slate-700">
+                    <span className="font-medium text-slate-900">{rt.display_label || rt.name}</span>
+                    {rt.source_page && <span className="font-mono text-[10px] text-slate-400">Sayfa {rt.source_page}</span>}
+                    {rt.mark_status === 'UNCLEAR' && (
+                      <span className="text-[10px] font-semibold text-orange-700">İşaret okunamadı · Teyit bekliyor</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {result.applied.length === 0 && result.differences.length === 0 && !(result.requested_tests?.length > 0) && result.ok_count > 0 && (
             <p className="px-3 py-2 text-slate-500">Belgelerden doldurulacak yeni bir alan bulunamadı (alanlar zaten dolu veya belgede yok).</p>
           )}
           {result.differences.length > 0 && (
@@ -560,7 +578,7 @@ export default function SampleTracking() {
         extraction_non_polar_solvent: d.extraction_non_polar_solvent || '',
       });
     } else if (section === 'plan') {
-      setForm({ template_code: d.template_code || '', study_director_name: d.study_director_name || '' });
+      setForm({ study_director_name: d.study_director_name || '' });
     } else if (section === 'draft_date') {
       setForm({ draft_report_entry_date: '', draft_report_entry_type: '' });
     }
@@ -647,7 +665,7 @@ export default function SampleTracking() {
           draft_report_entry_type: entryType,
         };
       } else {
-        payload = { template_code: blankToNull(form.template_code), study_director_name: form.study_director_name };
+        payload = { study_director_name: form.study_director_name };
       }
 
       if (drawerId === 'new') {
@@ -697,6 +715,7 @@ export default function SampleTracking() {
       setDetail(res.data.sample);
       setNotice(
         `${res.data.sample.study_code}: ${res.data.ok_count} belge okundu, ${res.data.applied.length} alan otomatik dolduruldu` +
+          (res.data.requested_tests?.length ? `, ${res.data.requested_tests.length} test okundu` : '') +
           (res.data.failed_count ? `, ${res.data.failed_count} belge okunamadı.` : '.')
       );
       const lst = await getSampleDocuments(drawerId);
@@ -1425,6 +1444,73 @@ export default function SampleTracking() {
                     />
                   )}
 
+                  {drawerId !== 'new' && (
+                    <Section
+                      title="Çalışma Bilgileri"
+                      hint="Yüklenen TIIS ve talep belgelerinden okunan testler otomatik listelenir."
+                    >
+                      <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                        <Field
+                          label="Belgeden Okunan Testler"
+                          wide
+                          value={
+                            detail.document_requested_tests?.length > 0 ? (
+                              <ul data-testid="document-requested-tests" className="mt-1 space-y-1.5">
+                                {detail.document_requested_tests.map((rt, idx) => {
+                                  const isUnclear = rt.mark_status === 'UNCLEAR';
+                                  const isReady = !isUnclear && Boolean(rt.template_ready);
+                                  return (
+                                    <li
+                                      key={`${rt.test_key || rt.display_label || idx}-${rt.source_page || ''}-${idx}`}
+                                      data-testid="document-requested-test-row"
+                                      className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs ${
+                                        isUnclear
+                                          ? 'border-orange-300 bg-orange-50/80 text-orange-950'
+                                          : isReady
+                                          ? 'border-emerald-200 bg-emerald-50/60 text-slate-900'
+                                          : 'border-slate-200 bg-slate-50/70 text-slate-900'
+                                      }`}
+                                    >
+                                      <span className="font-medium break-words">
+                                        {rt.display_label || rt.raw_label || rt.name}
+                                      </span>
+                                      <span className="inline-flex flex-wrap items-center gap-1.5 shrink-0">
+                                        {rt.source_page && (
+                                          <span className="font-mono text-[10px] rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-600">
+                                            {t('Sayfa', 'Page')} {rt.source_page}
+                                          </span>
+                                        )}
+                                        <span
+                                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                            isUnclear
+                                              ? 'border-orange-300 bg-white text-orange-800'
+                                              : isReady
+                                              ? 'border-emerald-300 bg-white text-emerald-800'
+                                              : 'border-amber-300 bg-amber-50 text-amber-900'
+                                          }`}
+                                        >
+                                          {isUnclear
+                                            ? t('İşaret okunamadı · Teyit bekliyor', 'Mark unreadable · Confirmation pending')
+                                            : isReady
+                                            ? t('Şablon hazır', 'Template ready')
+                                            : t('Planlama şablonu hazır değil', 'Planning template not ready')}
+                                        </span>
+                                      </span>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            ) : (
+                              <span data-testid="document-requested-tests" className="text-slate-400">
+                                {t('Henüz belgeden okunan test yok', 'No tests extracted from documents yet')}
+                              </span>
+                            )
+                          }
+                        />
+                      </dl>
+                    </Section>
+                  )}
+
                   {/* a) Satış bilgileri */}
                   {(drawerId === 'new' || perms.can_view_sales) && (
                   <Section
@@ -1885,7 +1971,7 @@ export default function SampleTracking() {
                         return (
                       <Section
                         title="c) Otomatik Takvim & Rapor Tarihleri"
-                        hint="Plan Hazırlayan veya sistem yöneticisi şablonu ve çalışma yöneticisini atar. Planlanan ve gerçekleşen taslak tarihleri ayrı izlenir."
+                        hint="Test şablonu belgeden otomatik eşleştirilir; Plan Hazırlayan veya sistem yöneticisi Çalışma Yöneticisini atar. Planlanan ve gerçekleşen taslak tarihleri ayrı izlenir."
                         actions={
                           editing === 'plan' || editing === 'draft_date' ? (
                             <>
@@ -1901,23 +1987,13 @@ export default function SampleTracking() {
                                   {t('Taslak tarihi gir', 'Enter draft date')}
                                 </LinkBtn>
                               )}
-                              {perms.can_assign_planning && <LinkBtn onClick={() => startEdit('plan')}>Şablon / ÇY ata</LinkBtn>}
+                              {perms.can_assign_planning && <LinkBtn onClick={() => startEdit('plan')}>ÇY ata</LinkBtn>}
                             </>
                           )
                         }
                       >
                         {editing === 'plan' && (
-                          <div className="grid grid-cols-2 gap-3 mb-4">
-                            <FormField label="Test şablonu">
-                              <select className={inputCls} value={form.template_code || ''} onChange={(e) => setForm({ ...form, template_code: e.target.value })}>
-                                <option value="">Analiz adından otomatik belirle</option>
-                                {(data?.templates || []).map((t) => (
-                                  <option key={t.code} value={t.code}>
-                                    {t.label} ({t.cage_count} kafes)
-                                  </option>
-                                ))}
-                              </select>
-                            </FormField>
+                          <div className="grid grid-cols-1 gap-3 mb-4">
                             <FormField label="Çalışma Yöneticisi">
                               <select className={inputCls} value={form.study_director_name || ''} onChange={(e) => setForm({ ...form, study_director_name: e.target.value })}>
                                 <option value="">Atanmamış</option>
@@ -2150,7 +2226,57 @@ export default function SampleTracking() {
                             }
                           />
                           <Field label="Çalışma Yöneticisi" value={detail.study_director_name} />
-                          <Field label="Test şablonu" value={detail.template_code} mono wide />
+                          <Field
+                            label="Test şablonu"
+                            wide
+                            value={(() => {
+                              const res = detail.template_resolution;
+                              if (res?.status === 'MATCHED_ACTIVE' && res.matched_template_code) {
+                                return (
+                                  <span data-testid="section-c-template-readonly" className="inline-flex flex-wrap items-center gap-1.5">
+                                    <span className="font-medium text-slate-900">{res.matched_template_label || res.label}</span>
+                                    <span className="font-mono text-[11px] rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
+                                      {res.matched_template_code}
+                                    </span>
+                                  </span>
+                                );
+                              }
+                              if (res?.status === 'CONFIRMATION_REQUIRED') {
+                                return (
+                                  <div data-testid="section-c-template-readonly" className="space-y-1">
+                                    <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-900">
+                                      {t('Çalışma eşleşmesi teyit bekliyor', 'Study match pending confirmation')}
+                                    </span>
+                                    {res.reason && <p className="text-[11px] text-slate-600">{res.reason}</p>}
+                                  </div>
+                                );
+                              }
+                              if (res?.status === 'TEMPLATE_NOT_READY') {
+                                return (
+                                  <div data-testid="section-c-template-readonly" className="flex flex-wrap items-center gap-1.5">
+                                    {res.matched_test_label && (
+                                      <span className="font-medium text-slate-900">{res.matched_test_label}</span>
+                                    )}
+                                    <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                      {t('Planlama şablonu hazır değil', 'Planning template not ready')}
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              if (detail.template_code) {
+                                return (
+                                  <span data-testid="section-c-template-readonly" className="font-mono text-slate-900">
+                                    {detail.template_code}
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span data-testid="section-c-template-readonly" className="text-slate-400">
+                                  {t('Belirlenmedi', 'Not matched')}
+                                </span>
+                              );
+                            })()}
+                          />
                         </dl>
                         {detail.report_status?.delivery_note_conflict && (() => {
                           const isSdQaConflict = detail.report_status.delivery_note_conflict_owner === 'SD_QA';

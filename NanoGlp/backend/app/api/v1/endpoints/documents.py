@@ -246,6 +246,56 @@ def get_dossier_summary(
     return summary
 
 
+def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]) -> None:
+    """Re-evaluate and resync unlocked SampleRecord template/autofill state after document delete or reparse."""
+    if not dossier_key:
+        return
+    from app.models.sample import SampleRecord
+    from app.services import sample_service as ss
+    from app.services import test_catalog_matcher as tcm
+
+    sample = db.query(SampleRecord).filter(SampleRecord.study_code == dossier_key).first()
+    if sample is None:
+        return
+    study = ss.find_study(db, sample.study_code)
+    locked = tcm.is_study_plan_locked(db, sample, study)
+    live_docs = (
+        db.query(Document)
+        .filter(Document.dossier_key == sample.study_code)
+        .order_by(Document.uploaded_at.desc(), Document.id.desc())
+        .all()
+    )
+    doc_tests, doc_mappings = tcm.extract_authoritative_dossier_tests(live_docs)
+    res = tcm.resolve_sample_template_match(
+        sample_study_code=sample.study_code,
+        sample_requested_analysis=sample.requested_analysis,
+        sample_template_code=sample.template_code if locked else None,
+        document_tests=doc_tests,
+        study_code_mappings=doc_mappings,
+        study=study,
+        locked_by_approved_plan=locked,
+    )
+    if not locked:
+        sample.template_code = (
+            res["matched_template_code"] if res["status"] == tcm.STATUS_MATCHED_ACTIVE else None
+        )
+    if isinstance(sample.document_autofill, dict):
+        updated_af = dict(sample.document_autofill)
+        updated_af["requested_tests"] = doc_tests
+        updated_af["template_resolution"] = res
+        updated_af["source_documents"] = [
+            {
+                "id": d.id,
+                "filename": d.original_filename,
+                "category": d.doc_category_label or d.doc_category,
+                "status": d.status,
+            }
+            for d in live_docs
+            if d.status != "FAILED"
+        ]
+        sample.document_autofill = updated_af
+
+
 @router.post("/{document_id}/reparse", response_model=DocumentOut, summary="Belgeyi Vision OCR ile Yeniden Analiz Et (Re-parse)")
 def reparse_document(
     document_id: int,
@@ -287,6 +337,8 @@ def reparse_document(
             reason=f"{current_user.username} '{doc.original_filename}' belgesini GPT-4o Vision ile yeniden analiz etti.",
         )
     )
+    db.commit()
+    _resync_sample_after_document_change(db, doc.dossier_key)
     db.commit()
     db.refresh(doc)
     return _to_out(doc)
@@ -331,6 +383,9 @@ def reparse_all_documents(
         )
     )
     db.commit()
+    for dk in {d.dossier_key for d in docs if d.dossier_key}:
+        _resync_sample_after_document_change(db, dk)
+    db.commit()
     all_docs = db.query(Document).order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
     active_sds = _get_active_sds(db)
     return {
@@ -351,6 +406,7 @@ def delete_document(
     if not doc:
         raise HTTPException(status_code=404, detail="Belge bulunamadı.")
     filename = doc.original_filename
+    dossier_key = doc.dossier_key
     db.delete(doc)
     db.add(
         AuditLog(
@@ -362,6 +418,8 @@ def delete_document(
             reason=f"{current_user.username} '{filename}' belgesini çalışma dosyasından kaldırdı.",
         )
     )
+    db.flush()
+    _resync_sample_after_document_change(db, dossier_key)
     db.commit()
     return {"status": "success", "deleted_id": document_id}
 

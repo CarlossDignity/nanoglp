@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
+import re
 from typing import List, Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -18,7 +19,6 @@ from app.models.equipment import Equipment
 from app.models.calibration import SystemCalibration
 from app.schemas.conflict import ConflictOut
 from app.seed import seed_default_equipment
-from app.services.document_parser import CANONICAL_STUDY_CODE_MAPPINGS
 from app.services.capacity_service import require_available_manual_start
 from app.services.scheduling_engine import (
     COMPARED_STUDY_STATUSES,
@@ -348,20 +348,45 @@ def _require_tracking_sample(
     return sample
 
 
+def _validate_sample_template_for_planning(
+    db: Session,
+    sample: Optional[SampleRecord],
+    study: Optional[Study],
+    requested_template_code: Optional[str],
+) -> str:
+    """Enforce strict sample template resolution before preview or schedule creation."""
+    from app.services import sample_service as ss
+    from app.services import test_catalog_matcher as tcm
+    from app.services.templates import resolve_template_code
+
+    req_norm = resolve_template_code(requested_template_code) if requested_template_code else None
+    if sample is not None:
+        _doc_tests, res = ss.resolve_sample_document_state(db, sample, study=study)
+        if res["status"] == tcm.STATUS_CONFIRMATION_REQUIRED:
+            raise HTTPException(status_code=422, detail=res.get("reason") or tcm.LABEL_CONFIRMATION_REQUIRED)
+        if res["status"] == tcm.STATUS_TEMPLATE_NOT_READY:
+            raise HTTPException(status_code=422, detail=res.get("reason") or PILOT_TEMPLATE_UNAVAILABLE)
+        if res["status"] == tcm.STATUS_MATCHED_ACTIVE:
+            matched = res["matched_template_code"]
+            if req_norm and req_norm != matched:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Seçili şablon ({req_norm}) çalışma kaydının eşleşen şablonu ({matched}) ile uyuşmuyor.",
+                )
+            return matched
+
+    effective = req_norm or DEFAULT_TEMPLATE_CODE
+    if not is_pilot_template(effective):
+        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    if study is not None and not is_pilot_template(study.template_code):
+        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    return effective
+
+
 def _resolve_or_create_draft_study(
     db: Session, sample: SampleRecord, payload: ScheduleStudyRequest, actor_id: int,
 ) -> Study:
     code = sample.study_code
-    code_hint = code.upper()
-    if code_hint in CANONICAL_STUDY_CODE_MAPPINGS:
-        canon = CANONICAL_STUDY_CODE_MAPPINGS[code_hint]
-        if payload.template_code == DEFAULT_TEMPLATE_CODE and canon["suggested_template_code"] != DEFAULT_TEMPLATE_CODE:
-            payload.template_code = canon["suggested_template_code"]
-        if not payload.test_type:
-            payload.test_type = canon["test_type"]
-        if not payload.guideline:
-            payload.guideline = canon["guideline"]
-
     if not is_pilot_template(payload.template_code):
         raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
 
@@ -452,6 +477,7 @@ def api_preview_schedule(
     extraction_non_polar = payload.extraction_non_polar
     extraction_non_polar_solvent = payload.extraction_non_polar_solvent
 
+    srec: Optional[SampleRecord] = None
     if payload.sample_id is not None:
         srec = _require_tracking_sample(db, payload.sample_id, study_id, study_code)
         study_code = srec.study_code
@@ -459,6 +485,26 @@ def api_preview_schedule(
             matched_st = db.query(Study).filter(Study.study_code == study_code).first()
             if matched_st is not None:
                 study_id = matched_st.id
+    else:
+        if study_id is not None:
+            matched_st = db.get(Study, study_id)
+            if matched_st is not None and not study_code:
+                study_code = matched_st.study_code
+        if study_code:
+            norm_sc = re.sub(r"\s+", "", study_code).upper()
+            srec = db.query(SampleRecord).filter(SampleRecord.study_code == norm_sc).first()
+            if srec is None:
+                srec = next(
+                    (
+                        cand for cand in db.query(SampleRecord).all()
+                        if re.sub(r"\s+", "", cand.study_code or "").upper() == norm_sc
+                    ),
+                    None,
+                )
+            if srec is not None:
+                study_code = srec.study_code
+
+    if srec is not None:
         if extraction_polar is None:
             extraction_polar = srec.extraction_polar
         if not extraction_polar_solvent:
@@ -472,9 +518,10 @@ def api_preview_schedule(
         if extraction_non_polar is None and extraction_non_polar_solvent:
             extraction_non_polar = True
 
-    existing = db.get(Study, study_id) if study_id is not None else None
-    if not is_pilot_template(template_code) or (existing is not None and not is_pilot_template(existing.template_code)):
-        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    existing = db.get(Study, study_id) if study_id is not None else (
+        db.query(Study).filter(Study.study_code == study_code).first() if study_code else None
+    )
+    template_code = _validate_sample_template_for_planning(db, srec, existing, template_code)
 
     try:
         return preview_study_schedule(
@@ -521,12 +568,10 @@ def api_schedule_new_study(
         )
 
     linked_sample = _require_tracking_sample(db, payload.sample_id, payload.study_id, payload.study_code)
-    from app.services.sample_service import infer_template_code
-    from app.services.templates import resolve_template_code
-
-    sample_protocol = resolve_template_code(linked_sample.template_code) or infer_template_code(linked_sample.requested_analysis)
-    if sample_protocol and not is_pilot_template(sample_protocol):
-        raise HTTPException(status_code=422, detail=PILOT_TEMPLATE_UNAVAILABLE)
+    existing_study = db.query(Study).filter_by(study_code=linked_sample.study_code).first()
+    payload.template_code = _validate_sample_template_for_planning(
+        db, linked_sample, existing_study, payload.template_code
+    )
     if not payload.sponsor_name and (linked_sample.sponsor_name or linked_sample.billing_company):
         payload.sponsor_name = linked_sample.sponsor_name or linked_sample.billing_company
     if not payload.test_item_name and linked_sample.test_item_name:
@@ -1014,7 +1059,8 @@ def api_approve_study_plan(
             detail=f"'{study.study_code}' çalışması zaten '{study.status.value}' durumundadır; yalnızca DRAFT çalışmalar onaylanabilir.",
         )
 
-    _require_tracking_sample(db, study_code=study.study_code)
+    linked_sample = _require_tracking_sample(db, study_code=study.study_code)
+    _validate_sample_template_for_planning(db, linked_sample, study, study.template_code)
 
     step_count = (
         db.query(StudyStep)

@@ -79,12 +79,25 @@ function CapacityTags() {
 
 const DAY_NAMES_TR = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 
-const STUDY_CODE_TEMPLATE_MAP = {
-  'GLP2026-024': 'ISO_10993_5_CYTO',
-  'GLP2026-026': 'ISO_10993_23_IC',
-  'GLP2026-031': 'ISO_10993_10_SENS',
-  'GLP2026-034': 'ISO_10993_11_ACUTE',
-};
+function resolveTemplateForSample(sample, tplList = []) {
+  if (!sample) return '';
+  const res = sample.template_resolution;
+  if (res) {
+    if (res.status === 'MATCHED_ACTIVE' && res.matched_template_code) {
+      return !tplList.length || tplList.some((x) => x.code === res.matched_template_code)
+        ? res.matched_template_code
+        : '';
+    }
+    if (res.status === 'TEMPLATE_NOT_READY' || res.status === 'CONFIRMATION_REQUIRED') {
+      return '';
+    }
+  }
+  const code = sample.template_code || '';
+  if (code && (!tplList.length || tplList.some((x) => x.code === code))) {
+    return code;
+  }
+  return '';
+}
 
 function toMondayISO(isoDate) {
   if (!isoDate) return todayISO();
@@ -191,8 +204,15 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   });
   const formStudy = calendarData.studies.find((study) => study.study_code === studyCode);
   const selectedSampleId = selectedSample?.id || formStudy?.tracking_sample_id;
-  const canSaveSelection = selectedSample ? awaitingPlanning(selectedSample)
-    : Boolean(selectedSampleId && formStudy?.study_status === 'DRAFT');
+  const activeSampleContext = selectedSample || (location.state?.sampleToPlan?.study_code === studyCode ? location.state.sampleToPlan : null);
+  const selectedSampleResolution = activeSampleContext?.template_resolution || null;
+  const isSelectedSampleBlocked = Boolean(
+    selectedSampleResolution &&
+      (selectedSampleResolution.status === 'TEMPLATE_NOT_READY' ||
+        selectedSampleResolution.status === 'CONFIRMATION_REQUIRED')
+  );
+  const canSaveSelection = !isSelectedSampleBlocked && (selectedSample ? awaitingPlanning(selectedSample)
+    : Boolean(selectedSampleId && formStudy?.study_status === 'DRAFT'));
   const [loadingCalendar, setLoadingCalendar] = useState(true);
   const [viewMode, setViewMode] = useState(() =>
     mode === 'calendar' ? (location.state?.calendarView === 'daily' ? 'daily' : 'weekly') : 'study'
@@ -236,7 +256,13 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const [resolutionNotice, setResolutionNotice] = useState(null);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
-  const canApprovePlan = !isReadOnly && (hasRole('SYSADMIN', 'ADMIN') ||
+  const resultTrackingSample = trackingSamples.find((s) => s.study_code === result?.study_code);
+  const isResultSampleBlocked = Boolean(
+    resultTrackingSample?.template_resolution &&
+      (resultTrackingSample.template_resolution.status === 'TEMPLATE_NOT_READY' ||
+        resultTrackingSample.template_resolution.status === 'CONFIRMATION_REQUIRED')
+  );
+  const canApprovePlan = !isReadOnly && !isResultSampleBlocked && (hasRole('SYSADMIN', 'ADMIN') ||
     (!hasRole('TFM') && hasRole('STUDY_DIRECTOR') && user?.id != null && result?.study_director_id === user.id));
 
   const loadCalendar = useCallback(
@@ -293,12 +319,10 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                 if (detailRes?.data) setResult((current) => current?.study_id === matched.study_id ? detailRes.data : current);
               })
               .catch(() => {});
-            if (!prefill) {
+            if (!prefill && !incomingCode) {
               if (matched.study_code) setStudyCode(matched.study_code);
               if (matched.acclimatization_start_date) setStartDate(matched.acclimatization_start_date);
-              const tplCode =
-                matched.template?.code ||
-                STUDY_CODE_TEMPLATE_MAP[(matched.study_code || '').toUpperCase()];
+              const tplCode = matched.template?.code;
               if (tplCode) setTemplateCode(tplCode);
               if (matched.study_director_id) setSelectedSdId(String(matched.study_director_id));
             }
@@ -346,11 +370,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       setError(null);
       setLivePreviewError(null);
 
-      const candidateTpl =
-        sample.template_code || STUDY_CODE_TEMPLATE_MAP[(sample.study_code || '').toUpperCase()];
-      if (candidateTpl && (!tplList.length || tplList.some((x) => x.code === candidateTpl))) {
-        setTemplateCode(candidateTpl);
-      }
+      setTemplateCode(resolveTemplateForSample(sample, tplList));
       if (sample.dates?.start || sample.planned_start) {
         setStartDate(sample.dates?.start || sample.planned_start);
       } else {
@@ -379,9 +399,14 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       if (tplRes.status === 'fulfilled') {
         mountedTpls = tplRes.value.data.templates || [];
         setTemplates(mountedTpls);
-        const suggested = incomingSample?.template_code || prefill?.template_code;
-        const exists = suggested && mountedTpls.some((t) => t.code === suggested);
-        setTemplateCode(exists ? suggested : tplRes.value.data.default);
+        if (incomingSample) {
+          setTemplateCode(resolveTemplateForSample(incomingSample, mountedTpls));
+        } else if (prefill?.template_code) {
+          const exists = mountedTpls.some((t) => t.code === prefill.template_code);
+          setTemplateCode(exists ? prefill.template_code : '');
+        } else {
+          setTemplateCode((prev) => (prev && mountedTpls.some((t) => t.code === prev) ? prev : ''));
+        }
       } else {
         setError(extractError(tplRes.reason, 'Şablonlar alınamadı.'));
       }
@@ -413,7 +438,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       const version = selectionVersion.current;
       const isCurrent = () => request === previewRequest.current && version === selectionVersion.current;
       const targetStart = overrideDate || startDate;
-      if (!selectedSampleId || !templateCode || !targetStart) {
+      if (!selectedSampleId || isSelectedSampleBlocked || !templateCode || !targetStart) {
         setLoadingLivePreview(false);
         setLivePreview(null);
         return;
@@ -445,11 +470,11 @@ export default function Planning({ onScheduled, mode = 'all' }) {
         if (isCurrent()) setLoadingLivePreview(false);
       }
     },
-    [canPreviewPlan, templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
+    [canPreviewPlan, isSelectedSampleBlocked, templateCode, startDate, studyCode, selectedSampleId, selectedSdId, calendarData.studies]
   );
 
   useEffect(() => {
-    if (!isFormOpen || !selectedSampleId || !templateCode || !startDate) {
+    if (!isFormOpen || !selectedSampleId || isSelectedSampleBlocked || !templateCode || !startDate) {
       previewRequest.current += 1;
       setLoadingLivePreview(false);
       setLivePreview(null);
@@ -533,7 +558,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
 
   const commitSchedule = async (autoApprove = false) => {
     if (isReadOnly) return;
-    if (!canDraftPlan || !canSaveSelection || !startDate || !templateCode || !selectedSdId) return;
+    if (!canDraftPlan || !canSaveSelection || isSelectedSampleBlocked || !startDate || !templateCode || !selectedSdId) return;
     setSubmitting(true);
     setError(null);
     setResolutionNotice(null);
@@ -762,10 +787,13 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       setDailyDate(st.acclimatization_start_date);
       setWeekStart(toMondayISO(st.acclimatization_start_date));
     }
-    const tplCode =
-      st.template?.code ||
-      STUDY_CODE_TEMPLATE_MAP[(st.study_code || '').toUpperCase()];
-    if (tplCode) setTemplateCode(tplCode);
+    const matchedSample = trackingSamples.find((s) => s.study_code === st.study_code);
+    if (matchedSample) {
+      setTemplateCode(resolveTemplateForSample(matchedSample, templates));
+    } else {
+      const tplCode = st.template?.code;
+      setTemplateCode(tplCode || '');
+    }
     if (st.study_director_id) setSelectedSdId(String(st.study_director_id));
   };
 
@@ -1444,10 +1472,18 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   </label>
                   <select
                     id="template"
-                    value={templateCode}
+                    value={isSelectedSampleBlocked ? '' : templateCode}
+                    disabled={isSelectedSampleBlocked}
                     onChange={(e) => setTemplateCode(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-50 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#7F56D9]"
                   >
+                    <option value="">
+                      {selectedSampleResolution?.status === 'CONFIRMATION_REQUIRED'
+                        ? t('Çalışma eşleşmesi teyit bekliyor', 'Study match pending confirmation')
+                        : selectedSampleResolution?.status === 'TEMPLATE_NOT_READY'
+                        ? t('Planlama şablonu hazır değil', 'Planning template not ready')
+                        : t('Şablon seçin', 'Select template')}
+                    </option>
                     {templates.map((tpl) => (
                       <option key={tpl.code} value={tpl.code}>
                         {tpl.standard} — {tpl.title}
@@ -1500,6 +1536,26 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                 </div>
               </div>
 
+              {isSelectedSampleBlocked && (
+                <div
+                  data-testid="planning-template-blocked-notice"
+                  className={`mx-5 mb-4 rounded-lg border px-3.5 py-2.5 text-xs ${
+                    selectedSampleResolution.status === 'CONFIRMATION_REQUIRED'
+                      ? 'border-orange-300 bg-orange-50 text-orange-900'
+                      : 'border-amber-300 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <p className="font-semibold">
+                    {selectedSampleResolution.status === 'CONFIRMATION_REQUIRED'
+                      ? t('Çalışma eşleşmesi teyit bekliyor', 'Study match pending confirmation')
+                      : `${selectedSampleResolution.matched_test_label ? `${selectedSampleResolution.matched_test_label} — ` : ''}${t('Planlama şablonu hazır değil', 'Planning template not ready')}`}
+                  </p>
+                  {selectedSampleResolution.reason && (
+                    <p className="mt-0.5 text-[11px] opacity-90">{selectedSampleResolution.reason}</p>
+                  )}
+                </div>
+              )}
+
               {/* Canlı Uygunluk Önizleme Kutusu (Salt-Okunur — DB'ye Kaydetmez) */}
               <div className="px-5 pb-5 space-y-3">
                 <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 space-y-3">
@@ -1510,7 +1566,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                     </div>
                     <button
                       type="submit"
-                      disabled={loadingLivePreview || !selectedSampleId || !templateCode || !startDate}
+                      disabled={loadingLivePreview || !selectedSampleId || isSelectedSampleBlocked || !templateCode || !startDate}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
                     >
                       {loadingLivePreview ? (

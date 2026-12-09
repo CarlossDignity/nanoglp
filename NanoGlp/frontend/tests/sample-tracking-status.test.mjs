@@ -211,7 +211,7 @@ for (const [name, owned] of [
         const section = ctx.view.root.findAllByType('section').find(s =>
           s.findAllByType('h4').some(h => text(h).startsWith(letter + ')')));
         assert.ok(section, letter);
-        const edit = section.findAllByType('button').find(b => ['Düzenle', 'Şablon / ÇY ata'].includes(text(b)));
+        const edit = section.findAllByType('button').find(b => ['Düzenle', 'ÇY ata', 'Şablon / ÇY ata'].includes(text(b)));
         assert.equal(Boolean(edit), owned.includes(letter), letter);
         if (edit) {
           await act(async () => edit.props.onClick());
