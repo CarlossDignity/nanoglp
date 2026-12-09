@@ -2,9 +2,11 @@ import copy
 import os
 import re
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -80,6 +82,12 @@ class SampleIn(BaseModel):
     final_payment_hold: Optional[bool] = None
     final_payment_hold_note: Optional[str] = None
     apply_to_related: bool = False
+
+
+class TiisTestReviewIn(BaseModel):
+    review_id: str = Field(min_length=1, max_length=64)
+    mark_status: Literal["CHECKED", "UNCHECKED"]
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class PlanIn(BaseModel):
@@ -645,6 +653,83 @@ def list_sample_documents(
 ):
     sample = _get_or_404(db, sample_id)
     return {"dossier_key": sample.study_code, "documents": [_doc_row(d) for d in _dossier_docs(db, sample)]}
+
+
+@router.get("/{sample_id}/documents/{document_id}/source", summary="Test teyidi için kaynak belgeyi indir")
+def download_tiis_test_source(
+    sample_id: int,
+    document_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    if not sample_access.tracking_permissions(current_user)["can_upload_documents"]:
+        raise HTTPException(403, "Kaynak belgeyi inceleme yetkiniz yok.")
+    sample = _get_or_404(db, sample_id)
+    doc = db.query(Document).filter_by(id=document_id, dossier_key=sample.study_code).one_or_none()
+    if doc is None or (doc.extracted_data or {}).get("doc_category") != "TIIS_FORM":
+        raise HTTPException(404, "TIIS kaynak belgesi bulunamadı.")
+    root = Path(settings.UPLOAD_DIR).resolve()
+    source = (root / doc.stored_filename).resolve()
+    if source.parent != root or not source.is_file():
+        raise HTTPException(404, "TIIS kaynak dosyası bulunamadı.")
+    return FileResponse(source, filename=doc.original_filename, media_type="application/octet-stream")
+
+
+@router.post("/{sample_id}/documents/{document_id}/test-review", summary="Okunaksız TIIS kutucuğunu teyit et")
+def review_tiis_test_mark(
+    sample_id: int,
+    document_id: int,
+    payload: TiisTestReviewIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_upload_documents"]:
+        raise HTTPException(403, "TIIS kutucuklarını teyit etme yetkiniz yok.")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(422, "Teyit gerekçesi girin.")
+
+    sample = _get_or_404(db, sample_id)
+    row = db.query(Document).filter_by(id=document_id, dossier_key=sample.study_code)
+    # SQLite uses a write lock for the read/modify/write of the review JSON.
+    if db.get_bind().dialect.name == "sqlite":
+        row.update({Document.status: Document.status}, synchronize_session=False)
+    doc = row.with_for_update().populate_existing().one_or_none()
+    if doc is None:
+        raise HTTPException(404, "TIIS kaynak belgesi bulunamadı.")
+
+    docs = _dossier_docs(db, sample)
+    tests, _ = ss.tcm.extract_authoritative_dossier_tests(docs)
+    match = next((test for test in tests if test["source_doc_id"] == doc.id
+                  and test.get("review_id") == payload.review_id and test.get("mark_status") == "UNCLEAR"), None)
+    if match is None:
+        raise HTTPException(409, "Bu kutucuk güncel belgede teyit beklemiyor. Kaydı yenileyin.")
+
+    extracted = dict(doc.extracted_data)
+    reviews = dict(extracted.get("tiis_test_reviews") or {})
+    reviews[payload.review_id] = {
+        "mark_status": payload.mark_status,
+        "reviewer": current_user.full_name,
+        "reason": reason,
+        "reviewed_at": datetime.utcnow().isoformat(timespec="seconds"),
+    }
+    doc.extracted_data = {**extracted, "tiis_test_reviews": reviews}
+    db.add(AuditLog(
+        user_id=current_user.id,
+        entity_name="Document",
+        entity_id=doc.id,
+        action="TIIS_TEST_MARK_REVIEW",
+        old_values={"mark_status": "UNCLEAR"},
+        new_values={"review_id": payload.review_id, "mark_status": payload.mark_status,
+                    "label": match["display_label"], "page": match["source_page"]},
+        reason=reason,
+    ))
+    from app.api.v1.endpoints.documents import _resync_sample_after_document_change
+
+    _resync_sample_after_document_change(db, sample.study_code)
+    db.commit()
+    return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
 
 
 @router.post("/{sample_id}/documents", summary="Çekmeceden PDF Yükle (TIIS / CoA / FM.083) ve Çalışma Alanlarını Otomatik Doldur")

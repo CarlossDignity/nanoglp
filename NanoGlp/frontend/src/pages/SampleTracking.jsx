@@ -14,6 +14,8 @@ import {
   downloadSampleStudyPlan,
   getSampleDocuments,
   uploadSampleDocuments,
+  downloadTiisTestSource,
+  reviewTiisTestMark,
   extractError,
   extractBlobError,
 } from '../services/api';
@@ -723,6 +725,42 @@ export default function SampleTracking() {
       await load();
     } catch (err) {
       setDrawerError(extractError(err, 'Belgeler yüklenemedi veya okunamadı.'));
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  const openTiisSource = async (test) => {
+    try {
+      const res = await downloadTiisTestSource(drawerId, test.source_doc_id);
+      const href = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = test.source_filename || 'TIIS';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (error) {
+      setDrawerError(await extractBlobError(error, 'Kaynak belge indirilemedi.'));
+    }
+  };
+
+  const confirmTiisMark = async (event, test) => {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get('reason') || '').trim();
+    const markStatus = event.nativeEvent.submitter?.value;
+    if (!reason || !markStatus) return;
+    setDocBusy(true);
+    setDrawerError(null);
+    try {
+      const res = await reviewTiisTestMark(drawerId, test.source_doc_id, {
+        review_id: test.review_id,
+        mark_status: markStatus,
+        reason,
+      });
+      setDetail((current) => current?.id === res.data.id ? res.data : current);
+      await load();
+    } catch (error) {
+      setDrawerError(extractError(error, 'Teyit kaydedilemedi.'));
     } finally {
       setDocBusy(false);
     }
@@ -1496,13 +1534,36 @@ export default function SampleTracking() {
                                             : t('Planlama şablonu hazır değil', 'Planning template not ready')}
                                         </span>
                                       </span>
+                                      {isUnclear && rt.review_id && perms.can_upload_documents && (
+                                        <details className="basis-full">
+                                          <summary className="cursor-pointer font-medium">
+                                            {t('Kutucuğu teyit et', 'Confirm checkbox')}
+                                          </summary>
+                                          <button type="button" onClick={() => openTiisSource(rt)} className="text-blue-700 underline">
+                                            {t('Kaynak belgeyi indir', 'Download source document')}
+                                          </button>
+                                          <form className="mt-2 flex flex-wrap gap-2" onSubmit={(event) => confirmTiisMark(event, rt)}>
+                                            <input name="reason" required maxLength={500} aria-label={t('Teyit gerekçesi', 'Reason for confirmation')}
+                                              placeholder={t('Teyit gerekçesi', 'Reason for confirmation')}
+                                              className="rounded border border-slate-300 px-2 py-1" />
+                                            <button type="submit" value="CHECKED" disabled={docBusy} className="rounded border px-2 py-1">
+                                              {t('İşaretli', 'Checked')}
+                                            </button>
+                                            <button type="submit" value="UNCHECKED" disabled={docBusy} className="rounded border px-2 py-1">
+                                              {t('Boş', 'Unchecked')}
+                                            </button>
+                                          </form>
+                                        </details>
+                                      )}
                                     </li>
                                   );
                                 })}
                               </ul>
                             ) : (
                               <span data-testid="document-requested-tests" className="text-slate-400">
-                                {t('Henüz belgeden okunan test yok', 'No tests extracted from documents yet')}
+                                {detail.template_resolution?.match_basis?.startsWith('TIIS_SELECTION_')
+                                  ? detail.template_resolution.reason
+                                  : t('Henüz belgeden okunan test yok', 'No tests extracted from documents yet')}
                               </span>
                             )
                           }

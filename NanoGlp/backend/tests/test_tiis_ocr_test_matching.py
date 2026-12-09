@@ -273,6 +273,20 @@ class DocumentParserOrientationAndExtractionTests(unittest.TestCase):
         finally:
             p3_doc.close()
 
+    def test_focused_tiis_read_with_zero_checks_discards_initial_false_positive(self):
+        pdf = _make_pdf([(600, 420, "")])
+        prelim = {
+            "doc_category": "TIIS_FORM",
+            "test_type": "İntrakütanöz Reaktivite",
+            "guideline": "ISO 10993-23",
+            "requested_tests": [{"name": "İntrakütanöz Reaktivite", "source_page": 1, "mark_status": "CHECKED"}],
+        }
+        with patch.object(dp, "_llm_call", return_value=prelim), patch.object(dp, "_checkbox_tests_call", return_value=[]):
+            parsed = dp.parse_document(pdf, "blank.pdf")
+        self.assertEqual(parsed["requested_tests"], [])
+        self.assertEqual(parsed["checkbox_state"], "READ")
+        self.assertIsNone(parsed["suggested_template_code"])
+
     def test_suggest_template_does_not_map_skin_exposure_to_ic(self):
         self.assertIsNone(dp.suggest_template("İrritasyon Testi – Deri Maruziyeti", "ISO 10993-23"))
         self.assertEqual(dp.suggest_template("İrritasyon Testi – İntrakütanöz", "ISO 10993-23"), "ISO_10993_23_IC")
@@ -509,6 +523,35 @@ class TiisOcrEndToEndIntegrationTests(unittest.TestCase):
         self.assertEqual(s_after["template_resolution"]["unclear_count"], 1)
         self.assertEqual(s_after["document_requested_tests"][0]["mark_status"], "UNCLEAR")
         self.assertEqual(up.json()["documents"][0]["status"], "NEEDS_REVIEW")
+
+    def test_manual_confirmation_and_new_empty_form_replace_stale_selections(self):
+        sample = self._create_sample("GLP2026-087")
+        base = f"/api/v1/samples/{sample.id}"
+        pdf = _make_pdf([(600, 420, "Fixture TIIS")])
+        row = {"name": "İrritasyon Testi", "sub_method": "İntrakütanöz",
+               "standard": "ISO 10993-23", "source_page": 1, "mark_status": "UNCLEAR"}
+        with patch.object(dp, "_llm_call", return_value={"doc_category": "TIIS_FORM", "requested_tests": [row]}):
+            first = self.client.post(f"{base}/documents", files=[("files", ("unclear.pdf", pdf, "application/pdf"))])
+        self.assertEqual(first.status_code, 200, first.text)
+        test = first.json()["sample"]["document_requested_tests"][0]
+        doc_url = f"{base}/documents/{test['source_doc_id']}"
+        self.assertEqual(self.client.get(f"{doc_url}/source").content, pdf)
+        reviewed = self.client.post(f"{doc_url}/test-review", json={
+            "review_id": test["review_id"], "mark_status": "CHECKED", "reason": "Verified page 1",
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["template_code"], "ISO_10993_23_IC")
+        stale = self.client.post(f"{doc_url}/test-review", json={
+            "review_id": test["review_id"], "mark_status": "UNCHECKED", "reason": "Duplicate decision",
+        })
+        self.assertEqual(stale.status_code, 409, stale.text)
+        with patch.object(dp, "_llm_call", return_value={"doc_category": "TIIS_FORM", "requested_tests": []}):
+            empty = self.client.post(f"{base}/documents", files=[("files", ("empty.pdf", pdf, "application/pdf"))])
+        self.assertEqual(empty.status_code, 200, empty.text)
+        current = empty.json()["sample"]
+        self.assertEqual(current["document_requested_tests"], [])
+        self.assertIsNone(current["template_code"])
+        self.assertEqual(current["template_resolution"]["match_basis"], "TIIS_SELECTION_EMPTY")
 
     def test_approved_plan_template_is_immutable_on_tiis_upload(self):
         sample = self._create_sample(

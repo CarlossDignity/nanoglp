@@ -390,8 +390,7 @@ def deduplicate_requested_tests(items: List[Dict[str, Any]]) -> List[Dict[str, A
             existing = deduped[idx]
             # Preserve UNCLEAR if either source flagged uncertainty; backfill page/study_code if missing.
             if item.get("mark_status") == "UNCLEAR" and existing.get("mark_status") != "UNCLEAR":
-                deduped[idx] = {**existing, "mark_status": "UNCLEAR", "template_ready": False,
-                                "status": STATUS_CONFIRMATION_REQUIRED, "status_label": "İşaret okunamadı · Teyit bekliyor"}
+                deduped[idx] = {**item, "study_code": item.get("study_code") or existing.get("study_code")}
             elif not existing.get("study_code") and item.get("study_code"):
                 deduped[idx] = {**existing, "study_code": item.get("study_code")}
             continue
@@ -400,49 +399,76 @@ def deduplicate_requested_tests(items: List[Dict[str, Any]]) -> List[Dict[str, A
     return deduped
 
 
-def extract_authoritative_dossier_tests(documents: List[Any]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """
-    Collect requested_tests and study_code_mappings from dossier documents (ordered newest-first).
-    - If one or more TIIS_FORM docs contain requested_tests, use the NEWEST such TIIS_FORM doc
-      so a re-uploaded corrected TIIS supersedes an older TIIS, while uploading a later CoA/FM.083
-      preserves the latest TIIS tests.
-    - Otherwise fall back to the newest non-TIIS doc that contains requested_tests.
-    - Collect study_code_mappings from all valid docs for explicit study-code disambiguation.
-    """
+class DossierTestRows(list):
+    """Displayable OCR rows plus the outcome when the current TIIS yielded no rows."""
+
+    def __init__(self, rows: List[Dict[str, Any]], selection_issue: Optional[str]):
+        super().__init__(rows)
+        self.selection_issue = selection_issue
+
+
+def extract_authoritative_dossier_tests(
+    documents: List[Any],
+) -> Tuple[DossierTestRows, List[Dict[str, Any]]]:
+    """Use the latest TIIS, including empty or unreadable selections, ahead of older documents."""
     valid_docs = [
         d for d in (documents or [])
-        if isinstance(getattr(d, "extracted_data", None), dict) and getattr(d, "status", "") != "FAILED"
+        if isinstance(getattr(d, "extracted_data", None), dict) or getattr(d, "doc_category", None) == "TIIS_FORM"
     ]
     tiis_tests: Optional[List[Dict[str, Any]]] = None
+    selection_issue = None
     other_tests: Optional[List[Dict[str, Any]]] = None
     mappings: List[Dict[str, Any]] = []
 
     for doc in valid_docs:
-        ed = doc.extracted_data
+        ed = doc.extracted_data if isinstance(doc.extracted_data, dict) else {}
         cat = ed.get("doc_category") or getattr(doc, "doc_category", None) or "OTHER"
+        if cat == "TIIS_FORM" and tiis_tests is not None:
+            continue
+        if getattr(doc, "status", "") == "FAILED":
+            if cat == "TIIS_FORM":
+                tiis_tests = []
+                selection_issue = "UNAVAILABLE"
+            continue
         fname = getattr(doc, "original_filename", None)
         doc_id = getattr(doc, "id", None)
         for m in ed.get("study_code_mappings") or []:
             if isinstance(m, dict) and m.get("study_code"):
                 mappings.append({**m, "source_filename": fname, "source_doc_id": doc_id})
 
-        raw_tests = ed.get("requested_tests")
-        if isinstance(raw_tests, list) and raw_tests:
-            enriched = [
-                e for e in (
-                    enrich_requested_test(rt, source_filename=fname, source_doc_id=doc_id)
-                    for rt in raw_tests
-                )
-                if e is not None
-            ]
-            if enriched:
-                if cat == "TIIS_FORM" and tiis_tests is None:
-                    tiis_tests = deduplicate_requested_tests(enriched)
-                elif cat != "TIIS_FORM" and other_tests is None:
-                    other_tests = deduplicate_requested_tests(enriched)
+        if cat != "TIIS_FORM" and other_tests is not None:
+            continue
+        enriched = []
+        reviews = ed.get("tiis_test_reviews") or {}
+        for index, raw in enumerate(ed.get("requested_tests") or []):
+            row = enrich_requested_test(raw, source_filename=fname, source_doc_id=doc_id)
+            if row is None:
+                continue
+            if cat == "TIIS_FORM" and row["mark_status"] == "UNCLEAR":
+                review_id = f"{ed.get('checkbox_revision') or 'legacy'}:{index}"
+                decision = reviews.get(review_id)
+                if not decision:
+                    row["review_id"] = review_id
+                elif decision["mark_status"] == "UNCHECKED":
+                    continue
+                else:
+                    row = enrich_requested_test(
+                        {**raw, "mark_status": decision["mark_status"]},
+                        source_filename=fname,
+                        source_doc_id=doc_id,
+                    )
+                    row["reviewed_by"] = decision["reviewer"]
+            enriched.append(row)
+
+        if cat == "TIIS_FORM":
+            tiis_tests = deduplicate_requested_tests(enriched)
+            if not tiis_tests:
+                selection_issue = "UNAVAILABLE" if ed.get("checkbox_state") == "UNAVAILABLE" else "EMPTY"
+        elif enriched:
+            other_tests = deduplicate_requested_tests(enriched)
 
     selected = tiis_tests if tiis_tests is not None else (other_tests or [])
-    return selected, mappings
+    return DossierTestRows(selected, selection_issue), mappings
 
 
 def is_study_plan_locked(db: Optional[Session], sample: Optional[Any], study: Optional[Any]) -> bool:
@@ -554,6 +580,28 @@ def resolve_sample_template_match(
             "locked_by_approved_plan": True,
             "checked_count": len(checked),
             "unclear_count": len(unclear),
+        }
+
+    selection_issue = getattr(document_tests, "selection_issue", None)
+    if selection_issue:
+        return {
+            "status": STATUS_CONFIRMATION_REQUIRED,
+            "label": LABEL_CONFIRMATION_REQUIRED,
+            "matched_template_code": None,
+            "matched_template_label": None,
+            "catalog_template_code": None,
+            "matched_test_label": None,
+            "reason": (
+                "Güncel TIIS seçim tablosu doğrulanamadı."
+                if selection_issue == "UNAVAILABLE"
+                else "Güncel TIIS belgesinde işaretli test yok."
+            ),
+            "match_basis": "TIIS_SELECTION_" + selection_issue,
+            "auto_bind": False,
+            "can_plan": False,
+            "locked_by_approved_plan": False,
+            "checked_count": 0,
+            "unclear_count": 0,
         }
 
     # 2. Document-extracted tests present

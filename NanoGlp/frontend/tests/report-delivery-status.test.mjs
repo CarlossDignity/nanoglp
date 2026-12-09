@@ -15,7 +15,7 @@ const entry = join(temp, 'sample-tracking.mjs');
 const apiNames = [
   'getSamples', 'getSample', 'createSample', 'updateSample', 'deleteSample', 'planSample',
   'sampleWorkflowAction', 'downloadSampleStudyPlan', 'downloadSampleStudyPlanDocx', 'getSampleDocuments',
-  'uploadSampleDocuments', 'resetAllOperationalData', 'getNextSampleCode',
+  'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark', 'resetAllOperationalData', 'getNextSampleCode',
 ];
 await build({
   entryPoints: [join(root, '../src/pages/SampleTracking.jsx')],

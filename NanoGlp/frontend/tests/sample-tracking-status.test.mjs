@@ -14,7 +14,7 @@ after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'tracking.mjs');
 const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction',
-  'downloadSampleStudyPlan', 'uploadSampleDocuments'];
+  'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark'];
 await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outfile: entry,
   bundle: true, platform: 'node', format: 'esm', packages: 'external', define: { 'import.meta.env': '{}' },
   plugins: [{ name: 'tracking-boundaries', setup(b) {

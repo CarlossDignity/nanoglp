@@ -5,6 +5,7 @@ import io
 import json
 import re
 import unicodedata
+from uuid import uuid4
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -889,14 +890,14 @@ def _render_pdf_page_upright_png(pdf_bytes: bytes, page_no: int, rotation_cw: in
         return None
 
 
-def _extract_checkbox_tests_vision(pages: List[Tuple[int, str]]) -> List[Dict[str, Any]]:
+def _extract_checkbox_tests_vision(pages: List[Tuple[int, str]]) -> Optional[List[Dict[str, Any]]]:
     """
     Focused high-detail row-by-row Vision extraction on upright test-selection checkbox pages (e.g. TIIS Page 3).
     Zooms the table region into overlapping high-detail tiles, inspects EVERY printed checkbox row as
     CHECKED / UNCHECKED / UNCLEAR, and deterministically filters out UNCHECKED rows in Python.
     """
     if not pages or _llm_call is not _call_openai:
-        return []
+        return None
     content_parts: List[Dict[str, Any]] = [
         {
             "type": "text",
@@ -957,11 +958,18 @@ def _extract_checkbox_tests_vision(pages: List[Tuple[int, str]]) -> List[Dict[st
         response_schema=CHECKBOX_TABLE_SCHEMA,
     )
     selected: List[Dict[str, Any]] = []
+    page_numbers = {number for number, _ in pages}
+    table_read = False
     for row in resp.get("rows") or []:
         if not isinstance(row, dict):
             continue
         state = str(row.get("checkbox_state") or "").strip().upper()
-        if state not in ("CHECKED", "UNCLEAR"):
+        if row.get("source_page") not in page_numbers or not (row.get("name") or row.get("raw_label")):
+            continue
+        if state not in ("CHECKED", "UNCLEAR", "UNCHECKED"):
+            continue
+        table_read = True
+        if state == "UNCHECKED":
             continue
         selected.append(
             {
@@ -974,13 +982,13 @@ def _extract_checkbox_tests_vision(pages: List[Tuple[int, str]]) -> List[Dict[st
                 "study_code": row.get("study_code"),
             }
         )
-    return selected
+    return selected if table_read else None
 
 
 OrientationCall = Callable[[List[Tuple[int, str]]], Dict[int, int]]
 _orientation_call: OrientationCall = _detect_orientations_vision
 
-CheckboxTestsCall = Callable[[List[Tuple[int, str]]], List[Dict[str, Any]]]
+CheckboxTestsCall = Callable[[List[Tuple[int, str]]], Optional[List[Dict[str, Any]]]]
 _checkbox_tests_call: CheckboxTestsCall = _extract_checkbox_tests_vision
 
 
@@ -1340,7 +1348,10 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     extracted = extract_content(content, filename)
     _normalize_scanned_page_orientations(extracted)
     raw = _llm_call(_build_messages(extracted, filename))
-    if (raw.get("doc_category") == "TIIS_FORM" or "Test Maddesi Bilgi Formu" in (extracted.text or "")):
+    is_tiis = raw.get("doc_category") == "TIIS_FORM" or "Test Maddesi Bilgi Formu" in (extracted.text or "")
+    checkbox_state = None
+    if is_tiis:
+        raw["doc_category"] = "TIIS_FORM"
         tiis_extra = extract_tiis_text_fields(extracted.text or content)
         for k, v in tiis_extra.items():
             if not _clean_str(raw.get(k)):
@@ -1351,7 +1362,7 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
             p for p in (raw.get("test_table_pages") or [])
             if isinstance(p, int) and 1 <= p <= len(extracted.page_images_b64)
         ]
-        if not table_pages and raw.get("doc_category") == "TIIS_FORM":
+        if not table_pages and is_tiis:
             for rt in raw.get("requested_tests") or []:
                 sp = rt.get("source_page") if isinstance(rt, dict) else None
                 if isinstance(sp, int) and 1 <= sp <= len(extracted.page_images_b64) and sp not in table_pages:
@@ -1371,9 +1382,18 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
                     if hi_png:
                         hi_b64 = base64.b64encode(hi_png).decode("ascii")
                 focused_pages.append((p, hi_b64))
-            focused_rows = _checkbox_tests_call(focused_pages)
-            if focused_rows:
+            try:
+                focused_rows = _checkbox_tests_call(focused_pages)
+            except DocumentParsingError:
+                if not is_tiis:
+                    raise
+                focused_rows = None
+            if focused_rows is not None:
                 raw["requested_tests"] = focused_rows
+                checkbox_state = "READ"
+            elif is_tiis and _llm_call is _call_openai:
+                raw["requested_tests"] = []
+                checkbox_state = "UNAVAILABLE"
 
     normalized = _normalize_llm_output(raw)
     field_pages = _detect_field_pages(extracted, normalized)
@@ -1384,7 +1404,11 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     unclear_tests = [t for t in req_tests if t.get("mark_status") == "UNCLEAR"]
     checked_tests = [t for t in req_tests if t.get("mark_status") == "CHECKED"]
 
-    needs_review = False
+    needs_review = checkbox_state == "UNAVAILABLE"
+    if needs_review:
+        warnings.append("TIIS seçim tablosu doğrulanamadı. Belgeyi yeniden okuyun veya daha net bir kopya yükleyin.")
+    elif checkbox_state == "READ" and is_tiis and not req_tests:
+        warnings.append("TIIS seçim tablosunda işaretli test bulunamadı.")
     if unclear_tests:
         needs_review = True
         for ut in unclear_tests:
@@ -1406,7 +1430,7 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     if req_tests:
         if len(checked_tests) == 1 and not unclear_tests:
             suggested_tpl = checked_tests[0].get("catalog_template_code")
-    else:
+    elif not is_tiis:
         suggested_tpl = suggest_template(
             normalized.get("test_type"),
             normalized.get("guideline"),
@@ -1418,6 +1442,8 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
         "field_pages": field_pages,
         "warnings": warnings,
         "suggested_template_code": suggested_tpl,
+        "checkbox_state": checkbox_state,
+        "checkbox_revision": uuid4().hex if is_tiis else None,
         "page_rotations_applied": dict(extracted.page_rotations_applied),
         "needs_review": needs_review,
         "extraction_method": extracted.method,
@@ -1877,7 +1903,10 @@ def aggregate_dossier(
             else None
         )
     else:
-        dossier_suggested_tpl = suggest_template(test_type_val, guideline_val, default_study_code)
+        dossier_suggested_tpl = (
+            None if dossier_requested_tests.selection_issue
+            else suggest_template(test_type_val, guideline_val, default_study_code)
+        )
 
     return {
         "dossier_key": resolved_dossier_key,

@@ -152,11 +152,7 @@ def apply_document_autofill(
 
     dossier_agg = aggregate_dossier(usable, dossier_key=sample.study_code) or {}
     merged = dossier_agg.get("fields", {})
-    auth_tests, doc_mappings = tcm.extract_authoritative_dossier_tests(usable)
-    if not auth_tests and isinstance(dossier_agg.get("requested_tests"), list):
-        auth_tests = tcm.deduplicate_requested_tests(
-            [e for e in (tcm.enrich_requested_test(rt) for rt in dossier_agg["requested_tests"]) if e is not None]
-        )
+    auth_tests, doc_mappings = tcm.extract_authoritative_dossier_tests(dossier_docs)
 
     applied: List[Dict[str, Any]] = []
     differences: List[Dict[str, Any]] = []
@@ -201,7 +197,7 @@ def apply_document_autofill(
         study=study,
         locked_by_approved_plan=plan_locked,
     )
-    if not plan_locked and auth_tests:
+    if not plan_locked and (auth_tests or auth_tests.selection_issue):
         if template_resolution.get("auto_bind") and template_resolution.get("matched_template_code"):
             sample.template_code = template_resolution["matched_template_code"]
         elif template_resolution.get("status") in (

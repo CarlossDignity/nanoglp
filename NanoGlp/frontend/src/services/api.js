@@ -344,6 +344,10 @@ export const downloadSampleStudyPlan = async (sampleId, studyCode = '') => {
 };
 
 export const getSampleDocuments = (id) => api.get(`/samples/${id}/documents`);
+export const downloadTiisTestSource = (sampleId, documentId) =>
+  api.get(`/samples/${sampleId}/documents/${documentId}/source`, { responseType: 'blob' });
+export const reviewTiisTestMark = (sampleId, documentId, decision) =>
+  api.post(`/samples/${sampleId}/documents/${documentId}/test-review`, decision);
 export const uploadSampleDocuments = (id, files, overwrite = false) => {
   const form = new FormData();
   Array.from(files).forEach((f) => form.append('files', f));
