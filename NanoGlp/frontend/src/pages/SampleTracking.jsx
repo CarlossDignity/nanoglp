@@ -933,6 +933,25 @@ export default function SampleTracking() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={ghostBtn}
+            disabled={busy['tracking-excel']}
+            onClick={async () => {
+              setBusyKey('tracking-excel', true);
+              setError(null);
+              try {
+                await sampleApi.downloadSampleTrackingExcel();
+              } catch (err) {
+                setError(await extractBlobError(err, 'Çalışma listesi indirilirken hata oluştu.'));
+              } finally {
+                setBusyKey('tracking-excel', false);
+              }
+            }}
+          >
+            {busy['tracking-excel'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
+            Tüm Çalışmaları Excel İndir
+          </button>
           {isYigit && (
             <button
               type="button"

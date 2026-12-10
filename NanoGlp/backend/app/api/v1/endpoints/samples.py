@@ -19,6 +19,7 @@ from app.config import settings
 from app.models.document import Document
 from app.services import document_ingest as di
 from app.services import sample_service as ss
+from app.services.sample_tracking_xlsx import build_study_status_workbook
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
 from app.services import sample_access, sample_requested_tests as requested_tests
@@ -135,14 +136,13 @@ def _check_edit_perms(data: Dict[str, Any], perms: Dict[str, Any]) -> None:
         raise HTTPException(status_code=403, detail="Bölüm C alanlarını Plan Hazırlayan veya sistem yöneticisi düzenleyebilir.")
 
 
-def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
+def _tracking_items(db: Session, perms: Dict[str, Any], today: date, *, for_export: bool = False):
     samples = (
         db.query(SampleRecord)
         .filter(SampleRecord.parent_sample_id.is_(None))
         .order_by(SampleRecord.serial_no.asc().nullslast(), SampleRecord.study_code.desc())
         .all()
     )
-    today = ss.facility_today()
     tests_by_parent = {}
     for test in db.query(SampleRecord).filter(SampleRecord.parent_sample_id.is_not(None)).order_by(SampleRecord.id):
         tests_by_parent.setdefault(test.parent_sample_id, []).append(test)
@@ -157,19 +157,25 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         )
         for d in all_docs:
             docs_by_code.setdefault(d.dossier_key, []).append(d)
-    items = [
+    return [
         sample_access.serialize_for_user(
             db,
             s,
             perms,
             all_samples=samples,
-            detailed=False,
+            detailed=for_export,
+            sync_schedule_dates=not for_export,
             today=today,
             dossier_docs=docs_by_code.get(s.study_code, []),
             test_children=tests_by_parent.get(s.id, []),
         )
         for s in samples
     ]
+
+
+def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
+    today = ss.facility_today()
+    items = _tracking_items(db, perms, today)
     sds = (
         db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), ~User.with_role(UserRole.TFM), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
@@ -272,6 +278,20 @@ def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depend
 @router.get("/next-code", summary="Sıradaki Önerilen GLP ve Non-GLP Çalışma Kodu (FAZ 9.3)")
 def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     return ss.compute_next_study_codes(db)
+
+
+@router.get("/export-study-status", summary="Tüm numune ve çalışma kayıtlarını Excel olarak indir")
+def export_sample_tracking(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
+    today = ss.facility_today()
+    items = _tracking_items(db, sample_access.tracking_permissions(current_user), today, for_export=True)
+    return Response(
+        build_study_status_workbook(items),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="study-status-{today.isoformat()}.xlsx"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")

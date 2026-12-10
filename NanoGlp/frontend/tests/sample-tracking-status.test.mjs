@@ -14,7 +14,7 @@ after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'tracking.mjs');
 const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
-  'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark'];
+  'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark'];
 await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outfile: entry,
   bundle: true, platform: 'node', format: 'esm', packages: 'external', define: { 'import.meta.env': '{}' },
   plugins: [{ name: 'tracking-boundaries', setup(b) {
@@ -145,7 +145,11 @@ test('SampleTracking empty state displays zero counts and GLP2026-001 instead of
     auth: { allowedMenus: ['samples', 'planning'] },
     routes: [],
     calls: [],
-    request: async (name) => {
+    request: async (name, args) => {
+      if (name === 'downloadSampleTrackingExcel') {
+        f.calls.push({ name, args });
+        return;
+      }
       if (name === 'getSamples') {
         return {
           data: {
@@ -178,7 +182,10 @@ test('SampleTracking empty state displays zero counts and GLP2026-001 instead of
   try {
     const fullText = text(view.root);
     assert.match(fullText, /Yeni Kayıt/);
-    assert.doesNotMatch(fullText, /Excel|İçe Aktar/);
+    assert.doesNotMatch(fullText, /İçe Aktar/);
+    const download = view.root.findAllByType('button').find(b => text(b) === 'Tüm Çalışmaları Excel İndir');
+    await act(async () => download.props.onClick());
+    assert.deepEqual(f.calls, [{ name: 'downloadSampleTrackingExcel', args: [] }]);
     assert.match(fullText, /0 Sahada Deneyde · 0 Rapor \/ QA Aşamasında/);
     assert.doesNotMatch(fullText, /11 Sahada Deneyde/);
     assert.doesNotMatch(fullText, /22 Rapor \/ QA Aşamasında/);

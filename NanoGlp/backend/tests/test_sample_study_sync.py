@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from copy import copy
 from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from docx import Document
 from lxml import etree
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import event
 from app.database import Base, SessionLocal, engine
 
@@ -93,6 +95,53 @@ class SampleStudySync(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.db.close()
+
+    def test_excel_export_contains_current_studies_in_original_layout(self):
+        parent = SampleRecord(study_code="XLSX-PUBLIC", glp_type="GLP")
+        self.db.add(parent)
+        self.db.flush()
+        self.db.add_all([
+            SampleRecord(
+                study_code=f"XLSX-INTERNAL-{n}", parent_sample_id=parent.id, requested_test_key=str(n),
+                confirmed_test={"display_label": f"Synthetic test {n}"}, glp_type="GLP",
+                experiment_start_date=date(2026, 11, n), stored_status=status,
+            )
+            for n, status in ((1, "COMPLETED"), (2, "CANCELLED"))
+        ])
+        self.db.add(SampleRecord(
+            study_code="XLSX-NON-GLP", glp_type="NON-GLP", stored_status="EXPECTED",
+            requested_analysis="Synthetic non-GLP analysis", sample_note="=1+1",
+        ))
+        self.db.commit()
+
+        updated = self.client.put(
+            f"/api/v1/samples/{parent.id}", json={"test_item_name": "Updated test item"}, headers=self.headers,
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        before = operational(snapshot())
+        path = "/api/v1/samples/export-study-status"
+        self.assertEqual(self.client.get(path).status_code, 401)
+        response = self.client.get(f"{path}?status=EXPECTED", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text if response.status_code != 200 else "")
+        self.assertIn("attachment;", response.headers["content-disposition"])
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        workbook = load_workbook(io.BytesIO(response.content))
+        self.assertEqual(workbook.sheetnames, ["GLP Medikal ", "Fiziksel Kimyasal non-GLP"])
+        glp, non_glp = workbook.worksheets
+        self.assertEqual(glp.freeze_panes, "F8")
+        self.assertEqual(glp.auto_filter.ref, "A7:Y11")
+        self.assertIn("Z7:AA7", glp.merged_cells)
+        rows = [row for row in range(8, glp.max_row + 1) if glp[f"H{row}"].value == "XLSX-PUBLIC"]
+        self.assertEqual(len(rows), 2)
+        for n, row in enumerate(rows, 1):
+            self.assertEqual(glp[f"B{row}"].value, f"Synthetic test {n}")
+            self.assertEqual(glp[f"C{row}"].value, "Updated test item")
+            self.assertEqual(glp[f"S{row}"].value.date(), date(2026, 11, n))
+            self.assertEqual(copy(glp[f"A{row}"].fill), copy(glp[f"A{3 + n}"].fill))
+        self.assertEqual(non_glp["N7"].value, "XLSX-NON-GLP")
+        self.assertEqual(copy(non_glp["B7"].fill), copy(non_glp["B1"].fill))
+        self.assertEqual((non_glp["T7"].value, non_glp["T7"].data_type), ("=1+1", "s"))
+        self.assertEqual(operational(snapshot()), before)
 
     @classmethod
     def tearDownClass(cls):
