@@ -99,6 +99,7 @@ const DOC_ACCEPT = ['pdf', 'png', 'jpg', 'jpeg', 'xlsx', 'txt', 'csv'];
 
 
 function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff, onApplyDiff }) {
+  const { t } = usePreferences();
   const inputRef = useRef(null);
   const [drag, setDrag] = useState(false);
   const pick = (list) => {
@@ -188,7 +189,10 @@ function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff,
               </ul>
               {result.propagated_to?.length > 0 && (
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Ortak numune: {result.propagated_to.join(', ')} kayıtlarının boş alanlarına da yayıldı.
+                  {t(
+                    `Ortak numune: ${result.propagated_to.join(', ')} kayıtlarının boş alanlarına da yayıldı.`,
+                    `Shared sample: empty fields were also filled in ${result.propagated_to.join(', ')}.`,
+                  )}
                 </p>
               )}
             </div>
@@ -196,7 +200,7 @@ function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff,
           {result.requested_tests?.length > 0 && (
             <div className="px-3 py-2">
               <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-1">
-                Belgeden okunan testler ({result.requested_tests.length})
+                {t('Belgeden okunan testler')} ({result.requested_tests.length})
               </p>
               <ul className="space-y-0.5">
                 {result.requested_tests.map((rt, idx) => (
@@ -366,10 +370,12 @@ export default function SampleTracking() {
   const matchesSearch = useCallback((i, query) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
+    const testNames = trackingTestNames(i);
     return [
       i.study_code,
       i.requested_analysis,
-      ...trackingTestNames(i),
+      ...testNames,
+      ...testNames.map((name) => t(name)),
       i.test_item_name,
       i.sponsor_name,
       i.billing_company,
@@ -382,7 +388,7 @@ export default function SampleTracking() {
     ]
       .filter(Boolean)
       .some((s) => String(s).toLowerCase().includes(q));
-  }, []);
+  }, [t]);
 
   const isOpenRecord = (i) => i.status !== 'COMPLETED' && i.status !== 'CANCELLED';
 
@@ -950,7 +956,7 @@ export default function SampleTracking() {
             }}
           >
             {busy['tracking-excel'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
-            Tüm Çalışmaları Excel İndir
+            {t('Tüm Çalışmaları Excel İndir')}
           </button>
           {isYigit && (
             <button
@@ -970,7 +976,7 @@ export default function SampleTracking() {
         </div>
       </div>
 
-      {error && <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 rounded">{error}</div>}
+      {error && <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 rounded">{t(error)}</div>}
       {notice && (
         <div className="border border-slate-200 bg-white text-slate-700 px-3 py-2 text-xs rounded flex items-start justify-between gap-3">
           <span>{notice}</span>
@@ -1176,9 +1182,11 @@ export default function SampleTracking() {
             onClick={() => setFilter({ ...filter, sd: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' })}
             className="text-xs text-blue-700 hover:underline"
           >
-            {filter.sd !== 'ALL' ? `ÇY: ${filter.sd}${filter.openOnly ? ' (açık)' : ''}` : filter.openOnly ? 'Açık çalışmalar' : ''}
-            {filter.overdue ? ' · Gecikmiş' : ''}
-            {filter.subPhase !== 'ALL' ? ` · ${filter.subPhase}` : ''} — filtreyi temizle
+            {filter.sd !== 'ALL'
+              ? t(`ÇY: ${filter.sd}${filter.openOnly ? ' (açık)' : ''}`, `SD: ${filter.sd}${filter.openOnly ? ' (open)' : ''}`)
+              : filter.openOnly ? t('Açık çalışmalar', 'Open studies') : ''}
+            {filter.overdue ? t(' · Gecikmiş', ' · Overdue') : ''}
+            {filter.subPhase !== 'ALL' ? ` · ${filter.subPhase}` : ''}{t(' — filtreyi temizle', ' — clear filter')}
           </button>
         )}
       </div>
@@ -1238,7 +1246,7 @@ export default function SampleTracking() {
                       <div className="mt-0.5 max-w-[230px] space-y-0.5 text-slate-500">
                         {testNames.length ? testNames.map((name) => (
                           <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
-                            {name}
+                            {t(name)}
                           </p>
                         )) : <p>—</p>}
                       </div>
@@ -1271,12 +1279,12 @@ export default function SampleTracking() {
                     </td>
                     <td className="px-3 py-2.5 align-top text-slate-800 whitespace-nowrap">
                       {r.test_records?.length
-                        ? <span className="text-slate-600">Test bazında</span>
+                        ? <span className="text-slate-600">{t('Test bazında')}</span>
                         : r.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
                     </td>
                     <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono tabular-nums text-slate-700">
                       {r.test_records?.length ? (
-                        <span className="font-sans text-slate-600">Test bazında</span>
+                        <span className="font-sans text-slate-600">{t('Test bazında')}</span>
                       ) : r.dates.start ? (
                         <>
                           {fmtD(r.dates.start)} → {fmtD(r.dates.end)}
@@ -1419,7 +1427,7 @@ export default function SampleTracking() {
         </table>
       </div>
       <p className="text-[11px] text-slate-400">
-        {filtered.length} / {items.length} kayıt
+        {filtered.length} / {items.length} {t('kayıt', 'records')}
       </p>
 
       {/* ============================================================= */}
@@ -1579,7 +1587,7 @@ export default function SampleTracking() {
                       ))}
                       {detail.test_records?.length > 0 && detail.requested_test_label && (
                         <p className="mb-2 text-xs text-slate-600">
-                          Bu ekranda açık olan mevcut test · {detail.requested_test_label}
+                          {t('Bu ekranda açık olan mevcut test', 'Test open in this panel')} · {t(detail.requested_test_label)}
                         </p>
                       )}
                       {detail.requested_tests_confirmation_token && (
@@ -2109,8 +2117,8 @@ export default function SampleTracking() {
                             <Field label="Numune notu" value={detail.sample_note} wide />
                             {detail.document_autofill && (
                               <p className="col-span-2 text-[11px] text-slate-400">
-                                Son otomatik doldurma: {detail.document_autofill.by} · {fmtD(detail.document_autofill.at)} ·{' '}
-                                {detail.document_autofill.source_documents?.length || 0} belge
+                                {t('Son otomatik doldurma:', 'Last autofill:')} {detail.document_autofill.by} · {fmtD(detail.document_autofill.at)} ·{' '}
+                                {detail.document_autofill.source_documents?.length || 0} {t('belge', 'documents')}
                               </p>
                             )}
                             <div className="col-span-2">
@@ -2737,7 +2745,7 @@ export default function SampleTracking() {
 
                                   {s.no === 6 && s.previous_approvals?.map((a) => (
                                     <p key={a.key} className="mt-1 text-[11px] text-slate-500">
-                                      Önceki {a.label} imzası · {a.by} · {fmtD(a.at)}
+                                      {t(`Önceki ${a.label} imzası`, `Previous ${t(a.label)} signature`)} · {a.by} · {fmtD(a.at)}
                                     </p>
                                   ))}
                                   {s.no === 9 && s.done && detail.report_status?.draft_due_date && (() => {
@@ -2832,7 +2840,7 @@ export default function SampleTracking() {
               </div>
               <div>
                 <h4 className="text-sm font-semibold text-[#101828]">
-                  Kaydı Sil — {deletingRow.study_code}
+                  {t('Kaydı Sil', 'Delete Record')} — {deletingRow.study_code}
                 </h4>
                 <p className="mt-1 text-xs text-[#475467]">
                   Bu Numune Takip kaydı ve bağlı GLP çalışması (takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?

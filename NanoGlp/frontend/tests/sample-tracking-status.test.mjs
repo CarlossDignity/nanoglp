@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, dirname } from 'node:path';
 import { build } from 'esbuild';
@@ -15,9 +15,20 @@ const entry = join(temp, 'tracking.mjs');
 const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark'];
-await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outfile: entry,
+await build({ stdin: {
+  contents: `export { default } from '../src/pages/SampleTracking.jsx';
+    export { PreferencesProvider, ThemeLanguageControls } from '../src/state/PreferencesContext.jsx';`,
+  resolveDir: root,
+}, outfile: entry,
   bundle: true, platform: 'node', format: 'esm', packages: 'external', define: { 'import.meta.env': '{}' },
+  jsx: 'automatic', jsxImportSource: 'tracking-i18n',
   plugins: [{ name: 'tracking-boundaries', setup(b) {
+    b.onResolve({ filter: /^tracking-i18n\/jsx-runtime$/ }, () => ({
+      path: join(root, '../src/i18n/jsx-runtime.js'), namespace: 'tracking-i18n',
+    }));
+    b.onLoad({ filter: /.*/, namespace: 'tracking-i18n' }, async ({ path }) => ({
+      contents: await readFile(path, 'utf8'), resolveDir: dirname(path), loader: 'js',
+    }));
     b.onResolve({ filter: /services\/api$|state\/AuthContext$|^react-router-dom$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents:
       path.endsWith('AuthContext') ? 'export const getUserRoles = user => user.roles || [user.role]; export const useAuth = () => globalThis.trackingFixture.auth;'
@@ -27,7 +38,7 @@ await build({ entryPoints: [join(root, '../src/pages/SampleTracking.jsx')], outf
           + '\nexport const extractError = (_, fallback) => fallback; export const extractBlobError = extractError;' }));
   } }],
 });
-const { default: SampleTracking } = await import(pathToFileURL(entry));
+const { default: SampleTracking, PreferencesProvider, ThemeLanguageControls } = await import(pathToFileURL(entry));
 const text = node => node.children.map(c => typeof c === 'string' ? c : text(c)).join('');
 function approval(no, signed) {
   return { no, title: no === 6 ? 'Çalışma planının onayı' : 'Final rapor gönderimi', owner: no === 6 ? 'ÇY / KG' : 'ÇY / KG / TBY', kind: 'approval',
@@ -138,6 +149,59 @@ test('planning menu permission stays in force while operational status remains v
     assert.equal(ctx.view.root.findAllByType('button').filter(b => text(b) === 'Operasyonel Takvimi Aç →').length, 0);
     readOnlyResult(ctx);
   } finally { ctx.view.unmount(); }
+});
+
+test('switching to English translates the Excel action, test names, drawer and download errors', async () => {
+  const testLabel = 'İrritasyon Testi – Deri Maruziyeti · ISO 10993-23';
+  const sample = {
+    id: 25, study_code: 'GLP-TEST-25', status: 'PLANNED', dates: {}, contacts: [], related: [],
+    workflow: [], progress: 0, sponsor_name: 'Örnek Sponsor',
+    test_records: [{ id: 26, requested_test_label: testLabel, status_label: 'Planlanan' }],
+    requested_tests_confirmation_token: 'synthetic-token',
+  };
+  let downloadAttempted = false;
+  globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async (name) => {
+      if (name === 'getSamples') return { data: { items: [sample], permissions: {} } };
+      if (name === 'getSample') return { data: sample };
+      if (name === 'downloadSampleTrackingExcel') {
+        downloadAttempted = true;
+        throw new Error('Synthetic download failure');
+      }
+      throw new Error(`Unexpected request: ${name}`);
+    },
+  };
+  let view;
+  await act(async () => {
+    view = create(React.createElement(PreferencesProvider, null,
+      React.createElement(ThemeLanguageControls),
+      React.createElement(SampleTracking)));
+  });
+  const button = (label) => view.root.findAllByType('button').find(b => text(b) === label);
+  try {
+    assert.ok(button('Tüm Çalışmaları Excel İndir'));
+    await act(async () => button('EN').props.onClick());
+    assert.match(text(view.root), /Sample & Study Tracking/);
+    assert.match(text(view.root), /Irritation Test – Skin Exposure · ISO 10993-23/);
+    assert.match(text(view.root), /Per test/);
+    assert.match(text(view.root), /Örnek Sponsor/);
+    assert.doesNotMatch(text(view.root), /Tüm Çalışmaları Excel İndir|Test bazında/);
+    const search = view.root.findByProps({ type: 'search' });
+    assert.match(search.props.placeholder, /Search GLP number/);
+    await act(async () => search.props.onChange({ target: { value: 'skin exposure' } }));
+    const row = view.root.findAllByType('tr').find(candidate => candidate.props.onClick);
+    assert.ok(row);
+    await act(async () => row.props.onClick());
+    assert.match(text(view.root), /Requested Tests/);
+    assert.ok(button('Confirm requested tests'));
+    await act(async () => button('Download All Studies as Excel').props.onClick());
+    assert.equal(downloadAttempted, true);
+    assert.match(text(view.root), /Could not download the study list/);
+  } finally {
+    await act(async () => button('TR').props.onClick());
+    await act(async () => view.unmount());
+  }
 });
 
 test('SampleTracking empty state displays zero counts and GLP2026-001 instead of historical demo counts', async () => {

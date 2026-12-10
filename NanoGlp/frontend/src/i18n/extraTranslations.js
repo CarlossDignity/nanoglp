@@ -3,6 +3,48 @@
 // buttons, statuses, tooltips, notifications, SD workspace, OCR review, and backend labels.
 
 export const EXTRA_EXACT_TR_TO_EN = {
+  // Sample and study tracking
+  'Tüm Çalışmaları Excel İndir': 'Download All Studies as Excel',
+  'Çalışma listesi indirilirken hata oluştu.': 'Could not download the study list.',
+  'GLP no, test adı, numune veya sponsor ara…': 'Search GLP number, test, sample, or sponsor…',
+  'Test bazında': 'Per test',
+  'Ana numune kaydına dön': 'Back to the parent sample',
+  'GLP çalışmalarını aç': 'Open GLP studies',
+  'Talep Edilen Testler': 'Requested Tests',
+  'Her testin takvimi, veri girişleri ve raporları kendi kaydında izlenir.':
+    'Each test has its own schedule, data entries, and reports.',
+  'Talep edilen testleri onayla': 'Confirm requested tests',
+  'Talep edilen testler onaylanamadı.': 'Could not confirm the requested tests.',
+  'Belgeden okunan testler': 'Tests identified in the document',
+  'GG.AA.YYYY veya AA.YYYY (örn. 30.06.2028)': 'DD.MM.YYYY or MM.YYYY (e.g. 30.06.2028)',
+  'GG.AA.YYYY veya AA.YYYY (örn. 01.06.2026)': 'DD.MM.YYYY or MM.YYYY (e.g. 01.06.2026)',
+  '30 adet / 30 pieces': '30 pieces',
+  'Uygulanmaz (In Vitro)': 'Not applicable (in vitro)',
+  'Onayla': 'Approve',
+
+  // Catalog labels shown for tests identified in TIIS documents
+  'İrritasyon Testi – İntrakütanöz': 'Irritation Test – Intracutaneous',
+  'İrritasyon Testi – Deri Maruziyeti': 'Irritation Test – Skin Exposure',
+  'İrritasyon Testi – Oküler': 'Irritation Test – Ocular',
+  'İrritasyon Testi – Oral Mukoza': 'Irritation Test – Oral Mucosa',
+  'İrritasyon Testi – Penil': 'Irritation Test – Penile',
+  'İrritasyon Testi – Rektal': 'Irritation Test – Rectal',
+  'İrritasyon Testi – Vajinal': 'Irritation Test – Vaginal',
+  'Sensitizasyon Testi': 'Sensitization Test',
+  'İn Vitro Sitotoksisite Testi': 'In Vitro Cytotoxicity Test',
+  'Akut Sistemik Toksisite': 'Acute Systemic Toxicity',
+  'Subakut Sistemik Toksisite Testi': 'Subacute Systemic Toxicity Test',
+  'Subkronik Sistemik Toksisite Testi': 'Subchronic Systemic Toxicity Test',
+  'Kronik Sistemik Toksisite Testi – 6 Ay': 'Chronic Systemic Toxicity Test – 6 Months',
+  'Kronik Sistemik Toksisite Testi – 12 Ay': 'Chronic Systemic Toxicity Test – 12 Months',
+  'Pirojenite Testi': 'Pyrogenicity Test',
+  'İmplantasyon Testi – Kas İçi': 'Implantation Test – Intramuscular',
+  'İmplantasyon Testi – Deri Altı': 'Implantation Test – Subcutaneous',
+  'İmplantasyon Testi – Kemik İçi': 'Implantation Test – Intraosseous',
+  'Hemolitik Etki': 'Hemolytic Effect',
+  'Genotoksisite Testi – AMES Testi': 'Genotoxicity Test – Ames Test',
+  'Genotoksisite Testi – Mikronukleus Testi': 'Genotoxicity Test – Micronucleus Test',
+
   // Common UI, buttons, badges, states
   '(Aktif)': '(Active)',
   '(Aynı gün)': '(Same day)',
