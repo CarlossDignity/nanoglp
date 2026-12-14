@@ -131,7 +131,7 @@ def _get_or_404(db: Session, sample_id: int) -> SampleRecord:
 
 @router.get("/{sample_id}/fm092")
 def fm092_state(sample_id: int, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
-    fm092.scoped_sample(db, sample_id, user)
+    sample = fm092.scoped_sample(db, sample_id, user)
     try:
         fm092.scoped_sample(db, sample_id, user, write=True)
         writable = True
@@ -139,7 +139,7 @@ def fm092_state(sample_id: int, db: Session = Depends(get_db), user: User = Depe
         if exc.status_code != 403:
             raise
         writable = False
-    return {**fm092.state(db.get(fm092.SampleFM092, sample_id)), "can_edit": writable}
+    return {**fm092.workspace(db, sample), "can_edit": writable}
 
 
 @router.post("/{sample_id}/fm092/source")
@@ -147,7 +147,8 @@ def fm092_upload(sample_id: int, revision: int = Form(...), reason: str = Form("
                  file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
     sample = fm092.scoped_sample(db, sample_id, user, write=True)
     content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
-    return fm092.store_source(db, sample, user, file.filename, content, revision, reason)
+    fm092.store_source(db, sample, user, file.filename, content, revision, reason)
+    return fm092.workspace(db, sample)
 
 
 @router.get("/{sample_id}/fm092/pages/{page}/image")
@@ -162,15 +163,23 @@ def fm092_image(sample_id: int, page: int, digest: str | None = None,
 
 @router.post("/{sample_id}/fm092/pages/{page}/read")
 def fm092_read(sample_id: int, page: int, digest: str, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
-    fm092.scoped_sample(db, sample_id, user, write=True)
-    return fm092.propose(fm092.source_page(db, sample_id, page), page, digest)
+    sample = fm092.scoped_sample(db, sample_id, user, write=True)
+    return fm092.read_page(db, sample, user, page, digest)
+
+
+@router.put("/{sample_id}/fm092/digital")
+def fm092_digital(sample_id: int, payload: fm092.DigitalInput, db: Session = Depends(get_db),
+                  user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True)
+    return fm092.save_digital(db, sample, user, payload)
 
 
 @router.put("/{sample_id}/fm092/pages/{page}")
 def fm092_review(sample_id: int, page: int, review: fm092.PageReview, db: Session = Depends(get_db),
                  user: User = Depends(require_samples_access)):
     sample = fm092.scoped_sample(db, sample_id, user, write=True)
-    return fm092.save_page(db, sample, user, page, review)
+    fm092.save_page(db, sample, user, page, review)
+    return fm092.workspace(db, sample)
 
 
 def _payload_dict(payload: SampleIn) -> Dict[str, Any]:

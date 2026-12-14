@@ -13,7 +13,7 @@ after(() => rm(temp, { recursive: true, force: true }));
 
 const trackingEntry = join(temp, 'tracking.mjs');
 const apiNames = [
-  'getFm092', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092',
+  'getFm092', 'saveFm092Digital', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092',
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark',

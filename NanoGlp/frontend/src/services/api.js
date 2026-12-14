@@ -351,6 +351,7 @@ export const assignSampleStudyCode = (id, studyCode) =>
   api.put(`/samples/${id}/study-code`, { study_code: studyCode });
 export const updateSampleRequestCode = (id, requestCode) =>
   api.put(`/samples/${id}/request-code`, { request_code: requestCode });
+export const saveFm092Digital = (id, data) => api.put(`/samples/${id}/fm092/digital`, data);
 export const getFm092 = (id) => api.get(`/samples/${id}/fm092`);
 export const uploadFm092 = (id, file, revision, reason) => {
   const form = new FormData();

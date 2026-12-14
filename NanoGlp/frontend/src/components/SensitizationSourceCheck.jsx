@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { extractError, getFm092, getFm092Image, readFm092, saveFm092, uploadFm092 } from '../services/api';
+import { extractError, getFm092, getFm092Image, readFm092, saveFm092, saveFm092Digital, uploadFm092 } from '../services/api';
 
 const columns = [
   ['lf24', '24 sa sol', '24 h left'], ['rf24', '24 sa sağ', '24 h right'],
@@ -12,6 +12,73 @@ const groups = [
 const blank = () => ({ animal: null, lf24: null, rf24: null, lf48: null, rf48: null });
 const button = 'rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50';
 const input = 'rounded border border-slate-300 px-2 py-1 text-xs';
+
+function DigitalScores({ digital, editable, onSave, t }) {
+  const [working, setWorking] = useState(null);
+  const [reason, setReason] = useState('');
+  function change(index, key, value) {
+    setWorking({ ...working, rows: working.rows.map((row, i) => i === index ? { ...row, [key]: value } : row) });
+  }
+  const rows = working?.rows || digital.rows;
+  return <section className="space-y-2" data-testid="fm092-digital">
+    <h4 className="font-semibold">{t('Dijital skor girişi', 'Digital score entry')}</h4>
+    {!!rows.length && <div className="overflow-x-auto"><table className="w-full text-left">
+      <thead><tr><th>{t('Grup', 'Group')}</th><th>{t('Hayvan no', 'Animal no.')}</th>
+        {columns.map(([key, tr, en]) => <th key={key}>{t(tr, en)}</th>)}<th /></tr></thead>
+      <tbody>{rows.map((row, i) => <tr key={i}>
+        <td>{working ? <select aria-label={t('Dijital grup', 'Digital group')} className={input} value={row.group}
+          onChange={e => change(i, 'group', e.target.value)}><option value="">—</option>
+          {groups.map(([key, tr, en]) => <option key={key} value={key}>{key} · {t(tr, en)}</option>)}</select> : row.group}</td>
+        <td>{working ? <input aria-label={t('Dijital hayvan no', 'Digital animal no.')} className={`${input} w-16`}
+          type="number" min={1} value={row.animal ?? ''} onChange={e => change(i, 'animal', e.target.value ? Number(e.target.value) : null)} /> : row.animal}</td>
+        {columns.map(([key, tr, en]) => <td key={key}>{working ? <select aria-label={t(tr, en)} className={input}
+          value={row[key] ?? ''} onChange={e => change(i, key, e.target.value === '' ? null : Number(e.target.value))}>
+          <option value="">—</option>{[0,1,2,3].map(x => <option key={x}>{x}</option>)}</select> : row[key] ?? '—'}</td>)}
+        <td>{working && <button type="button" className={button} onClick={() => setWorking({ ...working, rows: rows.filter((_, n) => n !== i) })}>
+          {t('Kaldır', 'Remove')}</button>}</td>
+      </tr>)}</tbody></table></div>}
+    {editable && (working ? <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className={button} onClick={() => setWorking({...working, rows: [...rows, {...blank(), group: ''}]})}>
+        {t('Satır ekle', 'Add row')}</button>
+      {digital.rows.length > 0 && <label>{t('Düzeltme gerekçesi', 'Correction reason')} <input className={input} value={reason}
+        onChange={e => setReason(e.target.value)} maxLength={500} /></label>}
+      <button type="button" className={button} disabled={rows.some(r => !r.group || !r.animal)} onClick={() =>
+        onSave({rows, revision: working.revision, reason}, () => { setWorking(null); setReason(''); })}>
+        {t('Dijital kaydı sakla', 'Save digital entry')}</button>
+      <button type="button" className={button} onClick={() => {setWorking(null); setReason('');}}>{t('Vazgeç', 'Cancel')}</button>
+    </div> : <button type="button" className={button} onClick={() => setWorking({revision: digital.revision,
+      rows: digital.rows.length ? digital.rows : [{ ...blank(), group: '' }]})}>
+      {t('Dijital skor gir / düzenle', 'Enter / edit digital scores')}</button>)}
+  </section>;
+}
+
+const labels = {
+  MATCH: ['Eşleşti', 'Match'], MISMATCH: ['Fark var', 'Mismatch'],
+  DIGITAL_MISSING: ['Dijital eksik', 'Missing digital entry'], SCAN_MISSING: ['OCR kaydı yok', 'No OCR reading'],
+  UNREADABLE: ['Formda boş / okunamadı', 'Blank / unreadable on form'],
+  IDENTITY_CONFLICT: ['Kimlik kontrolü gerekli', 'Check identity'],
+};
+
+function Comparison({ state, select, t }) {
+  return <section data-testid="fm092-comparison" className="space-y-2">
+    <h4 className="font-semibold">{t('Dijital kayıt ve ham form karşılaştırması', 'Digital entry and raw form comparison')}</h4>
+    {(state.source_issues || []).map(({page, issue}) => <p key={page} className="text-amber-800">
+      <button type="button" className="underline" onClick={() => select(page)}>{t('Sayfa', 'Page')} {page}</button>
+      {' · '}{issue === 'STUDY_CODE' ? t('Formdaki çalışma kodu eşleşmiyor veya okunamadı.', 'Study code mismatched or unreadable.') :
+        t('Grup veya hayvan kimliği okunamadı.', 'Group or animal identity unreadable.')}</p>)}
+    {(state.comparison || []).length === 0 ? <p>{t('Henüz karşılaştırılacak kayıt yok.', 'No readings to compare yet.')}</p> :
+      <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>
+        {[['Hayvan', 'Animal'], ['Grup (dijital / OCR)', 'Group (digital / OCR)'], ['Form sayfası', 'Form page'],
+          ['Alan', 'Field'], ['Dijital', 'Digital'], ['Ham form OCR', 'Raw form OCR'], ['Sonuç', 'Result']].map(([tr,en]) => <th key={en}>{t(tr,en)}</th>)}
+      </tr></thead><tbody>{state.comparison.flatMap(row => columns.map(([key,tr,en]) => {
+        const field = row.fields[key];
+        return <tr key={`${row.animal}-${key}`}><td>{row.animal}</td><td>{row.digital_group || '—'} / {row.ocr_group || '—'}</td>
+          <td>{row.pages.map(p => <button key={p} type="button" className="mr-1 underline" onClick={() => select(p)}>{p}</button>)}</td>
+          <td>{t(tr,en)}</td><td>{field.digital ?? '—'}</td><td>{field.ocr ?? '—'}</td>
+          <td className={field.status === 'MATCH' ? 'text-green-800' : 'text-amber-800'}>{t(...labels[field.status])}</td></tr>;
+      }))}</tbody></table></div>}
+  </section>;
+}
 
 function SourceImage({ sampleId, page, digest, t }) {
   const [url, setUrl] = useState('');
@@ -63,9 +130,10 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
   const [error, setError] = useState('');
   function selectPage(data, number) {
     const saved = data.pages.find(entry => entry.page === number);
+    const scanned = data.ocr_pages?.find(entry => entry.page === number);
     setPage(number);
     setCorrectionReason('');
-    setDraft(saved || { group: '', study_code: '', rows: [] });
+    setDraft(saved || scanned || { group: '', study_code: '', rows: [] });
     setChecked(false);
     setDirty(false);
   }
@@ -118,6 +186,19 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
       {(error || state) && <button type="button" className={button} disabled={busy} onClick={refresh}>{t('Yenile', 'Refresh')}</button>}
       {busy && <span role="status">{t('İşlem sürüyor…', 'Working…')}</span>}
       {state && <fieldset disabled={busy} className="space-y-3">
+        <DigitalScores digital={state.digital || {rows: [], revision: 0}} editable={editable} t={t}
+          onSave={(payload, done) => perform(async () => {
+            const { data } = await saveFm092Digital(sampleId, payload);
+            if (state.revision === data.revision) setState(data);
+            else {
+              setState(prev => ({...prev, digital: data.digital}));
+              setError(t('Dijital kayıt saklandı. Kaynak PDF güncellendi, ekranı yenileyin.',
+                'Digital entry saved. The source changed. Refresh to see the comparison.'));
+            }
+            done();
+          })} />
+        <Comparison state={state} select={n => { if (discard()) selectPage(state, n); }} t={t} />
+        <h4 className="font-semibold">{t('Taranmış ham veri formu', 'Scanned raw data form')}</h4>
         {editable && <div className="flex flex-wrap items-center gap-2">
           <label>{t('FM.092 kaynak PDF', 'FM.092 source PDF')} <input key={state.source_digest || 'new'} type="file" accept=".pdf,application/pdf"
             onChange={event => setFile(event.target.files?.[0] || null)} /></label>
@@ -130,7 +211,7 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
         </div>}
         {!hasSource && <p>{t('Henüz kaynak PDF yüklenmedi.', 'No source PDF yet.')}</p>}
         {hasSource && <>
-          <p className="font-medium">{state.filename} · {state.pages.length}/{state.page_count} {t('sayfa aktarıldı', 'pages imported')}</p>
+          <p className="font-medium">{state.filename} · {state.ocr_pages?.length || 0}/{state.page_count} {t('sayfa OCR ile okundu', 'pages read with OCR')}</p>
           <label>{t('Kaynak sayfa', 'Source page')} <select className={input} value={page}
             onChange={e => { if (discard()) selectPage(state, Number(e.target.value)); }}>
             {Array.from({ length: state.page_count }, (_, i) => <option key={i + 1}>{i + 1}</option>)}
@@ -139,8 +220,16 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
           {editable && <div className="space-y-2">
             <button type="button" className={button} onClick={() => {
               if (!discard()) return;
-              perform(async () => { const { data } = await readFm092(sampleId, page, state.source_digest); edit(data); });
+              perform(async () => {
+                const { data } = await readFm092(sampleId, page, state.source_digest);
+                setState(data.workspace);
+                edit({study_code: data.study_code, group: data.group, rows: data.rows});
+              });
             }}>{t('Bu sayfayı OCR ile oku', 'Read this page with OCR')}</button>
+            <details className="space-y-2"><summary className="cursor-pointer font-medium">
+              {t('Form okumasını incele veya gerekçeli düzelt', 'Review or amend the form transcription')}</summary>
+            <p>{t('Karşılaştırmada bu sayfanın son OCR okuması kullanılır. Elle yapılan düzeltmeler form okuma kaydında saklanır.',
+              'The comparison uses the stored OCR reading independently of edits to this transcription.')}</p>
             <div className="flex flex-wrap gap-3">
               <label>{t('Formdaki çalışma kodu', 'Study code on form')} <input className={input} value={draft.study_code || ''}
                 onChange={e => edit({ ...draft, study_code: e.target.value })} /></label>
@@ -173,11 +262,11 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
                 const { data } = await saveFm092(sampleId, page, { group: draft.group, rows: draft.rows,
                   study_code: draft.study_code, reason: correctionReason, checked_against_source: checked, source_digest: state.source_digest, revision: state.revision });
                 setState(data); selectPage(data, page);
-              })}>{t('Sayfayı taslak tabloya aktar', 'Import page into draft table')}</button>
+              })}>{t('Form okumasını kaydet', 'Save form transcription')}</button></details>
           </div>}
           {[9, 10].map(table => <div key={table} className="overflow-x-auto">
-            <h4 className="mb-1 font-semibold">{table === 9 ? t('Taslak Tablo 9 · Polar', 'Draft Table 9 · Polar') :
-              t('Taslak Tablo 10 · Apolar', 'Draft Table 10 · Non-polar')}</h4>
+            <h4 className="mb-1 font-semibold">{table === 9 ? t('Form okuması · Tablo 9 · Polar', 'Form transcription · Table 9 · Polar') :
+              t('Form okuması · Tablo 10 · Apolar', 'Form transcription · Table 10 · Non-polar')}</h4>
             <table className="w-full text-left"><thead><tr>
               <th>{t('Sayfa', 'Page')}</th><th>{t('Grup', 'Group')}</th><th>{t('Hayvan no', 'Animal no.')}</th>
               {columns.map(([key, tr, en]) => <th key={key}>{t(tr, en)}</th>)}</tr></thead>

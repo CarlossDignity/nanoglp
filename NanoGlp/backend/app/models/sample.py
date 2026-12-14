@@ -115,6 +115,16 @@ class SampleRecord(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class SampleFM092Digital(Base):
+    __tablename__ = "sample_fm092_digital"
+
+    sample_id = Column(Integer, ForeignKey("sample_records.id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, nullable=False, default=1)
+    study_code = Column(String(100), nullable=False)
+    rows = Column(JSON, nullable=False, default=list)
+    __mapper_args__ = {"version_id_col": revision}
+
+
 class SampleFM092(Base):
     __tablename__ = "sample_fm092"
 
@@ -125,6 +135,7 @@ class SampleFM092(Base):
     storage_name = Column(String(64), nullable=False)
     page_count = Column(Integer, nullable=False)
     pages = Column(JSON, nullable=False, default=list)
+    ocr_pages = Column(JSON, nullable=True)
 
     __mapper_args__ = {"version_id_col": revision}
 

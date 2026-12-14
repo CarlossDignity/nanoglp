@@ -134,6 +134,47 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(old_file.read_bytes(), self.pdf)
         dep.close()
 
+    def test_independent_digital_and_unmodified_ocr(self):
+        digital = {"animal": 6, "group": "G1", "lf24": 0, "rf24": 1, "lf48": 0, "rf48": None}
+        def enter(revision, reason="", row=None):
+            return self.client.put(self.url + "/digital", json={"revision": revision, "rows": [row or digital],
+                                                                "reason": reason})
+        first = enter(0)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["comparison"][0]["fields"]["lf24"]["status"], "SCAN_MISSING")
+        self.digest = self.upload().json()["source_digest"]
+        scan = {"form": "FM.092", "study_code": "GLP-A", "group": "G1",
+                "rows": [{"animal": 6, "lf24": 0, "rf24": 2, "lf48": None, "rf48": 3}]}
+        def read(page, output):
+            with patch("app.services.fm092.parser._call_openai", return_value=output):
+                return self.client.post(f"{self.url}/pages/{page}/read", params={"digest": self.digest})
+        self.assertEqual(read(1, scan).status_code, 200)
+        state = self.client.get(self.url).json()
+        fields = state["comparison"][0]["fields"]
+        self.assertEqual([fields[k]["status"] for k in ("lf24","rf24","lf48","rf48")],
+                         ["MATCH", "MISMATCH", "UNREADABLE", "DIGITAL_MISSING"])
+        self.assertEqual((fields["rf24"]["digital"], fields["rf24"]["ocr"]), (1, 2))
+        self.assertEqual(self.save(1, state["revision"], "G1", 6, rows=[{k:v for k,v in digital.items() if k != "group"}]).status_code, 200)
+        self.assertEqual(self.client.get(self.url).json()["comparison"][0]["fields"]["rf24"]["status"], "MISMATCH")
+        self.assertEqual(enter(0).status_code, 409)
+        self.assertEqual(enter(1, row={**digital, "rf24": 2}).status_code, 422)
+        self.assertEqual(enter(1, "Dijital kayıt düzeltildi", {**digital, "rf24": 2}).json()["comparison"][0]["fields"]["rf24"]["status"], "MATCH")
+        self.assertEqual(read(2, {**scan, "group": "G4"}).status_code, 200)
+        self.assertEqual(self.client.get(self.url).json()["comparison"][0]["fields"]["rf24"]["status"], "IDENTITY_CONFLICT")
+        wrong = read(2, {**scan, "study_code": "GLP-B"}).json()["workspace"]
+        self.assertEqual(wrong["source_issues"], [{"page": 2, "issue": "STUDY_CODE"}])
+        self.assertEqual(wrong["comparison"][0]["pages"], [1])
+        with fitz.open() as replacement:
+            replacement.new_page()
+            pdf = replacement.tobytes()
+        new_source = self.client.post(self.url + "/source", data={"revision": wrong["revision"], "reason": "Yeni tarama"},
+                                      files={"file": ("FM.092.pdf", pdf, "application/pdf")}).json()
+        self.assertEqual(new_source["digital"], wrong["digital"])
+        self.assertEqual(new_source["ocr_pages"], [])
+        self.assertEqual(new_source["comparison"][0]["fields"]["rf24"]["status"], "SCAN_MISSING")
+        self.role = "SALES"
+        self.assertEqual(enter(2).status_code, 403)
+
     def test_access_and_ocr_proposals(self):
         state = self.upload().json()
         self.digest = state["source_digest"]

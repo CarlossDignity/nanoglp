@@ -16,7 +16,7 @@ const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments',
   'uploadDraftSampleDocuments', 'deleteDraftSampleDocument', 'discardDraftSampleDocuments',
-  'downloadTiisTestSource', 'reviewTiisTestMark', 'getFm092', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image'];
+  'downloadTiisTestSource', 'reviewTiisTestMark', 'getFm092', 'saveFm092Digital', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image'];
 await build({ stdin: {
   contents: `export { default } from '../src/pages/SampleTracking.jsx';
     export { PreferencesProvider, ThemeLanguageControls } from '../src/state/PreferencesContext.jsx';`,
@@ -95,28 +95,44 @@ test('FM.092 single upload and OCR require checking before import; unknown score
     const empty = { revision: 0, page_count: 0, pages: [], source_digest: null, can_edit: true };
     const loaded = { ...empty, revision: 1, page_count: 1, filename: 'FM.092.pdf', source_digest: 'digest' };
     const proposal = { study_code: 'GLP-A', group: 'G4', rows: [{ animal: 42, lf24: 0, rf24: 1, lf48: null, rf48: 3 }] };
+    const manual = { animal: 42, group: 'G4', lf24: 2, rf24: null, lf48: null, rf48: null };
+    const entered = { revision: 1, rows: [manual] };
     const calls = [];
     ctx.f.request = async (name, args) => {
       calls.push({ name, args });
+      if (name === 'saveFm092Digital') return { data: { ...empty, digital: entered } };
       if (name === 'getFm092') return { data: empty };
-      if (name === 'uploadFm092') return { data: loaded };
+      if (name === 'uploadFm092') return { data: { ...loaded, digital: entered } };
       if (name === 'getFm092Image') return { data: new Blob(['png']) };
-      if (name === 'readFm092') return { data: proposal };
+      if (name === 'readFm092') return { data: { ...proposal, workspace: { ...loaded, digital: entered, revision: 2,
+        comparison: [{ animal: 42, pages: [1], digital_group: 'G4', ocr_group: 'G4', fields: {
+          lf24: { digital: 2, ocr: 0, status: 'MISMATCH' }, rf24: { digital: null, ocr: 1, status: 'DIGITAL_MISSING' },
+          lf48: { digital: null, ocr: null, status: 'UNREADABLE' }, rf48: { digital: null, ocr: 3, status: 'DIGITAL_MISSING' },
+        } }] } } };
       if (name === 'saveFm092') return { data: { ...loaded, revision: 2, pages: [{ ...proposal, page: 1, table: 10 }] } };
       throw Error(name);
     };
     await act(async () => panel.findByType('button').props.onClick());
+    await act(async () => button('Dijital skor gir / düzenle').props.onClick());
+    const entry = panel.findByProps({ 'data-testid': 'fm092-digital' });
+    for (const [label, value] of [['Dijital grup','G4'], ['Dijital hayvan no','42'], ['24 sa sol','2']]) {
+      await act(async () => entry.findByProps({ 'aria-label': label }).props.onChange({ target: { value } }));
+    }
+    await act(async () => button('Dijital kaydı sakla').props.onClick());
+    assert.deepEqual(calls[1].args, [9, {revision: 0, rows: [manual], reason: ''}]);
     const pdf = new Blob(['pdf']);
     await act(async () => panel.findByProps({ type: 'file' }).props.onChange({target: {files: [pdf]}}));
     await act(async () => button('PDF yükle').props.onClick());
     await act(async () => button('Bu sayfayı OCR ile oku').props.onClick());
-    const save = 'Sayfayı taslak tabloya aktar';
+    assert.match(text(panel.findByProps({ 'data-testid': 'fm092-comparison' })), /Fark var/);
+    assert.match(text(entry), /G4422/);
+    const save = 'Form okumasını kaydet';
     assert.ok(button(save).props.disabled);
     await act(async () => panel.findByProps({ type: 'checkbox' }).props.onChange({target: {checked: true}}));
     assert.equal(button(save).props.disabled, false);
     await act(async () => button(save).props.onClick());
-    assert.deepEqual(calls.map(c => c.name), ['getFm092', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092']);
-    assert.deepEqual(calls[4].args, [9, 1, { ...proposal, reason: '', checked_against_source: true, source_digest: 'digest', revision: 1 }]);
+    assert.deepEqual(calls.map(c => c.name), ['getFm092', 'saveFm092Digital', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092']);
+    assert.deepEqual(calls[5].args, [9, 1, { ...proposal, reason: '', checked_against_source: true, source_digest: 'digest', revision: 2 }]);
     assert.match(text(panel.findAllByType('table').at(-1)), /G44201—3/);
   } finally { ctx.view.unmount(); }
 });

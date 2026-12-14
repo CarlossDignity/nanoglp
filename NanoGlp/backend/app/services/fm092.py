@@ -13,7 +13,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
 from app.models.audit_log import AuditLog
-from app.models.sample import SampleFM092, SampleRecord
+from app.models.sample import SampleFM092, SampleFM092Digital, SampleRecord
 from app.models.user import has_role
 from app.services import document_parser as parser, sample_access, sample_requested_tests, sample_service
 from app.services.protocol_registry import SENSITIZATION_CODE
@@ -34,6 +34,17 @@ class Reading(BaseModel):
     rf24: Score | None
     lf48: Score | None
     rf48: Score | None
+
+
+class DigitalReading(Reading):
+    animal: Animal
+    group: Group
+
+
+class DigitalInput(BaseModel):
+    revision: int = Field(ge=0)
+    reason: str = Field(default="", max_length=500)
+    rows: list[DigitalReading] = Field(max_length=2000)
 
 
 class PageReview(BaseModel):
@@ -82,7 +93,8 @@ def state(record):
     if record is None:
         return {"revision": 0, "source_digest": None, "pages": [], "page_count": 0}
     return {"revision": record.revision, "source_digest": record.digest, "filename": record.filename,
-            "page_count": record.page_count, "pages": sorted(record.pages, key=lambda item: item["page"])}
+            "page_count": record.page_count, "pages": sorted(record.pages, key=lambda item: item["page"]),
+            "ocr_pages": record.ocr_pages or []}
 
 
 def check_revision(record, expected):
@@ -129,7 +141,7 @@ def store_source(db, sample, user, filename, content, revision, reason):
     try:
         path.write_bytes(content)
         record.storage_name, record.filename, record.digest = path.name, filename, digest
-        record.page_count, record.pages = count, []
+        record.page_count, record.pages, record.ocr_pages = count, [], []
         commit(db, record, user, before, "FM092_SOURCE", reason)
     except Exception:
         path.unlink(missing_ok=True)
@@ -181,6 +193,99 @@ def propose(record, page, digest):
     if result.form != "FM.092":
         raise HTTPException(422, "Sayfa FM.092 olarak tanınamadı.")
     return result
+
+
+def read_page(db, sample, user, page, digest):
+    record = source_page(db, sample.id, page)
+    reading = propose(record, page, digest)
+    before = state(record)
+    record.ocr_pages = [p for p in record.ocr_pages or [] if p["page"] != page] + [
+        {**reading.model_dump(), "page": page}]
+    commit(db, record, user, before, "FM092_OCR")
+    return {**reading.model_dump(), "workspace": workspace(db, sample)}
+
+
+def digital_state(record):
+    if not record:
+        return {"revision": 0, "study_code": None, "rows": []}
+    return {"revision": record.revision, "study_code": record.study_code, "rows": record.rows}
+
+
+def save_digital(db, sample, user, payload):
+    if sample.study_code_pending:
+        raise HTTPException(422, "Önce resmî çalışma kodu atanmalı.")
+    record = db.get(SampleFM092Digital, sample.id)
+    check_revision(record, payload.revision)
+    rows = [r.model_dump() for r in payload.rows]
+    if len({r["animal"] for r in rows}) != len(rows):
+        raise HTTPException(422, "Bir hayvan için yalnızca bir dijital satır kaydedilebilir.")
+    before = digital_state(record)
+    current = {r["animal"]: r for r in rows}
+    if record:
+        if rows == record.rows and record.study_code == sample.display_study_code:
+            return workspace(db, sample)
+        corrected = record.study_code != sample.display_study_code or any(
+            current.get(r["animal"]) != r for r in record.rows)
+        if corrected and not payload.reason.strip():
+            raise HTTPException(422, "Önceki dijital kaydı düzeltmek veya kaldırmak için gerekçe girin.")
+    else:
+        record = SampleFM092Digital(sample_id=sample.id)
+        db.add(record)
+    record.study_code, record.rows = sample.display_study_code, rows
+    try:
+        db.flush()
+        db.add(AuditLog(user_id=user.id, user_email=user.email, entity_name="SampleFM092Digital",
+                        entity_id=sample.id, action="FM092_DIGITAL", old_values=before,
+                        new_values=digital_state(record), reason=payload.reason.strip() or None))
+        db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        db.rollback()
+        raise HTTPException(409, "Dijital kayıt değişti. Yenileyip tekrar deneyin.") from exc
+    return workspace(db, sample)
+
+
+def workspace(db, sample):
+    source = state(db.get(SampleFM092, sample.id))
+    digital = digital_state(db.get(SampleFM092Digital, sample.id))
+    expected = sample.display_study_code.strip().upper()
+    digital_current = not digital["rows"] or (digital["study_code"] or "").strip().upper() == expected
+    manual = {r["animal"]: r for r in digital["rows"]}
+    scanned = {}
+    issues = []
+    for page in source.get("ocr_pages", []):
+        if sample.study_code_pending or (page.get("study_code") or "").strip().upper() != expected:
+            issues.append({"page": page["page"], "issue": "STUDY_CODE"})
+            continue
+        if not page["group"] or not page["rows"] or any(r["animal"] is None for r in page["rows"]):
+            issues.append({"page": page["page"], "issue": "IDENTITY"})
+        for row in page["rows"]:
+            if row["animal"] is not None:
+                scanned.setdefault(row["animal"], []).append((page, row))
+    comparison = []
+    for animal in sorted(scanned.keys() | manual.keys()):
+        entry = manual.get(animal)
+        candidates = scanned.get(animal, [])
+        sheet, reading = candidates[0] if len(candidates) == 1 else ({}, {})
+        group = sheet.get("group")
+        conflict = bool(candidates and (len(candidates) != 1 or not group or (entry and entry["group"] != group)))
+        fields = {}
+        for key in ("lf24", "rf24", "lf48", "rf48"):
+            left = entry[key] if entry else None
+            right = reading.get(key)
+            if conflict or not digital_current:
+                status = "IDENTITY_CONFLICT"
+            elif not candidates:
+                status = "SCAN_MISSING"
+            elif right is None:
+                status = "UNREADABLE"
+            elif left is None:
+                status = "DIGITAL_MISSING"
+            else:
+                status = "MATCH" if left == right else "MISMATCH"
+            fields[key] = {"digital": left, "ocr": right, "status": status}
+        comparison.append({"animal": animal, "digital_group": entry["group"] if entry else None,
+                           "ocr_group": group, "pages": [p["page"] for p, _ in candidates], "fields": fields})
+    return {**source, "digital": digital, "comparison": comparison, "source_issues": issues}
 
 
 def save_page(db, sample, user, page, review):
