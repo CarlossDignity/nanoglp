@@ -64,7 +64,7 @@ class Suggestion(BaseModel):
     rows: list[Reading]
 
 
-def scoped_sample(db, sample_id, user, write=False):
+def scoped_sample(db, sample_id, user, write=False, *, protocol_code=SENSITIZATION_CODE):
     sample = db.get(SampleRecord, sample_id)
     if not sample:
         raise HTTPException(404, "Numune bulunamadı.")
@@ -84,8 +84,8 @@ def scoped_sample(db, sample_id, user, write=False):
             raise HTTPException(403, "Bu çalışmanın kaynak verilerine erişim yetkiniz yok.")
     _, match = resolve_sample_document_state(db, sample, study)
     code = study.template_code if study else match["matched_template_code"] or match["catalog_template_code"]
-    if code != SENSITIZATION_CODE or sample_requested_tests.is_container_only(db, sample):
-        raise HTTPException(422, "FM.092 için tek bir Sensitizasyon çalışması seçin.")
+    if code != protocol_code or sample_requested_tests.is_container_only(db, sample):
+        raise HTTPException(422, "Bu form için ilgili protokole ait tek bir çalışma seçin.")
     return sample
 
 

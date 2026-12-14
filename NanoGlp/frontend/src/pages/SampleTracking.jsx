@@ -1,5 +1,6 @@
 import AnimalOrder from '../components/AnimalOrder';
 import SampleShipment from '../components/SampleShipment';
+import AcuteStudyForms from '../components/AcuteStudyForms';
 import SensitizationSourceCheck from '../components/SensitizationSourceCheck';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -2074,6 +2075,9 @@ export default function SampleTracking() {
                           }
                         />
                       </dl>
+                      {!detail.request_only && detail.protocol_readiness?.template_code === 'ISO_10993_11_ACUTE' && (
+                        <AcuteStudyForms key={detail.id} sampleId={detail.id} t={t} />
+                      )}
                       {!detail.request_only && detail.protocol_readiness?.template_code === 'ISO_10993_10_SENS' && (
                         <SensitizationSourceCheck key={detail.id} sampleId={detail.id} t={t} />
                       )}

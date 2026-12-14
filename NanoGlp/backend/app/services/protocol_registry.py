@@ -329,6 +329,14 @@ def _unready_spec_for(canonical_code: str, version: str) -> ProtocolSpec:
     )
     if canonical_code == SENSITIZATION_CODE:
         pending_confirmations += SENSITIZATION_PENDING_CONFIRMATIONS
+    elif canonical_code == "ISO_10993_11_ACUTE":
+        caps["acute_sample_workspace"] = True
+        pending_confirmations = (
+            {"key": "acute_schedule", "title": "Çalışmaya özgü takvim",
+             "description": "Referans plan ile katalogdaki uygulama yolu ve günleri farklı. Plan ve kaynak atamaları çalışma bazında doğrulanır.", "owner": "Planlama / ÇY"},
+            {"key": "acute_report", "title": "Rapor tabloları ve yayın onayı",
+             "description": "22.1–22.5 için kaynaklar tanımlandı. Hayvan numarası eşlemesi, gözlem zamanları ve rapor üretim kuralları doğrulanacak.", "owner": "ÇY / QA"},
+        )
 
     return ProtocolSpec(
         template_code=canonical_code,

@@ -12,7 +12,7 @@ const temp = await mkdtemp(join(root, '.report-delivery-'));
 after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'sample-tracking.mjs');
 
-const apiNames = [
+const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'downloadAcuteSource', 'readAcutePage', 'getAcuteImage',
   'getFm092', 'saveFm092Digital', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092',
   'getSamples', 'getSample', 'createSample', 'updateSample', 'deleteSample', 'planSample',
   'sampleWorkflowAction', 'downloadSampleStudyPlan', 'downloadSampleStudyPlanDocx', 'getSampleDocuments',

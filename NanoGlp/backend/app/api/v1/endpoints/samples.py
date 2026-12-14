@@ -23,7 +23,7 @@ from app.models.user import User, UserRole, has_role
 from app.config import settings
 from app.models.document import Document
 from app.services import document_ingest as di
-from app.services import fm092, sample_service as ss
+from app.services import acute_study, fm092, sample_service as ss
 from app.services.sample_tracking_xlsx import build_study_status_workbook
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
@@ -127,6 +127,58 @@ def _get_or_404(db: Session, sample_id: int) -> SampleRecord:
     if not s:
         raise HTTPException(status_code=404, detail="Numune / çalışma kaydı bulunamadı.")
     return s
+
+
+@router.get("/{sample_id}/acute/{form}")
+def acute_workspace(sample_id: int, form: str, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, protocol_code=acute_study.CODE)
+    try:
+        fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
+        writable = True
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        writable = False
+    return {**acute_study.workspace(db, sample, form), "can_edit": writable,
+            "forms": [acute_study.spec(code) for code in acute_study.FORMS]}
+
+
+@router.put("/{sample_id}/acute/{form}/digital")
+def acute_digital(sample_id: int, form: str, payload: acute_study.DigitalInput, db: Session = Depends(get_db),
+                  user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
+    return acute_study.save_digital(db, sample, user, form, payload)
+
+
+@router.post("/{sample_id}/acute/{form}/source")
+def acute_upload(sample_id: int, form: str, file: UploadFile = File(...), revision: int = Form(...),
+                 reason: str = Form("", max_length=500), db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
+    content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    return acute_study.store_file(db, sample, user, form, file.filename, content, revision, reason)
+
+
+@router.get("/{sample_id}/acute/{form}/source")
+def acute_download(sample_id: int, form: str, digest: str, db: Session = Depends(get_db),
+                   user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, protocol_code=acute_study.CODE)
+    record, path = acute_study.source_file(db, sample, form, digest)
+    return FileResponse(path, filename=record.source["name"], headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{sample_id}/acute/{form}/pages/{page}/image")
+def acute_image(sample_id: int, form: str, page: int, digest: str, db: Session = Depends(get_db),
+                user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, protocol_code=acute_study.CODE)
+    record, path = acute_study.source_file(db, sample, form, digest)
+    return Response(acute_study.page_image(record, path, page), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{sample_id}/acute/{form}/pages/{page}/read")
+def acute_ocr(sample_id: int, form: str, page: int, digest: str, db: Session = Depends(get_db),
+              user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
+    return acute_study.read_page(db, sample, user, form, page, digest)
 
 
 @router.get("/{sample_id}/fm092")

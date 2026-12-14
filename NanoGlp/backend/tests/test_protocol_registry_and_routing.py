@@ -162,7 +162,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         acute = resolve_protocol("ISO_10993_11_ACUTE")
         self.assertEqual(
             [item["key"] for item in acute.pending_confirmations],
-            ["protocol_implementation"],
+            ["acute_schedule", "acute_report"],
         )
 
         # Unknown template code raises explicit error (never silently falls back to IC)

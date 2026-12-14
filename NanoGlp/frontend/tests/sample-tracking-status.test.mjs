@@ -12,7 +12,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const temp = await mkdtemp(join(root, '.sample-status-'));
 after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'tracking.mjs');
-const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample', 'assignSampleStudyCode', 'updateSampleRequestCode',
+const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'downloadAcuteSource', 'readAcutePage', 'getAcuteImage','getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample', 'assignSampleStudyCode', 'updateSampleRequestCode',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments',
   'uploadDraftSampleDocuments', 'deleteDraftSampleDocument', 'discardDraftSampleDocuments',
@@ -135,6 +135,33 @@ test('FM.092 single upload and OCR require checking before import; unknown score
     assert.deepEqual(calls[5].args, [9, 1, { ...proposal, reason: '', checked_against_source: true, source_digest: 'digest', revision: 2 }]);
     assert.match(text(panel.findAllByType('table').at(-1)), /G44201—3/);
   } finally { ctx.view.unmount(); }
+});
+
+test('acute sample opens its form workspace and saves digital observations before a scan', async () => {
+  const ctx = await open({sampleFields:{protocol_readiness:{template_code:'ISO_10993_11_ACUTE'}}});
+  try {
+    const panel = ctx.view.root.findByProps({'data-testid':'acute-study-forms'});
+    const fields = ['morning_mortality','evening_mortality'];
+    const base = {form:'FM090',label:'FM.090',section:'22.1',extensions:['pdf'],fields,periods:['D0'],revision:0,
+      source:null,digital:null,readings:{},comparison:[],issues:[]};
+    const calls = [];
+    ctx.f.request = async (name,args) => {
+      calls.push({name,args});
+      if (name === 'getAcuteForm') return {data:{...base,forms:[base],can_edit:true}};
+      if (name === 'saveAcuteDigital') return {data:{...base,revision:1,digital:{rows:args[2].rows}}};
+      throw Error(name);
+    };
+    const button = title => panel.findAllByType('button').find(b => text(b) === title);
+    await act(async()=>panel.findByType('button').props.onClick());
+    await act(async()=>button('Dijital veri gir / düzenle').props.onClick());
+    for(const [key,value] of [['field','morning_mortality'],['period','D0'],['value','Hayır']]){
+      await act(async()=>panel.findByProps({'aria-label':key}).props.onChange({target:{value}}));
+    }
+    await act(async()=>button('Dijital kaydı sakla').props.onClick());
+    assert.deepEqual(calls.map(c=>c.name),['getAcuteForm','saveAcuteDigital']);
+    assert.equal(calls[1].args[2].rows[0].value,'Hayır');
+    assert.equal(ctx.view.root.findAllByProps({'data-testid':'sensitization-source-check'}).length,0);
+  } finally {ctx.view.unmount();}
 });
 
 test('GPMT source check is absent on other tests and aggregate requests', async () => {

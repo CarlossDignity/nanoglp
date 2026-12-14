@@ -352,6 +352,21 @@ export const assignSampleStudyCode = (id, studyCode) =>
 export const updateSampleRequestCode = (id, requestCode) =>
   api.put(`/samples/${id}/request-code`, { request_code: requestCode });
 export const saveFm092Digital = (id, data) => api.put(`/samples/${id}/fm092/digital`, data);
+export const getAcuteForm = (id, form) => api.get(`/samples/${id}/acute/${form}`);
+export const saveAcuteDigital = (id, form, payload) => api.put(`/samples/${id}/acute/${form}/digital`, payload);
+export const uploadAcuteSource = (id, code, file, revision, reason) => {
+  const data = new FormData();
+  data.append('file', file);
+  data.append('revision', revision);
+  data.append('reason', reason);
+  return api.post(`/samples/${id}/acute/${code}/source`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
+};
+export const downloadAcuteSource = (id, form, digest) =>
+  api.get(`/samples/${id}/acute/${form}/source`, { params: { digest }, responseType: 'blob' });
+export const getAcuteImage = (id, page, digest, form) =>
+  api.get(`/samples/${id}/acute/${form}/pages/${page}/image`, { params: { digest }, responseType: 'blob' });
+export const readAcutePage = (id, form, page, digest) =>
+  api.post(`/samples/${id}/acute/${form}/pages/${page}/read`, null, { params: { digest } });
 export const getFm092 = (id) => api.get(`/samples/${id}/fm092`);
 export const uploadFm092 = (id, file, revision, reason) => {
   const form = new FormData();

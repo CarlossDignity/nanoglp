@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import RawSourceImage from './RawSourceImage';
 import { extractError, getFm092, getFm092Image, readFm092, saveFm092, saveFm092Digital, uploadFm092 } from '../services/api';
 
 const columns = [
@@ -78,41 +79,6 @@ function Comparison({ state, select, t }) {
           <td className={field.status === 'MATCH' ? 'text-green-800' : 'text-amber-800'}>{t(...labels[field.status])}</td></tr>;
       }))}</tbody></table></div>}
   </section>;
-}
-
-function SourceImage({ sampleId, page, digest, t }) {
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState(false);
-  const [rotation, setRotation] = useState(0);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    let objectUrl;
-    setError(false);
-    getFm092Image(sampleId, page, digest).then(({ data }) => {
-      if (active) {
-        objectUrl = URL.createObjectURL(data);
-        setUrl(objectUrl);
-      }
-    }).catch(() => { if (active) setError(true); });
-    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [sampleId, page, digest, attempt]);
-  if (error) return <button type="button" className={button} onClick={() => setAttempt(attempt + 1)}>
-    {t('Sayfa görüntüsü alınamadı. Tekrar dene', 'Page image unavailable. Retry')}
-  </button>;
-  if (!url) return <p>{t('Kaynak sayfa yükleniyor…', 'Loading source page…')}</p>;
-  return <div className="space-y-1">
-    <div className="flex gap-3">
-      <a className="underline" href={url} target="_blank" rel="noreferrer">{t('Tam boy aç', 'Open full size')}</a>
-      <button type="button" className={button} onClick={() => setRotation((rotation + 90) % 360)}>
-        {t('Döndür', 'Rotate')}
-      </button>
-    </div>
-    <div className="grid aspect-square max-h-[34rem] place-items-center overflow-hidden bg-slate-100">
-      <img src={url} alt={t('FM.092 kaynak sayfası', 'FM.092 source page')}
-        className="max-h-full max-w-full object-contain" style={{ height: '100%', width: '100%', transform: `rotate(${rotation}deg)` }} />
-    </div>
-  </div>;
 }
 
 export default function SensitizationSourceCheck({ sampleId, t }) {
@@ -216,7 +182,7 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
             onChange={e => { if (discard()) selectPage(state, Number(e.target.value)); }}>
             {Array.from({ length: state.page_count }, (_, i) => <option key={i + 1}>{i + 1}</option>)}
           </select></label>
-          <SourceImage key={`${state.source_digest}-${page}`} sampleId={sampleId} digest={state.source_digest} page={page} t={t} />
+          <RawSourceImage fetchImage={getFm092Image} key={`${state.source_digest}-${page}`} sampleId={sampleId} digest={state.source_digest} page={page} t={t} />
           {editable && <div className="space-y-2">
             <button type="button" className={button} onClick={() => {
               if (!discard()) return;

@@ -12,7 +12,7 @@ const temp = await mkdtemp(join(root, '.tiis-ocr-ui-'));
 after(() => rm(temp, { recursive: true, force: true }));
 
 const trackingEntry = join(temp, 'tracking.mjs');
-const apiNames = [
+const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'downloadAcuteSource', 'readAcutePage', 'getAcuteImage',
   'getFm092', 'saveFm092Digital', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092',
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
