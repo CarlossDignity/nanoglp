@@ -25,6 +25,8 @@ def tracking_permissions(user):
         or (samples_access != "NONE" and is_qa)
     )
     permissions.update(
+        can_assign_study_code=samples_access != "NONE" and (admin or has_role(user, "PLANNING_COORDINATOR")),
+        can_edit_request_code=samples_access != "NONE" and (admin or has_role(user, "PLANNING_COORDINATOR")),
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
         can_confirm_sales_delivery=bool(permissions["can_edit_sales"]),
@@ -147,6 +149,11 @@ def serialize_for_user(db, sample, permissions, **kwargs):
         result["protocol_readiness"] = build_readiness_payload(code) if code in TEMPLATES else None
     if kwargs.get("detailed", True):
         result["sample_permissions"] = {
+            "can_edit_request_code": bool(permissions.get("can_edit_request_code")) and not sample.parent_sample_id,
+            "can_assign_study_code": (
+                bool(permissions.get("can_assign_study_code")) and bool(sample.needs_official_code)
+                and not result["study"] and not result.get("request_only")
+            ),
             "can_edit_draft_report_dates": bool(permissions.get("can_edit_draft_report_dates")),
             "can_confirm_sales_delivery": bool(permissions.get("can_confirm_sales_delivery")),
             "can_confirm_sd_qa_delivery": bool(permissions.get("can_confirm_sd_qa_delivery")),

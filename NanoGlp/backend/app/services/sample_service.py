@@ -1135,34 +1135,59 @@ def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
     }
 
 
+def compute_next_request_code(db: Session) -> str:
+    """Allocate the next sequential TLP{YEAR}-{NNN} request code for the facility year."""
+    year = str(facility_today().year)
+    prefix = f"TLP{year}-"
+    tlp_max = 0
+    all_codes: List[str] = [
+        code for row in db.query(SampleRecord.study_code, SampleRecord.intake_request_code).all()
+        for code in row if code
+    ]
+    all_codes.extend(
+        code for row in db.query(Study.study_code, Study.request_study_code).all()
+        for code in row if code
+    )
+    for raw in all_codes:
+        c = str(raw).strip().upper()
+        if c.startswith(prefix) and c[len(prefix):].isdigit():
+            tlp_max = max(tlp_max, int(c[len(prefix):]))
+    return f"{prefix}{tlp_max + 1:03d}"
+
+
 def compute_next_study_codes(db: Session) -> Dict[str, str]:
-    """
-    Mevcut GLP2026-xxx ve NGLP-2026-xxx kayıtlarına göre sıradaki boş çalışma kodunu hesaplar
-    (boş veritabanında GLP2026-001 ve NGLP-2026-001 döner; > 150 olan test kalıntılarını yoksayar).
-    """
+    """Allocate within the existing GLP and non-GLP request series for the facility year."""
+    year = str(facility_today().year)
+    glp_prefix = f"GLP{year}-"
     glp_max = 0
     nglp_max = 0
     all_codes: List[str] = [r.study_code for r in db.query(SampleRecord.study_code).all() if r.study_code]
     all_codes.extend(r.study_code for r in db.query(Study.study_code).all() if r.study_code)
     for raw in all_codes:
         c = str(raw).strip().upper()
-        if c.startswith("GLP2026-"):
-            tail = c.split("GLP2026-", 1)[1]
-            m = re.match(r"^(\d{1,3})$", tail)
-            if m:
-                n = int(m.group(1))
-                if 1 <= n <= 999 and n > glp_max:
-                    glp_max = n
-        elif "NGLP" in c and "2026" in c:
-            after_yr = c.split("2026", 1)[1]
-            for m_num in re.findall(r"\d{1,3}", after_yr):
-                n = int(m_num)
-                if 1 <= n <= 999 and n > nglp_max:
-                    nglp_max = n
+        if c.startswith(glp_prefix) and c[len(glp_prefix):].isdigit():
+            glp_max = max(glp_max, int(c[len(glp_prefix):]))
+        elif "NGLP" in c and year in c:
+            for suffix in re.findall(r"\d+", c.split(year, 1)[1]):
+                nglp_max = max(nglp_max, int(suffix))
     return {
-        "next_glp_code": f"GLP2026-{glp_max + 1:03d}",
-        "next_non_glp_code": f"NGLP-2026-{nglp_max + 1:03d}",
+        "next_glp_code": f"{glp_prefix}{glp_max + 1:03d}",
+        "next_non_glp_code": f"NGLP-{year}-{nglp_max + 1:03d}",
     }
+
+
+def require_official_study_code(sample: SampleRecord) -> None:
+    if sample.study_code_pending:
+        raise PermissionError("Önce Test Birim Yöneticisi çalışma kodunu atamalıdır.")
+
+
+def _sample_created_on(sample: SampleRecord) -> Optional[str]:
+    created_at = sample.created_at
+    if created_at is None:
+        return None
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    return created_at.astimezone(FACILITY_TZ).date().isoformat()
 
 
 def build_stepper(
@@ -1531,6 +1556,10 @@ def serialize_sample(
         "test_laboratory": s.test_laboratory,
         "study_code": s.study_code,
         "display_study_code": s.display_study_code,
+        "request_code": s.request_code,
+        "official_study_code": s.official_study_code or (None if s.needs_official_code else s.display_study_code),
+        "study_code_pending": s.study_code_pending,
+        "created_on": _sample_created_on(s),
         "parent_sample_id": s.parent_sample_id,
         "template_code": s.template_code,
         "template_version": resolved_proto_ver or (proto_readiness["template_version"] if proto_readiness else None),
@@ -1590,6 +1619,7 @@ def serialize_sample(
                 "id": study.id,
                 "status": study.status.value,
                 "has_schedule": has_schedule,
+                "export_study_code": study.export_study_code,
                 "template_code": study.template_code,
                 "template_version": study.template_version,
             }
@@ -1696,9 +1726,15 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
     ordered = [{"name": n, "open_count": sd_counts.get(n, 0)} for n in preferred]
     ordered += [{"name": n, "open_count": c} for n, c in sd_counts.items() if n not in preferred]
 
+    year = str(facility_today().year)
+    tlp_prefix = f"TLP{year}-"
+    tlp_max = 0
     glp_max = 0
     nglp_max = 0
     for i in items:
+        req = str(i.get("request_code") or i.get("study_code") or "").strip().upper()
+        if req.startswith(tlp_prefix) and req[len(tlp_prefix):].isdigit():
+            tlp_max = max(tlp_max, int(req[len(tlp_prefix):]))
         c = str(i.get("study_code") or "").strip().upper()
         if c.startswith("GLP2026-"):
             tail = c.split("GLP2026-", 1)[1]
@@ -1739,6 +1775,7 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
         "glp_count": sum(1 for i in items if (i.get("glp_type") or "GLP") == "GLP"),
         "non_glp_count": sum(1 for i in items if (i.get("glp_type") or "GLP") == "NON-GLP"),
         "total": len(items),
+        "next_request_code": f"{tlp_prefix}{tlp_max + 1:03d}",
         "next_glp_code": f"GLP2026-{glp_max + 1:03d}",
         "next_non_glp_code": f"NGLP-2026-{nglp_max + 1:03d}",
         "by_study_director": ordered,
@@ -1895,6 +1932,7 @@ def plan_sample(
 ) -> Dict[str, Any]:
     from app.services.scheduling_engine import ensure_no_execution_for_full_replan, schedule_new_study
 
+    require_official_study_code(sample)
     study = find_study(db, sample.study_code)
     if study is not None:
         ensure_no_execution_for_full_replan(db, study)
@@ -1958,7 +1996,8 @@ def plan_sample(
     if study is None:
         study = Study(
             study_code=sample.study_code,
-            request_study_code=sample.display_study_code if sample.parent_sample_id else None,
+            request_study_code=sample.request_code if sample.parent_sample_id or sample.needs_official_code else None,
+            official_study_code=sample.official_study_code,
             study_director_id=sd.id, status=StudyStatus.DRAFT, **fields,
         )
         study.dossier_metadata = {"raw_data_mode": "DUAL_ENTRY"}

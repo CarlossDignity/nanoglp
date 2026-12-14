@@ -1,4 +1,5 @@
 import AnimalOrder from '../components/AnimalOrder';
+import SampleShipment from '../components/SampleShipment';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Calendar, Check, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, X } from 'lucide-react';
@@ -92,13 +93,135 @@ const Dot = ({ cls }) => <span className={`inline-block w-1.5 h-1.5 rounded-full
 const inputCls =
   'w-full border border-slate-300 rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-50';
 
+const ghostBtn =
+  'inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white rounded px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap';
+
 const blankToNull = (v) => (v === '' || v === undefined ? null : v);
 
 
 const DOC_ACCEPT = ['pdf', 'png', 'jpg', 'jpeg', 'xlsx', 'txt', 'csv'];
 
+function ShipmentDetails({ sample, t }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-semibold text-blue-800">
+        {t('Satış ve sevkiyat işlemleri', 'Sales and shipment actions')}
+      </summary>
+      {open && <div className="mt-3"><SampleShipment sample={sample} t={t} /></div>}
+    </details>
+  );
+}
 
-function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff, onApplyDiff }) {
+function RequestCodeEditor({ sample, t, onSaved }) {
+  const [code, setCode] = useState(sample.request_code || '');
+  const [savingCode, setSavingCode] = useState(false);
+  const [error, setError] = useState('');
+  const canEdit = Boolean(sample.sample_permissions?.can_edit_request_code) && !sample.parent_sample_id;
+
+  useEffect(() => {
+    setCode(sample.request_code || '');
+  }, [sample.id, sample.request_code]);
+
+  async function save(event) {
+    event.preventDefault();
+    setSavingCode(true);
+    setError('');
+    try {
+      const { data } = await sampleApi.updateSampleRequestCode(sample.id, code.trim());
+      setCode(data.request_code || '');
+      onSaved(data);
+    } catch (err) {
+      setError(extractError(err, t('Talep kodu kaydedilemedi.', 'Could not save the request code.')));
+    } finally {
+      setSavingCode(false);
+    }
+  }
+
+  if (!canEdit || !sample.request_code) return null;
+  return (
+    <Section title={t('Talep kodu', 'Request code')}>
+      <form onSubmit={save} className="flex flex-wrap items-end gap-2">
+        <label className="space-y-1 text-xs text-slate-600">
+          <span>{t('Talep kodu (ör. TLP2026-095)', 'Request code (e.g. TLP2026-095)')}</span>
+          <input className={`${inputCls} font-mono`} value={code} maxLength={100}
+            onChange={(event) => setCode(event.target.value.toUpperCase())} required />
+        </label>
+        <button type="submit" className={ghostBtn}
+          disabled={savingCode || !code.trim() || code.trim() === sample.request_code}>
+          {t('Talep kodunu kaydet', 'Save request code')}
+        </button>
+      </form>
+      <p className="mt-2 text-xs text-slate-500">
+        {t('Yalnızca listede görüntüleme ve filtreleme içindir; resmî çalışma kodunu ve belge çıktılarını değiştirmez.',
+          'Used only for list display and filtering; does not change the official study code or document outputs.')}
+      </p>
+      {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
+    </Section>
+  );
+}
+
+function StudyCodeAssignment({ sample, t, onSaved }) {
+  const [code, setCode] = useState(sample.official_study_code || '');
+  const [savingCode, setSavingCode] = useState(false);
+  const [error, setError] = useState('');
+  const canAssign = Boolean(sample.sample_permissions?.can_assign_study_code);
+
+  async function save(event) {
+    event.preventDefault();
+    setSavingCode(true);
+    setError('');
+    try {
+      const { data } = await sampleApi.assignSampleStudyCode(sample.id, code.trim());
+      setCode(data.official_study_code);
+      onSaved(data);
+    } catch (err) {
+      setError(extractError(err, t('Çalışma kodu kaydedilemedi.', 'Could not save the study code.')));
+    } finally {
+      setSavingCode(false);
+    }
+  }
+
+  if (!sample.request_code || sample.request_only) return null;
+  return (
+    <Section title={t('Çalışma kodu', 'Study code')}>
+      {canAssign ? (
+        <form onSubmit={save} className="flex flex-wrap items-end gap-2">
+          <label className="space-y-1 text-xs text-slate-600">
+            <span>{t('Resmî çalışma kodu', 'Official study code')}</span>
+            <input className={`${inputCls} font-mono`} value={code} maxLength={100}
+              onChange={(event) => setCode(event.target.value.toUpperCase())} required />
+          </label>
+          <button type="submit" className={ghostBtn}
+            disabled={savingCode || !code.trim() || code.trim() === sample.official_study_code}>
+            {t('Çalışma kodunu kaydet', 'Save study code')}
+          </button>
+        </form>
+      ) : <p className="font-mono text-xs text-slate-800">{sample.official_study_code || '—'}</p>}
+      {sample.study_code_pending && <p className="mt-2 text-xs text-amber-800">
+        {t('Planlama ve belge üretimi için Test Birim Yöneticisi çalışma kodunu atamalıdır.',
+          'The Test Unit Manager must assign a study code before planning and document generation.')}
+      </p>}
+      {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
+    </Section>
+  );
+}
+
+
+function DocUpload({
+  busy,
+  onFiles,
+  compact = false,
+  result,
+  docs,
+  canApplyDiff,
+  onApplyDiff,
+  draftMode = false,
+  draftResult = null,
+  onRemoveDraftFile = null,
+  draftConflicts = [],
+  onApplyDraftConflict = null,
+}) {
   const { t } = usePreferences();
   const inputRef = useRef(null);
   const [drag, setDrag] = useState(false);
@@ -107,7 +230,7 @@ function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff,
     if (files.length) onFiles(files);
   };
   return (
-    <div className={compact ? 'mb-4' : 'px-6 py-4 border-b border-slate-200 bg-slate-50/60'}>
+    <div className={compact || draftMode ? 'mb-4' : 'px-6 py-4 border-b border-slate-200 bg-slate-50/60'}>
       <input
         ref={inputRef}
         type="file"
@@ -139,8 +262,9 @@ function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff,
             {compact ? 'Belgeden Doldur (TIIS / CoA / FM.083 PDF)' : 'Çalışma Belgelerini (TIIS / CoA / FM.083 PDF) Yükle & Otomatik Doldur'}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF'ten okunarak
-            çalışma kaydına yazılır. Dosyaları buraya sürükleyin veya seçin.
+            {draftMode
+              ? "Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF'ten okunarak form alanlarına aktarılır. Dosyaları buraya sürükleyin veya seçin; Kaydet ile kayıt ve belgeler birlikte kaydedilir."
+              : "Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF'ten okunarak çalışma kaydına yazılır. Dosyaları buraya sürükleyin veya seçin."}
           </p>
         </div>
         <button
@@ -153,6 +277,101 @@ function DocUpload({ busy, onFiles, compact = false, result, docs, canApplyDiff,
           {busy ? 'Vision OCR okuyor…' : 'PDF Seç'}
         </button>
       </div>
+
+      {draftMode && draftResult && (draftResult.documents?.length > 0) && (
+        <div className="mt-3 border border-slate-200 bg-white rounded-lg text-xs divide-y divide-slate-100">
+          {draftResult.documents.map((d) => (
+            <div key={`${d.filename}-${d.file_id}`} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 min-w-0">
+                <span className={`w-1.5 h-1.5 rounded-full ${d.ok ? 'bg-emerald-500' : 'bg-red-500'}`} />
+                <span className="font-mono text-slate-900">{d.filename}</span>
+                {d.ok ? <span className="text-slate-500">{d.category_label || 'GLP belgesi'}</span> : <span className="text-red-700">{d.error}</span>}
+              </div>
+              {onRemoveDraftFile && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRemoveDraftFile(d.file_id)}
+                  className="text-[11px] text-slate-500 hover:text-red-700 disabled:opacity-40"
+                >
+                  {t('Kaldır', 'Remove')}
+                </button>
+              )}
+            </div>
+          ))}
+          {draftResult.extracted_fields?.length > 0 && (
+            <div className="px-3 py-2">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-1">
+                {t('Belgeden okunan alanlar', 'Fields read from documents')}
+              </p>
+              <ul className="space-y-0.5">
+                {draftResult.extracted_fields.map((item) => (
+                  <li key={`${item.field}-${item.source_filename || ''}`} className="flex flex-wrap items-center gap-x-2 text-slate-700">
+                    <span className="text-slate-500">{item.label}:</span>
+                    <span className="font-mono text-slate-900">{String(item.value)}</span>
+                    {item.source_filename && <span className="text-[11px] text-slate-400">← {item.source_filename}</span>}
+                    {item.section === 'trm' && (
+                      <span className="text-[10px] rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-slate-500">
+                        {t('Kaydet ile eklenecek', 'Attached on save')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {draftResult.requested_tests?.length > 0 && (
+            <div className="px-3 py-2">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-1">
+                {t('Belgeden okunan testler')} ({draftResult.requested_tests.length})
+              </p>
+              <ul className="space-y-0.5">
+                {draftResult.requested_tests.map((rt, idx) => (
+                  <li key={`${rt.display_label || idx}-${idx}`} className="flex flex-wrap items-center gap-x-2 text-slate-700">
+                    <span className="font-medium text-slate-900">{rt.display_label || rt.name}</span>
+                    {rt.source_page && <span className="font-mono text-[10px] text-slate-400">Sayfa {rt.source_page}</span>}
+                    {rt.mark_status === 'UNCLEAR' && (
+                      <span className="text-[10px] font-semibold text-orange-700">İşaret okunamadı · Teyit bekliyor</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {draftConflicts?.length > 0 && (
+            <div className="px-3 py-2">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-amber-700 mb-1">
+                {t('Formdaki manuel değer korundu — belge farklı', 'Manual form value kept — document differs')}
+              </p>
+              <ul className="space-y-1">
+                {draftConflicts.map((c) => (
+                  <li key={c.field} className="flex flex-wrap items-center gap-x-2 text-slate-700">
+                    <span className="text-slate-500">{c.label}:</span>
+                    <span className="font-mono">{String(c.current)}</span>
+                    <span className="text-slate-400">→ belge:</span>
+                    <span className="font-mono text-slate-900">{String(c.document_value)}</span>
+                    {onApplyDraftConflict && (
+                      <button type="button" onClick={() => onApplyDraftConflict(c)} className="text-blue-700 hover:underline">
+                        Belgedeki değeri uygula
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {draftResult.ok_count > 0 && !(draftResult.extracted_fields?.length) && !(draftResult.requested_tests?.length) && (
+            <p className="px-3 py-2 text-slate-500">
+              {t('Belgelerden otomatik doldurulacak yapılandırılmış alan okunamadı; Kaydet ile belgeler yine de kayda eklenecektir.',
+                'No structured fields were extracted; documents will still be attached on save.')}
+            </p>
+          )}
+          <p className="px-3 py-2 text-[11px] text-slate-500 bg-slate-50/70">
+            {t('Doldurulan alanları aşağıda kontrol edip düzenleyebilirsiniz; Kaydet’e bastığınızda kayıt ve belgeler birlikte kaydedilir.',
+              'Review and edit the filled fields below; clicking Save stores the record and documents together.')}
+          </p>
+        </div>
+      )}
 
       {!compact && docs?.length > 0 && !result && (
         <ul className="mt-2.5 space-y-1">
@@ -317,6 +536,9 @@ export default function SampleTracking() {
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState({});
   const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' });
+  const [openedFrom, setOpenedFrom] = useState('');
+  const [openedTo, setOpenedTo] = useState('');
+  const [openedSort, setOpenedSort] = useState('');
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
   const [detail, setDetail] = useState(null);
@@ -331,6 +553,9 @@ export default function SampleTracking() {
   const [docBusy, setDocBusy] = useState(false);
   const [docResult, setDocResult] = useState(null);
   const [docList, setDocList] = useState([]);
+  const [draftDocToken, setDraftDocToken] = useState(null);
+  const [draftDocResult, setDraftDocResult] = useState(null);
+  const [draftDocConflicts, setDraftDocConflicts] = useState([]);
 
   const perms = data?.permissions || {};
 
@@ -353,7 +578,14 @@ export default function SampleTracking() {
   const setBusyKey = (k, v) => setBusy((b) => ({ ...b, [k]: v }));
 
   /* ---------------- Liste hesapları ---------------- */
-  const items = data?.items || [];
+  const allItems = data?.items;
+  const items = useMemo(() => {
+    const rows = allItems || [];
+    if (!openedFrom && !openedTo) return rows;
+    return rows.filter((row) => row.created_on
+      && (!openedFrom || row.created_on >= openedFrom)
+      && (!openedTo || row.created_on <= openedTo));
+  }, [allItems, openedFrom, openedTo]);
   const summary = data?.summary;
 
   const matchesSubPhase = (i, subPhase) => {
@@ -372,7 +604,9 @@ export default function SampleTracking() {
     if (!q) return true;
     const testNames = trackingTestNames(i);
     return [
-      i.study_code,
+      i.request_code || i.study_code,
+      i.official_study_code,
+      ...(i.test_records || []).map((test) => test.official_study_code),
       i.requested_analysis,
       ...testNames,
       ...testNames.map((name) => t(name)),
@@ -474,15 +708,20 @@ export default function SampleTracking() {
   const filtered = useMemo(() => {
     return applyFilter(items, filter)
       .sort((a, b) => {
+        if (openedSort) {
+          if (!a.created_on || !b.created_on) return Number(!a.created_on) - Number(!b.created_on);
+          const byDate = a.created_on.localeCompare(b.created_on) || a.id - b.id;
+          return openedSort === 'oldest' ? byDate : -byDate;
+        }
         if ((a.glp_type || 'GLP') !== (b.glp_type || 'GLP')) {
           return (a.glp_type || 'GLP') === 'GLP' ? -1 : 1;
         }
         if (a.serial_no != null && b.serial_no != null && a.serial_no !== b.serial_no) {
           return a.serial_no - b.serial_no;
         }
-        return STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || b.study_code.localeCompare(a.study_code);
+        return STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || (b.request_code || b.study_code).localeCompare(a.request_code || a.study_code);
       });
-  }, [items, applyFilter, filter]);
+  }, [items, applyFilter, filter, openedSort]);
 
   const typeUniverse = useMemo(
     () =>
@@ -505,16 +744,26 @@ export default function SampleTracking() {
 
   useEffect(() => {
     const code = location.state?.highlightStudyCode;
-    if (!code || !items.length) return;
-    const match = items.find((i) => i.study_code === code);
+    if (!code || !allItems?.length) return;
+    const match = allItems.find((i) => i.study_code === code || i.official_study_code === code);
     if (match) {
       setFilter((f) => ({ ...f, q: code }));
       openDrawer(match.id);
     }
-  }, [location.state?.highlightStudyCode, items.length]);
+  }, [location.state?.highlightStudyCode, allItems?.length]);
 
   /* ---------------- Çekmece ---------------- */
+  const discardPendingDraft = (token = draftDocToken) => {
+    if (token && typeof sampleApi.discardDraftSampleDocuments === 'function') {
+      Promise.resolve(sampleApi.discardDraftSampleDocuments(token)).catch(() => {});
+    }
+    setDraftDocToken(null);
+    setDraftDocResult(null);
+    setDraftDocConflicts([]);
+  };
+
   const openDrawer = async (id) => {
+    discardPendingDraft();
     setPlanStartDate('');
     setDrawerId(id);
     setEditing(null);
@@ -529,7 +778,6 @@ export default function SampleTracking() {
       setDetail({ contacts: [], related: [], workflow: [], dates: {}, status: 'EXPECTED' });
       setEditing('sales');
       setForm({
-        study_code: summary?.next_glp_code || 'GLP2026-001',
         glp_type: 'GLP',
         contacts: [{ name: '', email: '' }],
       });
@@ -547,6 +795,7 @@ export default function SampleTracking() {
   };
 
   const closeDrawer = () => {
+    discardPendingDraft();
     setDrawerId(null);
     setDetail(null);
     setEditing(null);
@@ -702,14 +951,24 @@ export default function SampleTracking() {
       }
 
       if (drawerId === 'new') {
-        const code = (form.study_code || '').trim();
-        if (!code) {
-          setDrawerError('Çalışma kodu (GLP No) zorunludur.');
-          setSaving(false);
-          return;
-        }
-        const res = await createSample({ ...payload, study_code: code });
-        setNotice(`${res.data.study_code} kaydı oluşturuldu.`);
+        const createPayload = {
+          ...payload,
+          glp_type: form.glp_type || 'GLP',
+          ...(draftDocToken ? { draft_token: draftDocToken } : {}),
+        };
+        const res = await createSample(createPayload);
+        const attachRes = res.data.draft_documents_result || null;
+        setDraftDocToken(null);
+        setDraftDocResult(null);
+        setDraftDocConflicts([]);
+        setDocResult(attachRes);
+        setDocList(attachRes?.documents || []);
+        const attachedCount = attachRes?.documents?.length || 0;
+        setNotice(
+          attachedCount
+            ? `${res.data.request_code || res.data.study_code} talebi oluşturuldu (${attachedCount} belge eklendi).`
+            : `${res.data.request_code || res.data.study_code} talebi oluşturuldu.`
+        );
         await load();
         setDrawerId(res.data.id);
         setDetail(res.data);
@@ -731,6 +990,92 @@ export default function SampleTracking() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const DRAFT_FIELD_LABELS = {
+    requested_analysis: 'Talep edilen analiz',
+    test_item_name: 'Test maddesinin adı',
+    sponsor_name: 'Sponsor',
+  };
+
+  const mergeDraftSuggestions = (suggested, currentForm) => {
+    const nextForm = { ...currentForm };
+    const conflicts = [];
+    for (const [key, label] of Object.entries(DRAFT_FIELD_LABELS)) {
+      const incoming = suggested?.[key];
+      if (!incoming || !String(incoming).trim()) continue;
+      const current = String(currentForm?.[key] || '').trim();
+      const normalizedIncoming = String(incoming).trim();
+      if (!current) {
+        nextForm[key] = normalizedIncoming;
+      } else if (current.toLowerCase() !== normalizedIncoming.toLowerCase()) {
+        conflicts.push({ field: key, label, current, document_value: normalizedIncoming });
+      }
+    }
+    if (Array.isArray(suggested?.contacts) && suggested.contacts.length > 0) {
+      const hasTypedContact = (currentForm?.contacts || []).some(
+        (c) => (c.name || '').trim() || (c.email || '').trim()
+      );
+      if (!hasTypedContact) {
+        nextForm.contacts = suggested.contacts.map((c) => ({
+          name: c.name || '',
+          email: c.email || '',
+        }));
+      }
+    }
+    return { nextForm, conflicts };
+  };
+
+  const handleDraftDocFiles = async (files) => {
+    const bad = files.filter((f) => !DOC_ACCEPT.includes((f.name.split('.').pop() || '').toLowerCase()));
+    if (bad.length) {
+      setDrawerError(`Desteklenmeyen dosya türü: ${bad.map((b) => b.name).join(', ')} (PDF, PNG, JPG, XLSX, TXT, CSV).`);
+      return;
+    }
+    setDocBusy(true);
+    setDrawerError(null);
+    try {
+      const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken);
+      const dataOut = res.data || {};
+      setDraftDocToken(dataOut.draft_token || null);
+      setDraftDocResult(dataOut);
+      const { nextForm, conflicts } = mergeDraftSuggestions(dataOut.suggested_fields || {}, form);
+      setForm(nextForm);
+      setDraftDocConflicts(conflicts);
+      setNotice(
+        `Yeni kayıt önizlemesi: ${dataOut.ok_count || 0} belge okundu` +
+          (dataOut.extracted_fields?.length ? `, ${dataOut.extracted_fields.length} alan çıkarıldı` : '') +
+          (dataOut.failed_count ? `, ${dataOut.failed_count} belge okunamadı.` : '. Alanları kontrol edip Kaydet’e basın.')
+      );
+    } catch (err) {
+      setDrawerError(extractError(err, 'Belgeler okunamadı.'));
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  const handleRemoveDraftFile = async (fileId) => {
+    if (!draftDocToken) return;
+    setDocBusy(true);
+    setDrawerError(null);
+    try {
+      const res = await sampleApi.deleteDraftSampleDocument(draftDocToken, fileId);
+      const dataOut = res.data || {};
+      setDraftDocToken(dataOut.draft_token || null);
+      setDraftDocResult(dataOut.documents?.length ? dataOut : null);
+      if (!dataOut.documents?.length) {
+        setDraftDocConflicts([]);
+      }
+    } catch (err) {
+      setDrawerError(extractError(err, 'Belge taslaktan kaldırılamadı.'));
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  const applyDraftConflict = (conflict) => {
+    setForm((prev) => ({ ...prev, [conflict.field]: conflict.document_value }));
+    setDraftDocConflicts((prev) => prev.filter((item) => item.field !== conflict.field));
   };
 
   const handleDocFiles = async (files) => {
@@ -849,7 +1194,7 @@ export default function SampleTracking() {
   const handleWorkflowOrPlan = async (row) => {
     setError(null);
     setNotice(null);
-    if (row.request_only) {
+    if (row.request_only || row.study_code_pending) {
       await openDrawer(row.id);
       return;
     }
@@ -871,9 +1216,9 @@ export default function SampleTracking() {
     setError(null);
     setBusyKey(`docx-${row.id}`, true);
     try {
-      const filenameCode = row.parent_sample_id
+      const filenameCode = row.study?.export_study_code || (row.parent_sample_id
         ? `${row.display_study_code}_${row.template_code}_${row.study?.id || row.id}`
-        : row.study_code;
+        : row.official_study_code || row.study_code);
       await downloadSampleStudyPlan(row.id, filenameCode);
       await load();
     } catch (err) {
@@ -921,8 +1266,6 @@ export default function SampleTracking() {
   };
 
   /* ---------------- Render ---------------- */
-  const ghostBtn =
-    'inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white rounded px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap';
   const solidBtn =
     'inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 rounded px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap';
 
@@ -1191,12 +1534,37 @@ export default function SampleTracking() {
         )}
       </div>
 
+      <div className="mb-3 flex flex-wrap items-end gap-3 text-xs">
+        <label className="space-y-1">
+          <span>{t('Açılış tarihi başlangıç', 'Opened from')}</span>
+          <input type="date" className={inputCls} value={openedFrom} max={openedTo || undefined}
+            onChange={(event) => setOpenedFrom(event.target.value)} />
+        </label>
+        <label className="space-y-1">
+          <span>{t('Açılış tarihi bitiş', 'Opened through')}</span>
+          <input type="date" className={inputCls} value={openedTo} min={openedFrom || undefined}
+            onChange={(event) => setOpenedTo(event.target.value)} />
+        </label>
+        <label className="space-y-1">
+          <span>{t('Sıralama', 'Sort by')}</span>
+          <select className={inputCls} value={openedSort} onChange={(event) => setOpenedSort(event.target.value)}>
+            <option value="">{t('Varsayılan sıra', 'Default order')}</option>
+            <option value="newest">{t('Açılış tarihi · Yeniden eskiye', 'Opened · Newest first')}</option>
+            <option value="oldest">{t('Açılış tarihi · Eskiden yeniye', 'Opened · Oldest first')}</option>
+          </select>
+        </label>
+        {(openedFrom || openedTo) && <LinkBtn onClick={() => { setOpenedFrom(''); setOpenedTo(''); }}>
+          {t('Tarih filtresini temizle', 'Clear date filter')}
+        </LinkBtn>}
+      </div>
+
       {/* Tablo */}
       <div className="border border-slate-200 bg-white rounded-lg overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50/60">
             <tr>
-              <th className="text-left px-4 py-2.5 font-medium">Çalışma</th>
+              <th className="text-left px-4 py-2.5 font-medium">{t('Talep / Çalışma', 'Request / Study')}</th>
+              <th className="text-left px-3 py-2.5 font-medium">{t('Açılış tarihi', 'Opened on')}</th>
               <th className="text-left px-3 py-2.5 font-medium">Test maddesi / Sponsor</th>
               <th className="text-left px-3 py-2.5 font-medium">Numune</th>
               <th className="text-left px-3 py-2.5 font-medium">Çalışma Yöneticisi</th>
@@ -1209,13 +1577,13 @@ export default function SampleTracking() {
           <tbody className="divide-y divide-slate-100">
             {loading ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
                   Yükleniyor…
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
                   Filtreye uyan numune / çalışma kaydı yok.
                 </td>
               </tr>
@@ -1231,7 +1599,7 @@ export default function SampleTracking() {
                         {r.serial_no != null && (
                           <span className="font-mono text-[10px] text-slate-400 tabular-nums">#{r.serial_no}</span>
                         )}
-                        <span className="font-mono text-[12px] font-semibold text-slate-900">{r.study_code}</span>
+                        <span className="font-mono text-[12px] font-semibold text-slate-900">{r.request_code || r.study_code}</span>
                         {(r.glp_type || 'GLP') === 'NON-GLP' && (
                           <span className="border border-slate-300 bg-slate-50 rounded px-1 py-0.5 text-[10px] font-mono text-slate-600">
                             NON-GLP
@@ -1243,6 +1611,12 @@ export default function SampleTracking() {
                           </span>
                         )}
                       </div>
+                      {r.official_study_code && r.official_study_code !== r.request_code && (
+                        <p className="mt-0.5 text-xs text-slate-700">{t('Çalışma', 'Study')} · <span className="font-mono">{r.official_study_code}</span></p>
+                      )}
+                      {r.study_code_pending && !r.request_only && <p className="mt-0.5 text-xs text-amber-800">
+                        {t('Çalışma kodu bekleniyor', 'Awaiting study code')}
+                      </p>}
                       <div className="mt-0.5 max-w-[230px] space-y-0.5 text-slate-500">
                         {testNames.length ? testNames.map((name) => (
                           <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
@@ -1251,6 +1625,7 @@ export default function SampleTracking() {
                         )) : <p>—</p>}
                       </div>
                     </td>
+                    <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
                     <td className="px-3 py-2.5 align-top">
                       <p className="text-slate-900">{r.test_item_name || '—'}</p>
                       <p className="text-slate-500 mt-0.5">{r.sponsor_name || '—'}</p>
@@ -1444,7 +1819,15 @@ export default function SampleTracking() {
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-semibold text-slate-900">{detail?.display_study_code || detail?.study_code}</span>
+                      <span className="font-mono text-sm font-semibold text-slate-900">{detail?.request_code || detail?.display_study_code || detail?.study_code}</span>
+                      {detail?.official_study_code && detail.official_study_code !== (detail.request_code || detail.study_code) && (
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-700">
+                          {t('Çalışma', 'Study')} · {detail.official_study_code}
+                        </span>
+                      )}
+                      {detail?.created_on && <span className="text-xs text-slate-500">
+                        {t('Açılış', 'Opened')} · {fmtD(detail.created_on)}
+                      </span>}
                       {detail?.status && (
                         <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
                           <Dot cls={STATUS_META[detail.status].dot} />
@@ -1548,17 +1931,6 @@ export default function SampleTracking() {
                 <p className="p-8 text-center text-xs text-slate-400">Yükleniyor…</p>
               ) : (
                 <>
-                  {drawerId !== 'new' && !detail.parent_sample_id && perms.can_upload_documents && (
-                    <DocUpload
-                      busy={docBusy}
-                      onFiles={handleDocFiles}
-                      result={docResult}
-                      docs={docList}
-                      canApplyDiff={canApplyDiff}
-                      onApplyDiff={applyDiff}
-                    />
-                  )}
-
                   {detail.parent_sample_id && (
                     <Section title={detail.requested_test_label}>
                       <LinkBtn onClick={() => openDrawer(detail.parent_sample_id)}>Ana numune kaydına dön</LinkBtn>
@@ -1579,7 +1951,9 @@ export default function SampleTracking() {
                           className="mb-2 flex w-full items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50"
                           onClick={() => openDrawer(test.id)}
                         >
-                          <span className="font-semibold">{test.requested_test_label}</span>
+                          <span className="font-semibold">
+                            {test.requested_test_label}{test.official_study_code ? ` · ${test.official_study_code}` : ''}
+                          </span>
                           <span className="text-slate-600">
                             {test.template_resolution?.status === 'TEMPLATE_NOT_READY' ? 'Planlama şablonu hazır değil' : test.status_label}
                           </span>
@@ -1702,17 +2076,17 @@ export default function SampleTracking() {
                     </Section>
                   )}
 
-                  {/* a) Satış bilgileri */}
+                  {/* a) Satış ve sevkiyat */}
                   {(drawerId === 'new' || (!detail.parent_sample_id && perms.can_view_sales)) && (
                   <Section
-                    title="a) Satış Bilgileri"
-                    hint="Satış bilgilerini Satış veya sistem yöneticisi düzenler."
+                    title={t('a) Satış ve Sevkiyat', 'a) Sales and Shipment')}
+                    hint={t('Teklif, müşteri belgeleri, sevkiyat onayı ve Edirne teslimi.', 'Quotation, customer documents, shipment approval and receipt in Edirne.')}
                     actions={
                       editing === 'sales' ? (
                         <>
                           {drawerId !== 'new' && <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>}
-                          <LinkBtn strong onClick={saveEdit} disabled={saving}>
-                            {saving ? 'Kaydediliyor…' : 'Kaydet'}
+                          <LinkBtn strong onClick={saveEdit} disabled={saving || docBusy}>
+                            {docBusy ? 'Belgeler okunuyor…' : saving ? 'Kaydediliyor…' : 'Kaydet'}
                           </LinkBtn>
                         </>
                       ) : (
@@ -1721,34 +2095,29 @@ export default function SampleTracking() {
                     }
                   >
                     {editing === 'sales' ? (
-                      <div className="grid grid-cols-2 gap-3">
+                      <>
+                        {drawerId === 'new' && perms.can_upload_documents && (
+                          <DocUpload
+                            draftMode
+                            busy={docBusy}
+                            onFiles={handleDraftDocFiles}
+                            draftResult={draftDocResult}
+                            onRemoveDraftFile={handleRemoveDraftFile}
+                            draftConflicts={draftDocConflicts}
+                            onApplyDraftConflict={applyDraftConflict}
+                          />
+                        )}
+                        <div className="grid grid-cols-2 gap-3">
                         {drawerId === 'new' && (
-                          <FormField label="Çalışma kodu (GLP No) *" wide>
-                            <div className="space-y-1.5">
-                              <input
-                                className={`${inputCls} font-mono`}
-                                value={form.study_code || ''}
-                                onChange={(e) => setForm({ ...form, study_code: e.target.value.toUpperCase() })}
-                                placeholder={summary?.next_glp_code || 'GLP2026-001'}
-                              />
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                <span className="text-slate-500">{t('Sıradaki otomatik kod:', 'Next auto code:')}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => setForm({ ...form, study_code: summary?.next_glp_code || 'GLP2026-001', glp_type: 'GLP' })}
-                                  className="font-mono font-semibold rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-blue-700 hover:bg-blue-100"
-                                >
-                                  {summary?.next_glp_code || 'GLP2026-001'} (GLP)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setForm({ ...form, study_code: summary?.next_non_glp_code || 'NGLP-2026-001', glp_type: 'NON-GLP' })}
-                                  className="font-mono font-semibold rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-slate-700 hover:bg-slate-100"
-                                >
-                                  {summary?.next_non_glp_code || 'NGLP-2026-001'} (Non-GLP)
-                                </button>
-                              </div>
-                            </div>
+                          <FormField label={t('Talep türü', 'Request type')} wide>
+                            <select className={inputCls} value={form.glp_type || 'GLP'}
+                              onChange={(event) => setForm({ ...form, glp_type: event.target.value })}>
+                              <option value="GLP">GLP</option>
+                              <option value="NON-GLP">Non-GLP</option>
+                            </select>
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              {t('Talep kodu kayıt açıldığında otomatik oluşturulur (örn. TLP2026-001).', 'The request code is generated when the record is created (e.g. TLP2026-001).')}
+                            </p>
                           </FormField>
                         )}
                         <FormField label="Talep edilen analiz" wide>
@@ -1780,7 +2149,7 @@ export default function SampleTracking() {
                             <option value="Ödeme yapıldı.">Ödeme yapıldı.</option>
                           </select>
                         </FormField>
-                        <FormField label="Beklenen geliş tarihi">
+                        <FormField label={t('İstanbul’a beklenen geliş tarihi', 'Expected arrival date in Istanbul')}>
                           <input type="date" className={inputCls} value={form.expected_arrival_date || ''} onChange={(e) => setForm({ ...form, expected_arrival_date: e.target.value })} />
                         </FormField>
                         <div className="col-span-2">
@@ -1828,6 +2197,7 @@ export default function SampleTracking() {
                           </button>
                         </div>
                       </div>
+                      </>
                     ) : (
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
                         <Field label="Talep edilen analiz" value={detail.requested_analysis} wide />
@@ -1880,7 +2250,7 @@ export default function SampleTracking() {
                           }
                         />
                         <Field label="Test laboratuvarı" value={detail.test_laboratory} />
-                        <Field label="Beklenen geliş tarihi" value={detail.expected_arrival_date && fmtD(detail.expected_arrival_date)} mono />
+                        <Field label={t('İstanbul’a beklenen geliş tarihi', 'Expected arrival date in Istanbul')} value={detail.expected_arrival_date && fmtD(detail.expected_arrival_date)} mono />
                         <Field
                           label="İlgili kişiler"
                           wide
@@ -1896,11 +2266,28 @@ export default function SampleTracking() {
                         />
                       </dl>
                     )}
+                    {drawerId !== 'new' && (
+                      <section className="mt-4 space-y-3 border-t border-slate-200 pt-3">
+                        {perms.can_upload_documents && (
+                          <DocUpload busy={docBusy} onFiles={handleDocFiles} result={docResult} docs={docList}
+                            canApplyDiff={canApplyDiff} onApplyDiff={applyDiff} />
+                        )}
+                        <ShipmentDetails key={detail.id} sample={detail} t={t} />
+                      </section>
+                    )}
                   </Section>
                   )}
 
                   {drawerId !== 'new' && (
                     <>
+                      <RequestCodeEditor key={`req-${detail.id}`} sample={detail} t={t} onSaved={(updated) => {
+                        setDetail(updated);
+                        load();
+                      }} />
+                      <StudyCodeAssignment key={detail.id} sample={detail} t={t} onSaved={(updated) => {
+                        setDetail(updated);
+                        load();
+                      }} />
                       {/* b) Numune kabul */}
                       {perms.can_view_trm && (
                       <Section
@@ -2601,7 +2988,7 @@ export default function SampleTracking() {
                           </p>
                         )}
                         <div className="mt-4 flex flex-wrap items-center gap-2">
-                          {(perms.can_preview || perms.can_plan) && canOpenPlanning && detail.template_resolution?.status !== 'TEMPLATE_NOT_READY' && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
+                          {!detail.study_code_pending && (perms.can_preview || perms.can_plan) && canOpenPlanning && detail.template_resolution?.status !== 'TEMPLATE_NOT_READY' && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
                             <button
                               type="button"
                               className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
@@ -2628,7 +3015,7 @@ export default function SampleTracking() {
                             </button>
                           )}
                           {perms.can_export_study_plan && (() => {
-                            const detailCanDocx = (!detail.parent_sample_id || Boolean(detail.study?.id))
+                            const detailCanDocx = !detail.study_code_pending && (!detail.parent_sample_id || Boolean(detail.study?.id))
                               && hasProtocolCapability(detail.protocol_readiness, 'study_plan_docx', true);
                             return (
                             <button
@@ -2644,7 +3031,7 @@ export default function SampleTracking() {
                             );
                           })()}
                         </div>
-                        {perms.can_plan && !detail.scheduled && (
+                        {!detail.study_code_pending && perms.can_plan && !detail.scheduled && (
                           <p className="mt-2 text-[11px] text-slate-500">
                             Tarih seçmeden önce mevcut takvimi ve çakışmaları kaydetmeden önizlemek için Çalışma Planlama & Takvim ekranını kullanın.
                           </p>

@@ -181,7 +181,9 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const selectionVersion = useRef(0);
   const previewRequest = useRef(0);
   const [trackingSamples, setTrackingSamples] = useState([]);
-  const pendingSamples = useMemo(() => trackingSamples.filter(awaitingPlanning), [trackingSamples]);
+  const pendingSamples = useMemo(() => trackingSamples.filter(
+    (sample) => !sample.study_code_pending && awaitingPlanning(sample)
+  ), [trackingSamples]);
   const selectedSample = trackingSamples.find((sample) => sample.study_code === studyCode);
   const [startDate, setStartDate] = useState(
     () => location.state?.sampleToPlan?.dates?.start || location.state?.sampleToPlan?.planned_start || ''
@@ -209,10 +211,11 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const selectedSampleId = selectedSample?.id || formStudy?.tracking_sample_id;
   const activeSampleContext = selectedSample || (location.state?.sampleToPlan?.study_code === studyCode ? location.state.sampleToPlan : null);
   const selectedSampleResolution = activeSampleContext?.template_resolution || null;
-  const isSelectedSampleBlocked = Boolean(
-    selectedSampleResolution &&
+  const studyCodePending = activeSampleContext?.study_code_pending;
+  const isSelectedSampleBlocked = Boolean(studyCodePending ||
+    (selectedSampleResolution &&
       (selectedSampleResolution.status === 'TEMPLATE_NOT_READY' ||
-        selectedSampleResolution.status === 'CONFIRMATION_REQUIRED')
+        selectedSampleResolution.status === 'CONFIRMATION_REQUIRED'))
   );
   const canSaveSelection = !isSelectedSampleBlocked && (selectedSample ? awaitingPlanning(selectedSample)
     : Boolean(selectedSampleId && formStudy?.study_status === 'DRAFT'));
@@ -299,7 +302,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
             preferredStudyId ||
             (queryStudyId ? Number(queryStudyId) : null) ||
             (queryStudyCode
-              ? studiesList.find((s) => (s.study_code || '').toUpperCase() === queryStudyCode)?.study_id
+              ? studiesList.find((s) => [s.display_study_code, s.study_code].some((code) => code?.toUpperCase() === queryStudyCode))?.study_id
               : null) ||
             location.state?.selectedStudyId ||
             result?.study_id ||
@@ -845,7 +848,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       if (studyStatusFilter === 'APPROVED' && st.study_status === 'DRAFT') return false;
       if (studyStatusFilter === 'CRITICAL' && !(st.critical_conflicts > 0)) return false;
       if (!q) return true;
-      const hay = `${st.study_code || ''} ${st.title || ''} ${st.sponsor_name || ''} ${st.test_item_name || ''} ${st.study_director_name || ''}`.toLowerCase();
+      const hay = `${st.display_study_code || ''} ${st.study_code || ''} ${st.title || ''} ${st.sponsor_name || ''} ${st.test_item_name || ''} ${st.study_director_name || ''}`.toLowerCase();
       return hay.includes(q);
     });
   }, [calendarData.studies, studySearchQuery, studyStatusFilter]);
@@ -1469,7 +1472,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
             <div className="flex items-center gap-2 text-xs text-slate-500">
               {studyCode && (
                 <span className="font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                  {studyCode}
+                  {activeSampleContext?.official_study_code || formStudy?.display_study_code || studyCode}
                   {startDate ? ` · Gün 0: ${startDate}` : ''}
                 </span>
               )}
@@ -1573,17 +1576,19 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                 <div
                   data-testid="planning-template-blocked-notice"
                   className={`mx-5 mb-4 rounded-lg border px-3.5 py-2.5 text-xs ${
-                    selectedSampleResolution.status === 'CONFIRMATION_REQUIRED'
+                    selectedSampleResolution?.status === 'CONFIRMATION_REQUIRED'
                       ? 'border-orange-300 bg-orange-50 text-orange-900'
                       : 'border-amber-300 bg-amber-50 text-amber-900'
                   }`}
                 >
                   <p className="font-semibold">
-                    {selectedSampleResolution.status === 'CONFIRMATION_REQUIRED'
+                    {studyCodePending
+                      ? t('Çalışma kodunu Test Birim Yöneticisi atamalıdır.', 'The Test Unit Manager must assign a study code.')
+                      : selectedSampleResolution?.status === 'CONFIRMATION_REQUIRED'
                       ? t('Çalışma eşleşmesi teyit bekliyor', 'Study match pending confirmation')
                       : `${selectedSampleResolution.matched_test_label ? `${selectedSampleResolution.matched_test_label} — ` : ''}${t('Planlama şablonu hazır değil', 'Planning template not ready')}`}
                   </p>
-                  {selectedSampleResolution.reason && (
+                  {selectedSampleResolution?.reason && !studyCodePending && (
                     <p className="mt-0.5 text-[11px] opacity-90">{selectedSampleResolution.reason}</p>
                   )}
                 </div>

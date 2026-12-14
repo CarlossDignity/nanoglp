@@ -34,8 +34,12 @@ def confirmation_token(db, sample, tests):
         return None
     explicit_codes = [row.get("study_code") for row in tests]
     explicit_codes += [row.get("study_code") for row in data.get("study_code_mappings") or [] if isinstance(row, dict)]
-    expected = ss.norm_key(sample.study_code).replace(" ", "")
-    if any(ss.norm_key(code).replace(" ", "") != expected for code in explicit_codes if code):
+    known_codes = {
+        ss.norm_key(code).replace(" ", "")
+        for code in [sample.study_code, sample.official_study_code, *(child.official_study_code for child in children_for(db, sample))]
+        if code
+    }
+    if any(ss.norm_key(code).replace(" ", "") not in known_codes for code in explicit_codes if code):
         return None
     raw = json.dumps(tests, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -56,7 +60,7 @@ def confirm_requested_tests(db, parent, tests, actor_id):
     if parent.confirmed_test:
         existing[test_identity(parent.confirmed_test)] = parent
     study = ss.find_study(db, parent.study_code)
-    legacy_work = study is not None or any(
+    legacy_work = study is not None or bool(parent.official_study_code) or any(
         value for key, value in (parent.workflow or {}).items() if key.isdigit() and int(key) not in ss.REQUEST_SHARED_STEPS
     ) or any((parent.experiment_start_date, parent.experiment_end_date, parent.draft_report_date, parent.final_report_date))
 
@@ -82,6 +86,7 @@ def confirm_requested_tests(db, parent, tests, actor_id):
         child = SampleRecord(
             parent_sample=parent,
             study_code=f"TEST-{uuid4().hex.upper()}",
+            needs_official_code=True,
             requested_test_key=key,
             confirmed_test={**row, "confirmed_by_id": actor_id},
             requested_analysis=(row.get("display_label") or row.get("raw_label") or "")[:255],

@@ -29,18 +29,38 @@ APPROVAL_ROLES = {
 class SampleRecord(Base):
 
     __tablename__ = "sample_records"
-    __table_args__ = (Index("ux_sample_requested_test", "parent_sample_id", "requested_test_key", unique=True),)
+    __table_args__ = (
+        Index("ux_sample_requested_test", "parent_sample_id", "requested_test_key", unique=True),
+        Index("ux_sample_official_study_code", "official_study_code", unique=True),
+        Index("ux_sample_intake_request_code", "intake_request_code", unique=True),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     study_code = Column(String(100), unique=True, index=True, nullable=False)
+    intake_request_code = Column(String(100), nullable=True)
+    official_study_code = Column(String(100), nullable=True)
+    needs_official_code = Column(Boolean, nullable=True)
     parent_sample_id = Column(Integer, ForeignKey("sample_records.id"), nullable=True)
     requested_test_key = Column(String(255), nullable=True)
     confirmed_test = Column(JSON, nullable=True)
     parent_sample = relationship("SampleRecord", remote_side=[id], foreign_keys=[parent_sample_id])
 
     @property
+    def request_code(self):
+        source = self.parent_sample if self.parent_sample_id else self
+        return source.intake_request_code or source.study_code
+
+    @property
     def display_study_code(self):
+        if self.official_study_code:
+            return self.official_study_code
+        if self.needs_official_code:
+            return self.request_code
         return self.parent_sample.study_code if self.parent_sample_id else self.study_code
+
+    @property
+    def study_code_pending(self):
+        return bool(self.needs_official_code and not self.official_study_code)
 
     template_code = Column(String(60), nullable=True)
     template_version = Column(String(64), nullable=True)
@@ -93,3 +113,13 @@ class SampleRecord(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class SampleShipment(Base):
+    __tablename__ = "sample_shipments"
+
+    sample_id = Column(Integer, ForeignKey("sample_records.id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, nullable=False, default=1)
+    data = Column(JSON, nullable=False, default=dict)
+
+    __mapper_args__ = {"version_id_col": revision}

@@ -370,6 +370,8 @@ def _validate_sample_template_for_planning(
 
     req_norm = resolve_template_code(requested_template_code) if requested_template_code else None
     if sample is not None:
+        if sample.study_code_pending:
+            raise HTTPException(409, "Önce Test Birim Yöneticisi çalışma kodunu atamalıdır.")
         if is_container_only(db, sample):
             raise HTTPException(409, "Takvim için ana numune kaydından ilgili testi seçin.")
         doc_tests, res = resolve_sample_document_state(db, sample, study=study)
@@ -477,7 +479,8 @@ def _resolve_or_create_draft_study(
 
     study = Study(
         study_code=code,
-        request_study_code=sample.display_study_code if sample.parent_sample_id else None,
+        request_study_code=sample.request_code if sample.parent_sample_id or sample.needs_official_code else None,
+        official_study_code=sample.official_study_code,
         template_code=proto_spec.template_code,
         template_version=proto_spec.template_version,
         title=payload.title or f"{template.standard} {template.title} ({sample.display_study_code})",
@@ -636,6 +639,8 @@ def api_schedule_new_study(
             detail="Plan Hazırlayan çalışmayı yalnızca taslak olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
         )
 
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     linked_sample = _require_tracking_sample(db, payload.sample_id, payload.study_id, payload.study_code)
     if linked_sample.parent_sample_id and (payload.source_document_ids or payload.source_document_id is not None):
         raise HTTPException(422, "Ortak TIIS belgesi numunede kalır. Planlamayı ilgili test kaydından başlatın.")

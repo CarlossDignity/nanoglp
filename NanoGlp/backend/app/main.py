@@ -60,6 +60,9 @@ def _initialize_database() -> None:
             raise RuntimeError(
                 "Veritabanında mevcut NanoGLP kullanıcı ve numune tabloları bulunamadı."
             )
+        migrate_request_codes = sqlite and "sample_records" in existing_tables and not any(
+            column["name"] == "needs_official_code" for column in inspector.get_columns("sample_records")
+        )
         if sqlite:
             _ensure_sqlite_columns(connection, inspector)
         Base.metadata.create_all(bind=connection)
@@ -68,6 +71,27 @@ def _initialize_database() -> None:
                 "CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_requested_test "
                 "ON sample_records (parent_sample_id, requested_test_key)"
             )
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_official_study_code "
+                "ON sample_records (official_study_code)"
+            )
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_intake_request_code "
+                "ON sample_records (intake_request_code)"
+            )
+            if migrate_request_codes:
+                connection.exec_driver_sql(
+                    "UPDATE sample_records SET needs_official_code = 1 "
+                    "WHERE needs_official_code IS NULL "
+                    "AND COALESCE(UPPER(stored_status), 'EXPECTED') IN ('EXPECTED', 'PLANNED') "
+                    "AND planned_start IS NULL AND planned_end IS NULL "
+                    "AND experiment_start_date IS NULL AND experiment_end_date IS NULL "
+                    "AND draft_report_date IS NULL AND final_report_date IS NULL "
+                    "AND CASE WHEN json_valid(workflow) THEN "
+                    "NOT (COALESCE(json_extract(workflow, '$._legacy_archive'), 0) "
+                    "OR COALESCE(json_extract(workflow, '$._legacy_ongoing'), 0)) ELSE workflow IS NULL END "
+                    "AND NOT EXISTS (SELECT 1 FROM studies WHERE studies.study_code = sample_records.study_code)"
+                )
         from sqlalchemy.orm import Session
         from app.models.role_permission import apply_planning_role_update, clear_temporary_emine_eda_overrides
         from app.services.sample_access import upgrade_plan_signature_progress

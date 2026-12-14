@@ -76,7 +76,8 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.qa = User(username="pr_qa", email="qa@example.com", full_name="PR QA", hashed_password=get_password_hash("Test1234!"), role=UserRole.QA, is_active=True)
         self.tech = User(username="pr_tech", email="tech@example.com", full_name="PR Tech", hashed_password=get_password_hash("Test1234!"), role=UserRole.TECHNICIAN, is_active=True)
         self.vet = User(username="pr_vet", email="vet@example.com", full_name="PR Vet", hashed_password=get_password_hash("Test1234!"), role=UserRole.VET, is_active=True)
-        self.db.add_all([self.admin, self.sd, self.qa, self.tech, self.vet])
+        self.manager = User(username="pr_manager", full_name="PR Manager", role=UserRole.PLANNING_COORDINATOR)
+        self.db.add_all([self.admin, self.sd, self.qa, self.tech, self.vet, self.manager])
         self.db.commit()
         for u in (self.admin, self.sd, self.qa, self.tech, self.vet):
             self.db.refresh(u)
@@ -87,6 +88,17 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+
+    def open_coded_sample(self, **fields):
+        official_code = fields.pop("study_code", "SYNTH-PR-" + fields["template_code"])
+        response = self.client.post("/api/v1/samples", headers=self.h_admin, json=fields)
+        self.assertEqual(response.status_code, 201, response.text)
+        assigned = self.client.put(
+            f"/api/v1/samples/{response.json()['id']}/study-code",
+            headers=_auth(self.manager), json={"study_code": official_code},
+        )
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        return response
 
     def test_01_registry_resolves_versions_aliases_legacy_null_and_unknown(self):
         ic = resolve_protocol("ISO_10993_23_IC")
@@ -227,7 +239,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         )
 
         # Create & plan CYTO sample
-        r_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
+        r_s = self.open_coded_sample(**{
             "study_code": "SYNTH-PR-CYTO-01",
             "glp_type": "GLP",
             "template_code": "ISO_10993_5_CYTO",
@@ -309,7 +321,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         r_xlsx = self.client.get(
             "/api/v1/planning/export-excel",
             headers=self.h_admin,
-            params={"view": "study", "target_date": "2026-12-14", "study_code": "SYNTH-PR-CYTO-01"},
+            params={"view": "study", "target_date": "2026-12-14", "study_code": r_s.json()["request_code"]},
         )
         self.assertEqual(r_xlsx.status_code, 200, r_xlsx.text)
         wb = load_workbook(io.BytesIO(r_xlsx.content))
@@ -318,7 +330,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.assertNotIn("İntrakütanöz Gün 0", meta_text)
 
     def test_04_unready_third_catalog_test_never_falls_back_to_ic_or_fm084(self):
-        r_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
+        r_s = self.open_coded_sample(**{
             "study_code": "SYNTH-PR-SENS-01",
             "glp_type": "GLP",
             "template_code": "ISO_10993_10_SENS",
@@ -340,9 +352,13 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
             self.assertEqual(r.status_code, 409, f"{url}: {r.status_code} {r.text}")
             self.assertEqual(r.json()["detail"]["readiness"]["readiness_status"], "PROTOCOL_NOT_READY")
 
-        # Create SENS study directly via POST /studies (must preserve ISO_10993_10_SENS, NEVER default to IC)
+        # A historical record can still be rendered with its original protocol.
+        legacy_sample = SampleRecord(study_code="SYNTH-PR-SENS-LEGACY", requested_analysis="Sensitizasyon Testi")
+        self.db.add(legacy_sample)
+        self.db.add(SampleRecord(study_code="SYNTH-PR-BAD"))
+        self.db.commit()
         r_st = self.client.post("/api/v1/studies", headers=self.h_admin, json={
-            "study_code": "SYNTH-PR-SENS-01",
+            "study_code": legacy_sample.study_code,
             "title": "Sensitizasyon Test",
             "template_code": "ISO_10993_10_SENS",
             "test_item_name": "Sentetik Kateter",
@@ -364,7 +380,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         # All generators & approvals blocked with 409 (never IC DOCX)
         for url in (
             f"/api/v1/studies/{study_id}/export-study-plan",
-            f"/api/v1/samples/{sample_id}/study-plan-docx",
+            f"/api/v1/samples/{legacy_sample.id}/study-plan-docx",
             f"/api/v1/studies/{study_id}/raw-verification/draft-report",
         ):
             r = self.client.get(url, headers=self.h_sd)
@@ -382,7 +398,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.assertEqual(r_bad.status_code, 422, r_bad.text)
 
     def test_05_simultaneous_ic_and_cyto_studies_never_interfere(self):
-        r_ic_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
+        r_ic_s = self.open_coded_sample(**{
             "study_code": "SYNTH-PR-IC-A",
             "glp_type": "GLP",
             "template_code": "ISO_10993_23_IC",
@@ -393,7 +409,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
             "extraction_polar": True,
             "extraction_polar_solvent": "0.9% NaCl",
         })
-        r_cy_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
+        r_cy_s = self.open_coded_sample(**{
             "study_code": "SYNTH-PR-CY-B",
             "glp_type": "GLP",
             "template_code": "ISO_10993_5_CYTO",
@@ -442,14 +458,14 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
 
     def test_06_cross_protocol_raw_verification_calibration_guard_and_auth_before_capability(self):
         # Create IC, CYTO, and unready SENS studies
-        ic_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
+        ic_s = self.open_coded_sample(**{
             "study_code": "SYNTH-XPROT-IC", "glp_type": "GLP", "template_code": "ISO_10993_23_IC",
             "requested_analysis": "İntrakütanöz Reaktivite", "test_item_name": "Jel", "sponsor_name": "S1",
             "study_director_name": self.sd.full_name, "extraction_polar": True, "extraction_polar_solvent": "Salin",
         }).json()["id"]
         ic_id = self.client.post(f"/api/v1/samples/{ic_s}/plan", headers=self.h_admin, json={"start_date": "2026-12-21"}).json()["plan"]["study_id"]
 
-        cy_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
+        cy_s = self.open_coded_sample(**{
             "study_code": "SYNTH-XPROT-CY", "glp_type": "GLP", "template_code": "ISO_10993_5_CYTO",
             "requested_analysis": "In Vitro Sitotoksisite", "test_item_name": "Polimer", "sponsor_name": "S2",
             "study_director_name": self.sd.full_name,
