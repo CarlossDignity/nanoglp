@@ -19,7 +19,8 @@ const names = {
 const input = 'rounded border border-slate-300 px-2 py-1 text-xs';
 const button = 'rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50';
 
-export default function AcuteStudyForms({ sampleId, t }) {
+export default function AcuteStudyForms({ sampleId, t, documents = false }) {
+  const firstForm = documents ? 'PLAN' : 'FM090';
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [forms, setForms] = useState([]);
@@ -42,7 +43,8 @@ export default function AcuteStudyForms({ sampleId, t }) {
     if (draft && !window.confirm(t('Kaydedilmemiş dijital giriş bırakılsın mı?', 'Discard unsaved digital entries?'))) return;
     return perform(async () => {
       const { data: next } = await getAcuteForm(sampleId, code);
-      setData(next); setForms(next.forms); setEditable(next.can_edit); setPage(1); setDraft(null);
+      setData(next); setForms(next.forms.filter(f => documents ? !f.fields.length : f.fields.length > 0));
+      setEditable(next.can_edit); setPage(1); setDraft(null);
       setReason(''); setFile(null); setFileKey(k => k + 1);
     });
   }
@@ -55,19 +57,19 @@ export default function AcuteStudyForms({ sampleId, t }) {
   function newRow() {
     return { group: '', animal: '', period: '', field: data.fields.length === 1 ? data.fields[0] : '', value: '' };
   }
-  return <section data-testid="acute-study-forms" className="mt-3 space-y-3 rounded border p-3 text-xs">
+  return <section data-testid={documents ? 'acute-study-documents' : 'acute-study-forms'} className="mt-3 space-y-3 rounded border p-3 text-xs">
     <button type="button" className="font-semibold" disabled={busy} aria-expanded={open}
-      onClick={() => {setOpen(!open); if (!open && !data) refresh('FM090');}}>
-      {t('Akut Sistemik Toksisite · Ham veri ve belgeler', 'Acute systemic toxicity · Raw data and documents')}
+      onClick={() => {setOpen(!open); if (!open && !data) refresh(firstForm);}}>
+      {documents ? t('Çalışma belgeleri', 'Study documents') : t('Ham veri formları', 'Raw data forms')}
     </button>
     {open && <>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {busy && <p role="status">{t('İşlem sürüyor…', 'Working…')}</p>}
-      {!data && error && <button className={button} type="button" onClick={() => refresh('FM090')}>{t('Tekrar dene', 'Retry')}</button>}
+      {!data && error && <button className={button} type="button" onClick={() => refresh(firstForm)}>{t('Tekrar dene', 'Retry')}</button>}
       {data && <fieldset disabled={busy} className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <label>{t('Form / belge', 'Form / document')} <select className={input} value={form} onChange={e => refresh(e.target.value)}>
-            {forms.map(f => <option key={f.form} value={f.form}>{f.label} · {label(f.form)}{f.section && ' · '+f.section}</option>)}</select></label>
+          <label>{documents ? t('Belge', 'Document') : t('Form', 'Form')} <select className={input} value={form} onChange={e => refresh(e.target.value)}>
+            {forms.map(f => <option key={f.form} value={f.form}>{f.label} · {label(f.form)}</option>)}</select></label>
           <button type="button" className={button} onClick={() => refresh(form)}>{t('Yenile', 'Refresh')}</button>
         </div>
         {raw && <div className="space-y-2">

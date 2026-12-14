@@ -29,9 +29,10 @@ await build({
     name: 'raw-review-boundaries',
     setup(builder) {
       builder.onResolve({
-        filter: /services\/api$|state\/AuthContext$|^\.\/(FormManualEntrySheet|SdReportWorkspace|CytotoxicityWorkspace|StudyApprovalsPanel)$/,
+        filter: /services\/api$|state\/(AuthContext|PreferencesContext)$|^\.\/(AcuteStudyForms|SensitizationSourceCheck|FormManualEntrySheet|SdReportWorkspace|CytotoxicityWorkspace|StudyApprovalsPanel)$/,
       }, args => ({ path: args.path, namespace: 'raw-review' }));
       builder.onLoad({ filter: /.*/, namespace: 'raw-review' }, ({ path }) => {
+        if (path.endsWith('PreferencesContext')) return {contents: 'export const usePreferences = () => ({ t: tr => tr });'};
         if (path.endsWith('AuthContext')) {
           return { contents: 'export const useAuth = () => ({ user: { role: "STUDY_DIRECTOR" }, roles: ["STUDY_DIRECTOR"], hasRole: (...roles) => roles.includes("STUDY_DIRECTOR") });' };
         }

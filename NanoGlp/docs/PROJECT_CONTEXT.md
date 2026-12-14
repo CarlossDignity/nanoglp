@@ -4,6 +4,12 @@ Son güncelleme: 17.11.2026 (Europe/Istanbul).
 İncelenen uygulama tabanı: PR #18 `3313b6092e1348836acab249a3f473975c166f57`; bu dalın ek değişiklikleri Bölüm 12 altında. GitHub main `46c2dff9211f287c6b1cb19fb80614a9b54afabc`.
 Bu belge ürün kararlarını, açık soruları ve doğrulama planını tutar. Planlanan bir özellik mevcut özellik olarak raporlanmaz. Uygulama ilerledikçe bu kayıt güncellenir; doğrulama kanıtı için tam commit ve test çıktısı belirtilir.
 
+## 14 Aralık 2026 · Ham veri ekranı
+
+Akut ve sensitizasyon dijital girişleri ile tarama karşılaştırması GLP Çalışmaları → Ham Veriler ekranına taşındı. Çalışmanın değişmeyen iç kodu ilgili numune kaydını belirler. Akut çalışma dosyaları Çalışma Belgeleri sekmesinde açılır. Numune Takip çekmecesi bağlı çalışma kartına yönlendirir. Akut için çalışma açılmadan da destek belgesi yüklenebilir.
+
+İzole ortamda 116 arayüz testi, üç akut ve beş FM.092 API testi geçti. Vite derlendi. Dört sentetik çalışma içeren önizlemede her iki çalışma için numune bağlantısı HTTP üzerinden doğrulandı. Gerçek el yazısı OCR kabulü, doğrulayan kişi ve rapora aktarım, plan ve rapor çıktılarının kaynakla karşılaştırılması açık. Önceki bölümdeki Numune Takip ekran tarifleri ilk uygulama sürümüne aittir.
+
 ## 14 Aralık 2026 protokol iş sırası
 
 - Sensitizasyon (GPMT) ilk sırada. Belge incelemesi geçerli etik kurul nüshası, faz takvimi, Word şablonları ve onay akışı için teyit maddelerini belirledi. Referans çalışmanın FM.092 eşlemesi altı kaynak sayfası ve Final Report üzerinden doğrulandı. PDF sayfaları 1–3 apolar (Tablo 10), 4–6 polar (Tablo 9). Grup ve hayvan kimliği her sayfadan alınır. Takvim ve belge üretimi mevcut hazırlık durumuna bağlı.

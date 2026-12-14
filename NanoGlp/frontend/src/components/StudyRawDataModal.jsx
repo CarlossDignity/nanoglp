@@ -39,6 +39,9 @@ import { useAuth } from '../state/AuthContext';
 import FormManualEntrySheet from './FormManualEntrySheet';
 import SdReportWorkspace from './SdReportWorkspace';
 import CytotoxicityWorkspace from './CytotoxicityWorkspace';
+import AcuteStudyForms from './AcuteStudyForms';
+import SensitizationSourceCheck from './SensitizationSourceCheck';
+import { usePreferences } from '../state/PreferencesContext';
 import StudyApprovalsPanel from './StudyApprovalsPanel';
 import { getLifecycleBadge, hasProtocolCapability } from '../utils/protocolReadiness';
 
@@ -71,6 +74,7 @@ const REVIEW_ACTION_LABELS = {
 };
 
 export default function StudyRawDataModal({ study, initialView = 'ham_veriler', onClose }) {
+  const { t } = usePreferences();
   const { user, roles, hasRole, isReadOnly } = useAuth();
   const [activeView, setActiveView] = useState(initialView);
   const [overview, setOverview] = useState(null);
@@ -515,6 +519,10 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const reviewItems = queue?.items || [];
   const readiness = overview?.protocol_readiness || study?.protocol_readiness || null;
   const lifecycleBadge = getLifecycleBadge(readiness || study);
+  const protocolCode = readiness?.template_code || study.template_code;
+  const acute = protocolCode === 'ISO_10993_11_ACUTE';
+  const hasSourceForms = acute || protocolCode === 'ISO_10993_10_SENS';
+  const sourceView = hasSourceForms && (activeView === 'ham_veriler' || (acute && activeView === 'belgeler'));
   const isCyto = Boolean(readiness?.capabilities?.cytotoxicity_mtt_workspace);
   const hasSdIcWorkspace = hasProtocolCapability(readiness, 'sd_ic_workspace', true);
   const hasApprovalsWorkflow = hasProtocolCapability(readiness, 'uses_study_approval_workflow', true);
@@ -569,6 +577,13 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
               >
                 Ham Veriler
               </button>
+              {acute && (
+                <button type="button" data-testid="study-tab-documents" onClick={() => setActiveView('belgeler')}
+                  aria-pressed={activeView === 'belgeler'}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold ${activeView === 'belgeler' ? 'bg-white shadow-xs' : 'text-[#475467]'}`}>
+                  {t('Çalışma Belgeleri', 'Study Documents')}
+                </button>
+              )}
               {canReview && !pilotProtocolUnavailable && (
                 <button
                   type="button"
@@ -650,7 +665,18 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           {notice && <div className="rounded-lg border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-medium text-[#027A48]">{notice}</div>}
 
 
-          {pilotProtocolUnavailable && (
+          {sourceView && overview && (overview.linked_sample_id ? (
+            acute ? <>
+              <div hidden={activeView !== 'ham_veriler'}>
+                <AcuteStudyForms key={'raw-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} t={t} />
+              </div>
+              <div hidden={activeView !== 'belgeler'}>
+                <AcuteStudyForms key={'docs-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} documents t={t} />
+              </div>
+            </> : <SensitizationSourceCheck key={overview.linked_sample_id} sampleId={overview.linked_sample_id} t={t} />
+          ) : <p role="status">{t('Bu çalışmaya bağlı numune takip kaydı bulunamadı.', 'No linked sample tracking record was found for this study.')}</p>)}
+
+          {pilotProtocolUnavailable && !sourceView && (
             <div
               role="status"
               data-testid="protocol-not-ready-banner"
@@ -697,7 +723,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
             </div>
           )}
 
-          {!pilotProtocolUnavailable && activeView === 'ham_veriler' && (
+          {!pilotProtocolUnavailable && !sourceView && activeView === 'ham_veriler' && (
             entryFormWs ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">

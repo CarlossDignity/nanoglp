@@ -509,8 +509,8 @@ test('StudyRawDataModal renders Cytotoxicity workspace & Approvals tabs cleanly 
       onClose() {},
     }));
   });
-  const notReadyBanner = sensView.root.findByProps({ 'data-testid': 'protocol-not-ready-banner' });
-  assert.match(text(notReadyBanner), /PROTOCOL_NOT_READY/);
+  assert.match(text(sensView.root), /bağlı numune takip kaydı bulunamadı/);
+  assert.equal(sensView.root.findAllByProps({ 'data-testid': 'sensitization-source-check' }).length, 0);
   assert.equal(sensView.root.findAllByProps({ 'data-testid': 'study-tab-sd-alanlari' }).length, 0);
 });
 

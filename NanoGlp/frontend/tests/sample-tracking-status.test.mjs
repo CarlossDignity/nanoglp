@@ -12,19 +12,22 @@ const root = dirname(fileURLToPath(import.meta.url));
 const temp = await mkdtemp(join(root, '.sample-status-'));
 after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'tracking.mjs');
-const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'downloadAcuteSource', 'readAcutePage', 'getAcuteImage','getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample', 'assignSampleStudyCode', 'updateSampleRequestCode',
+const apiNames = ['getRawStudyOverview','getRawReviewQueue','getRawVerificationWorkspace','uploadRawScanBatch','getRawScanBatchPdf','retryRawScanBatchOcr','getRawScanPageImage','submitRawFieldReview','linkSharedRawSource','recordCustomerDraftApproval','approveFinalReportRawData','completeStudy','downloadUnifiedDraftReportDocx','uploadStudyRawForm','getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'downloadAcuteSource', 'readAcutePage', 'getAcuteImage','getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample', 'assignSampleStudyCode', 'updateSampleRequestCode',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments',
   'uploadDraftSampleDocuments', 'deleteDraftSampleDocument', 'discardDraftSampleDocuments',
   'downloadTiisTestSource', 'reviewTiisTestMark', 'getFm092', 'saveFm092Digital', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image'];
 await build({ stdin: {
   contents: `export { default } from '../src/pages/SampleTracking.jsx';
+    export { default as StudyRawDataModal } from '../src/components/StudyRawDataModal.jsx';
     export { PreferencesProvider, ThemeLanguageControls } from '../src/state/PreferencesContext.jsx';`,
   resolveDir: root,
 }, outfile: entry,
   bundle: true, platform: 'node', format: 'esm', packages: 'external', define: { 'import.meta.env': '{}' },
   jsx: 'automatic', jsxImportSource: 'tracking-i18n',
   plugins: [{ name: 'tracking-boundaries', setup(b) {
+    b.onResolve({ filter: /^\.\/(FormManualEntrySheet|SdReportWorkspace|CytotoxicityWorkspace|StudyApprovalsPanel)$/ }, args => ({ path: args.path, namespace: 'unused' }));
+    b.onLoad({filter: /.*/, namespace: 'unused'}, () => ({contents: 'export default function Stub() { return null; }'}));
     b.onResolve({ filter: /^tracking-i18n\/jsx-runtime$/ }, () => ({
       path: join(root, '../src/i18n/jsx-runtime.js'), namespace: 'tracking-i18n',
     }));
@@ -40,7 +43,7 @@ await build({ stdin: {
           + '\nexport const extractError = (_, fallback) => fallback; export const extractBlobError = extractError;' }));
   } }],
 });
-const { default: SampleTracking, PreferencesProvider, ThemeLanguageControls } = await import(pathToFileURL(entry));
+const { default: SampleTracking, StudyRawDataModal, PreferencesProvider, ThemeLanguageControls } = await import(pathToFileURL(entry));
 const text = node => node.children.map(c => typeof c === 'string' ? c : text(c)).join('');
 function approval(no, signed) {
   return { no, title: no === 6 ? 'Çalışma planının onayı' : 'Final rapor gönderimi', owner: no === 6 ? 'ÇY / KG' : 'ÇY / KG / TBY', kind: 'approval',
@@ -87,8 +90,28 @@ function readOnlyResult({ sample, before, f }) {
   assert.deepEqual(f.calls.map(c => c.name), ['getSamples', 'getSample']);
 }
 
-test('FM.092 single upload and OCR require checking before import; unknown scores stay blank', async () => {
-  const ctx = await open({ sampleFields: { protocol_readiness: { template_code: 'ISO_10993_10_SENS' } } });
+async function openStudyForms(template_code, context) {
+  const oldWindow = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  context.after(() => { globalThis.window = oldWindow; });
+  const f = globalThis.trackingFixture = {
+    auth: {user:{id:1}, roles:['SYSADMIN'], hasRole:()=>true},
+    request: async name => {
+      if (name === 'getRawStudyOverview') return {data:{linked_sample_id:9, pilot_protocol_supported:false}};
+      if (name === 'getRawReviewQueue') return {data:{items:[]}};
+      throw Error(name);
+    },
+  };
+  let view;
+  await act(async () => {view = create(React.createElement(StudyRawDataModal, {
+    study:{id:19, study_code:'TEST-19', template_code, protocol_readiness:{template_code,lifecycle_status:'NOT_READY'}},
+    onClose() {},
+  }));});
+  return {view,f};
+}
+
+test('FM.092 single upload and OCR require checking before import; unknown scores stay blank', async t => {
+  const ctx = await openStudyForms('ISO_10993_10_SENS',t);
   try {
     const panel = ctx.view.root.findByProps({ 'data-testid': 'sensitization-source-check' });
     const button = label => panel.findAllByType('button').find(node => text(node) === label);
@@ -137,8 +160,8 @@ test('FM.092 single upload and OCR require checking before import; unknown score
   } finally { ctx.view.unmount(); }
 });
 
-test('acute sample opens its form workspace and saves digital observations before a scan', async () => {
-  const ctx = await open({sampleFields:{protocol_readiness:{template_code:'ISO_10993_11_ACUTE'}}});
+test('acute sample opens its form workspace and saves digital observations before a scan', async t => {
+  const ctx = await openStudyForms('ISO_10993_11_ACUTE',t);
   try {
     const panel = ctx.view.root.findByProps({'data-testid':'acute-study-forms'});
     const fields = ['morning_mortality','evening_mortality'];
@@ -147,12 +170,14 @@ test('acute sample opens its form workspace and saves digital observations befor
     const calls = [];
     ctx.f.request = async (name,args) => {
       calls.push({name,args});
-      if (name === 'getAcuteForm') return {data:{...base,forms:[base],can_edit:true}};
+      if (name === 'getAcuteForm') return {data:{...base,forms:[base,{form:'PLAN',label:'Study Plan',fields:[]}],can_edit:true}};
       if (name === 'saveAcuteDigital') return {data:{...base,revision:1,digital:{rows:args[2].rows}}};
       throw Error(name);
     };
     const button = title => panel.findAllByType('button').find(b => text(b) === title);
     await act(async()=>panel.findByType('button').props.onClick());
+    assert.ok(!text(panel).includes('Study Plan'));
+    assert.ok(ctx.view.root.findByProps({'data-testid':'acute-study-documents'}));
     await act(async()=>button('Dijital veri gir / düzenle').props.onClick());
     for(const [key,value] of [['field','morning_mortality'],['period','D0'],['value','Hayır']]){
       await act(async()=>panel.findByProps({'aria-label':key}).props.onChange({target:{value}}));
