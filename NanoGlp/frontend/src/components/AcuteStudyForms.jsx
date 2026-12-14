@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import RawFormCardHeader from './RawFormCardHeader';
+import React, { useEffect, useState } from 'react';
 import RawSourceImage from './RawSourceImage';
 import { getAcuteImage, downloadAcuteSource, extractError, getAcuteForm, readAcutePage, saveAcuteDigital, uploadAcuteSource } from '../services/api';
 
@@ -20,7 +21,13 @@ const input = 'rounded border border-slate-300 px-2 py-1 text-xs';
 const button = 'rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50';
 
 export default function AcuteStudyForms({ sampleId, t, documents = false }) {
-  const firstForm = documents ? 'PLAN' : 'FM090';
+  if (documents) return <AcuteForm sampleId={sampleId} t={t} documents firstForm="PLAN" />;
+  return <div data-testid="acute-study-forms" className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+    {['FM084', 'FM090', 'FM091'].map(code => <AcuteForm key={code} sampleId={sampleId} t={t} firstForm={code} />)}
+  </div>;
+}
+
+function AcuteForm({ sampleId, t, documents = false, firstForm }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [forms, setForms] = useState([]);
@@ -43,11 +50,16 @@ export default function AcuteStudyForms({ sampleId, t, documents = false }) {
     if (draft && !window.confirm(t('Kaydedilmemiş dijital giriş bırakılsın mı?', 'Discard unsaved digital entries?'))) return;
     return perform(async () => {
       const { data: next } = await getAcuteForm(sampleId, code);
-      setData(next); setForms(next.forms.filter(f => documents ? !f.fields.length : f.fields.length > 0));
+      setData(next);
+      if (documents) setForms(next.forms.filter(f => !f.fields.length));
       setEditable(next.can_edit); setPage(1); setDraft(null);
       setReason(''); setFile(null); setFileKey(k => k + 1);
     });
   }
+  useEffect(() => {
+    if (!documents) refresh(firstForm);
+  }, [sampleId, firstForm, documents]);
+
   function patchRow(i, key, value) {
     setDraft(draft.map((row, n) => n === i ? { ...row, [key]: value } : row));
   }
@@ -57,19 +69,27 @@ export default function AcuteStudyForms({ sampleId, t, documents = false }) {
   function newRow() {
     return { group: '', animal: '', period: '', field: data.fields.length === 1 ? data.fields[0] : '', value: '' };
   }
-  return <section data-testid={documents ? 'acute-study-documents' : 'acute-study-forms'} className="mt-3 space-y-3 rounded border p-3 text-xs">
-    <button type="button" className="font-semibold" disabled={busy} aria-expanded={open}
+  function startEntry() {
+    setOpen(true);
+    if (editable && !draft) { setReason(''); setDraft(rows.length ? rows : [newRow()]); }
+  }
+  return <section data-testid={documents ? 'acute-study-documents' : 'acute-card-' + firstForm}
+    className={'min-w-0 space-y-3 rounded-xl border border-[#EAECF0] bg-white p-4 text-xs shadow-sm ' + (open ? 'md:col-span-2' : '')}>
+    {documents ? <button type="button" className="font-semibold" disabled={busy} aria-expanded={open}
       onClick={() => {setOpen(!open); if (!open && !data) refresh(firstForm);}}>
-      {documents ? t('Çalışma belgeleri', 'Study documents') : t('Ham veri formları', 'Raw data forms')}
-    </button>
+      {t('Çalışma belgeleri', 'Study documents')}
+    </button> : <RawFormCardHeader title={firstForm.replace('FM','FM.') + ' — ' + label(firstForm)}
+      loaded={!!data} entries={data?.digital?.rows.length || 0} pages={data?.source?.count || 0} editable={editable} busy={busy}
+      open={open} onToggle={() => setOpen(!open)} onEnter={startEntry} t={t}
+      onScan={chosen => {setFile(chosen); setOpen(true);}} />}
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {busy && <p role="status">{t('İşlem sürüyor…', 'Working…')}</p>}
+    {!data && error && <button className={button} type="button" onClick={() => refresh(firstForm)}>{t('Tekrar dene', 'Retry')}</button>}
     {open && <>
-      {error && <p role="alert" className="text-red-700">{error}</p>}
-      {busy && <p role="status">{t('İşlem sürüyor…', 'Working…')}</p>}
-      {!data && error && <button className={button} type="button" onClick={() => refresh(firstForm)}>{t('Tekrar dene', 'Retry')}</button>}
       {data && <fieldset disabled={busy} className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <label>{documents ? t('Belge', 'Document') : t('Form', 'Form')} <select className={input} value={form} onChange={e => refresh(e.target.value)}>
-            {forms.map(f => <option key={f.form} value={f.form}>{f.label} · {label(f.form)}</option>)}</select></label>
+          {documents && <label>{t('Belge', 'Document')} <select className={input} value={form} onChange={e => refresh(e.target.value)}>
+            {forms.map(f => <option key={f.form} value={f.form}>{f.label} · {label(f.form)}</option>)}</select></label>}
           <button type="button" className={button} onClick={() => refresh(form)}>{t('Yenile', 'Refresh')}</button>
         </div>
         {raw && <div className="space-y-2">
@@ -102,10 +122,11 @@ export default function AcuteStudyForms({ sampleId, t, documents = false }) {
           const anchor = document.createElement('a'); anchor.href = url; anchor.download = data.source.name;
           anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
         })}>{data.source.name}</button>}
-        {editable && !draft && <div className="flex flex-wrap gap-2 items-center">
-          <input key={fileKey} type="file" accept={data.extensions.map(ext=>'.'+ext).join(',')} onChange={e=>setFile(e.target.files?.[0] || null)}/>
-          {data.source && file && <input className={input} maxLength={500} placeholder={t('Kaynak değişikliği gerekçesi','Source replacement reason')} value={reason} onChange={e=>setReason(e.target.value)}/>}
-          <button type="button" disabled={!file} className={button} onClick={()=>perform(async()=>{
+        {editable && (documents || file) && <div className="flex flex-wrap gap-2 items-center">
+          {documents ? <input key={fileKey} type="file" accept={data.extensions.map(ext=>'.'+ext).join(',')} onChange={e=>setFile(e.target.files?.[0] || null)}/> : <span>{file?.name}</span>}
+          {file && draft && <span>{t('Önce dijital girişi kaydedin veya iptal edin.', 'Save or cancel the digital entry first.')}</span>}
+          {data.source && file && !draft && <input className={input} maxLength={500} placeholder={t('Kaynak değişikliği gerekçesi','Source replacement reason')} value={reason} onChange={e=>setReason(e.target.value)}/>}
+          <button type="button" disabled={!file || !!draft} className={button} onClick={()=>perform(async()=>{
             const res=await uploadAcuteSource(sampleId,form,file,data.revision,reason);
             setData(res.data);setFile(null);setFileKey(k=>k+1);setReason('');setPage(1);
           })}>{t('Belge yükle','Upload document')}</button>

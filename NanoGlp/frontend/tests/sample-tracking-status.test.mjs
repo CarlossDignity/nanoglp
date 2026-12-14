@@ -90,16 +90,16 @@ function readOnlyResult({ sample, before, f }) {
   assert.deepEqual(f.calls.map(c => c.name), ['getSamples', 'getSample']);
 }
 
-async function openStudyForms(template_code, context) {
+async function openStudyForms(template_code, context, formRequest) {
   const oldWindow = globalThis.window;
   globalThis.window = { addEventListener() {}, removeEventListener() {} };
   context.after(() => { globalThis.window = oldWindow; });
   const f = globalThis.trackingFixture = {
     auth: {user:{id:1}, roles:['SYSADMIN'], hasRole:()=>true},
-    request: async name => {
+    request: async (name, args) => {
       if (name === 'getRawStudyOverview') return {data:{linked_sample_id:9, pilot_protocol_supported:false}};
       if (name === 'getRawReviewQueue') return {data:{items:[]}};
-      throw Error(name);
+      return formRequest(name,args);
     },
   };
   let view;
@@ -111,17 +111,13 @@ async function openStudyForms(template_code, context) {
 }
 
 test('FM.092 single upload and OCR require checking before import; unknown scores stay blank', async t => {
-  const ctx = await openStudyForms('ISO_10993_10_SENS',t);
-  try {
-    const panel = ctx.view.root.findByProps({ 'data-testid': 'sensitization-source-check' });
-    const button = label => panel.findAllByType('button').find(node => text(node) === label);
     const empty = { revision: 0, page_count: 0, pages: [], source_digest: null, can_edit: true };
     const loaded = { ...empty, revision: 1, page_count: 1, filename: 'FM.092.pdf', source_digest: 'digest' };
     const proposal = { study_code: 'GLP-A', group: 'G4', rows: [{ animal: 42, lf24: 0, rf24: 1, lf48: null, rf48: 3 }] };
     const manual = { animal: 42, group: 'G4', lf24: 2, rf24: null, lf48: null, rf48: null };
     const entered = { revision: 1, rows: [manual] };
     const calls = [];
-    ctx.f.request = async (name, args) => {
+    const request = async (name, args) => {
       calls.push({ name, args });
       if (name === 'saveFm092Digital') return { data: { ...empty, digital: entered } };
       if (name === 'getFm092') return { data: empty };
@@ -135,8 +131,11 @@ test('FM.092 single upload and OCR require checking before import; unknown score
       if (name === 'saveFm092') return { data: { ...loaded, revision: 2, pages: [{ ...proposal, page: 1, table: 10 }] } };
       throw Error(name);
     };
-    await act(async () => panel.findByType('button').props.onClick());
-    await act(async () => button('Dijital skor gir / düzenle').props.onClick());
+  const ctx = await openStudyForms('ISO_10993_10_SENS',t,request);
+  try {
+    const panel = ctx.view.root.findByProps({ 'data-testid': 'sensitization-source-check' });
+    const button = label => panel.findAllByType('button').find(node => text(node) === label);
+    await act(async () => button('Veri Gir').props.onClick());
     const entry = panel.findByProps({ 'data-testid': 'fm092-digital' });
     for (const [label, value] of [['Dijital grup','G4'], ['Dijital hayvan no','42'], ['24 sa sol','2']]) {
       await act(async () => entry.findByProps({ 'aria-label': label }).props.onChange({ target: { value } }));
@@ -161,30 +160,33 @@ test('FM.092 single upload and OCR require checking before import; unknown score
 });
 
 test('acute sample opens its form workspace and saves digital observations before a scan', async t => {
-  const ctx = await openStudyForms('ISO_10993_11_ACUTE',t);
-  try {
-    const panel = ctx.view.root.findByProps({'data-testid':'acute-study-forms'});
     const fields = ['morning_mortality','evening_mortality'];
     const base = {form:'FM090',label:'FM.090',section:'22.1',extensions:['pdf'],fields,periods:['D0'],revision:0,
       source:null,digital:null,readings:{},comparison:[],issues:[]};
     const calls = [];
-    ctx.f.request = async (name,args) => {
+    const request = async (name,args) => {
       calls.push({name,args});
-      if (name === 'getAcuteForm') return {data:{...base,forms:[base,{form:'PLAN',label:'Study Plan',fields:[]}],can_edit:true}};
+      if (name === 'getAcuteForm') return {data:{...base,form:args[1],forms:[base,{form:'PLAN',label:'Study Plan',fields:[]}],can_edit:true}};
       if (name === 'saveAcuteDigital') return {data:{...base,revision:1,digital:{rows:args[2].rows}}};
       throw Error(name);
     };
+  const ctx = await openStudyForms('ISO_10993_11_ACUTE',t,request);
+  try {
+    const panel = ctx.view.root.findByProps({'data-testid':'acute-card-FM090'});
+    assert.equal(ctx.view.root.findAllByProps({'data-testid':'acute-card-FM084'}).length,1);
+    assert.equal(ctx.view.root.findAllByProps({'data-testid':'acute-card-FM091'}).length,1);
     const button = title => panel.findAllByType('button').find(b => text(b) === title);
-    await act(async()=>panel.findByType('button').props.onClick());
+    assert.ok(button('Tarama Yükle'));
     assert.ok(!text(panel).includes('Study Plan'));
     assert.ok(ctx.view.root.findByProps({'data-testid':'acute-study-documents'}));
-    await act(async()=>button('Dijital veri gir / düzenle').props.onClick());
+    await act(async()=>button('Veri Gir').props.onClick());
     for(const [key,value] of [['field','morning_mortality'],['period','D0'],['value','Hayır']]){
       await act(async()=>panel.findByProps({'aria-label':key}).props.onChange({target:{value}}));
     }
     await act(async()=>button('Dijital kaydı sakla').props.onClick());
-    assert.deepEqual(calls.map(c=>c.name),['getAcuteForm','saveAcuteDigital']);
-    assert.equal(calls[1].args[2].rows[0].value,'Hayır');
+    assert.deepEqual(calls.filter(c=>c.name==='getAcuteForm').map(c=>c.args[1]),['FM084','FM090','FM091']);
+    assert.deepEqual(calls.at(-1).args.slice(0,2),[9,'FM090']);
+    assert.equal(calls.at(-1).args[2].rows[0].value,'Hayır');
     assert.equal(ctx.view.root.findAllByProps({'data-testid':'sensitization-source-check'}).length,0);
   } finally {ctx.view.unmount();}
 });

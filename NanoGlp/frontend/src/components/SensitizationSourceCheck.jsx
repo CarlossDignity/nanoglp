@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import RawFormCardHeader from './RawFormCardHeader';
+import React, { useEffect, useState } from 'react';
 import RawSourceImage from './RawSourceImage';
 import { extractError, getFm092, getFm092Image, readFm092, saveFm092, saveFm092Digital, uploadFm092 } from '../services/api';
 
@@ -14,8 +15,7 @@ const blank = () => ({ animal: null, lf24: null, rf24: null, lf48: null, rf48: n
 const button = 'rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50';
 const input = 'rounded border border-slate-300 px-2 py-1 text-xs';
 
-function DigitalScores({ digital, editable, onSave, t }) {
-  const [working, setWorking] = useState(null);
+function DigitalScores({ digital, editable, onSave, working, setWorking, t }) {
   const [reason, setReason] = useState('');
   function change(index, key, value) {
     setWorking({ ...working, rows: working.rows.map((row, i) => i === index ? { ...row, [key]: value } : row) });
@@ -83,6 +83,7 @@ function Comparison({ state, select, t }) {
 
 export default function SensitizationSourceCheck({ sampleId, t }) {
   const [open, setOpen] = useState(false);
+  const [working, setWorking] = useState(null);
   const [state, setState] = useState(null);
   const [editable, setEditable] = useState(false);
   const [page, setPage] = useState(1);
@@ -142,17 +143,28 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
       ? { ...row, [key]: value === '' ? null : Number(value) } : row) });
   }
   const hasSource = Boolean(state?.source_digest);
-  return <section data-testid="sensitization-source-check" className="mt-3 space-y-3 rounded border border-slate-200 p-3 text-xs">
-    <button type="button" className="font-semibold text-slate-800" aria-expanded={open} disabled={busy} onClick={() => {
-      setOpen(!open);
-      if (!open && !state) refresh();
-    }}>{t('FM.092 · Sensitizasyon ham verileri', 'FM.092 · Sensitization raw data')}</button>
-    {open && <>
+  useEffect(() => { refresh(); }, [sampleId]);
+
+  function startEntry() {
+    setOpen(true);
+    if (editable && !working) {
+      const digital = state.digital || { rows: [], revision: 0 };
+      setWorking({revision: digital.revision, rows: digital.rows.length ? digital.rows : [{ ...blank(), group: '' }]});
+    }
+  }
+  return <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+    <section data-testid="sensitization-source-check"
+      className={'min-w-0 space-y-3 rounded-xl border border-[#EAECF0] bg-white p-4 text-xs shadow-sm ' + (open ? 'md:col-span-2' : '')}>
+      <RawFormCardHeader title={t('FM.092 — Sensitizasyon skor kaydı', 'FM.092 — Sensitization scores')}
+        loaded={!!state} entries={state?.digital?.rows.length || 0} pages={state?.page_count || 0}
+        editable={editable} busy={busy} open={open} onToggle={() => setOpen(!open)} onEnter={startEntry}
+        onScan={chosen => {setFile(chosen); setOpen(true);}} t={t} />
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {(error || state) && <button type="button" className={button} disabled={busy} onClick={refresh}>{t('Yenile', 'Refresh')}</button>}
+      {(error || (open && state)) && <button type="button" className={button} disabled={busy} onClick={refresh}>{t('Yenile', 'Refresh')}</button>}
       {busy && <span role="status">{t('İşlem sürüyor…', 'Working…')}</span>}
+      <div hidden={!open}>
       {state && <fieldset disabled={busy} className="space-y-3">
-        <DigitalScores digital={state.digital || {rows: [], revision: 0}} editable={editable} t={t}
+        <DigitalScores working={working} setWorking={setWorking} digital={state.digital || {rows: [], revision: 0}} editable={editable} t={t}
           onSave={(payload, done) => perform(async () => {
             const { data } = await saveFm092Digital(sampleId, payload);
             if (state.revision === data.revision) setState(data);
@@ -165,9 +177,8 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
           })} />
         <Comparison state={state} select={n => { if (discard()) selectPage(state, n); }} t={t} />
         <h4 className="font-semibold">{t('Taranmış ham veri formu', 'Scanned raw data form')}</h4>
-        {editable && <div className="flex flex-wrap items-center gap-2">
-          <label>{t('FM.092 kaynak PDF', 'FM.092 source PDF')} <input key={state.source_digest || 'new'} type="file" accept=".pdf,application/pdf"
-            onChange={event => setFile(event.target.files?.[0] || null)} /></label>
+        {editable && file && <div className="flex flex-wrap items-center gap-2">
+          <span>{file.name}</span>
           {hasSource && file && <input className={input} aria-label={t('Değişiklik gerekçesi', 'Replacement reason')}
             placeholder={t('PDF değişiyorsa gerekçe girin', 'Reason if replacing PDF')} value={reason} maxLength={500}
             onChange={e => setReason(e.target.value)} />}
@@ -244,6 +255,7 @@ export default function SensitizationSourceCheck({ sampleId, t }) {
           <p>{t('— okunamayan veya boş bırakılan skoru gösterir.', '— indicates a missing or unreadable score.')}</p>
         </>}
       </fieldset>}
-    </>}
-  </section>;
+      </div>
+    </section>
+  </div>;
 }
