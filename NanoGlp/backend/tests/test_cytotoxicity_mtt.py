@@ -146,7 +146,8 @@ class CytotoxicityMttTests(unittest.TestCase):
         self.sd = User(username="cy_sd", email="sd@example.com", full_name="CY Director", hashed_password=get_password_hash("Test1234!"), role=UserRole.STUDY_DIRECTOR, is_active=True)
         self.qa = User(username="cy_qa", email="qa@example.com", full_name="CY QA", hashed_password=get_password_hash("Test1234!"), role=UserRole.QA, is_active=True)
         self.tech = User(username="cy_tech", email="tech@example.com", full_name="CY Tech", hashed_password=get_password_hash("Test1234!"), role=UserRole.TECHNICIAN, is_active=True)
-        self.db.add_all([self.admin, self.sd, self.qa, self.tech])
+        self.manager = User(username="cy_manager", full_name="CY Manager", role=UserRole.PLANNING_COORDINATOR)
+        self.db.add_all([self.admin, self.sd, self.qa, self.tech, self.manager])
         self.db.commit()
         for u in (self.admin, self.sd, self.qa, self.tech):
             self.db.refresh(u)
@@ -158,7 +159,6 @@ class CytotoxicityMttTests(unittest.TestCase):
 
         # Create and provisionally plan a Cytotoxicity study (remains DRAFT)
         r_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
-            "study_code": "SYNTH-CYTO-035",
             "glp_type": "GLP",
             "template_code": "ISO_10993_5_CYTO",
             "requested_analysis": "In Vitro Sitotoksisite — ISO 10993-5",
@@ -172,6 +172,9 @@ class CytotoxicityMttTests(unittest.TestCase):
         })
         self.assertEqual(r_s.status_code, 201, r_s.text)
         self.sample_id = r_s.json()["id"]
+        assignment = self.client.put(f"/api/v1/samples/{self.sample_id}/study-code", headers=_auth(self.manager),
+                                     json={"study_code": "SYNTH-CYTO-035"})
+        self.assertEqual(assignment.status_code, 200, assignment.text)
         r_p = self.client.post(f"/api/v1/samples/{self.sample_id}/plan", headers=self.h_admin, json={"start_date": "2026-12-15"})
         self.assertEqual(r_p.status_code, 200, r_p.text)
         self.study_id = r_p.json()["plan"]["study_id"]

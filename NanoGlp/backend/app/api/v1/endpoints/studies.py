@@ -59,7 +59,9 @@ def create_study(
     from app.services.sample_requested_tests import children_for
 
     sample = db.query(SampleRecord).filter_by(study_code=study_in.study_code.strip().upper()).first()
-    if sample is not None and (sample.parent_sample_id or children_for(db, sample)):
+    if sample is None:
+        raise HTTPException(409, "Önce Numune ve Çalışma Takip üzerinden talep açın.")
+    if sample.needs_official_code or sample.parent_sample_id or children_for(db, sample):
         raise HTTPException(409, "Taslak planı Numune Takip üzerinden ilgili test için hazırlayın.")
     existing = db.query(Study).filter(Study.study_code == study_in.study_code).first()
     if existing:

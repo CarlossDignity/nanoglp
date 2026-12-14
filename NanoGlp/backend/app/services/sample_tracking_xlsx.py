@@ -41,12 +41,16 @@ def _contacts(record):
     ) or None
 
 
+def _study_code(record):
+    return record.get("official_study_code", record.get("display_study_code"))
+
+
 def _glp_values(record, number):
     dates = record["dates"]
     return (
         record.get("serial_no") or number, _analyses(record), record.get("test_item_name"),
         record.get("study_director_name"), record.get("billing_company"), record.get("sponsor_name"),
-        _contacts(record), record["display_study_code"], record.get("sales_manager"), record.get("quote_no"),
+        _contacts(record), _study_code(record), record.get("sales_manager"), record.get("quote_no"),
         _date(record.get("istanbul_arrival_date")), _date(record.get("lab_arrival_date")),
         record.get("test_item_code"), record.get("test_laboratory"), record.get("received_quantity"),
         record.get("animal_consumable_status"), _date(record.get("animal_procurement_date")),
@@ -62,7 +66,7 @@ def _non_glp_values(record, number):
         record.get("serial_no") or number, record.get("billing_company") or record.get("sponsor_name"),
         _contacts(record), record.get("quote_no"), record.get("sales_manager"), None, None, _analyses(record),
         record.get("test_laboratory"), record.get("study_director_name"), _date(record.get("study_agreement_date")),
-        record.get("test_item_name"), record.get("received_quantity"), record["display_study_code"],
+        record.get("test_item_name"), record.get("received_quantity"), _study_code(record),
         _date(dates.get("experiment_start")), _date(dates.get("experiment_end")),
         _date(dates.get("end")), None, _date(dates.get("final_report")), record.get("sample_note"),
     )

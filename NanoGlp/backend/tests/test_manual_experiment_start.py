@@ -205,18 +205,44 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.db.add(sales)
         self.db.commit()
         self.user = sales
-        intake = self.client.post("/api/v1/samples", json={"study_code": "TRACKED-INTAKE"})
+        intake = self.client.post("/api/v1/samples", json={})
         self.assertEqual(intake.status_code, 201, intake.text)
         sample_id = intake.json()["id"]
+        request_code = intake.json()["request_code"]
+        self.assertTrue(intake.json()["created_on"])
+        self.assertIsNone(intake.json()["official_study_code"])
 
+        url = f"/api/v1/samples/{sample_id}/study-code"
+        self.assertEqual(self.client.put(url, json={"study_code": "TRACKED-INTAKE"}).status_code, 403)
         self.user = self.planner
-        draft = self.client.post("/api/v1/planning/schedule-study", json={
+        plan_data = {
             "sample_id": sample_id, "acclimatization_start_date": START.isoformat(),
             "study_director_id": self.people["ezgi"].id,
-        })
+        }
+        self.assertEqual(self.client.post("/api/v1/planning/preview-schedule", json=plan_data).status_code, 409)
+        self.assertEqual(self.client.post("/api/v1/planning/schedule-study", json=plan_data).status_code, 409)
+        self.assertEqual(self.client.get(f"/api/v1/samples/{sample_id}/study-plan-docx").status_code, 409)
+        self.assertEqual(self.db.query(Study).count(), 0)
+
+        manager = User(username="fixture_tby", full_name="Fixture TBY", role="PLANNING_COORDINATOR")
+        manager.allowed_menus = ["samples"]
+        manager.screen_permissions = {"samples": "READ"}
+        self.db.add(manager)
+        self.db.commit()
+        self.user = manager
+        assigned = self.client.put(url, json={"study_code": "TRACKED-INTAKE"})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()["request_code"], request_code)
+        self.assertEqual(assigned.json()["official_study_code"], "TRACKED-INTAKE")
+        self.user = self.planner
+        draft = self.client.post("/api/v1/planning/schedule-study", json=plan_data)
         self.assertEqual(draft.status_code, 200, draft.text)
         self.assertEqual(draft.json()["study_status"], "DRAFT")
+        self.assertEqual(draft.json()["display_study_code"], "TRACKED-INTAKE")
         study_id = draft.json()["study_id"]
+        docx = self.client.get(f"/api/v1/samples/{sample_id}/study-plan-docx")
+        self.assertEqual(docx.status_code, 200, docx.text)
+        self.assertIn("TRACKED-INTAKE", docx.headers["content-disposition"])
         self.user = self.people["ezgi"]
         approved = self.client.post(f"/api/v1/planning/studies/{study_id}/approve")
         self.assertEqual(approved.status_code, 200, approved.text)

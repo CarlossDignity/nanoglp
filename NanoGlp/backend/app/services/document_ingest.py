@@ -1,7 +1,13 @@
 import hashlib
+import json
 import os
+import re
+import shutil
+import time
 import uuid
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -275,3 +281,440 @@ def _sync_study(study: Study, sample: SampleRecord, attrs: List[str], autofill_m
         meta = dict(study.dossier_metadata or {})
         meta["document_autofill"] = autofill_meta
         study.dossier_metadata = meta
+
+
+_DRAFT_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
+_DRAFT_FILE_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _draft_root() -> Path:
+    root = Path(settings.UPLOAD_DIR).resolve() / "_draft_intake"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _draft_dir(draft_token: str) -> Path:
+    from fastapi import HTTPException
+
+    token = (draft_token or "").strip().lower()
+    if not _DRAFT_TOKEN_RE.fullmatch(token):
+        raise HTTPException(422, "Geçersiz taslak belge anahtarı.")
+    root = _draft_root()
+    target = (root / token).resolve()
+    if target.parent != root:
+        raise HTTPException(422, "Geçersiz taslak belge anahtarı.")
+    return target
+
+
+def cleanup_expired_drafts(max_age_hours: int = 24) -> None:
+    root = _draft_root()
+    cutoff = time.time() - max_age_hours * 3600
+    for child in root.iterdir():
+        if not child.is_dir():
+            continue
+        try:
+            manifest_path = child / "manifest.json"
+            mtime = manifest_path.stat().st_mtime if manifest_path.is_file() else child.stat().st_mtime
+            if mtime < cutoff:
+                shutil.rmtree(child, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _load_manifest(draft_token: str, user: User) -> Tuple[Path, Dict[str, Any]]:
+    from fastapi import HTTPException
+
+    target = _draft_dir(draft_token)
+    manifest_path = target / "manifest.json"
+    if not manifest_path.is_file():
+        raise HTTPException(404, "Taslak belgeler bulunamadı veya süresi doldu. Lütfen belgeleri yeniden seçin.")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, "Taslak belge kaydı okunamadı.") from exc
+    if int(manifest.get("owner_user_id") or -1) != int(user.id):
+        raise HTTPException(403, "Bu taslak belgelere erişim yetkiniz yok.")
+    return target, manifest
+
+
+def validate_draft_token_for_user(draft_token: str, user: User) -> None:
+    _load_manifest(draft_token, user)
+
+
+def _save_manifest(draft_dir: Path, manifest: Dict[str, Any]) -> None:
+    tmp_path = draft_dir / f"manifest.{uuid.uuid4().hex[:8]}.tmp"
+    tmp_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    tmp_path.replace(draft_dir / "manifest.json")
+
+
+def _parse_contact_entry(raw: Optional[str]) -> List[Dict[str, str]]:
+    if is_empty(raw):
+        return []
+    text = str(raw).strip()
+    email_match = _EMAIL_RE.search(text)
+    email = email_match.group(0).strip() if email_match else ""
+    name = text
+    if email:
+        name = name.replace(email, "")
+    name = re.sub(r"[<>()\[\],;/|]+", " ", name)
+    name = re.sub(r"\s*[-–—:]\s*$", "", name).strip()
+    name = re.sub(r"^\s*[-–—:]\s*", "", name).strip()
+    name = re.sub(r"\s+", " ", name).strip()
+    if not name and not email:
+        return []
+    return [{"name": name, "email": email}]
+
+
+def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
+    items = manifest.get("items") or []
+    proxy_docs = [
+        SimpleNamespace(
+            id=-(idx + 1),
+            original_filename=item["original_filename"],
+            doc_category=item.get("doc_category"),
+            doc_category_label=item.get("doc_category_label"),
+            extracted_data=item.get("extracted_data"),
+            status=item.get("status") or "PARSED",
+            dossier_key="__DRAFT__",
+            dossier_label="Yeni Taslak Kayıt",
+        )
+        for idx, item in enumerate(items)
+    ]
+    latest_first = list(reversed(proxy_docs))
+    usable = [d for d in latest_first if isinstance(d.extracted_data, dict) and d.status != "FAILED"]
+    dossier_agg = aggregate_dossier(usable, dossier_key="__DRAFT__") if usable else {}
+    merged = dossier_agg.get("fields", {}) if isinstance(dossier_agg, dict) else {}
+    auth_tests, _doc_mappings = tcm.extract_authoritative_dossier_tests(latest_first) if latest_first else (tcm.DossierTestRows(), [])
+
+    suggested_fields: Dict[str, Any] = {}
+    extracted_fields: List[Dict[str, Any]] = []
+
+    checked_labels = [
+        row.get("display_label") or row.get("name")
+        for row in auth_tests
+        if row.get("mark_status") != "UNCLEAR" and (row.get("display_label") or row.get("name"))
+    ]
+    req_analysis_source = None
+    if checked_labels:
+        req_analysis = "; ".join(checked_labels)
+        req_analysis_source = next((row.get("source_filename") for row in auth_tests if row.get("source_filename")), None)
+    else:
+        tt_entry = merged.get("test_type") if isinstance(merged.get("test_type"), dict) else {}
+        gl_entry = merged.get("guideline") if isinstance(merged.get("guideline"), dict) else {}
+        tt_val = tt_entry.get("value") if not is_empty(tt_entry.get("value")) else None
+        gl_val = gl_entry.get("value") if not is_empty(gl_entry.get("value")) else None
+        if tt_val and gl_val and str(gl_val).lower() not in str(tt_val).lower():
+            req_analysis = f"{tt_val} — {gl_val}"
+        else:
+            req_analysis = tt_val or gl_val
+        req_analysis_source = tt_entry.get("source_filename") or gl_entry.get("source_filename")
+    if not is_empty(req_analysis):
+        suggested_fields["requested_analysis"] = str(req_analysis).strip()
+        extracted_fields.append({
+            "field": "requested_analysis",
+            "label": "Talep edilen analiz",
+            "value": suggested_fields["requested_analysis"],
+            "source_filename": req_analysis_source,
+            "section": "sales",
+        })
+
+    sales_field_set = set(sample_service.SALES_FIELDS)
+    for doc_key, s_attr, _study_attr, label in AUTOFILL_FIELDS:
+        entry = merged.get(doc_key)
+        value = entry.get("value") if isinstance(entry, dict) else None
+        if is_empty(value):
+            continue
+        section = "sales" if s_attr in sales_field_set else "trm"
+        if s_attr in ("sponsor_name", "test_item_name"):
+            suggested_fields[s_attr] = value
+        extracted_fields.append({
+            "field": s_attr,
+            "label": label,
+            "value": value,
+            "source_filename": entry.get("source_filename"),
+            "section": section,
+        })
+
+    contact_entry = merged.get("sponsor_contact") if isinstance(merged.get("sponsor_contact"), dict) else {}
+    parsed_contacts = _parse_contact_entry(contact_entry.get("value"))
+    if parsed_contacts:
+        suggested_fields["contacts"] = parsed_contacts
+        extracted_fields.append({
+            "field": "contacts",
+            "label": "İlgili kişi",
+            "value": contact_entry.get("value"),
+            "source_filename": contact_entry.get("source_filename"),
+            "section": "sales",
+        })
+
+    docs_out = [
+        {
+            "file_id": item["file_id"],
+            "filename": item["original_filename"],
+            "ok": item.get("status") != "FAILED",
+            "status": item.get("status") or "PARSED",
+            "category": item.get("doc_category"),
+            "category_label": item.get("doc_category_label"),
+            "error": item.get("error"),
+        }
+        for item in items
+    ]
+    return {
+        "draft_token": manifest["token"],
+        "documents": docs_out,
+        "ok_count": sum(1 for d in docs_out if d["ok"]),
+        "failed_count": sum(1 for d in docs_out if not d["ok"]),
+        "suggested_fields": suggested_fields,
+        "extracted_fields": extracted_fields,
+        "requested_tests": list(auth_tests),
+    }
+
+
+def stage_draft_documents(
+    files_payload: List[Tuple[str, Optional[str], bytes]],
+    user: User,
+    draft_token: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Yeni kayıt kaydedilmeden önce yüklenen belgeleri geçici olarak okuyup form önizlemesi döndürür."""
+    from fastapi import HTTPException
+
+    if draft_token:
+        draft_dir, manifest = _load_manifest(draft_token, user)
+    else:
+        cleanup_expired_drafts()
+        token = uuid.uuid4().hex
+        draft_dir = _draft_dir(token)
+        draft_dir.mkdir(parents=True, exist_ok=True)
+        manifest = {
+            "token": token,
+            "owner_user_id": int(user.id),
+            "created_at": datetime.utcnow().isoformat(timespec="seconds"),
+            "items": [],
+        }
+
+    for raw_name, content_type, data in files_payload:
+        name = os.path.basename((raw_name or "").replace("\\", "/")).strip()
+        file_id = uuid.uuid4().hex[:16]
+        try:
+            if not (raw_name or "").strip():
+                raise ValueError("Dosya adı eksik.")
+            if not data:
+                raise ValueError("Dosya boş.")
+            try:
+                safe_name, ext = validate_and_sanitize_upload(
+                    raw_filename=raw_name,
+                    content=data,
+                    allowed_extensions=SUPPORTED_EXTENSIONS,
+                    max_mb=settings.MAX_UPLOAD_MB,
+                )
+            except HTTPException as he:
+                if he.status_code == 413:
+                    raise
+                raise ValueError(str(he.detail)) from he
+
+            sha256 = hashlib.sha256(data).hexdigest()
+            stored_name = f"{file_id}.{ext}"
+            (draft_dir / stored_name).write_bytes(data)
+
+            item: Dict[str, Any] = {
+                "file_id": file_id,
+                "original_filename": safe_name,
+                "stored_name": stored_name,
+                "content_type": content_type,
+                "size_bytes": len(data),
+                "sha256": sha256,
+                "ai_model": settings.OPENAI_MODEL,
+                "extracted_data": None,
+                "extraction_method": None,
+                "doc_category": None,
+                "doc_category_label": None,
+                "primary_study_code": None,
+                "study_codes": [],
+                "status": "PARSED",
+                "error": None,
+            }
+            try:
+                parsed = document_parser.parse_document(data, safe_name)
+                item["extracted_data"] = parsed
+                item["extraction_method"] = parsed.get("extraction_method")
+                item["doc_category"] = parsed.get("doc_category")
+                item["doc_category_label"] = parsed.get("doc_category_label")
+                item["primary_study_code"] = parsed.get("primary_study_code")
+                item["study_codes"] = parsed.get("study_codes") or []
+                item["ai_model"] = parsed.get("ai_model") or settings.OPENAI_MODEL
+                item["status"] = "NEEDS_REVIEW" if parsed.get("needs_review") else "PARSED"
+            except DocumentParsingError as exc:
+                item["status"] = "FAILED"
+                item["error"] = exc.message
+            manifest["items"].append(item)
+        except HTTPException:
+            raise
+        except ValueError as ve:
+            manifest["items"].append({
+                "file_id": file_id,
+                "original_filename": name or raw_name or "dosya",
+                "stored_name": None,
+                "content_type": content_type,
+                "size_bytes": len(data),
+                "sha256": None,
+                "status": "FAILED",
+                "error": str(ve),
+            })
+
+    _save_manifest(draft_dir, manifest)
+    return _build_draft_preview(manifest)
+
+
+def remove_draft_document(draft_token: str, file_id: str, user: User) -> Dict[str, Any]:
+    from fastapi import HTTPException
+
+    fid = (file_id or "").strip().lower()
+    if not _DRAFT_FILE_ID_RE.fullmatch(fid):
+        raise HTTPException(422, "Geçersiz taslak dosya kimliği.")
+    draft_dir, manifest = _load_manifest(draft_token, user)
+    remaining = []
+    removed = None
+    for item in manifest.get("items") or []:
+        if item.get("file_id") == fid:
+            removed = item
+        else:
+            remaining.append(item)
+    if removed is None:
+        raise HTTPException(404, "Taslak dosya bulunamadı.")
+    if removed.get("stored_name"):
+        (draft_dir / removed["stored_name"]).unlink(missing_ok=True)
+    if not remaining:
+        shutil.rmtree(draft_dir, ignore_errors=True)
+        return {
+            "draft_token": None,
+            "documents": [],
+            "ok_count": 0,
+            "failed_count": 0,
+            "suggested_fields": {},
+            "extracted_fields": [],
+            "requested_tests": [],
+        }
+    manifest["items"] = remaining
+    _save_manifest(draft_dir, manifest)
+    return _build_draft_preview(manifest)
+
+
+def discard_draft(draft_token: str, user: User) -> None:
+    from fastapi import HTTPException
+
+    try:
+        draft_dir, _manifest = _load_manifest(draft_token, user)
+    except HTTPException as he:
+        if he.status_code == 404:
+            return
+        raise
+    shutil.rmtree(draft_dir, ignore_errors=True)
+
+
+def attach_draft_documents(
+    db: Session,
+    draft_token: str,
+    sample: SampleRecord,
+    user: User,
+) -> Tuple[Dict[str, Any], Path, List[Path]]:
+    """Önceden okunmuş taslak belgeleri yeniden OCR yapmadan yeni SampleRecord'a bağlar."""
+    draft_dir, manifest = _load_manifest(draft_token, user)
+    items = [item for item in (manifest.get("items") or []) if item.get("stored_name")]
+    upload_root = Path(settings.UPLOAD_DIR).resolve()
+    upload_root.mkdir(parents=True, exist_ok=True)
+    label = f"{sample.study_code} — {sample.test_item_name or sample.requested_analysis or 'Numune Belgeleri'}"
+
+    created_files: List[Path] = []
+    created_docs: List[Document] = []
+    results: List[Dict[str, Any]] = []
+
+    try:
+        for item in items:
+            src_path = (draft_dir / item["stored_name"]).resolve()
+            if src_path.parent != draft_dir or not src_path.is_file():
+                results.append({
+                    "filename": item["original_filename"],
+                    "ok": False,
+                    "error": "Geçici dosya bulunamadı.",
+                })
+                continue
+            ext = src_path.suffix.lstrip(".") or "pdf"
+            final_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
+            dst_path = upload_root / final_name
+            shutil.copy2(src_path, dst_path)
+            created_files.append(dst_path)
+
+            doc = Document(
+                original_filename=item["original_filename"],
+                stored_filename=final_name,
+                content_type=item.get("content_type"),
+                size_bytes=item.get("size_bytes") or dst_path.stat().st_size,
+                sha256=item["sha256"],
+                dossier_key=sample.study_code,
+                dossier_label=label,
+                uploaded_by_id=user.id,
+                ai_model=item.get("ai_model") or settings.OPENAI_MODEL,
+                extracted_data=item.get("extracted_data"),
+                extraction_method=item.get("extraction_method"),
+                doc_category=item.get("doc_category"),
+                doc_category_label=item.get("doc_category_label"),
+                primary_study_code=item.get("primary_study_code"),
+                study_codes=item.get("study_codes") or [],
+                status=item.get("status") or "PARSED",
+                error_message=item.get("error"),
+            )
+            db.add(doc)
+            db.flush()
+            created_docs.append(doc)
+            db.add(
+                AuditLog(
+                    user_id=user.id,
+                    entity_name="Document",
+                    entity_id=doc.id,
+                    action="DOCUMENT_UPLOAD_AI_PARSE",
+                    new_values={
+                        "filename": doc.original_filename,
+                        "sha256": doc.sha256,
+                        "status": doc.status,
+                        "dossier_key": sample.study_code,
+                        "doc_category": doc.doc_category,
+                        "source": "samples_new_draft",
+                    },
+                    reason=(
+                        f"{user.username}: Yeni kayıt oluştururken '{doc.original_filename}' eklendi "
+                        f"({sample.study_code}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
+                        + (f" Hata: {doc.error_message}" if doc.error_message else "")
+                    ),
+                )
+            )
+            results.append({
+                "id": doc.id,
+                "filename": doc.original_filename,
+                "status": doc.status,
+                "category": doc.doc_category,
+                "category_label": doc.doc_category_label,
+                "extraction_method": doc.extraction_method,
+                "uploaded_at": doc.uploaded_at.isoformat() if doc.uploaded_at else None,
+                "error": doc.error_message,
+                "ok": doc.status != "FAILED",
+            })
+
+        autofill = apply_document_autofill(
+            db, sample, list(reversed(created_docs)), user, study=None, related_samples=[], overwrite=False
+        )
+        summary = {
+            "documents": results,
+            "ok_count": sum(1 for r in results if r["ok"]),
+            "failed_count": sum(1 for r in results if not r["ok"]),
+            "applied": autofill["applied"],
+            "differences": autofill["differences"],
+            "propagated_to": autofill["propagated_to"],
+            "requested_tests": autofill.get("requested_tests", []),
+            "template_resolution": autofill.get("template_resolution"),
+        }
+        return summary, draft_dir, created_files
+    except Exception:
+        for path in created_files:
+            path.unlink(missing_ok=True)
+        raise

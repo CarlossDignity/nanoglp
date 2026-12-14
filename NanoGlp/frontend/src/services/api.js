@@ -347,6 +347,24 @@ export const updateLongEquipment = (code, data) => api.put(`/long-equipment/${co
 export const getSamples = () => api.get('/samples');
 export const getNextSampleCode = () => api.get('/samples/next-code');
 export const getSample = (id) => api.get(`/samples/${id}`);
+export const assignSampleStudyCode = (id, studyCode) =>
+  api.put(`/samples/${id}/study-code`, { study_code: studyCode });
+export const updateSampleRequestCode = (id, requestCode) =>
+  api.put(`/samples/${id}/request-code`, { request_code: requestCode });
+export const getSampleShipment = (id) => api.get(`/samples/${id}/shipment`);
+export const updateSampleShipment = (id, data) => api.post(`/samples/${id}/shipment`, data);
+export const uploadSampleShipmentFile = (id, kind, revision, file) => {
+  const form = new FormData();
+  form.append('revision', String(revision));
+  form.append('file', file);
+  return api.post(`/samples/${id}/shipment/files/${kind}`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+export const getSampleShipmentFile = (id, kind) =>
+  api.get(`/samples/${id}/shipment/files/${kind}`, { responseType: 'blob' });
+export const getShipmentCustomerDocument = (id, documentId) =>
+  api.get(`/samples/${id}/shipment/customer-documents/${documentId}`, { responseType: 'blob' });
 export const createSample = (data) => api.post('/samples', data);
 export const updateSample = (id, data) => api.put(`/samples/${id}`, data);
 export const deleteSample = (id, cascadeStudy = true) =>
@@ -385,6 +403,19 @@ export const uploadSampleDocuments = (id, files, overwrite = false) => {
     timeout: 600000,
   });
 };
+export const uploadDraftSampleDocuments = (files, draftToken = null) => {
+  const form = new FormData();
+  Array.from(files).forEach((f) => form.append('files', f));
+  if (draftToken) form.append('draft_token', draftToken);
+  return api.post('/samples/draft-documents', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 600000,
+  });
+};
+export const deleteDraftSampleDocument = (draftToken, fileId) =>
+  api.delete(`/samples/draft-documents/${draftToken}/${fileId}`);
+export const discardDraftSampleDocuments = (draftToken) =>
+  api.delete(`/samples/draft-documents/${draftToken}`);
 
 
 export const extractBlobError = async (err, fallback = 'İşlem başarısız.') => {

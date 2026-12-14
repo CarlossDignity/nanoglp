@@ -76,7 +76,6 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
 
         # Create Cytotoxicity study
         r_s = self.client.post("/api/v1/samples", headers=self.h_admin, json={
-            "study_code": "SYNTH-AP-CYTO-01",
             "glp_type": "GLP",
             "template_code": "ISO_10993_5_CYTO",
             "requested_analysis": "In Vitro Sitotoksisite — ISO 10993-5",
@@ -85,6 +84,9 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
             "study_director_name": self.sd.full_name,
         })
         self.cyto_sample_id = r_s.json()["id"]
+        assignment = self.client.put(f"/api/v1/samples/{self.cyto_sample_id}/study-code", headers=self.h_mgmt,
+                                     json={"study_code": "SYNTH-AP-CYTO-01"})
+        self.assertEqual(assignment.status_code, 200, assignment.text)
         self.cyto_study_id = self.client.post(
             f"/api/v1/samples/{self.cyto_sample_id}/plan",
             headers=self.h_admin,
@@ -247,7 +249,6 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
 
     def test_03_irritation_existing_approval_flow_unaffected_and_reflected_cleanly(self):
         r_ic = self.client.post("/api/v1/samples", headers=self.h_admin, json={
-            "study_code": "SYNTH-AP-IC-01",
             "glp_type": "GLP",
             "template_code": "ISO_10993_23_IC",
             "requested_analysis": "İntrakütanöz Reaktivite — ISO 10993-23",
@@ -258,6 +259,9 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
             "extraction_polar_solvent": "0.9% NaCl",
         })
         ic_sid = r_ic.json()["id"]
+        assignment = self.client.put(f"/api/v1/samples/{ic_sid}/study-code", headers=self.h_mgmt,
+                                     json={"study_code": "SYNTH-AP-IC-01"})
+        self.assertEqual(assignment.status_code, 200, assignment.text)
         ic_study_id = self.client.post(
             f"/api/v1/samples/{ic_sid}/plan",
             headers=self.h_admin,

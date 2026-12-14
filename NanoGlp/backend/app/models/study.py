@@ -20,13 +20,16 @@ class Study(Base):
     id = Column(Integer, primary_key=True, index=True)
     study_code = Column(String(100), unique=True, index=True, nullable=False)
     request_study_code = Column(String(100), nullable=True)
+    official_study_code = Column(String(100), nullable=True)
 
     @property
     def display_study_code(self):
-        return self.request_study_code or self.study_code
+        return self.official_study_code or self.request_study_code or self.study_code
 
     @property
     def export_study_code(self):
+        if self.official_study_code:
+            return self.official_study_code
         if self.request_study_code:
             return f"{self.request_study_code}_{self.template_code}_{self.id}"
         return self.study_code

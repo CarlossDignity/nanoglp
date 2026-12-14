@@ -12,9 +12,11 @@ const root = dirname(fileURLToPath(import.meta.url));
 const temp = await mkdtemp(join(root, '.sample-status-'));
 after(() => rm(temp, { recursive: true, force: true }));
 const entry = join(temp, 'tracking.mjs');
-const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
+const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample', 'assignSampleStudyCode', 'updateSampleRequestCode',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
-  'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark'];
+  'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments',
+  'uploadDraftSampleDocuments', 'deleteDraftSampleDocument', 'discardDraftSampleDocuments',
+  'downloadTiisTestSource', 'reviewTiisTestMark'];
 await build({ stdin: {
   contents: `export { default } from '../src/pages/SampleTracking.jsx';
     export { PreferencesProvider, ThemeLanguageControls } from '../src/state/PreferencesContext.jsx';`,
@@ -204,7 +206,7 @@ test('switching to English translates the Excel action, test names, drawer and d
   }
 });
 
-test('SampleTracking empty state displays zero counts and GLP2026-001 instead of historical demo counts', async () => {
+test('SampleTracking empty state displays zero counts and allocates the request code on save', async () => {
   const f = (globalThis.trackingFixture = {
     auth: { allowedMenus: ['samples', 'planning'] },
     routes: [],
@@ -262,8 +264,257 @@ test('SampleTracking empty state displays zero counts and GLP2026-001 instead of
       newBtn.props.onClick();
     });
     const drawerText = text(view.root);
-    assert.match(drawerText, /GLP2026-001 \(GLP\)/);
-    assert.match(drawerText, /NGLP-2026-001 \(Non-GLP\)/);
+    assert.match(drawerText, /Talep kodu kayıt açıldığında otomatik oluşturulur/);
+    assert.doesNotMatch(drawerText, /Çalışma kodu \(GLP No\)/);
+
+    const typeSelect = view.root.findAllByType('select').find((s) =>
+      s.props.children && Array.isArray(s.props.children) && s.props.children.some((c) => c?.props?.value === 'NON-GLP')
+    );
+    assert.ok(typeSelect, 'Expected Talep türü select with NON-GLP option');
+    await act(async () => typeSelect.props.onChange({ target: { value: 'NON-GLP' } }));
+    const created = [];
+    const origReq = f.request;
+    f.request = async (name, args) => {
+      if (name === 'createSample') {
+        created.push(args[0]);
+        return { data: { id: 99, study_code: 'TLP2026-001', request_code: 'TLP2026-001', glp_type: args[0].glp_type || 'GLP', status: 'EXPECTED', dates: {}, progress: 0, workflow: [] } };
+      }
+      return origReq(name, args);
+    };
+    const saveBtn = view.root.findAllByType('button').find((b) => text(b) === 'Kaydet');
+    await act(async () => saveBtn.props.onClick());
+    assert.equal(created.length, 1);
+    assert.equal(created[0].glp_type, 'NON-GLP');
+  } finally {
+    view.unmount();
+  }
+});
+
+test('the tracking list filters and sorts by the request opening date', async () => {
+  const rows = [
+    { id: 1, request_code: 'REQ-OLD', created_on: '2026-12-09' },
+    { id: 2, request_code: 'REQ-NEW', created_on: '2026-12-14' },
+    { id: 3, request_code: 'REQ-UNDATED', created_on: null },
+  ].map((row) => ({ ...row, study_code: row.request_code, glp_type: 'GLP', status: 'EXPECTED', dates: {}, progress: 0, workflow: [] }));
+  globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async () => ({ data: { items: rows, permissions: {} } }),
+  };
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const visibleRows = () => view.root.findAllByType('tr').filter((row) => row.props.onClick).map(text);
+    const sort = view.root.findAllByType('select').find((input) => input.props.children
+      .some((child) => child.props.value === 'newest'));
+    await act(async () => sort.props.onChange({ target: { value: 'newest' } }));
+    assert.match(visibleRows()[0], /REQ-NEW.*14\.12\.2026/);
+    assert.match(visibleRows()[2], /REQ-UNDATED/);
+    await act(async () => sort.props.onChange({ target: { value: 'oldest' } }));
+    assert.match(visibleRows()[0], /REQ-OLD.*09\.12\.2026/);
+    const from = view.root.findAllByProps({ type: 'date' })[0];
+    await act(async () => from.props.onChange({ target: { value: '2026-12-12' } }));
+    assert.equal(visibleRows().length, 1);
+    assert.match(visibleRows()[0], /REQ-NEW/);
+  } finally {
+    view.unmount();
+  }
+});
+
+test('Test Birim Yöneticisi renders the study code editor without ReferenceError and saves an official study code', async () => {
+  const assigned = [];
+  const sample = {
+    id: 42,
+    study_code: 'GLP2026-905',
+    request_code: 'GLP2026-905',
+    official_study_code: null,
+    study_code_pending: true,
+    created_on: '2026-12-14',
+    glp_type: 'GLP',
+    status: 'EXPECTED',
+    dates: {},
+    progress: 0,
+    workflow: [],
+    sample_permissions: { can_assign_study_code: true },
+  };
+  globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async (name, args) => {
+      if (name === 'getSamples') return { data: { items: [sample], permissions: { can_view_sales: true, can_view_trm: true, can_view_planning: true } } };
+      if (name === 'getSample') return { data: { ...sample } };
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'assignSampleStudyCode') {
+        assigned.push(args);
+        return { data: { ...sample, official_study_code: args[1], study_code_pending: false } };
+      }
+      return { data: {} };
+    },
+  };
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const row = view.root.findAllByType('tr').find((tr) => tr.props.onClick);
+    await act(async () => row.props.onClick());
+    const form = view.root.findByType('form');
+    const input = form.findByType('input');
+    const submitBtn = form.findByType('button');
+    assert.match(text(submitBtn), /Çalışma kodunu kaydet/);
+    await act(async () => input.props.onChange({ target: { value: 'glp2026-tby-01' } }));
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(assigned, [[42, 'GLP2026-TBY-01']]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test('Test Birim Yöneticisi can edit request code to TLP on an existing planned record without affecting official study code', async () => {
+  const renamed = [];
+  const sample = {
+    id: 94,
+    study_code: 'GLP2026-094',
+    request_code: 'GLP2026-094',
+    official_study_code: 'GLP2026-094',
+    study_code_pending: false,
+    created_on: '2026-12-14',
+    glp_type: 'GLP',
+    status: 'ONGOING',
+    dates: {},
+    progress: 0,
+    workflow: [],
+    sample_permissions: { can_edit_request_code: true, can_assign_study_code: false },
+  };
+  globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async (name, args) => {
+      if (name === 'getSamples') return { data: { items: [sample], permissions: { can_view_sales: true, can_view_trm: true, can_view_planning: true } } };
+      if (name === 'getSample') return { data: { ...sample } };
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'updateSampleRequestCode') {
+        renamed.push(args);
+        return { data: { ...sample, request_code: args[1] } };
+      }
+      return { data: {} };
+    },
+  };
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const row = view.root.findAllByType('tr').find((tr) => tr.props.onClick);
+    await act(async () => row.props.onClick());
+    const form = view.root.findAllByType('form').find((f) => text(f).includes('Talep kodunu kaydet'));
+    assert.ok(form, 'Expected RequestCodeEditor form for TBY');
+    const input = form.findByType('input');
+    await act(async () => input.props.onChange({ target: { value: 'tlp2026-094' } }));
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(renamed, [[94, 'TLP2026-094']]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test('new record drawer shows DocUpload, runs pre-save OCR to fill inputs before Kaydet, and submits draft_token on save', async () => {
+  const createdPayloads = [];
+  const draftUploads = [];
+  globalThis.trackingFixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async (name, args) => {
+      if (name === 'getSamples') {
+        return {
+          data: {
+            items: [],
+            permissions: { can_create: true, can_edit_sales: true, can_view_sales: true, can_upload_documents: true },
+          },
+        };
+      }
+      if (name === 'uploadDraftSampleDocuments') {
+        draftUploads.push(args);
+        return {
+          data: {
+            draft_token: '0123456789abcdef0123456789abcdef',
+            documents: [{ file_id: 'aaaa1111bbbb2222', filename: 'TIIS_Test.pdf', ok: true, status: 'PARSED', category_label: 'Numune Bilgi Formu (TIIS)' }],
+            ok_count: 1,
+            failed_count: 0,
+            suggested_fields: {
+              requested_analysis: 'İntrakütanöz Reaktivite Testi — ISO 10993-23',
+              test_item_name: 'Steril Hidrojel',
+              sponsor_name: 'Acme Biyomedikal',
+              contacts: [{ name: 'Ayşe Demir', email: 'ayse@acme.com' }],
+            },
+            extracted_fields: [
+              { field: 'sponsor_name', label: 'Sponsor', value: 'Acme Biyomedikal', source_filename: 'TIIS_Test.pdf', section: 'sales' },
+              { field: 'lot_no', label: 'Lot / Seri No', value: 'LOT-99', source_filename: 'TIIS_Test.pdf', section: 'trm' },
+            ],
+            requested_tests: [{ display_label: 'İntrakütanöz Reaktivite Testi — ISO 10993-23', source_page: 3, mark_status: 'CHECKED' }],
+          },
+        };
+      }
+      if (name === 'createSample') {
+        createdPayloads.push(args[0]);
+        return {
+          data: {
+            id: 501,
+            study_code: 'TLP2026-001',
+            request_code: 'TLP2026-001',
+            glp_type: args[0].glp_type,
+            sponsor_name: args[0].sponsor_name,
+            test_item_name: args[0].test_item_name,
+            requested_analysis: args[0].requested_analysis,
+            contacts: args[0].contacts,
+            status: 'EXPECTED',
+            dates: {},
+            workflow: [],
+            draft_documents_result: {
+              documents: [{ id: 10, filename: 'TIIS_Test.pdf', ok: true, status: 'PARSED', category_label: 'Numune Bilgi Formu (TIIS)' }],
+              ok_count: 1,
+              failed_count: 0,
+              applied: [{ field: 'lot_no', label: 'Lot / Seri No', value: 'LOT-99', source_filename: 'TIIS_Test.pdf' }],
+              differences: [],
+              propagated_to: [],
+              requested_tests: [],
+            },
+          },
+        };
+      }
+      return { data: {} };
+    },
+  };
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const newBtn = view.root.findAllByType('button').find((b) => text(b).includes('Yeni Kayıt'));
+    await act(async () => newBtn.props.onClick());
+
+    // DocUpload must be visible directly inside the Yeni Kayıt screen before saving
+    assert.ok(text(view.root).includes('Çalışma Belgelerini (TIIS / CoA / FM.083 PDF) Yükle & Otomatik Doldur'));
+    const fileInput = view.root.findAllByType('input').find((inp) => inp.props.type === 'file');
+    assert.ok(fileInput, 'Expected file input inside Yeni Kayıt drawer');
+
+    // Selecting a PDF triggers pre-save OCR and prefills visible form inputs before Kaydet
+    await act(async () => {
+      await fileInput.props.onChange({ target: { files: [{ name: 'TIIS_Test.pdf' }], value: '' } });
+    });
+    assert.equal(draftUploads.length, 1);
+
+    const inputs = view.root.findAllByType('input');
+    const analysisInput = inputs.find((inp) => inp.props.value === 'İntrakütanöz Reaktivite Testi — ISO 10993-23');
+    const itemInput = inputs.find((inp) => inp.props.value === 'Steril Hidrojel');
+    const sponsorInput = inputs.find((inp) => inp.props.value === 'Acme Biyomedikal');
+    const contactNameInput = inputs.find((inp) => inp.props.value === 'Ayşe Demir');
+    const contactEmailInput = inputs.find((inp) => inp.props.value === 'ayse@acme.com');
+    assert.ok(analysisInput && itemInput && sponsorInput && contactNameInput && contactEmailInput, 'Expected OCR values prefilled into visible inputs before Kaydet');
+
+    // User reviews and tweaks Sponsor before clicking Kaydet
+    await act(async () => sponsorInput.props.onChange({ target: { value: 'Acme Biyomedikal A.Ş.' } }));
+
+    const saveBtn = view.root.findAllByType('button').find((b) => text(b) === 'Kaydet');
+    assert.ok(saveBtn);
+    await act(async () => saveBtn.props.onClick());
+
+    assert.equal(createdPayloads.length, 1);
+    assert.equal(createdPayloads[0].draft_token, '0123456789abcdef0123456789abcdef');
+    assert.equal(createdPayloads[0].sponsor_name, 'Acme Biyomedikal A.Ş.');
+    assert.equal(createdPayloads[0].test_item_name, 'Steril Hidrojel');
+    assert.equal(createdPayloads[0].requested_analysis, 'İntrakütanöz Reaktivite Testi — ISO 10993-23');
+    assert.deepEqual(createdPayloads[0].contacts, [{ name: 'Ayşe Demir', email: 'ayse@acme.com' }]);
   } finally {
     view.unmount();
   }

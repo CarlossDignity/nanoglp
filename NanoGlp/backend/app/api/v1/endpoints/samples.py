@@ -1,18 +1,23 @@
 import copy
+import datetime as dt
 import os
 import re
+import shutil
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
-from app.models.sample import APPROVAL_ROLES, PLAN_SIGNERS, WORKFLOW_STEPS, SampleRecord
+from app.models.sample import APPROVAL_ROLES, PLAN_SIGNERS, WORKFLOW_STEPS, SampleRecord, SampleShipment
 from app.models.study import Study, StudyStatus
 from app.models.user import User, UserRole, has_role
 from app.config import settings
@@ -23,6 +28,7 @@ from app.services.sample_tracking_xlsx import build_study_status_workbook
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
 from app.services import sample_access, sample_requested_tests as requested_tests
+from app.services import sample_shipment as shipment
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.protocol_registry import (
     ProtocolReadinessError,
@@ -39,6 +45,7 @@ from app.utils.security import get_current_user
 router = APIRouter(prefix="/samples", tags=["Numune ve Çalışma Takip (FAZ 8.1)"])
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+SHIPMENT_PREVIEW_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".pdf": "application/pdf"}
 
 
 def require_samples_access(current_user: User = Depends(get_current_user)) -> User:
@@ -93,6 +100,7 @@ class SampleIn(BaseModel):
     final_payment_hold: Optional[bool] = None
     final_payment_hold_note: Optional[str] = None
     apply_to_related: bool = False
+    draft_token: Optional[str] = None
 
 
 class TiisTestReviewIn(BaseModel):
@@ -124,6 +132,7 @@ def _get_or_404(db: Session, sample_id: int) -> SampleRecord:
 def _payload_dict(payload: SampleIn) -> Dict[str, Any]:
     data = payload.model_dump(exclude_unset=True)
     data.pop("apply_to_related", None)
+    data.pop("draft_token", None)
     return data
 
 
@@ -235,15 +244,28 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     perms = sample_access.tracking_permissions(current_user)
     if not perms["can_create"]:
         raise HTTPException(status_code=403, detail="Yeni numune kaydı oluşturma yetkiniz yok.")
-    code = re.sub(r"\s+", "", (payload.study_code or "").upper())
-    if not code:
-        raise HTTPException(status_code=422, detail="Çalışma kodu (GLP No) zorunludur.")
-    if db.query(SampleRecord).filter(SampleRecord.study_code == code).first():
-        raise HTTPException(status_code=400, detail=f"'{code}' kodlu kayıt zaten mevcut.")
     data = _payload_dict(payload)
     data.pop("study_code", None)
-    _check_edit_perms(data, perms)
-    sample = SampleRecord(study_code=code, workflow={}, stored_status="EXPECTED")
+    draft_token = (payload.draft_token or "").strip() or None
+    if draft_token:
+        if not perms["can_upload_documents"]:
+            raise HTTPException(status_code=403, detail="Bu çalışmaya belge yükleme yetkiniz yok.")
+        di.validate_draft_token_for_user(draft_token, current_user)
+    _check_edit_perms({key: value for key, value in data.items() if key != "glp_type"}, perms)
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    glp_type = str(data.get("glp_type") or "GLP").strip().upper()
+    if glp_type not in {"GLP", "NON-GLP"}:
+        raise HTTPException(422, "Geçerli çalışma türünü seçin.")
+    data["glp_type"] = glp_type
+    code = ss.compute_next_request_code(db)
+    if db.query(SampleRecord).filter(
+        or_(SampleRecord.study_code == code, SampleRecord.intake_request_code == code)
+    ).first():
+        raise HTTPException(409, f"'{code}' talep kodu zaten mevcut. Kayıt açmayı tekrar deneyin.")
+    sample = SampleRecord(
+        study_code=code, intake_request_code=code, needs_official_code=True, workflow={}, stored_status="EXPECTED"
+    )
     db.add(sample)
     ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
     inferred = infer_sample_template_code(sample.requested_analysis)
@@ -256,15 +278,35 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
         raise HTTPException(422, str(exc)) from exc
     if sample.lab_arrival_date:
         sample.stored_status = "PLANNED"
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Talep kaydı aynı anda açıldı. İşlemi yeniden deneyin.") from exc
     db.add(
         AuditLog(
             user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id, action="CREATE_SAMPLE",
-            new_values={"study_code": code}, reason=f"{current_user.username}: '{code}' numune kaydı oluşturuldu.",
+            new_values={"request_code": code}, reason=f"{current_user.username}: '{code}' numune kaydı oluşturuldu.",
         )
     )
-    db.commit()
-    return sample_access.serialize_for_user(db, sample, perms)
+    draft_result = None
+    draft_dir = None
+    created_files: List[Path] = []
+    try:
+        if draft_token:
+            draft_result, draft_dir, created_files = di.attach_draft_documents(db, draft_token, sample, current_user)
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in created_files:
+            path.unlink(missing_ok=True)
+        raise
+    if draft_dir is not None:
+        shutil.rmtree(draft_dir, ignore_errors=True)
+    out = sample_access.serialize_for_user(db, sample, perms)
+    if draft_result is not None:
+        out["draft_documents_result"] = draft_result
+    return out
 
 
 @router.post("/auto-schedule-all", summary="Planlanan (takvimi çıkmamış) Tüm Numuneleri Otomatik Takvimle")
@@ -275,7 +317,7 @@ def auto_schedule_all(db: Session = Depends(get_db), current_user: User = Depend
     raise HTTPException(status_code=409, detail="Her çalışma için deney başlangıcı ayrı seçilmelidir. Toplu otomatik başlangıç belirleme kapalıdır.")
 
 
-@router.get("/next-code", summary="Sıradaki Önerilen GLP ve Non-GLP Çalışma Kodu (FAZ 9.3)")
+@router.get("/next-code", summary="Sıradaki GLP ve Non-GLP Talep Kodu")
 def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     return ss.compute_next_study_codes(db)
 
@@ -294,11 +336,291 @@ def export_sample_tracking(db: Session = Depends(get_db), current_user: User = D
     )
 
 
+@router.post("/draft-documents", summary="Yeni Kayıt Öncesi Belgeleri Oku ve Form Alanlarını Önizle")
+def upload_draft_sample_documents(
+    files: List[UploadFile] = File(..., description="Bir veya birden fazla PDF / görüntü / Excel belgesi"),
+    draft_token: Optional[str] = Form(None),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not (perms["can_create"] and perms["can_upload_documents"]):
+        raise HTTPException(status_code=403, detail="Yeni kayıt belgesi yükleme yetkiniz yok.")
+    if not files:
+        raise HTTPException(status_code=400, detail="En az bir dosya seçin.")
+    limit = settings.MAX_UPLOAD_MB * 1024 * 1024
+    payload_files = []
+    for f in files:
+        raw_name = f.filename or ""
+        data = f.file.read(limit + 1)
+        if len(data) > limit:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Dosya boyutu {settings.MAX_UPLOAD_MB} MB sınırını aşıyor.",
+            )
+        payload_files.append((raw_name, f.content_type, data))
+    token = (draft_token or "").strip() or None
+    return di.stage_draft_documents(payload_files, current_user, draft_token=token)
+
+
+@router.delete("/draft-documents/{draft_token}/{file_id}", summary="Yeni Kayıt Taslağından Tek Belgeyi Kaldır")
+def delete_draft_sample_document(
+    draft_token: str,
+    file_id: str,
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not (perms["can_create"] and perms["can_upload_documents"]):
+        raise HTTPException(status_code=403, detail="Yeni kayıt belgesi kaldırma yetkiniz yok.")
+    return di.remove_draft_document(draft_token, file_id, current_user)
+
+
+@router.delete("/draft-documents/{draft_token}", summary="Kaydedilmemiş Yeni Kayıt Taslak Belgelerini Temizle")
+def discard_draft_sample_documents(
+    draft_token: str,
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not (perms["can_create"] and perms["can_upload_documents"]):
+        raise HTTPException(status_code=403, detail="Yeni kayıt belgesi temizleme yetkiniz yok.")
+    di.discard_draft(draft_token, current_user)
+    return {"status": "discarded"}
+
+
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")
 def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     sample = _get_or_404(db, sample_id)
     perms = sample_access.tracking_permissions(current_user)
     return sample_access.serialize_for_user(db, sample, perms)
+
+
+class RequestCodeUpdateIn(BaseModel):
+    request_code: str = Field(min_length=1, max_length=100)
+
+
+@router.put("/{sample_id}/request-code")
+def update_request_code(
+    sample_id: int, payload: RequestCodeUpdateIn, db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_edit_request_code"]:
+        raise HTTPException(403, "Talep kodunu yalnızca Test Birim Yöneticisi veya sistem yöneticisi düzenleyebilir.")
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    sample = _get_or_404(db, sample_id)
+    if sample.parent_sample_id:
+        raise HTTPException(409, "Talep kodu ana numune kaydı üzerinden düzenlenir.")
+    code = payload.request_code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9._/-]{0,99}", code):
+        raise HTTPException(422, "Talep kodunda harf, rakam, nokta, eğik çizgi, tire ve alt çizgi kullanın.")
+    if code == sample.request_code:
+        return sample_access.serialize_for_user(db, sample, perms)
+    conflict = db.query(SampleRecord.id).filter(
+        SampleRecord.id != sample.id,
+        SampleRecord.parent_sample_id.is_(None),
+        or_(
+            SampleRecord.intake_request_code == code,
+            SampleRecord.intake_request_code.is_(None) & (SampleRecord.study_code == code),
+        ),
+    ).first()
+    if conflict:
+        raise HTTPException(409, "Bu talep kodu başka bir kayıtta kullanılıyor.")
+    previous_code = sample.request_code
+    sample.intake_request_code = code
+    related_codes = [sample.study_code, *(child.study_code for child in requested_tests.children_for(db, sample))]
+    for st in db.query(Study).filter(Study.study_code.in_(related_codes), Study.official_study_code.is_not(None)).all():
+        st.request_study_code = code
+    db.add(AuditLog(
+        user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id, action="UPDATE_REQUEST_CODE",
+        old_values={"request_code": previous_code}, new_values={"request_code": code},
+        reason=f"{current_user.full_name} ({current_user.username}) talep kodunu '{previous_code}' -> '{code}' olarak güncelledi.",
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Bu talep kodu başka bir kayıtta kullanılıyor.") from exc
+    return sample_access.serialize_for_user(db, sample, perms)
+
+
+class StudyCodeAssignmentIn(BaseModel):
+    study_code: str = Field(min_length=1, max_length=100)
+
+
+@router.put("/{sample_id}/study-code")
+def assign_official_study_code(
+    sample_id: int, payload: StudyCodeAssignmentIn, db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_assign_study_code"]:
+        raise HTTPException(403, "Çalışma kodunu yalnızca Test Birim Yöneticisi veya sistem yöneticisi atayabilir.")
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    sample = _get_or_404(db, sample_id)
+    if not sample.needs_official_code or ss.find_study(db, sample.study_code):
+        raise HTTPException(409, "Bu kaydın çalışma kodu mevcut çalışma geçmişine bağlıdır.")
+    if requested_tests.is_container_only(db, sample):
+        raise HTTPException(409, "Çalışma kodunu atamak için ilgili test kaydını açın.")
+    code = payload.study_code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9._/-]{0,99}", code):
+        raise HTTPException(422, "Çalışma kodunda harf, rakam, nokta, eğik çizgi, tire ve alt çizgi kullanın.")
+    if code == sample.official_study_code:
+        return sample_access.serialize_for_user(db, sample, perms)
+    sample_conflict = db.query(SampleRecord.id).filter(
+        SampleRecord.id != sample.id,
+        or_(
+            SampleRecord.official_study_code == code,
+            (SampleRecord.needs_official_code.is_not(True)) & (SampleRecord.study_code == code),
+        ),
+    ).first()
+    study_conflict = db.query(Study.id).filter(
+        or_(
+            Study.official_study_code == code,
+            Study.official_study_code.is_(None) & or_(Study.study_code == code, Study.request_study_code == code),
+        )
+    ).first()
+    if sample_conflict or study_conflict:
+        raise HTTPException(409, "Bu kod başka bir kayıtta kullanılıyor.")
+    previous_code = sample.official_study_code
+    sample.official_study_code = code
+    db.add(AuditLog(
+        user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id, action="ASSIGN_STUDY_CODE",
+        old_values={"official_study_code": previous_code}, new_values={"official_study_code": code},
+        reason=f"'{sample.request_code}' talebine {current_user.full_name} ({current_user.username}) çalışma kodu atadı.",
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Bu kod başka bir kayıtta kullanılıyor.") from exc
+    return sample_access.serialize_for_user(db, sample, perms)
+
+
+class ShipmentActionIn(BaseModel):
+    revision: int = Field(ge=0)
+    action: Literal[
+        "quote", "sample_info", "quantity", "document_review", "submit",
+        "approve_preparer", "approve_receiving", "reject_preparer", "reject_receiving",
+        "reopen", "dispatch", "receipt",
+    ]
+    note: Optional[str] = Field(default=None, max_length=500)
+    surface_area: Optional[str] = Field(default=None, max_length=100)
+    weight: Optional[str] = Field(default=None, max_length=100)
+    date: Optional[dt.date] = None
+
+
+def _shipment_sample(db, sample_id, *, writable=False):
+    sample = _get_or_404(db, sample_id)
+    if sample.parent_sample_id:
+        if writable:
+            raise HTTPException(409, "Sevkiyat kayıtları ana numune üzerinden güncellenir.")
+        return _get_or_404(db, sample.parent_sample_id)
+    return sample
+
+
+@router.get("/{sample_id}/shipment")
+def get_sample_shipment(
+    sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id)
+    permissions = sample_access.tracking_permissions(current_user)
+    state = shipment.public_state(sample, db.get(SampleShipment, sample.id), current_user, permissions)
+    state["customer_documents"] = [_doc_row(doc) for doc in _dossier_docs(db, sample)]
+    if sample.id != sample_id:
+        state["permissions"] = dict.fromkeys(state["permissions"], False)
+    return state
+
+
+@router.post("/{sample_id}/shipment")
+def update_sample_shipment(
+    sample_id: int, payload: ShipmentActionIn,
+    db: Session = Depends(get_db), current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    row = db.get(SampleShipment, sample.id)
+    shipment.assert_revision(row, payload.revision)
+    old_data = row.data if row else {}
+    data = copy.deepcopy(old_data)
+    permissions = sample_access.tracking_permissions(current_user)
+    shipment.record_action(sample, data, payload.action, payload, current_user,
+                           shipment.permissions_for(current_user, permissions))
+    row = shipment.save(db, sample, row, data, old_data, current_user, payload.action)
+    return shipment.public_state(sample, row, current_user, permissions)
+
+
+@router.post("/{sample_id}/shipment/files/{kind}")
+def upload_shipment_file(
+    sample_id: int, kind: str, revision: int = Form(ge=0), file: UploadFile = File(...),
+    db: Session = Depends(get_db), current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    role = shipment.ATTACHMENT_ROLES.get(kind)
+    if not role:
+        raise HTTPException(404, "Sevkiyat belgesi türü bulunamadı.")
+    permissions = sample_access.tracking_permissions(current_user)
+    shipment.assert_can_change(role, shipment.permissions_for(current_user, permissions))
+    row = db.get(SampleShipment, sample.id)
+    shipment.assert_revision(row, revision)
+    old_data = row.data if row else {}
+    shipment.assert_preparation(old_data)
+    content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    allowed = shipment.PHOTO_EXTENSIONS if kind.endswith("_photo") else shipment.DOCUMENT_EXTENSIONS
+    filename, extension = validate_and_sanitize_upload(
+        file.filename, content, allowed_extensions=allowed, max_mb=settings.MAX_UPLOAD_MB,
+    )
+    directory = Path(settings.UPLOAD_DIR) / "shipment"
+    directory.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid4().hex}.{extension}"
+    path = directory / stored_name
+    data = copy.deepcopy(old_data)
+    data.setdefault("attachments", {})[kind] = shipment.stamp(
+        current_user, filename=filename, stored_name=stored_name,
+    )
+    if kind in {"sds", "composition", "declarations", "sponsor_agreement"}:
+        data.pop("document_review", None)
+    try:
+        path.write_bytes(content)
+        row = shipment.save(db, sample, row, data, old_data, current_user, f"upload_{kind}")
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return shipment.public_state(sample, row, current_user, permissions)
+
+
+@router.get("/{sample_id}/shipment/files/{kind}")
+def get_shipment_file(
+    sample_id: int, kind: str, db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id)
+    row = db.get(SampleShipment, sample.id)
+    attachment = (row.data.get("attachments", {}) if row else {}).get(kind)
+    if not attachment:
+        raise HTTPException(404, "Sevkiyat dosyası bulunamadı.")
+    path = Path(settings.UPLOAD_DIR) / "shipment" / attachment["stored_name"]
+    if not path.is_file():
+        raise HTTPException(404, "Sevkiyat dosyası bulunamadı.")
+    return FileResponse(path, filename=attachment["filename"], media_type=SHIPMENT_PREVIEW_TYPES[path.suffix],
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/{sample_id}/shipment/customer-documents/{document_id}")
+def get_shipment_customer_document(
+    sample_id: int, document_id: int, db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id)
+    doc = db.query(Document).filter_by(id=document_id, dossier_key=sample.study_code).one_or_none()
+    if doc is None:
+        raise HTTPException(404, "Müşteri belgesi bulunamadı.")
+    root = Path(settings.UPLOAD_DIR).resolve()
+    path = (root / doc.stored_filename).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(404, "Müşteri belgesi bulunamadı.")
+    media_type = SHIPMENT_PREVIEW_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, filename=doc.original_filename, media_type=media_type,
+                        headers={"Cache-Control": "private, no-store"})
 
 
 class RequestedTestsConfirmationIn(BaseModel):
@@ -575,6 +897,8 @@ def plan_one(
     perms = sample_access.tracking_permissions(current_user)
     if not perms["can_plan"]:
         raise HTTPException(status_code=403, detail="Takvim oluşturma yetkiniz yok (Plan Hazırlayan veya sistem yöneticisi gerekir).")
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     sample = _get_or_404(db, sample_id)
     if payload.start_date is None:
         raise HTTPException(status_code=422, detail="Deney başlangıç tarihi seçilmelidir.")
@@ -991,6 +1315,8 @@ def download_study_plan(
     sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
     sample = _get_or_404(db, sample_id)
+    if sample.study_code_pending:
+        raise HTTPException(409, "Önce Test Birim Yöneticisi çalışma kodunu atamalıdır.")
     perms = sample_access.tracking_permissions(current_user)
     study = ss.find_study(db, sample.study_code)
     has_ready_study = study is not None
