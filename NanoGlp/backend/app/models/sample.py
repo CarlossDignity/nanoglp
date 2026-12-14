@@ -115,6 +115,20 @@ class SampleRecord(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class SampleFM092(Base):
+    __tablename__ = "sample_fm092"
+
+    sample_id = Column(Integer, ForeignKey("sample_records.id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, nullable=False, default=1)
+    digest = Column(String(64), nullable=False)
+    filename = Column(String(255), nullable=False)
+    storage_name = Column(String(64), nullable=False)
+    page_count = Column(Integer, nullable=False)
+    pages = Column(JSON, nullable=False, default=list)
+
+    __mapper_args__ = {"version_id_col": revision}
+
+
 class SampleShipment(Base):
     __tablename__ = "sample_shipments"
 

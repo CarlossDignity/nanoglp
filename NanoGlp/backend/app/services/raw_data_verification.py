@@ -735,7 +735,7 @@ def authorize_study_access(
                 )
             if step_id is None and not assigned_step_ids:
                 raise VerificationServiceError("Bu çalışmada size atanmış bir görev bulunmuyor.", status_code=403)
-    elif action == "SCAN_UPLOAD":
+    elif action in ("SCAN_UPLOAD", "SOURCE_DRAFT"):
         if not operator_roles or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol tarama yükleyemez.", status_code=403)
         if assigned_operator_only and not assigned_step_ids:
@@ -758,6 +758,9 @@ def authorize_study_access(
 
     from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
 
+    if action == "SOURCE_DRAFT":
+        # Staging source-linked observations never advances the study or releases verified data.
+        return
     required_cap = "final_report_release" if action == "REPORT_RELEASE" else "raw_data_verification"
     try:
         require_protocol_capability(

@@ -23,7 +23,7 @@ from app.models.user import User, UserRole, has_role
 from app.config import settings
 from app.models.document import Document
 from app.services import document_ingest as di
-from app.services import sample_service as ss
+from app.services import fm092, sample_service as ss
 from app.services.sample_tracking_xlsx import build_study_status_workbook
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
@@ -127,6 +127,50 @@ def _get_or_404(db: Session, sample_id: int) -> SampleRecord:
     if not s:
         raise HTTPException(status_code=404, detail="Numune / çalışma kaydı bulunamadı.")
     return s
+
+
+@router.get("/{sample_id}/fm092")
+def fm092_state(sample_id: int, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    fm092.scoped_sample(db, sample_id, user)
+    try:
+        fm092.scoped_sample(db, sample_id, user, write=True)
+        writable = True
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        writable = False
+    return {**fm092.state(db.get(fm092.SampleFM092, sample_id)), "can_edit": writable}
+
+
+@router.post("/{sample_id}/fm092/source")
+def fm092_upload(sample_id: int, revision: int = Form(...), reason: str = Form("", max_length=500),
+                 file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True)
+    content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    return fm092.store_source(db, sample, user, file.filename, content, revision, reason)
+
+
+@router.get("/{sample_id}/fm092/pages/{page}/image")
+def fm092_image(sample_id: int, page: int, digest: str | None = None,
+                db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    fm092.scoped_sample(db, sample_id, user)
+    source = fm092.source_page(db, sample_id, page)
+    if digest is not None and digest != source.digest:
+        raise HTTPException(409, "Kaynak değişti. Kaydı yeniden açın.")
+    return Response(fm092.image_bytes(source, page), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{sample_id}/fm092/pages/{page}/read")
+def fm092_read(sample_id: int, page: int, digest: str, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    fm092.scoped_sample(db, sample_id, user, write=True)
+    return fm092.propose(fm092.source_page(db, sample_id, page), page, digest)
+
+
+@router.put("/{sample_id}/fm092/pages/{page}")
+def fm092_review(sample_id: int, page: int, review: fm092.PageReview, db: Session = Depends(get_db),
+                 user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True)
+    return fm092.save_page(db, sample, user, page, review)
 
 
 def _payload_dict(payload: SampleIn) -> Dict[str, Any]:

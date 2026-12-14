@@ -146,6 +146,24 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.assertFalse(sens.capabilities["draft_report_docx"])
         self.assertFalse(sens.capabilities["raw_data_verification"])
         self.assertFalse(sens.capabilities["fm084_legacy_routes"])
+        sens_readiness = build_readiness_payload(sens.template_code, capability="draft_schedule")
+        self.assertFalse(sens_readiness["ready"])
+        self.assertEqual(sens_readiness["readiness_status"], "PROTOCOL_NOT_READY")
+        self.assertEqual(
+            {item["key"] for item in sens_readiness["pending_confirmations"]},
+            {
+                "protocol_implementation",
+                "ethics_and_test_system",
+                "gpmt_schedule",
+                "gpmt_scoring_sources",
+                "gpmt_templates_and_approvals",
+            },
+        )
+        acute = resolve_protocol("ISO_10993_11_ACUTE")
+        self.assertEqual(
+            [item["key"] for item in acute.pending_confirmations],
+            ["protocol_implementation"],
+        )
 
         # Unknown template code raises explicit error (never silently falls back to IC)
         with self.assertRaises(UnknownProtocolError):

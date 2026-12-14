@@ -16,7 +16,7 @@ const apiNames = ['getSamples', 'getSample', 'getSampleDocuments', 'createSample
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments',
   'uploadDraftSampleDocuments', 'deleteDraftSampleDocument', 'discardDraftSampleDocuments',
-  'downloadTiisTestSource', 'reviewTiisTestMark'];
+  'downloadTiisTestSource', 'reviewTiisTestMark', 'getFm092', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image'];
 await build({ stdin: {
   contents: `export { default } from '../src/pages/SampleTracking.jsx';
     export { PreferencesProvider, ThemeLanguageControls } from '../src/state/PreferencesContext.jsx';`,
@@ -50,10 +50,10 @@ function approval(no, signed) {
       ...(i === 0 ? { signed_on: signed ? '2026-11-05' : null } : {}), can_sign: false,
     })) };
 }
-async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, signed = false, final = false, menus = ['samples', 'planning'], permissions = { can_plan: true, can_view_planning: true } } = {}) {
+async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, signed = false, final = false, menus = ['samples', 'planning'], permissions = { can_plan: true, can_view_planning: true }, sampleFields = {} } = {}) {
   const sample = { id: 9, study_code: 'GLP-TEST-9', status: final ? 'COMPLETED' : 'PLANNED', dates: {},
     progress: Number(signed) + Number(final), contacts: [], related: [], study, scheduled: study?.has_schedule === true,
-    workflow: [approval(6, signed), approval(11, final)] };
+    workflow: [approval(6, signed), approval(11, final)], ...sampleFields };
   const before = structuredClone(sample);
   const f = globalThis.trackingFixture = { auth: { allowedMenus: menus }, routes: [], calls: [], request: async (name, args) => {
     f.calls.push({ name, args });
@@ -86,6 +86,54 @@ function readOnlyResult({ sample, before, f }) {
   assert.deepEqual(sample, before);
   assert.deepEqual(f.calls.map(c => c.name), ['getSamples', 'getSample']);
 }
+
+test('FM.092 single upload and OCR require checking before import; unknown scores stay blank', async () => {
+  const ctx = await open({ sampleFields: { protocol_readiness: { template_code: 'ISO_10993_10_SENS' } } });
+  try {
+    const panel = ctx.view.root.findByProps({ 'data-testid': 'sensitization-source-check' });
+    const button = label => panel.findAllByType('button').find(node => text(node) === label);
+    const empty = { revision: 0, page_count: 0, pages: [], source_digest: null, can_edit: true };
+    const loaded = { ...empty, revision: 1, page_count: 1, filename: 'FM.092.pdf', source_digest: 'digest' };
+    const proposal = { study_code: 'GLP-A', group: 'G4', rows: [{ animal: 42, lf24: 0, rf24: 1, lf48: null, rf48: 3 }] };
+    const calls = [];
+    ctx.f.request = async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'getFm092') return { data: empty };
+      if (name === 'uploadFm092') return { data: loaded };
+      if (name === 'getFm092Image') return { data: new Blob(['png']) };
+      if (name === 'readFm092') return { data: proposal };
+      if (name === 'saveFm092') return { data: { ...loaded, revision: 2, pages: [{ ...proposal, page: 1, table: 10 }] } };
+      throw Error(name);
+    };
+    await act(async () => panel.findByType('button').props.onClick());
+    const pdf = new Blob(['pdf']);
+    await act(async () => panel.findByProps({ type: 'file' }).props.onChange({target: {files: [pdf]}}));
+    await act(async () => button('PDF yükle').props.onClick());
+    await act(async () => button('Bu sayfayı OCR ile oku').props.onClick());
+    const save = 'Sayfayı taslak tabloya aktar';
+    assert.ok(button(save).props.disabled);
+    await act(async () => panel.findByProps({ type: 'checkbox' }).props.onChange({target: {checked: true}}));
+    assert.equal(button(save).props.disabled, false);
+    await act(async () => button(save).props.onClick());
+    assert.deepEqual(calls.map(c => c.name), ['getFm092', 'uploadFm092', 'getFm092Image', 'readFm092', 'saveFm092']);
+    assert.deepEqual(calls[4].args, [9, 1, { ...proposal, reason: '', checked_against_source: true, source_digest: 'digest', revision: 1 }]);
+    assert.match(text(panel.findAllByType('table').at(-1)), /G44201—3/);
+  } finally { ctx.view.unmount(); }
+});
+
+test('GPMT source check is absent on other tests and aggregate requests', async () => {
+  const examples = [
+    { protocol_readiness: { template_code: 'ISO_10993_5_CYTO' } },
+    { protocol_readiness: { template_code: 'ISO_10993_10_SENS' }, request_only: true },
+  ];
+  for (const sampleFields of examples) {
+    const ctx = await open({ sampleFields });
+    try {
+      assert.equal(ctx.view.root.findAllByProps({ 'data-testid': 'sensitization-source-check' }).length, 0);
+      readOnlyResult(ctx);
+    } finally { ctx.view.unmount(); }
+  }
+});
 
 test('signed document remains distinct from DRAFT; existing planning link only navigates', async () => {
   const ctx = await open({ signed: true });

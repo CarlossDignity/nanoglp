@@ -17,10 +17,38 @@ from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, resolve_tem
 
 INTRACUTANEOUS_CODE = "ISO_10993_23_IC"
 CYTOTOXICITY_CODE = "ISO_10993_5_CYTO"
+SENSITIZATION_CODE = "ISO_10993_10_SENS"
 
 INTRACUTANEOUS_PROD_VERSION = "ic-v1"
 CYTOTOXICITY_DRAFT_VERSION = "cyto-mtt-l929-draft-v0"
 UNREADY_CATALOG_VERSION = "catalog-unready-v0"
+
+SENSITIZATION_PENDING_CONFIRMATIONS: Tuple[Dict[str, str], ...] = (
+    {
+        "key": "ethics_and_test_system",
+        "title": "Geçerli etik kurul kararı ve test sistemi",
+        "description": "Etik kurul kararının tarih, hayvan türü ve sayısı bilgileri imzalı nüsha ile teyit bekliyor.",
+        "owner": "ÇY / QA",
+    },
+    {
+        "key": "gpmt_schedule",
+        "title": "GPMT faz takvimi ve kaynak pencereleri",
+        "description": "Deney başlangıcı, aklimatizasyon süresi, faz tarihleri ve görev pencereleri teyit bekliyor.",
+        "owner": "Planlama / ÇY",
+    },
+    {
+        "key": "gpmt_scoring_sources",
+        "title": "Çalışmaya ait FM.092 ve EX.001 kayıtlarının kontrolü",
+        "description": "Referansta Tablo 9 polar, Tablo 10 apolar grupları içerir. Her yeni çalışmada grup ve hayvan kimlikleri kendi kaynaklarından doğrulanır.",
+        "owner": "ÇY / QA",
+    },
+    {
+        "key": "gpmt_templates_and_approvals",
+        "title": "Güncel plan ve rapor şablonları ile onay akışı",
+        "description": "Çalışma Planı, Taslak ve Nihai Rapor şablonları ile sponsor onayının kayıt biçimi teyit bekliyor.",
+        "owner": "ÇY / QA / Yönetim",
+    },
+)
 
 CYTO_PENDING_CONFIRMATIONS: Tuple[Dict[str, str], ...] = (
     {
@@ -291,6 +319,17 @@ def _unready_spec_for(canonical_code: str, version: str) -> ProtocolSpec:
     category = "ANALYTICAL" if canonical_code == "PHYS_CHEM_MONO" else ("IN_VIVO" if uses_animals else "IN_VITRO")
     caps = dict(_UNREADY_CAPABILITIES)
     caps["uses_animals"] = uses_animals
+    pending_confirmations = (
+        {
+            "key": "protocol_implementation",
+            "title": f"{tpl.standard} protokol altyapısı henüz kurulmadı",
+            "description": f"{tpl.standard} — {tpl.title} için takvim, form profili, onay akışı ve belge şablonları henüz devreye alınmamıştır.",
+            "owner": "Ürün / QA",
+        },
+    )
+    if canonical_code == SENSITIZATION_CODE:
+        pending_confirmations += SENSITIZATION_PENDING_CONFIRMATIONS
+
     return ProtocolSpec(
         template_code=canonical_code,
         template_version=version or UNREADY_CATALOG_VERSION,
@@ -301,14 +340,7 @@ def _unready_spec_for(canonical_code: str, version: str) -> ProtocolSpec:
         readiness_status="PROTOCOL_NOT_READY",
         schedule_mode="UNAVAILABLE",
         capabilities=caps,
-        pending_confirmations=(
-            {
-                "key": "protocol_implementation",
-                "title": f"{tpl.standard} protokol altyapısı henüz kurulmadı",
-                "description": f"{tpl.standard} — {tpl.title} için takvim, form profili, onay akışı ve belge şablonları henüz devreye alınmamıştır.",
-                "owner": "Ürün / QA",
-            },
-        ),
+        pending_confirmations=pending_confirmations,
         capability_block_reasons={},
         study_plan_builder_key=None,
         draft_report_builder_key=None,

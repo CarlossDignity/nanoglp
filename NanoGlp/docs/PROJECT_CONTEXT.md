@@ -4,6 +4,15 @@ Son güncelleme: 17.11.2026 (Europe/Istanbul).
 İncelenen uygulama tabanı: PR #18 `3313b6092e1348836acab249a3f473975c166f57`; bu dalın ek değişiklikleri Bölüm 12 altında. GitHub main `46c2dff9211f287c6b1cb19fb80614a9b54afabc`.
 Bu belge ürün kararlarını, açık soruları ve doğrulama planını tutar. Planlanan bir özellik mevcut özellik olarak raporlanmaz. Uygulama ilerledikçe bu kayıt güncellenir; doğrulama kanıtı için tam commit ve test çıktısı belirtilir.
 
+## 14 Aralık 2026 protokol iş sırası
+
+- Sensitizasyon (GPMT) ilk sırada. Belge incelemesi geçerli etik kurul nüshası, faz takvimi, Word şablonları ve onay akışı için teyit maddelerini belirledi. Referans çalışmanın FM.092 eşlemesi altı kaynak sayfası ve Final Report üzerinden doğrulandı. PDF sayfaları 1–3 apolar (Tablo 10), 4–6 polar (Tablo 9). Grup ve hayvan kimliği her sayfadan alınır. Takvim ve belge üretimi mevcut hazırlık durumuna bağlı.
+- Numune Takip → Çalışma Bilgileri → FM.092 bölümünde tek kaynak PDF yüklenir. Yetkili kullanıcı sayfayı görüntüler, isteğe bağlı OCR önerisini inceler ve FM.092 ile EX.001 üzerinden grup ve hayvan kimliğini kontrol eder. İlk challenge için 24 ve 48 saatlik sol/sağ skorlar kaynak sayfaya bağlı taslak Tablo 9 veya 10'a aktarılır. Resmî çalışma kodu eşleşmesi gerekir. Eksik skorlar boş kalır. Sayfa düzeltmeleri ve kaynak değişimleri kullanıcı, gerekçe ve önceki değerlerle kaydedilir.
+- İzole yerel kabul denemesinde referans PDF'nin altı sayfası açıldı. Kaynaktan elle kontrol edilen 30 satır, Tablo 9 ve 10'a on beşer satır olarak aktarıldı. Gerçek OCR sağlayıcısıyla el yazısı doğruluk denemesi bekliyor. Dört FM.092 API testi, altı protokol testi ve 115 arayüz testi geçti. Üretim derlemesi tamamlandı. Takvim ve resmî rapor üretimi hazırlık aşamasında.
+- Akut Sistemik Toksisite dosyaları ulaştı. Belge incelemesi Sensitizasyonun ardından ele alınacak.
+- İn Vitro Sitotoksisite (MTT) için laboratuvar dönüşü bekleniyor.
+- Yerel kaynak tabanı `6a21286c1b4be081c9d6d9cf6117789372b939cd`, GitHub yayın tabanı `daedf2889267a28e46717daa9d90a2e7bc51e0c8`. Bu iki taban aynı dosya ağacına sahip. Odaklı protokol kontrolü Sensitizasyon teyit alanlarını ve Akut, MTT ve İntrakütanöz durumlarını ayrı doğruladı. İzole SQLite ortamında `test_protocol_registry_and_routing.py` dosyasındaki altı test geçti.
+
 ## 1. Kullanıcının doğruladığı ana akış
 
 1. Sponsor agreement, sample request form ve atama yazısı çalışmaya yüklenir.

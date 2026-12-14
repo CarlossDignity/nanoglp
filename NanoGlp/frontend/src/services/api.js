@@ -351,6 +351,19 @@ export const assignSampleStudyCode = (id, studyCode) =>
   api.put(`/samples/${id}/study-code`, { study_code: studyCode });
 export const updateSampleRequestCode = (id, requestCode) =>
   api.put(`/samples/${id}/request-code`, { request_code: requestCode });
+export const getFm092 = (id) => api.get(`/samples/${id}/fm092`);
+export const uploadFm092 = (id, file, revision, reason) => {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('revision', revision);
+  form.append('reason', reason);
+  return api.post(`/samples/${id}/fm092/source`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+};
+export const getFm092Image = (id, page, digest) =>
+  api.get(`/samples/${id}/fm092/pages/${page}/image`, { params: { digest }, responseType: 'blob' });
+export const readFm092 = (id, page, digest) =>
+  api.post(`/samples/${id}/fm092/pages/${page}/read`, null, { params: { digest } });
+export const saveFm092 = (id, page, data) => api.put(`/samples/${id}/fm092/pages/${page}`, data);
 export const getSampleShipment = (id) => api.get(`/samples/${id}/shipment`);
 export const updateSampleShipment = (id, data) => api.post(`/samples/${id}/shipment`, data);
 export const uploadSampleShipmentFile = (id, kind, revision, file) => {
