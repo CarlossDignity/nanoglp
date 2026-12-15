@@ -1092,7 +1092,8 @@ def resolve_sponsor_agreement_info(sample: SampleRecord) -> Dict[str, Any]:
     email = stored_contract.get("email")
 
     fk = None
-    if wf.get("_excel_source"):
+    excel_source = wf.get("_excel_source")
+    if isinstance(excel_source, dict) and excel_source and excel_source.get("import_tool") != "import_study_status_once":
         for cand in (sample.billing_company, sample.sponsor_name):
             c_fk = _legacy_sponsor_category(cand)
             if c_fk in SPONSOR_AGREEMENT_CATALOG:
@@ -1174,8 +1175,18 @@ def compute_next_study_codes(db: Session) -> Dict[str, str]:
     glp_prefix = f"GLP{year}-"
     glp_max = 0
     nglp_max = 0
-    all_codes: List[str] = [r.study_code for r in db.query(SampleRecord.study_code).all() if r.study_code]
-    all_codes.extend(r.study_code for r in db.query(Study.study_code).all() if r.study_code)
+    all_codes: List[str] = [
+        code
+        for row in db.query(SampleRecord.study_code, SampleRecord.official_study_code).all()
+        for code in row
+        if code
+    ]
+    all_codes.extend(
+        code
+        for row in db.query(Study.study_code, Study.official_study_code).all()
+        for code in row
+        if code
+    )
     for raw in all_codes:
         c = str(raw).strip().upper()
         if c.startswith(glp_prefix) and c[len(glp_prefix):].isdigit():
@@ -1748,19 +1759,20 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
         req = str(i.get("request_code") or i.get("study_code") or "").strip().upper()
         if req.startswith(tlp_prefix) and req[len(tlp_prefix):].isdigit():
             tlp_max = max(tlp_max, int(req[len(tlp_prefix):]))
-        c = str(i.get("study_code") or "").strip().upper()
-        if c.startswith("GLP2026-"):
-            tail = c.split("GLP2026-", 1)[1]
-            if re.match(r"^\d{1,3}$", tail):
-                n = int(tail)
-                if 1 <= n <= 150 and n > glp_max:
-                    glp_max = n
-        elif "NGLP" in c and "2026" in c:
-            after_yr = c.split("2026", 1)[1]
-            for m_num in re.findall(r"\d{1,3}", after_yr):
-                n = int(m_num)
-                if 1 <= n <= 150 and n > nglp_max:
-                    nglp_max = n
+        for raw_code in (i.get("study_code"), i.get("official_study_code")):
+            c = str(raw_code or "").strip().upper()
+            if c.startswith("GLP2026-"):
+                tail = c.split("GLP2026-", 1)[1]
+                if re.match(r"^\d{1,3}$", tail):
+                    n = int(tail)
+                    if 1 <= n <= 150 and n > glp_max:
+                        glp_max = n
+            elif "NGLP" in c and "2026" in c:
+                after_yr = c.split("2026", 1)[1]
+                for m_num in re.findall(r"\d{1,3}", after_yr):
+                    n = int(m_num)
+                    if 1 <= n <= 150 and n > nglp_max:
+                        nglp_max = n
 
     return {
         "expected": sum(1 for i in items if i["status"] == "EXPECTED"),
