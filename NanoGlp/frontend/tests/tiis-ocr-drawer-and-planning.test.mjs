@@ -17,6 +17,7 @@ const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'down
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark',
+  'getSampleSalesOps',
 ];
 await build({
   entryPoints: [join(root, '../src/pages/SampleTracking.jsx')],
@@ -195,6 +196,28 @@ test('drawer shows Çalışma Bilgileri -> Belgeden Okunan Testler after upload 
       }
       if (name === 'getSample') return { data: currentSample };
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleSalesOps') {
+        return {
+          data: {
+            revision: 1,
+            workflow_mode: 'rev01',
+            overall_status: 'STEP_02',
+            current_step: '02',
+            completed_steps: 1,
+            total_steps: 11,
+            cancelled: null,
+            can_early_cancel: false,
+            permissions: { sales: true, tby: false, sales_support: false, lab_manager: false, receiving: false, admin: true },
+            files: {},
+            ocr_documents: [],
+            sample_snapshot: currentSample,
+            steps: [
+              { key: '01', no: '01', role_label: 'Satış Sorumlusu', title: 'Teklif', desc: '', done: true, locked: false, status: 'done', can_act: false, data: { done: true } },
+              { key: '02', no: '02', role_label: 'Satış Sorumlusu', title: 'TIIS OCR', desc: '', done: false, locked: false, status: 'active', can_act: true, data: {} },
+            ],
+          },
+        };
+      }
       if (name === 'uploadSampleDocuments') {
         currentSample = {
           ...currentSample,
@@ -261,9 +284,7 @@ test('drawer shows Çalışma Bilgileri -> Belgeden Okunan Testler after upload 
     assert.doesNotMatch(text(secCReadonly), /ISO_10993_23_IC/);
 
     // Clicking ÇY ata opens ONLY Study Director select (NO Test şablonu select!)
-    const secC = view.root.findAllByType('section').find(s =>
-      s.findAllByType('h4').some(h => text(h).startsWith('c)'))
-    );
+    const secC = view.root.findByProps({ 'data-testid': 'unified-step-12' });
     const assignBtn = secC.findAllByType('button').find(b => text(b).includes('ÇY ata'));
     assert.ok(assignBtn, 'Section C should have ÇY ata button');
     await act(async () => { assignBtn.props.onClick(); });

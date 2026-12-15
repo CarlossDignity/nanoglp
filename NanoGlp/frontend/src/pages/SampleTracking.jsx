@@ -1,5 +1,4 @@
 import AnimalOrder from '../components/AnimalOrder';
-import SampleShipment from '../components/SampleShipment';
 import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -103,15 +102,30 @@ const blankToNull = (v) => (v === '' || v === undefined ? null : v);
 
 const DOC_ACCEPT = ['pdf', 'png', 'jpg', 'jpeg', 'xlsx', 'txt', 'csv'];
 
-function ShipmentDetails({ sample, t }) {
-  const [open, setOpen] = useState(false);
+function UnifiedStepCard({ stepNo, title, roleLabel, done = false, actions = null, testId, children }) {
+  const borderCls = done ? 'border-emerald-200 bg-emerald-50/25' : 'border-slate-200 bg-white';
+  const badgeCls = done ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-white';
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-sm font-semibold text-blue-800">
-        {t('Satış ve sevkiyat işlemleri', 'Sales and shipment actions')}
-      </summary>
-      {open && <div className="mt-3"><SampleShipment sample={sample} t={t} /></div>}
-    </details>
+    <li data-testid={testId} className={`rounded-lg border ${borderCls} transition`}>
+      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${badgeCls}`}>
+            {done ? <Check className="w-3 h-3" /> : stepNo}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="font-mono text-[11px] font-bold text-slate-700">{stepNo}</span>
+            <h4 className="text-xs font-semibold text-slate-900">{title}</h4>
+            {roleLabel && (
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                {roleLabel}
+              </span>
+            )}
+          </div>
+        </div>
+        {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+      </div>
+      <div className="px-3.5 py-3 space-y-3 text-xs">{children}</div>
+    </li>
   );
 }
 
@@ -2135,7 +2149,7 @@ export default function SampleTracking() {
                     </Section>
                   )}
 
-                  {/* Ana Satış & Operasyon Sıralı İş Akışı (Rev.01) */}
+                  {/* Ana Satış & Operasyon Sıralı İş Akışı (Rev.01: Adım 01 -> 10) */}
                   {drawerId !== 'new' && !detail.parent_sample_id && (
                     <SalesOpsWorkflow
                       key={`sales-ops-${detail.id}`}
@@ -2144,6 +2158,8 @@ export default function SampleTracking() {
                       onOcrStepUpload={(files) => handleDocFiles(files, '02')}
                       ocrBusy={docBusy}
                       ocrResult={docResult}
+                      canApplyDiff={canApplyDiff}
+                      onApplyDiff={applyDiff}
                       onSampleRefresh={async () => {
                         try {
                           const refreshed = await getSample(detail.id);
@@ -2260,1120 +2276,903 @@ export default function SampleTracking() {
                   </Section>
                   )}
 
-                  {/* İkincil / Açılır Mevcut Laboratuvar ve Teknik Bölümler (eski kayıtlar ve laboratuvar operasyonları korunur) */}
-                  {drawerId !== 'new' && (
-                  <details
-                    data-testid="legacy-lab-sections"
-                    open={Boolean(detail.legacy_archive || editing || detail.scheduled || detail.parent_sample_id)}
-                    className="border-b border-slate-200"
-                  >
-                    <summary className="cursor-pointer select-none px-6 py-3.5 bg-slate-50/70 hover:bg-slate-100/70 text-xs font-semibold text-slate-700 flex items-center justify-between">
-                      <span>{t('Laboratuvar Teknik Kabul, Takvim / Rapor Tarihleri ve 11 Adımlı Teknik Akış')}</span>
-                      <span className="text-[11px] font-normal text-slate-500">{t('Aç / Kapat')}</span>
-                    </summary>
+                  {/* Tek Birleşik Akış Devamı: Laboratuvar Teknik Kabul (11), Planlama & Plan Onayı (12), Taslak & Final Raporlama (13) */}
+                  {drawerId !== 'new' && (() => {
+                    const wfByNo = Object.fromEntries((detail.workflow || []).map((step) => [step.no, step]));
+                    const wf3 = wfByNo[3];
+                    const wf6 = wfByNo[6];
+                    const wf9 = wfByNo[9];
+                    const wf11 = wfByNo[11];
+                    const todayIso = getFacilityTodayIso(detail.reference_today || data?.reference_today);
+                    const canEditDraftDates = Boolean(
+                      detail.sample_permissions?.can_edit_draft_report_dates ??
+                        perms.can_edit_draft_report_dates ??
+                        perms.can_assign_planning
+                    );
+                    const variance = formatDraftVariance(detail.report_status?.draft_delivery_variance_days, t);
+                    const varianceCls =
+                      variance?.tone === 'late'
+                        ? 'border-red-200 bg-red-50 text-red-700'
+                        : variance?.tone === 'early'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-blue-200 bg-blue-50 text-blue-700';
+                    const draftDateVal = form.draft_report_entry_date || '';
+                    const draftTypeVal = form.draft_report_entry_type || '';
+                    const draftSaveDisabled =
+                      saving ||
+                      (editing === 'draft_date' &&
+                        (!draftDateVal ||
+                          (draftTypeVal !== 'planned' && draftTypeVal !== 'actual') ||
+                          (draftTypeVal === 'actual' && isFutureDraftDate(draftDateVal, todayIso))));
 
-                  {/* a) Satış ve sevkiyat (özet / geçmiş düzenleme) */}
-                  {(!detail.parent_sample_id && perms.can_view_sales) && (
-                  <Section
-                    title={t('a) Satış ve Sevkiyat Özeti', 'a) Sales and Shipment Summary')}
-                    hint={t('Kayıt özeti, müşteri belgeleri ve eski sevkiyat geçmişi.', 'Summary, customer documents and legacy shipment history.')}
-                    actions={
-                      editing === 'sales' ? (
-                        <>
-                          <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
-                          <LinkBtn strong onClick={saveEdit} disabled={saving || docBusy}>
-                            {docBusy ? 'Belgeler okunuyor…' : saving ? 'Kaydediliyor…' : 'Kaydet'}
-                          </LinkBtn>
-                        </>
-                      ) : (
-                        perms.can_edit_sales && <LinkBtn onClick={() => startEdit('sales')}>Düzenle</LinkBtn>
-                      )
-                    }
-                  >
-                    {editing === 'sales' ? (
-                      <>
-                        <div className="grid grid-cols-2 gap-3">
-                        <FormField label="Talep edilen analiz" wide>
-                          <input className={inputCls} value={form.requested_analysis || ''} onChange={(e) => setForm({ ...form, requested_analysis: e.target.value })} />
-                        </FormField>
-                        <FormField label="Test maddesinin adı">
-                          <input className={inputCls} value={form.test_item_name || ''} onChange={(e) => setForm({ ...form, test_item_name: e.target.value })} />
-                        </FormField>
-                        <FormField label="Sponsor">
-                          <input className={inputCls} value={form.sponsor_name || ''} onChange={(e) => setForm({ ...form, sponsor_name: e.target.value })} />
-                        </FormField>
-                        <FormField label="Fatura edilecek firma">
-                          <input className={inputCls} value={form.billing_company || ''} onChange={(e) => setForm({ ...form, billing_company: e.target.value })} />
-                        </FormField>
-                        <FormField label="Teklif no">
-                          <input className={`${inputCls} font-mono`} value={form.quote_no || ''} onChange={(e) => setForm({ ...form, quote_no: e.target.value })} />
-                        </FormField>
-                        <FormField label="Satış yöneticisi">
-                          <input className={inputCls} value={form.sales_manager || ''} onChange={(e) => setForm({ ...form, sales_manager: e.target.value })} />
-                        </FormField>
-                        <FormField label="Sözleşme tarihi">
-                          <input type="date" className={inputCls} value={form.study_agreement_date || ''} onChange={(e) => setForm({ ...form, study_agreement_date: e.target.value })} />
-                        </FormField>
-                        <FormField label="Ödeme durumu">
-                          <select className={inputCls} value={form.payment_status || ''} onChange={(e) => setForm({ ...form, payment_status: e.target.value })}>
-                            <option value="">Belirtilmedi</option>
-                            <option value="Ön ödeme alındı">Ön ödeme alındı</option>
-                            <option value="Ödeme yapılmadı.">Ödeme yapılmadı.</option>
-                            <option value="Ödeme yapıldı.">Ödeme yapıldı.</option>
-                          </select>
-                        </FormField>
-                        <FormField label={t('İstanbul’a beklenen geliş tarihi', 'Expected arrival date in Istanbul')}>
-                          <input type="date" className={inputCls} value={form.expected_arrival_date || ''} onChange={(e) => setForm({ ...form, expected_arrival_date: e.target.value })} />
-                        </FormField>
-                        <div className="col-span-2">
-                          <span className="block text-[11px] text-slate-500 mb-1">İlgili kişiler (isim ve e-posta)</span>
-                          <div className="space-y-1.5">
-                            {(form.contacts || []).map((c, idx) => (
-                              <div key={idx} className="flex items-center gap-1.5">
-                                <input
-                                  className={inputCls}
-                                  placeholder="Ad Soyad"
-                                  value={c.name || ''}
-                                  onChange={(e) => {
-                                    const next = [...form.contacts];
-                                    next[idx] = { ...next[idx], name: e.target.value };
-                                    setForm({ ...form, contacts: next });
-                                  }}
-                                />
-                                <input
-                                  className={inputCls}
-                                  placeholder="e-posta"
-                                  value={c.email || ''}
-                                  onChange={(e) => {
-                                    const next = [...form.contacts];
-                                    next[idx] = { ...next[idx], email: e.target.value };
-                                    setForm({ ...form, contacts: next });
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  className="text-slate-400 hover:text-red-700 p-1"
-                                  onClick={() => setForm({ ...form, contacts: form.contacts.filter((_, i) => i !== idx) })}
-                                  aria-label="Kişiyi kaldır"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                          <button
-                            type="button"
-                            className="mt-1.5 text-xs text-blue-700 hover:underline"
-                            onClick={() => setForm({ ...form, contacts: [...(form.contacts || []), { name: '', email: '' }] })}
-                          >
-                            + Kişi ekle
-                          </button>
-                        </div>
-                      </div>
-                      </>
-                    ) : (
-                      <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
-                        <Field label="Talep edilen analiz" value={detail.requested_analysis} wide />
-                        <Field label="Test maddesinin adı" value={detail.test_item_name} />
-                        <Field label="Sponsor" value={detail.sponsor_name} />
-                        <Field label="Fatura edilecek firma" value={detail.billing_company} />
-                        <Field label="Teklif no" value={detail.quote_no} mono />
-                        <Field label="Satış yöneticisi" value={detail.sales_manager} />
-                        <Field label="Sözleşme tarihi" value={detail.study_agreement_date && fmtD(detail.study_agreement_date)} mono />
-                        <Field
-                          label="Müşteri taahhüt tarihi"
-                          value={
-                            detail.contract_commitment_date ? (
-                              <span className="inline-flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono tabular-nums">{fmtD(detail.contract_commitment_date)}</span>
-                                {detail.is_contract_deadline_exceeded && (
-                                  <span className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-red-700">
-                                    {t('Sözleşme Termini Aşılıyor', 'Contract Deadline Exceeded')}
-                                  </span>
-                                )}
-                                {detail.contract_deadline_passed_while_payment_hold && (
-                                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-amber-900">
-                                    {t('Tarih geçti · Final ödeme bekleniyor', 'Date Passed · Final Awaiting Payment')}
-                                  </span>
-                                )}
-                              </span>
-                            ) : detail.contract_commitment_excluded && detail.contract_commitment_note ? (
-                              <span className="text-[11px] text-slate-500">
-                                {t('Kapsam dışı ·', 'Out of scope ·')} {detail.contract_commitment_note}
-                              </span>
-                            ) : null
-                          }
-                        />
-                        <Field
-                          label="Ödeme durumu"
-                          value={
-                            detail.payment_status ? (
-                              <span
-                                className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium ${
-                                  detail.payment_status.toLowerCase().includes('yapıldı') && !detail.payment_status.toLowerCase().includes('yapılmadı')
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                    : detail.payment_status.toLowerCase().includes('ön ödeme')
-                                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                                    : 'border-amber-200 bg-amber-50 text-amber-800'
-                                }`}
-                              >
-                                {t(detail.payment_status)}
-                              </span>
-                            ) : null
-                          }
-                        />
-                        <Field label="Test laboratuvarı" value={detail.test_laboratory} />
-                        <Field label={t('İstanbul’a beklenen geliş tarihi', 'Expected arrival date in Istanbul')} value={detail.expected_arrival_date && fmtD(detail.expected_arrival_date)} mono />
-                        <Field
-                          label="İlgili kişiler"
-                          wide
-                          value={
-                            detail.contacts?.length
-                              ? detail.contacts.map((c, i) => (
-                                  <span key={i} className="block">
-                                    {c.name || '—'} {c.email && <span className="font-mono text-slate-500">&lt;{c.email}&gt;</span>}
-                                  </span>
-                                ))
-                              : null
-                          }
-                        />
-                      </dl>
-                    )}
-                    {drawerId !== 'new' && (
-                      <section className="mt-4 space-y-3 border-t border-slate-200 pt-3">
-                        {perms.can_upload_documents && (
-                          <DocUpload busy={docBusy} onFiles={handleDocFiles} result={docResult} docs={docList}
-                            canApplyDiff={canApplyDiff} onApplyDiff={applyDiff} />
-                        )}
-                        <ShipmentDetails key={detail.id} sample={detail} t={t} />
-                      </section>
-                    )}
-                  </Section>
-                  )}
-
-                  {/* b) Numune kabul */}
-                  {perms.can_view_trm && (
-                      <Section
-                        title="b) Numune Kabul — Test ve Referans Madde"
-                        hint={detail.parent_sample_id ? 'Ortak numune bilgileri ana kayıtta düzenlenir.' : 'Kabul bilgilerini Numune Kabul veya sistem yöneticisi düzenler.'}
-                        actions={
-                          editing === 'trm' ? (
-                            <>
-                              <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
-                              <LinkBtn strong onClick={saveEdit} disabled={saving}>
-                                {saving ? 'Kaydediliyor…' : 'Kaydet'}
-                              </LinkBtn>
-                            </>
-                          ) : (
-                            perms.can_edit_trm && <LinkBtn onClick={() => startEdit('trm')}>Düzenle</LinkBtn>
-                          )
-                        }
-                      >
-                        {!detail.parent_sample_id && perms.can_edit_trm && perms.can_upload_documents && editing !== 'trm' && (
-                          <DocUpload busy={docBusy} onFiles={handleDocFiles} compact canApplyDiff={canApplyDiff} onApplyDiff={applyDiff} />
-                        )}
-                        {editing === 'trm' ? (
-                          <div className="grid grid-cols-2 gap-3">
-                            {!detail.parent_sample_id && <>
-                            <FormField label="Numune durumu">
-                              <select className={inputCls} value={form.sample_status || ''} onChange={(e) => setForm({ ...form, sample_status: e.target.value })}>
-                                <option value="Bekleniyor">Bekleniyor</option>
-                                <option value="Kabul edildi">Kabul edildi</option>
-                              </select>
-                            </FormField>
-                            <FormField label="Test madde kodu">
-                              <input className={`${inputCls} font-mono`} value={form.test_item_code || ''} onChange={(e) => setForm({ ...form, test_item_code: e.target.value.toUpperCase() })} placeholder="TI-2026-0016" />
-                            </FormField>
-                            <FormField label="İstanbul'a geliş tarihi">
-                              <input type="date" className={inputCls} value={form.istanbul_arrival_date || ''} onChange={(e) => setForm({ ...form, istanbul_arrival_date: e.target.value })} />
-                            </FormField>
-                            <FormField label="Laboratuvara geliş tarihi">
-                              <input type="date" className={inputCls} value={form.lab_arrival_date || ''} onChange={(e) => setForm({ ...form, lab_arrival_date: e.target.value })} />
-                            </FormField>
-                            <FormField label="Teslim alınan miktar">
-                              <input className={inputCls} value={form.received_quantity || ''} onChange={(e) => setForm({ ...form, received_quantity: e.target.value })} placeholder="30 adet / 30 pieces" />
-                            </FormField>
-                            </>}
-                            {!detail.request_only && <>
-                            <FormField label="Hayvan / sarf malzeme durumu">
-                              <select className={inputCls} value={form.animal_consumable_status || ''} onChange={(e) => setForm({ ...form, animal_consumable_status: e.target.value })}>
-                                <option value="">Belirtilmedi</option>
-                                <option value="Mevcut">Mevcut</option>
-                                <option value="Mevcut (Karantina)">Mevcut (Karantina)</option>
-                                <option value="Mevcut (Tekrar kullanım)">Mevcut (Tekrar kullanım)</option>
-                                <option value="Sarf malzemeler bekleniyor.">Sarf malzemeler bekleniyor.</option>
-                              </select>
-                            </FormField>
-                            <FormField label="Hayvan / sarf temin tarihi">
-                              <input type="date" className={inputCls} value={form.animal_procurement_date || ''} onChange={(e) => setForm({ ...form, animal_procurement_date: e.target.value })} />
-                            </FormField>
-                            </>}
-                            {!detail.parent_sample_id && <>
-                            <FormField label="Lot / seri no">
-                              <input className={`${inputCls} font-mono`} value={form.lot_no || ''} onChange={(e) => setForm({ ...form, lot_no: e.target.value })} />
-                            </FormField>
-                            <FormField label="SKT">
-                              <input className={inputCls} value={form.expiry_date || ''} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY (örn. 30.06.2028)" />
-                            </FormField>
-                            <FormField label="Saklama koşulu">
-                              <input className={inputCls} value={form.storage_condition || ''} onChange={(e) => setForm({ ...form, storage_condition: e.target.value })} />
-                            </FormField>
-                            <FormField label="Üretim tarihi">
-                              <input className={inputCls} value={form.manufacture_date || ''} onChange={(e) => setForm({ ...form, manufacture_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY (örn. 01.06.2026)" />
-                            </FormField>
-                            </>}
-                            {!detail.request_only && <>
-                            <FormField label="Polar ekstraksiyon çözücüsü">
-                              <div className="space-y-1">
-                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
-                                  <input
-                                    type="checkbox"
-                                    checked={form.extraction_polar === true}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setForm({
-                                        ...form,
-                                        extraction_polar: checked,
-                                        ...(checked ? {} : { extraction_polar_solvent: '' }),
-                                      });
-                                    }}
-                                  />
-                                  <span>Polar ekstraksiyon kullanılacak</span>
-                                </label>
-                                <input
-                                  className={inputCls}
-                                  disabled={form.extraction_polar === false}
-                                  value={form.extraction_polar_solvent || ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setForm({
-                                      ...form,
-                                      extraction_polar_solvent: val,
-                                      ...(val.trim() ? { extraction_polar: true } : {}),
-                                    });
-                                  }}
-                                  placeholder="0.9% NaCl"
-                                />
-                              </div>
-                            </FormField>
-                            <FormField label="Apolar ekstraksiyon çözücüsü">
-                              <div className="space-y-1">
-                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
-                                  <input
-                                    type="checkbox"
-                                    checked={form.extraction_non_polar === true}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setForm({
-                                        ...form,
-                                        extraction_non_polar: checked,
-                                        ...(checked ? {} : { extraction_non_polar_solvent: '' }),
-                                      });
-                                    }}
-                                  />
-                                  <span>Apolar ekstraksiyon kullanılacak</span>
-                                </label>
-                                <input
-                                  className={inputCls}
-                                  disabled={form.extraction_non_polar === false}
-                                  value={form.extraction_non_polar_solvent || ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setForm({
-                                      ...form,
-                                      extraction_non_polar_solvent: val,
-                                      ...(val.trim() ? { extraction_non_polar: true } : {}),
-                                    });
-                                  }}
-                                  placeholder="Cottonseed Oil / Sesame Oil"
-                                />
-                              </div>
-                            </FormField>
-                            </>}
-                            {!detail.parent_sample_id && <>
-                            <FormField label="Numune notu" wide>
-                              <textarea rows={2} className={inputCls} value={form.sample_note || ''} onChange={(e) => setForm({ ...form, sample_note: e.target.value })} />
-                            </FormField>
-                            {detail.related?.length > 0 && (
-                              <label className="col-span-2 flex items-start gap-2 text-xs text-slate-700">
-                                <input type="checkbox" className="mt-0.5" checked={applyRelated} onChange={(e) => setApplyRelated(e.target.checked)} />
-                                <span>
-                                  Aynı numuneyi kullanan diğer çalışmalarda da güncelle (
-                                  <span className="font-mono">{detail.related.map((r) => r.study_code).join(', ')}</span>)
+                    const renderApprovalRow = (wfStep) => {
+                      if (!wfStep) return null;
+                      return (
+                        <div data-testid={`workflow-step-${wfStep.no}`} className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-900">
+                              {wfStep.title}
+                              {wfStep.done && (
+                                <span className="ml-2 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                  Tamamlandı
                                 </span>
-                              </label>
-                            )}
-                            </>}
-                          </div>
-                        ) : (
-                          <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
-                            <Field
-                              label="Numune durumu"
-                              value={
-                                <span className="inline-flex items-center gap-1.5">
-                                  <Dot cls={(detail.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
-                                  {detail.sample_status || 'Bekleniyor'}
-                                </span>
-                              }
-                            />
-                            <Field label="Test madde kodu" value={detail.test_item_code} mono />
-                            <Field label="İstanbul'a geliş tarihi" value={detail.istanbul_arrival_date && fmtD(detail.istanbul_arrival_date)} mono />
-                            <Field label="Laboratuvara geliş tarihi" value={detail.lab_arrival_date && fmtD(detail.lab_arrival_date)} mono />
-                            <Field label="Teslim alınan miktar" value={detail.received_quantity} />
-                            <Field label="Lot / seri no" value={detail.lot_no} mono />
-                            <Field label="SKT" value={detail.expiry_date} />
-                            <Field label="Saklama koşulu" value={detail.storage_condition} />
-                            <Field label="Üretim tarihi" value={detail.manufacture_date} />
-                            <Field
-                              label="Polar ekstraksiyon çözücüsü"
-                              value={
-                                detail.extraction_polar === false
-                                  ? 'Kullanılmayacak'
-                                  : detail.extraction_polar_solvent || (detail.extraction_polar === true ? 'Kullanılacak (çözücü TBD)' : null)
-                              }
-                            />
-                            <Field
-                              label="Apolar ekstraksiyon çözücüsü"
-                              value={
-                                detail.extraction_non_polar === false
-                                  ? 'Kullanılmayacak'
-                                  : detail.extraction_non_polar_solvent || (detail.extraction_non_polar === true ? 'Kullanılacak (çözücü TBD)' : null)
-                              }
-                            />
-                            <Field
-                              label="Hayvan / sarf malzeme durumu"
-                              value={
-                                detail.animal_consumable_status ? (
-                                  <span className="inline-flex flex-wrap items-center gap-1.5">
-                                    <span>{t(detail.animal_consumable_status)}</span>
-                                    {detail.animal_status_badge && (
-                                      <span
-                                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                          detail.animal_status_code === 'CONSUMABLES_PENDING'
-                                            ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                            : detail.animal_status_code === 'QUARANTINE'
-                                            ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                                            : 'border-purple-200 bg-purple-50 text-purple-700'
-                                        }`}
-                                      >
-                                        {t(detail.animal_status_badge)}
-                                      </span>
-                                    )}
-                                  </span>
-                                ) : null
-                              }
-                            />
-                            <Field label="Hayvan / sarf temin tarihi" value={detail.animal_procurement_date && fmtD(detail.animal_procurement_date)} mono />
-                            <Field label="Numune notu" value={detail.sample_note} wide />
-                            {detail.document_autofill && (
-                              <p className="col-span-2 text-[11px] text-slate-400">
-                                {t('Son otomatik doldurma:', 'Last autofill:')} {detail.document_autofill.by} · {fmtD(detail.document_autofill.at)} ·{' '}
-                                {detail.document_autofill.source_documents?.length || 0} {t('belge', 'documents')}
-                              </p>
-                            )}
-                            <div className="col-span-2">
-                              <dt className="text-[11px] text-slate-500">Aynı numuneyi kullanan diğer çalışmalar</dt>
-                              <dd className="mt-1 flex flex-wrap gap-1.5">
-                                {detail.related?.length ? (
-                                  detail.related.map((r) => (
-                                    <button
-                                      key={r.id}
-                                      type="button"
-                                      onClick={() => openDrawer(r.id)}
-                                      className="font-mono text-[11px] border border-slate-200 hover:border-slate-400 rounded px-1.5 py-0.5 text-slate-700"
-                                      title={r.requested_analysis}
-                                    >
-                                      {r.study_code}
-                                    </button>
-                                  ))
-                                ) : (
-                                  <span className="text-xs text-slate-300">—</span>
-                                )}
-                              </dd>
-                            </div>
-                          </dl>
-                        )}
-                      </Section>
-                      )}
-
-                      {/* c) Otomatik takvim ve rapor tarihleri */}
-                      {!detail.request_only && perms.can_view_planning && (() => {
-                        const todayIso = getFacilityTodayIso(detail.reference_today || data?.reference_today);
-                        const canEditDraftDates = Boolean(
-                          detail.sample_permissions?.can_edit_draft_report_dates ??
-                            perms.can_edit_draft_report_dates ??
-                            perms.can_assign_planning
-                        );
-                        const variance = formatDraftVariance(detail.report_status?.draft_delivery_variance_days, t);
-                        const varianceCls =
-                          variance?.tone === 'late'
-                            ? 'border-red-200 bg-red-50 text-red-700'
-                            : variance?.tone === 'early'
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                            : 'border-blue-200 bg-blue-50 text-blue-700';
-                        const draftDateVal = form.draft_report_entry_date || '';
-                        const draftTypeVal = form.draft_report_entry_type || '';
-                        const draftSaveDisabled =
-                          saving ||
-                          (editing === 'draft_date' &&
-                            (!draftDateVal ||
-                              (draftTypeVal !== 'planned' && draftTypeVal !== 'actual') ||
-                              (draftTypeVal === 'actual' && isFutureDraftDate(draftDateVal, todayIso))));
-                        return (
-                      <Section
-                        title="c) Otomatik Takvim & Rapor Tarihleri"
-                        hint="Test şablonu belgeden otomatik eşleştirilir; Plan Hazırlayan veya sistem yöneticisi Çalışma Yöneticisini atar. Planlanan ve gerçekleşen taslak tarihleri ayrı izlenir."
-                        actions={
-                          editing === 'plan' || editing === 'draft_date' ? (
-                            <>
-                              <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
-                              <LinkBtn strong onClick={saveEdit} disabled={draftSaveDisabled}>
-                                {saving ? 'Kaydediliyor…' : 'Kaydet'}
-                              </LinkBtn>
-                            </>
-                          ) : (
-                            <>
-                              {canEditDraftDates && (
-                                <LinkBtn onClick={() => startEdit('draft_date')}>
-                                  {t('Taslak tarihi gir', 'Enter draft date')}
-                                </LinkBtn>
                               )}
-                              {perms.can_assign_planning && <LinkBtn onClick={() => startEdit('plan')}>ÇY ata</LinkBtn>}
-                            </>
-                          )
-                        }
-                      >
-                        {editing === 'plan' && (
-                          <div className="grid grid-cols-1 gap-3 mb-4">
-                            <FormField label="Çalışma Yöneticisi">
-                              <select className={inputCls} value={form.study_director_name || ''} onChange={(e) => setForm({ ...form, study_director_name: e.target.value })}>
-                                <option value="">Atanmamış</option>
-                                {(data?.study_directors || []).map((n) => (
-                                  <option key={n} value={n}>
-                                    {n}
-                                  </option>
-                                ))}
-                              </select>
-                            </FormField>
-                          </div>
-                        )}
-                        {editing === 'draft_date' && (
-                          <div
-                            data-testid="draft-date-editor"
-                            className="mb-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                              <span>
-                                {t('Mevcut planlanan gönderim:', 'Current planned submission:')}{' '}
-                                <strong className="font-mono text-slate-900">
-                                  {detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : '—'}
-                                </strong>
-                              </span>
-                              <span>
-                                {t('Mevcut gerçekleşen gönderim:', 'Current actual submission:')}{' '}
-                                <strong className="font-mono text-slate-900">
-                                  {detail.report_status?.draft_delivered_date ? fmtD(detail.report_status.draft_delivered_date) : '—'}
-                                </strong>
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                              <FormField label={t('Taslak rapor tarihi', 'Draft report date')}>
-                                <input
-                                  type="date"
-                                  data-testid="draft-report-date-input"
-                                  className={inputCls}
-                                  value={draftDateVal}
-                                  onChange={(e) => {
-                                    const nextDate = e.target.value;
-                                    setForm({
-                                      ...form,
-                                      draft_report_entry_date: nextDate,
-                                      draft_report_entry_type: defaultDraftEntryType(nextDate, todayIso),
-                                    });
-                                  }}
-                                />
-                              </FormField>
-                              <div className="space-y-1.5">
-                                <span className="block text-[11px] text-slate-500">
-                                  {t('Tarih türü (kaydetmeden önce seçimi kontrol edin)', 'Date type (review before saving)')}
-                                </span>
-                                <div className="flex flex-col gap-1.5">
-                                  <label
-                                    className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-xs cursor-pointer ${
-                                      draftTypeVal === 'planned'
-                                        ? 'border-blue-400 bg-blue-50 text-blue-900 font-medium'
-                                        : 'border-slate-200 bg-white text-slate-700'
-                                    }`}
-                                  >
-                                    <input
-                                      type="radio"
-                                      name="draft_report_entry_type"
-                                      data-testid="draft-type-planned"
-                                      value="planned"
-                                      checked={draftTypeVal === 'planned'}
-                                      onChange={() => setForm({ ...form, draft_report_entry_type: 'planned' })}
-                                    />
-                                    <span>{t('Planlanan gönderim', 'Planned submission')}</span>
-                                  </label>
-                                  <label
-                                    className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-xs ${
-                                      isFutureDraftDate(draftDateVal, todayIso)
-                                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                                        : draftTypeVal === 'actual'
-                                        ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-medium cursor-pointer'
-                                        : 'border-slate-200 bg-white text-slate-700 cursor-pointer'
-                                    }`}
-                                  >
-                                    <input
-                                      type="radio"
-                                      name="draft_report_entry_type"
-                                      data-testid="draft-type-actual"
-                                      value="actual"
-                                      disabled={isFutureDraftDate(draftDateVal, todayIso)}
-                                      checked={draftTypeVal === 'actual'}
-                                      onChange={() => setForm({ ...form, draft_report_entry_type: 'actual' })}
-                                    />
-                                    <span>{t('Gerçekleşen gönderim', 'Actual submission')}</span>
-                                  </label>
-                                </div>
-                              </div>
-                            </div>
-                            {draftDateVal && isTodayDraftDate(draftDateVal, todayIso) && !draftTypeVal && (
-                              <p data-testid="draft-today-prompt" className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
-                                {t(
-                                  'Bugünün tarihi seçildi. Kaydetmeden önce "Planlanan gönderim" veya "Gerçekleşen gönderim" seçimi yapmalısınız.',
-                                  'Today’s date was entered. Please choose "Planned submission" or "Actual submission" before saving.'
-                                )}
-                              </p>
-                            )}
-                            {draftDateVal && isFutureDraftDate(draftDateVal, todayIso) && (
-                              <p className="text-[11px] text-blue-700">
-                                {t(
-                                  'İleri tarih girildiği için "Planlanan gönderim" otomatik seçildi. Takvim ilerlediğinde otomatik teslimata dönüşmez.',
-                                  'Future date defaults to "Planned submission". It will never auto-convert to delivered as the calendar advances.'
-                                )}
-                              </p>
-                            )}
-                            {draftDateVal && isPastDraftDate(draftDateVal, todayIso) && (
-                              <p className="text-[11px] text-slate-600">
-                                {t(
-                                  'Geçmiş tarih girildiği için "Gerçekleşen gönderim" otomatik seçildi; isterseniz "Planlanan gönderim" seçerek geçmiş bir tarihi hedef olarak da kaydedebilirsiniz.',
-                                  'Past date defaults to "Actual submission"; you may switch to "Planned submission" to save a past date as a target.'
-                                )}
-                              </p>
-                            )}
-                            {draftDateVal && draftTypeVal && (
-                              <p data-testid="draft-entry-preview" className="text-[11px] text-slate-700 font-medium">
-                                {draftTypeVal === 'planned'
-                                  ? t(
-                                      `Kaydedilecek: ${fmtD(draftDateVal)} → Planlanan gönderim (hedef)`,
-                                      `Will save: ${fmtD(draftDateVal)} → Planned submission (target)`
-                                    )
-                                  : detail.dates?.draft_due
-                                  ? t(
-                                      `Kaydedilecek: ${fmtD(draftDateVal)} → Gerçekleşen gönderim (hedef ${fmtD(detail.dates.draft_due)} korunur)`,
-                                      `Will save: ${fmtD(draftDateVal)} → Actual submission (target ${fmtD(detail.dates.draft_due)} preserved)`
-                                    )
-                                  : t(
-                                      `Kaydedilecek: ${fmtD(draftDateVal)} → Gerçekleşen gönderim`,
-                                      `Will save: ${fmtD(draftDateVal)} → Actual submission`
-                                    )}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
-                          <Field label="Çalışma başlangıç (Gün 0)" value={detail.dates?.start && fmtD(detail.dates.start)} mono />
-                          <Field label="Test bitiş tarihi" value={detail.dates?.end && fmtD(detail.dates.end)} mono />
-                          <Field
-                            label={t('Planlanan gönderim (Taslak hedef)', 'Planned submission (Draft target)')}
-                            value={detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : null}
-                            mono
-                          />
-                          <Field
-                            label={t('Gerçekleşen gönderim (Taslak teslimi)', 'Actual submission (Draft delivery)')}
-                            value={
-                              detail.report_status?.delivery_note_conflict ? (
-                                <span className="inline-flex flex-wrap items-center gap-1.5 text-orange-800">
-                                  <span className="font-semibold">{t('Teyit bekliyor', 'Confirmation pending')}</span>
-                                  {detail.report_status.excel_unconfirmed_draft_date && (
-                                    <span className="font-mono text-[11px] text-slate-600">
-                                      (Excel U: {fmtD(detail.report_status.excel_unconfirmed_draft_date)})
-                                    </span>
-                                  )}
-                                </span>
-                              ) : detail.report_status?.draft_delivered_date ? (
-                                <span className="inline-flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono tabular-nums">
-                                    {fmtD(detail.report_status.draft_delivered_date)} · {t('Teslim edildi', 'Delivered')}
-                                  </span>
-                                  {(detail.report_status.draft_delivery_source_label || detail.report_status.draft_delivery_source === 'user_confirmed') && (
-                                    <span
-                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-sans font-semibold ${
-                                        detail.report_status.draft_delivery_source === 'user_confirmed'
-                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                                      }`}
-                                    >
-                                      {t(detail.report_status.draft_delivery_source_label || 'Kullanıcı teyidi')}
-                                    </span>
-                                  )}
-                                  {variance && (
-                                    <span
-                                      data-testid="draft-variance-badge"
-                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-sans font-semibold ${varianceCls}`}
-                                    >
-                                      {variance.text}
-                                    </span>
-                                  )}
-                                </span>
-                              ) : null
-                            }
-                          />
-                          <Field
-                            label="Müşteri taslak onayı"
-                            value={
-                              detail.report_status?.delivery_note_conflict
-                                ? t('Taslak teyidi bekleniyor', 'Draft confirmation pending')
-                                : detail.report_status?.customer_approved
-                                ? `${t('Onaylandı', 'Approved')}${detail.report_status.customer_approved_at ? ` · ${fmtD(detail.report_status.customer_approved_at)}` : ''}`
-                                : detail.report_status?.draft_delivered
-                                ? t('Müşteri incelemesinde', 'In Customer Review')
-                                : t('Bekleniyor', 'Pending')
-                            }
-                          />
-                          <Field
-                            label={t('Final ödeme bekleme durumu', 'Final payment hold status')}
-                            value={
-                              detail.report_status?.final_payment_hold ? (
-                                <span className="inline-flex flex-wrap items-center gap-1.5">
-                                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
-                                    {t('Ödeme nedeniyle bekliyor', 'Pending payment')}
-                                  </span>
-                                  <span className="text-[11px] text-slate-500">
-                                    {detail.report_status.final_payment_hold_source === 'source_note'
-                                      ? t('(Kaynak notu — yalnız final rapora ilişkin)', '(Source note — final report only)')
-                                      : t('(Kullanıcı / Satış teyidi)', '(User / Sales confirmed)')}
-                                  </span>
-                                </span>
-                              ) : null
-                            }
-                          />
-                          <Field
-                            label="Final rapor gönderimi (gerçekleşen)"
-                            value={
-                              detail.report_status?.final_sent_date
-                                ? `${fmtD(detail.report_status.final_sent_date)} · ${t('Gönderildi', 'Sent')}`
-                                : null
-                            }
-                            mono
-                          />
-                          <Field
-                            label="Standart TAT süresi"
-                            value={
-                              detail.effective_tat_days
-                                ? `${detail.effective_tat_days} ${t('gün', 'days')}${detail.requires_quarantine ? ` (${t('Karantina +7g dahil', 'Incl. +7d Quarantine')})` : ''}`
-                                : null
-                            }
-                          />
-                          <Field label="Çalışma Yöneticisi" value={detail.study_director_name} />
-                          <Field
-                            label="Test şablonu"
-                            wide
-                            value={(() => {
-                              const res = detail.template_resolution;
-                              if (res?.status === 'MATCHED_ACTIVE' && res.matched_template_code) {
-                                return (
-                                  <span data-testid="section-c-template-readonly" className="inline-flex flex-wrap items-center gap-1.5">
-                                    <span className="font-medium text-slate-900">{res.matched_template_label || res.label}</span>
-                                    <span className="font-mono text-[11px] rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
-                                      {res.matched_template_code}
-                                    </span>
-                                  </span>
-                                );
-                              }
-                              if (res?.status === 'CONFIRMATION_REQUIRED') {
-                                return (
-                                  <div data-testid="section-c-template-readonly" className="space-y-1">
-                                    <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-900">
-                                      {t('Çalışma eşleşmesi teyit bekliyor', 'Study match pending confirmation')}
-                                    </span>
-                                    {res.reason && <p className="text-[11px] text-slate-600">{res.reason}</p>}
-                                  </div>
-                                );
-                              }
-                              if (res?.status === 'TEMPLATE_NOT_READY') {
-                                return (
-                                  <div data-testid="section-c-template-readonly" className="flex flex-wrap items-center gap-1.5">
-                                    {res.matched_test_label && (
-                                      <span className="font-medium text-slate-900">{res.matched_test_label}</span>
-                                    )}
-                                    <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                                      {t('Planlama şablonu hazır değil', 'Planning template not ready')}
-                                    </span>
-                                  </div>
-                                );
-                              }
-                              if (detail.template_code) {
-                                return (
-                                  <span data-testid="section-c-template-readonly" className="font-mono text-slate-900">
-                                    {detail.template_code}
-                                  </span>
-                                );
-                              }
-                              return (
-                                <span data-testid="section-c-template-readonly" className="text-slate-400">
-                                  {t('Belirlenmedi', 'Not matched')}
-                                </span>
-                              );
-                            })()}
-                          />
-                        </dl>
-                        {detail.report_status?.delivery_note_conflict && (() => {
-                          const isSdQaConflict = detail.report_status.delivery_note_conflict_owner === 'SD_QA';
-                          const canConfirmConflict = isSdQaConflict
-                            ? Boolean(detail.sample_permissions?.can_confirm_sd_qa_delivery ?? perms.can_confirm_sd_qa_delivery)
-                            : Boolean(detail.sample_permissions?.can_confirm_sales_delivery ?? perms.can_edit_sales);
-                          return (
-                          <div
-                            data-testid="delivery-note-conflict-box"
-                            className="mt-3 rounded-lg border border-orange-300 bg-orange-50/80 p-3 space-y-2 text-xs"
-                          >
-                            <p className="font-semibold text-orange-900">
-                              {isSdQaConflict
-                                ? t(
-                                    'Ödeme yapılmış — Açık konu teknik revizyon ve taslak teslimi (ÇY / QA teyidi bekleniyor)',
-                                    'Payment completed — Open item is technical revision & draft delivery (SD / QA confirmation pending)'
-                                  )
-                                : t(
-                                    'Tarih ile kaynak notu çelişiyor — Satış teyidi bekleniyor',
-                                    'Date conflicts with source note — Sales confirmation pending'
-                                  )}
                             </p>
-                            {detail.report_status.excel_unconfirmed_draft_date && (
-                              <p className="text-[11px] text-orange-900">
-                                <span className="font-semibold">{t('Excel U tarihi (teyit bekliyor):', 'Excel Col U date (pending confirmation):')}</span>{' '}
-                                <span className="font-mono">{fmtD(detail.report_status.excel_unconfirmed_draft_date)}</span>
-                              </p>
-                            )}
-                            {detail.report_status.source_note_excerpt && (
-                              <p className="text-[11px] text-orange-950/90 leading-relaxed">
-                                <span className="font-semibold">{t('Ham kaynak notu:', 'Raw source note:')}</span>{' '}
-                                {detail.report_status.source_note_excerpt}
-                              </p>
-                            )}
-                            {canConfirmConflict && (
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                {!isSdQaConflict && (
-                                  <button
-                                    type="button"
-                                    disabled={busy['sales-confirm']}
-                                    onClick={() => doSalesDeliveryConfirmation('draft_sent_final_payment_hold')}
-                                    className="rounded border border-amber-400 bg-white hover:bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
-                                  >
-                                    {t('Taslak gönderildi · Final ödeme bekliyor', 'Draft sent · Final awaits payment')}
-                                  </button>
-                                )}
+                            <span className="text-[11px] text-slate-500">{wfStep.owner}</span>
+                          </div>
+                          {wfStep.no === 6 && !wfStep.traceable_plan_approval && (
+                            <p className="text-[11px] text-slate-600">
+                              Resmî çalışma planı, Çalışma Yöneticisi ve Kalite Güvence imzaladığında tamamlanır. Bu adım operasyonel takvim onayından ayrıdır (Draft Report Study Initiation Date buradan alınır).
+                              {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
+                            </p>
+                          )}
+                          {wfStep.no === 6 && wfStep.previous_approvals?.map((a) => (
+                            <p key={a.key} className="text-[11px] text-slate-500">
+                              {t(`Önceki ${a.label} imzası`, `Previous ${t(a.label)} signature`)} · {a.by} · {fmtD(a.at)}
+                            </p>
+                          ))}
+                          {wfStep.kind === 'approval' ? (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {(wfStep.approvals || []).map((a) => (
+                                <span key={a.key} className="inline-flex items-center gap-1.5 border border-slate-200 bg-white rounded px-2 py-1 text-[11px]">
+                                  <span className="font-semibold text-slate-700">{a.label}</span>
+                                  {a.signed ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-700" />
+                                      <span className="text-slate-600">
+                                        {a.by} · <span className="font-mono">{fmtD(a.signed_on === undefined ? a.at : a.signed_on)}</span>
+                                      </span>
+                                      {a.can_sign && (
+                                        <button
+                                          type="button"
+                                          className="text-slate-400 hover:text-red-700"
+                                          onClick={() => doWorkflow(wfStep.no, { action: 'revoke', approver: a.key })}
+                                        >
+                                          geri al
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : a.can_sign ? (
+                                    <button
+                                      type="button"
+                                      disabled={busy[`wf-${wfStep.no}`]}
+                                      className="font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-40"
+                                      onClick={() => doWorkflow(wfStep.no, { action: 'sign', approver: a.key })}
+                                    >
+                                      {a.label} Onayla
+                                    </button>
+                                  ) : (
+                                    <span className="text-slate-400">{a.status === 'REJECTED' ? 'Reddedildi' : a.status === 'REVOKED' ? 'Geri alındı' : `${a.full} bekleniyor`}</span>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          ) : wfStep.can_edit ? (
+                            <div className="pt-0.5">
+                              {wfStep.done ? (
+                                <LinkBtn onClick={() => doWorkflow(wfStep.no, { action: 'undo' })} disabled={busy[`wf-${wfStep.no}`]}>
+                                  Geri al
+                                </LinkBtn>
+                              ) : (
                                 <button
                                   type="button"
-                                  disabled={busy['sales-confirm']}
-                                  onClick={() => doSalesDeliveryConfirmation('draft_sent_no_payment_hold')}
-                                  className="rounded border border-emerald-300 bg-white hover:bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 disabled:opacity-40"
+                                  disabled={busy[`wf-${wfStep.no}`]}
+                                  onClick={() => doWorkflow(wfStep.no, { action: 'complete' })}
+                                  className="border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 rounded px-2 py-0.5 text-[11px] font-medium text-slate-700"
                                 >
-                                  {isSdQaConflict
-                                    ? t('Taslak gönderildi (revizyon tamamlandı)', 'Draft sent (revision completed)')
-                                    : t('Taslak gönderildi (ödeme beklemiyor)', 'Draft sent (no payment hold)')}
+                                  Tamamlandı olarak işaretle
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={busy['sales-confirm']}
-                                  onClick={() => doSalesDeliveryConfirmation('draft_not_sent')}
-                                  className="rounded border border-slate-300 bg-white hover:bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-40"
-                                >
-                                  {isSdQaConflict
-                                    ? t('Taslak henüz gönderilmedi (revizyon sürüyor)', 'Draft not sent yet (revision ongoing)')
-                                    : t('Taslak henüz gönderilmedi', 'Draft not sent yet')}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                          );
-                        })()}
-                        {!detail.report_status?.delivery_note_conflict && detail.report_status?.final_payment_hold && (
-                          <div
-                            data-testid="final-payment-hold-box"
-                            className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-1 text-xs"
-                          >
-                            <p className="font-semibold text-amber-900">
-                              {t('Final rapor ödeme nedeniyle bekliyor', 'Final report awaiting payment')}
-                              {detail.report_status.final_payment_hold_source === 'source_note'
-                                ? ` · ${t('Kaynak notundan doğrulandı (yalnız final rapor)', 'From source note (final report only)')}`
-                                : detail.report_status.note_conflict_confirmed_by
-                                ? ` · ${t('Teyit:', 'Confirmed by:')} ${detail.report_status.note_conflict_confirmed_by}`
-                                : ''}
-                            </p>
-                            {detail.report_status.final_payment_hold_note && (
-                              <p className="text-[11px] text-amber-950">{detail.report_status.final_payment_hold_note}</p>
-                            )}
-                            {detail.report_status.source_note_excerpt && (
-                              <p className="text-[11px] text-slate-700 leading-relaxed">
-                                <span className="font-semibold">{t('Ham kaynak notu (korunur):', 'Raw source note (preserved):')}</span>{' '}
-                                {detail.report_status.source_note_excerpt}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {detail.protocol_readiness && detail.protocol_readiness.lifecycle_status !== 'PRODUCTION' && (
-                          <div
-                            data-testid="sample-protocol-readiness-box"
-                            className="mt-3 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-950 space-y-1"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
-                              <span>
-                                {detail.protocol_readiness.standard} — {getLifecycleBadge(detail.protocol_readiness).label} ({detail.protocol_readiness.template_version})
-                              </span>
-                              <span className="font-mono text-[10px] rounded border border-amber-300 bg-white px-1.5 py-0.5 text-amber-900">
-                                {detail.protocol_readiness.readiness_status}
-                              </span>
+                              )}
                             </div>
-                            {detail.protocol_readiness.blocking_reasons?.[0] && (
-                              <p className="text-[11px] leading-relaxed">{detail.protocol_readiness.blocking_reasons[0]}</p>
-                            )}
-                          </div>
-                        )}
-                        {detail.auto_schedule_notice && (
-                          <p className="mt-3 border-l-2 border-amber-500 pl-3 text-xs text-slate-800">{detail.auto_schedule_notice}</p>
-                        )}
-                        {lastPlan?.capacity_info?.cage && (
-                          <p className="mt-2 text-xs text-slate-600 flex items-center gap-1.5">
-                            <Dot cls={{ OK: 'bg-emerald-500', FLEX: 'bg-amber-400', EXCEEDED: 'bg-red-500' }[lastPlan.capacity_info.cage.level]} />
-                            {lastPlan.capacity_info.cage.message}
-                          </p>
-                        )}
-                        <div className="mt-4 flex flex-wrap items-center gap-2">
-                          {!detail.study_code_pending && (perms.can_preview || perms.can_plan) && canOpenPlanning && detail.template_resolution?.status !== 'TEMPLATE_NOT_READY' && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
-                              onClick={() =>
-                                navigate('/planning', {
-                                  state: {
-                                    sampleToPlan: detail,
-                                    ...(detail.study?.id ? { selectedStudyId: detail.study.id } : {}),
-                                  },
-                                })
-                              }
-                            >
-                              <Calendar className="w-3.5 h-3.5" />
-                              {perms.can_plan ? (detail.scheduled ? 'Takvimde Yeniden Önizle & Planla →' : 'Takvimde Önizle & Planla →') : 'Takvimde Önizle →'}
-                            </button>
-                          )}
-                          {detail.scheduled && detail.study?.id && canOpenPlanning && (
-                            <button
-                              type="button"
-                              className={ghostBtn}
-                              onClick={() => navigate('/planning', { state: { selectedStudyId: detail.study.id } })}
-                            >
-                              Operasyonel Takvimi Aç →
-                            </button>
-                          )}
-                          {perms.can_export_study_plan && (() => {
-                            const detailCanDocx = !detail.study_code_pending && (!detail.parent_sample_id || Boolean(detail.study?.id))
-                              && hasProtocolCapability(detail.protocol_readiness, 'study_plan_docx', true);
+                          ) : null}
+                          {wfStep.no === 9 && wfStep.done && detail.report_status?.draft_due_date && (() => {
+                            const stepVar = formatDraftVariance(detail.report_status?.draft_delivery_variance_days, t);
                             return (
-                            <button
-                              type="button"
-                              className={ghostBtn}
-                              onClick={() => handleDocx(detail)}
-                              disabled={busy[`docx-${detail.id}`] || !detailCanDocx}
-                              title={!detailCanDocx ? 'Bu test şablonu için temiz Word Study Plan şablonu henüz doğrulanmadığından indirme kapalıdır.' : undefined}
-                            >
-                              {busy[`docx-${detail.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !detailCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
-                              Study Plan İndir (.docx)
-                            </button>
+                              <p className="text-[11px] text-slate-500">
+                                {t('Planlanan hedef:', 'Planned target:')}{' '}
+                                <span className="font-mono">{fmtD(detail.report_status.draft_due_date)}</span>
+                                {stepVar ? ` · ${stepVar.text}` : ''}
+                              </p>
                             );
                           })()}
+                          {wfStep.done && (wfStep.done_by || wfStep.done_at) && (
+                            <p className="text-[11px] text-slate-500 font-mono">
+                              {wfStep.done_by ? `${wfStep.done_by} · ` : ''}{wfStep.done_at ? fmtD(wfStep.done_at) : ''}
+                            </p>
+                          )}
+                          {!wfStep.done && wfStep.status_note && (
+                            <p className="text-[11px] text-orange-800 font-medium">{wfStep.status_note}</p>
+                          )}
                         </div>
-                        {!detail.study_code_pending && perms.can_plan && !detail.scheduled && (
-                          <p className="mt-2 text-[11px] text-slate-500">
-                            Tarih seçmeden önce mevcut takvimi ve çakışmaları kaydetmeden önizlemek için Çalışma Planlama & Takvim ekranını kullanın.
-                          </p>
-                        )}
-                      </Section>
-                        );
-                      })()}
+                      );
+                    };
 
-                      {/* d) 11 adımlı iş akışı */}
-                      <section className="px-6 py-5">
-                        <div className="mb-4">
-                          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">d) 11 Adımlı Numune İş Akışı</h4>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            {detail.progress}/11 adım tamamlandı · Onay imzaları basan kişinin adı ve tarihiyle kaydedilir.
-                          </p>
+                    return (
+                      <section data-testid="lab-lifecycle-steps" className="px-6 py-5 space-y-3 border-b border-slate-200">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
+                            {t('Laboratuvar Teknik Kabul, Planlama ve Raporlama', 'Laboratory Acceptance, Planning and Reporting')}
+                          </h4>
+                          <span className="text-[11px] text-slate-500">
+                            {t('Adım 11–13 · Çalışma takvimi ve rapor üretimine doğrudan bağlı alanlar')}
+                          </span>
                         </div>
-                        <ol>
-                          {(detail.workflow || []).map((s, idx) => {
-                            const last = idx === detail.workflow.length - 1;
-                            const stateCls =
-                              s.not_applicable
-                                ? 'bg-slate-100 border-slate-200 text-slate-400'
-                                : s.state === 'done'
-                                ? 'bg-slate-900 border-slate-900 text-white'
-                                : s.overdue
-                                ? 'bg-white border-red-500'
-                                : s.state === 'current'
-                                ? 'bg-white border-blue-600 ring-2 ring-blue-100'
-                                : 'bg-white border-slate-300';
-                            return (
-                              <li key={s.no} data-testid={`workflow-step-${s.no}`} className="flex gap-3">
-                                <div className="flex flex-col items-center">
-                                  <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${stateCls}`}>
-                                    {s.state === 'done' && !s.not_applicable && <Check className="w-2.5 h-2.5" />}
-                                  </span>
-                                  {!last && <span className={`w-px flex-1 my-1 ${s.state === 'done' ? 'bg-slate-400' : 'bg-slate-200'}`} />}
-                                </div>
-                                <div className="pb-5 flex-1 min-w-0">
-                                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                                    <p className={`text-xs ${s.not_applicable ? 'text-slate-400' : s.state === 'done' ? 'text-slate-500' : 'text-slate-900 font-medium'}`}>
-                                      <span className="font-mono text-slate-400 mr-1.5">{String(s.no).padStart(2, '0')}</span>
-                                      {s.title}
-                                      {s.not_applicable && (
-                                        <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-500">
-                                          Uygulanmaz (In Vitro)
-                                        </span>
-                                      )}
-                                      {s.marker && !(s.done && s.marker === '-') && (
-                                        <span className={`ml-2 font-mono text-[10px] px-1.5 py-0.5 rounded border ${
-                                          s.marker === '+'
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : s.marker === '-'
-                                            ? 'bg-slate-50 text-slate-500 border-slate-200'
-                                            : 'bg-purple-50 text-purple-700 border-purple-200'
-                                        }`}>
-                                          {s.marker === '+' ? '+ Tamamlandı' : s.marker === '-' ? '- Bekliyor' : s.marker}
-                                        </span>
-                                      )}
-                                      {s.no === 10 && (s.payment_status || detail.payment_status) && (
-                                        <span
-                                          className={`ml-2 inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                            String(s.payment_status || detail.payment_status)
-                                              .toLowerCase()
-                                              .includes('yapıldı') &&
-                                            !String(s.payment_status || detail.payment_status)
-                                              .toLowerCase()
-                                              .includes('yapılmadı')
-                                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                              : String(s.payment_status || detail.payment_status)
-                                                  .toLowerCase()
-                                                  .includes('ön ödeme')
-                                              ? 'border-blue-200 bg-blue-50 text-blue-700'
-                                              : 'border-amber-200 bg-amber-50 text-amber-800'
-                                          }`}
-                                        >
-                                          {t(s.payment_status || detail.payment_status)}
-                                        </span>
-                                      )}
-                                    </p>
-                                    <span className="text-[11px] text-slate-400">{s.owner}</span>
-                                  </div>
-                                  <p className={`text-[11px] mt-0.5 ${s.status_note && !s.done ? 'text-orange-800 font-medium' : 'text-slate-500 font-mono tabular-nums'}`}>
-                                    {s.done
-                                      ? `${s.done_by ? `${s.done_by} · ` : ''}${s.done_at ? fmtD(s.done_at) : ''}`
-                                      : s.status_note
-                                      ? s.status_note
-                                      : s.due_date
-                                      ? `${s.overdue ? 'Gecikti · ' : 'Hedef '}${fmtD(s.due_date)}`
-                                      : ''}
-                                  </p>
-
-                                  {s.no === 6 && !s.traceable_plan_approval && (
-                                    <p className="mt-1.5 text-[11px] text-slate-600">
-                                      Resmî çalışma planı, Çalışma Yöneticisi ve Kalite Güvence imzaladığında tamamlanır. Bu adım operasyonel takvim onayından ayrıdır.
-                                      {detail.study?.status === 'DRAFT' && ' Görevleri yürütmek için Çalışma Planlama & Takvim ekranında operasyonel takvim onayı gerekir.'}
-                                    </p>
+                        <ol className="space-y-2.5">
+                          {/* 11) TRM Teknik Kabul, Ekstraksiyon & Hayvan/Sarf */}
+                          {perms.can_view_trm && (
+                            <UnifiedStepCard
+                              stepNo="11"
+                              testId="unified-step-11"
+                              title={t('Laboratuvar Teknik Kabul, Ekstraksiyon ve Hayvan / Sarf', 'Laboratory Technical Acceptance, Extraction & Animal / Consumables')}
+                              roleLabel={t('GLP Numune Kabul (TRM)', 'GLP Sample Receiving (TRM)')}
+                              done={Boolean((detail.sample_status || '').toLowerCase().startsWith('kabul'))}
+                              actions={
+                                editing === 'trm' ? (
+                                  <>
+                                    <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
+                                    <LinkBtn strong onClick={saveEdit} disabled={saving}>
+                                      {saving ? 'Kaydediliyor…' : 'Kaydet'}
+                                    </LinkBtn>
+                                  </>
+                                ) : (
+                                  perms.can_edit_trm && <LinkBtn onClick={() => startEdit('trm')}>Düzenle</LinkBtn>
+                                )
+                              }
+                            >
+                              {editing === 'trm' ? (
+                                <div className="grid grid-cols-2 gap-3">
+                                  {!detail.parent_sample_id && (
+                                    <>
+                                      <FormField label="Numune durumu">
+                                        <select className={inputCls} value={form.sample_status || ''} onChange={(e) => setForm({ ...form, sample_status: e.target.value })}>
+                                          <option value="Bekleniyor">Bekleniyor</option>
+                                          <option value="Kabul edildi">Kabul edildi</option>
+                                        </select>
+                                      </FormField>
+                                      <FormField label="Test madde kodu">
+                                        <input className={`${inputCls} font-mono`} value={form.test_item_code || ''} onChange={(e) => setForm({ ...form, test_item_code: e.target.value.toUpperCase() })} placeholder="TI-2026-0016" />
+                                      </FormField>
+                                      <FormField label="Laboratuvara (Edirne) geliş tarihi">
+                                        <input type="date" className={inputCls} value={form.lab_arrival_date || ''} onChange={(e) => setForm({ ...form, lab_arrival_date: e.target.value })} />
+                                      </FormField>
+                                      <FormField label="Lot / seri no">
+                                        <input className={`${inputCls} font-mono`} value={form.lot_no || ''} onChange={(e) => setForm({ ...form, lot_no: e.target.value })} />
+                                      </FormField>
+                                      <FormField label="SKT">
+                                        <input className={inputCls} value={form.expiry_date || ''} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY" />
+                                      </FormField>
+                                      <FormField label="Saklama koşulu">
+                                        <input className={inputCls} value={form.storage_condition || ''} onChange={(e) => setForm({ ...form, storage_condition: e.target.value })} />
+                                      </FormField>
+                                      <FormField label="Üretim tarihi">
+                                        <input className={inputCls} value={form.manufacture_date || ''} onChange={(e) => setForm({ ...form, manufacture_date: e.target.value })} placeholder="GG.AA.YYYY veya AA.YYYY" />
+                                      </FormField>
+                                    </>
                                   )}
-
-                                  {s.no === 6 && s.previous_approvals?.map((a) => (
-                                    <p key={a.key} className="mt-1 text-[11px] text-slate-500">
-                                      {t(`Önceki ${a.label} imzası`, `Previous ${t(a.label)} signature`)} · {a.by} · {fmtD(a.at)}
-                                    </p>
-                                  ))}
-                                  {s.no === 9 && s.done && detail.report_status?.draft_due_date && (() => {
-                                    const stepVar = formatDraftVariance(detail.report_status?.draft_delivery_variance_days, t);
-                                    return (
-                                      <p className="mt-1 text-[11px] text-slate-500">
-                                        {t('Planlanan hedef:', 'Planned target:')}{' '}
-                                        <span className="font-mono">{fmtD(detail.report_status.draft_due_date)}</span>
-                                        {stepVar ? ` · ${stepVar.text}` : ''}
-                                      </p>
-                                    );
-                                  })()}
-                                  {s.not_applicable ? null : s.no === 3 ? (
-                                    <AnimalOrder key={detail.id} step={s} busy={busy['wf-3']} onAction={body => doWorkflow(3, body)} />
-                                  ) : s.kind === 'approval' ? (
-                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                      {s.approvals.map((a) => (
-                                        <span key={a.key} className="inline-flex items-center gap-1.5 border border-slate-200 rounded px-1.5 py-1 text-[11px]">
-                                          <span className="font-semibold text-slate-700">{a.label}</span>
-                                          {a.signed ? (
-                                            <>
-                                              <Check className="w-3 h-3 text-slate-900" />
-                                              <span className="text-slate-600">
-                                                {a.by} · <span className="font-mono">{fmtD(a.signed_on === undefined ? a.at : a.signed_on)}</span>
-                                              </span>
-                                              {a.can_sign && (
-                                                <button
-                                                  type="button"
-                                                  className="text-slate-400 hover:text-red-700"
-                                                  onClick={() => doWorkflow(s.no, { action: 'revoke', approver: a.key })}
-                                                >
-                                                  geri al
-                                                </button>
-                                              )}
-                                            </>
-                                          ) : a.can_sign ? (
-                                            <button
-                                              type="button"
-                                              disabled={busy[`wf-${s.no}`]}
-                                              className="font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-40"
-                                              onClick={() => doWorkflow(s.no, { action: 'sign', approver: a.key })}
+                                  {!detail.request_only && (
+                                    <>
+                                      <FormField label="Hayvan / sarf malzeme durumu">
+                                        <select className={inputCls} value={form.animal_consumable_status || ''} onChange={(e) => setForm({ ...form, animal_consumable_status: e.target.value })}>
+                                          <option value="">Belirtilmedi</option>
+                                          <option value="Mevcut">Mevcut</option>
+                                          <option value="Mevcut (Karantina)">Mevcut (Karantina)</option>
+                                          <option value="Mevcut (Tekrar kullanım)">Mevcut (Tekrar kullanım)</option>
+                                          <option value="Sarf malzemeler bekleniyor.">Sarf malzemeler bekleniyor.</option>
+                                        </select>
+                                      </FormField>
+                                      <FormField label="Hayvan / sarf temin tarihi">
+                                        <input type="date" className={inputCls} value={form.animal_procurement_date || ''} onChange={(e) => setForm({ ...form, animal_procurement_date: e.target.value })} />
+                                      </FormField>
+                                      <FormField label="Polar ekstraksiyon çözücüsü">
+                                        <div className="space-y-1">
+                                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                                            <input
+                                              type="checkbox"
+                                              checked={form.extraction_polar === true}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setForm({
+                                                  ...form,
+                                                  extraction_polar: checked,
+                                                  ...(checked ? {} : { extraction_polar_solvent: '' }),
+                                                });
+                                              }}
+                                            />
+                                            <span>Polar ekstraksiyon kullanılacak</span>
+                                          </label>
+                                          <input
+                                            className={inputCls}
+                                            disabled={form.extraction_polar === false}
+                                            value={form.extraction_polar_solvent || ''}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              setForm({
+                                                ...form,
+                                                extraction_polar_solvent: val,
+                                                ...(val.trim() ? { extraction_polar: true } : {}),
+                                              });
+                                            }}
+                                            placeholder="0.9% NaCl"
+                                          />
+                                        </div>
+                                      </FormField>
+                                      <FormField label="Apolar ekstraksiyon çözücüsü">
+                                        <div className="space-y-1">
+                                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                                            <input
+                                              type="checkbox"
+                                              checked={form.extraction_non_polar === true}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setForm({
+                                                  ...form,
+                                                  extraction_non_polar: checked,
+                                                  ...(checked ? {} : { extraction_non_polar_solvent: '' }),
+                                                });
+                                              }}
+                                            />
+                                            <span>Apolar ekstraksiyon kullanılacak</span>
+                                          </label>
+                                          <input
+                                            className={inputCls}
+                                            disabled={form.extraction_non_polar === false}
+                                            value={form.extraction_non_polar_solvent || ''}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              setForm({
+                                                ...form,
+                                                extraction_non_polar_solvent: val,
+                                                ...(val.trim() ? { extraction_non_polar: true } : {}),
+                                              });
+                                            }}
+                                            placeholder="Cottonseed Oil / Sesame Oil"
+                                          />
+                                        </div>
+                                      </FormField>
+                                    </>
+                                  )}
+                                  {!detail.parent_sample_id && (
+                                    <>
+                                      <FormField label="Numune notu" wide>
+                                        <textarea rows={2} className={inputCls} value={form.sample_note || ''} onChange={(e) => setForm({ ...form, sample_note: e.target.value })} />
+                                      </FormField>
+                                      {detail.related?.length > 0 && (
+                                        <label className="col-span-2 flex items-start gap-2 text-xs text-slate-700">
+                                          <input type="checkbox" className="mt-0.5" checked={applyRelated} onChange={(e) => setApplyRelated(e.target.checked)} />
+                                          <span>
+                                            Aynı numuneyi kullanan diğer çalışmalarda da güncelle (
+                                            <span className="font-mono">{detail.related.map((r) => r.study_code).join(', ')}</span>)
+                                          </span>
+                                        </label>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              ) : (
+                                <dl className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+                                  <Field
+                                    label="Numune durumu"
+                                    value={
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <Dot cls={(detail.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
+                                        {detail.sample_status || 'Bekleniyor'}
+                                      </span>
+                                    }
+                                  />
+                                  <Field label="Test madde kodu" value={detail.test_item_code} mono />
+                                  <Field label="Laboratuvara (Edirne) geliş" value={detail.lab_arrival_date && fmtD(detail.lab_arrival_date)} mono />
+                                  <Field label="Lot / seri no" value={detail.lot_no} mono />
+                                  <Field label="Üretim tarihi" value={detail.manufacture_date} />
+                                  <Field label="SKT" value={detail.expiry_date} />
+                                  <Field label="Saklama koşulu" value={detail.storage_condition} wide />
+                                  <Field
+                                    label="Polar ekstraksiyon çözücüsü"
+                                    value={
+                                      detail.extraction_polar === false
+                                        ? 'Kullanılmayacak'
+                                        : detail.extraction_polar_solvent || (detail.extraction_polar === true ? 'Kullanılacak (çözücü TBD)' : null)
+                                    }
+                                  />
+                                  <Field
+                                    label="Apolar ekstraksiyon çözücüsü"
+                                    value={
+                                      detail.extraction_non_polar === false
+                                        ? 'Kullanılmayacak'
+                                        : detail.extraction_non_polar_solvent || (detail.extraction_non_polar === true ? 'Kullanılacak (çözücü TBD)' : null)
+                                    }
+                                  />
+                                  <Field
+                                    label="Hayvan / sarf malzeme durumu"
+                                    value={
+                                      detail.animal_consumable_status ? (
+                                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                                          <span>{t(detail.animal_consumable_status)}</span>
+                                          {detail.animal_status_badge && (
+                                            <span
+                                              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                detail.animal_status_code === 'CONSUMABLES_PENDING'
+                                                  ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                                  : detail.animal_status_code === 'QUARANTINE'
+                                                  ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                                                  : 'border-purple-200 bg-purple-50 text-purple-700'
+                                              }`}
                                             >
-                                              {a.label} Onayla
-                                            </button>
-                                          ) : (
-                                            <span className="text-slate-400">{a.status === 'REJECTED' ? 'Reddedildi' : a.status === 'REVOKED' ? 'Geri alındı' : `${a.full} bekleniyor`}</span>
+                                              {t(detail.animal_status_badge)}
+                                            </span>
                                           )}
                                         </span>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    s.can_edit && (
-                                      <div className="mt-1.5">
-                                        {s.done ? (
-                                          <LinkBtn onClick={() => doWorkflow(s.no, { action: 'undo' })} disabled={busy[`wf-${s.no}`]}>
-                                            Geri al
-                                          </LinkBtn>
-                                        ) : (
+                                      ) : null
+                                    }
+                                  />
+                                  <Field label="Hayvan / sarf temin tarihi" value={detail.animal_procurement_date && fmtD(detail.animal_procurement_date)} mono />
+                                  <Field label="Numune notu" value={detail.sample_note} wide />
+                                  {detail.related?.length > 0 && (
+                                    <div className="col-span-2">
+                                      <dt className="text-[11px] text-slate-500">Aynı numuneyi kullanan diğer çalışmalar</dt>
+                                      <dd className="mt-1 flex flex-wrap gap-1.5">
+                                        {detail.related.map((r) => (
                                           <button
+                                            key={r.id}
                                             type="button"
-                                            disabled={busy[`wf-${s.no}`]}
-                                            onClick={() => doWorkflow(s.no, { action: 'complete' })}
-                                            className="border border-slate-300 hover:bg-slate-50 disabled:opacity-40 rounded px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                                            onClick={() => openDrawer(r.id)}
+                                            className="font-mono text-[11px] border border-slate-200 hover:border-slate-400 rounded px-1.5 py-0.5 text-slate-700"
+                                            title={r.requested_analysis}
                                           >
-                                            Tamamlandı olarak işaretle
+                                            {r.study_code}
                                           </button>
-                                        )}
-                                      </div>
-                                    )
+                                        ))}
+                                      </dd>
+                                    </div>
+                                  )}
+                                </dl>
+                              )}
+                            </UnifiedStepCard>
+                          )}
+
+                          {/* 12) Planlama, ÇY Atama ve Resmî Çalışma Planı Onayı */}
+                          {!detail.request_only && perms.can_view_planning && (
+                            <UnifiedStepCard
+                              stepNo="12"
+                              testId="unified-step-12"
+                              title={t('Planlama, Takvim ve Resmî Çalışma Planı Onayı', 'Planning, Schedule and Official Study Plan Approval')}
+                              roleLabel={t('Plan Hazırlayan · ÇY · KG', 'Plan Preparer · SD · QA')}
+                              done={Boolean(wf6?.done)}
+                              actions={
+                                editing === 'plan' ? (
+                                  <>
+                                    <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
+                                    <LinkBtn strong onClick={saveEdit} disabled={saving}>
+                                      {saving ? 'Kaydediliyor…' : 'Kaydet'}
+                                    </LinkBtn>
+                                  </>
+                                ) : (
+                                  perms.can_assign_planning && <LinkBtn onClick={() => startEdit('plan')}>ÇY ata</LinkBtn>
+                                )
+                              }
+                            >
+                              {editing === 'plan' && (
+                                <div className="grid grid-cols-1 gap-3">
+                                  <FormField label="Çalışma Yöneticisi">
+                                    <select className={inputCls} value={form.study_director_name || ''} onChange={(e) => setForm({ ...form, study_director_name: e.target.value })}>
+                                      <option value="">Atanmamış</option>
+                                      {(data?.study_directors || []).map((n) => (
+                                        <option key={n} value={n}>
+                                          {n}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </FormField>
+                                </div>
+                              )}
+                              <dl className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+                                <Field label="Çalışma başlangıç (Gün 0)" value={detail.dates?.start && fmtD(detail.dates.start)} mono />
+                                <Field label="Test bitiş tarihi" value={detail.dates?.end && fmtD(detail.dates.end)} mono />
+                                <Field label="Çalışma Yöneticisi" value={detail.study_director_name} />
+                                <Field
+                                  label="Standart TAT süresi"
+                                  value={
+                                    detail.effective_tat_days
+                                      ? `${detail.effective_tat_days} ${t('gün', 'days')}${detail.requires_quarantine ? ` (${t('Karantina +7g dahil', 'Incl. +7d Quarantine')})` : ''}`
+                                      : null
+                                  }
+                                />
+                                <Field
+                                  label="Test şablonu"
+                                  wide
+                                  value={(() => {
+                                    const res = detail.template_resolution;
+                                    if (res?.status === 'MATCHED_ACTIVE' && res.matched_template_code) {
+                                      return (
+                                        <span data-testid="section-c-template-readonly" className="inline-flex flex-wrap items-center gap-1.5">
+                                          <span className="font-medium text-slate-900">{res.matched_template_label || res.label}</span>
+                                          <span className="font-mono text-[11px] rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-emerald-800">
+                                            {res.matched_template_code}
+                                          </span>
+                                        </span>
+                                      );
+                                    }
+                                    if (res?.status === 'CONFIRMATION_REQUIRED') {
+                                      return (
+                                        <div data-testid="section-c-template-readonly" className="space-y-1">
+                                          <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-900">
+                                            {t('Çalışma eşleşmesi teyit bekliyor', 'Study match pending confirmation')}
+                                          </span>
+                                          {res.reason && <p className="text-[11px] text-slate-600">{res.reason}</p>}
+                                        </div>
+                                      );
+                                    }
+                                    if (res?.status === 'TEMPLATE_NOT_READY') {
+                                      return (
+                                        <div data-testid="section-c-template-readonly" className="flex flex-wrap items-center gap-1.5">
+                                          {res.matched_test_label && (
+                                            <span className="font-medium text-slate-900">{res.matched_test_label}</span>
+                                          )}
+                                          <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                            {t('Planlama şablonu hazır değil', 'Planning template not ready')}
+                                          </span>
+                                        </div>
+                                      );
+                                    }
+                                    if (detail.template_code) {
+                                      return (
+                                        <span data-testid="section-c-template-readonly" className="font-mono text-slate-900">
+                                          {detail.template_code}
+                                        </span>
+                                      );
+                                    }
+                                    return (
+                                      <span data-testid="section-c-template-readonly" className="text-slate-400">
+                                        {t('Belirlenmedi', 'Not matched')}
+                                      </span>
+                                    );
+                                  })()}
+                                />
+                              </dl>
+
+                              {detail.protocol_readiness && detail.protocol_readiness.lifecycle_status !== 'PRODUCTION' && (
+                                <div
+                                  data-testid="sample-protocol-readiness-box"
+                                  className="rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-950 space-y-1"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                                    <span>
+                                      {detail.protocol_readiness.standard} — {getLifecycleBadge(detail.protocol_readiness).label} ({detail.protocol_readiness.template_version})
+                                    </span>
+                                    <span className="font-mono text-[10px] rounded border border-amber-300 bg-white px-1.5 py-0.5 text-amber-900">
+                                      {detail.protocol_readiness.readiness_status}
+                                    </span>
+                                  </div>
+                                  {detail.protocol_readiness.blocking_reasons?.[0] && (
+                                    <p className="text-[11px] leading-relaxed">{detail.protocol_readiness.blocking_reasons[0]}</p>
                                   )}
                                 </div>
-                              </li>
-                            );
-                          })}
+                              )}
+                              {detail.auto_schedule_notice && (
+                                <p className="border-l-2 border-amber-500 pl-3 text-xs text-slate-800">{detail.auto_schedule_notice}</p>
+                              )}
+                              {lastPlan?.capacity_info?.cage && (
+                                <p className="text-xs text-slate-600 flex items-center gap-1.5">
+                                  <Dot cls={{ OK: 'bg-emerald-500', FLEX: 'bg-amber-400', EXCEEDED: 'bg-red-500' }[lastPlan.capacity_info.cage.level]} />
+                                  {lastPlan.capacity_info.cage.message}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                {!detail.study_code_pending && (perms.can_preview || perms.can_plan) && canOpenPlanning && detail.template_resolution?.status !== 'TEMPLATE_NOT_READY' && detail.study?.status !== 'APPROVED' && detail.study?.status !== 'IN_PROGRESS' && (
+                                  <button
+                                    type="button"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#7F56D9] hover:bg-[#6941C6] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
+                                    onClick={() =>
+                                      navigate('/planning', {
+                                        state: {
+                                          sampleToPlan: detail,
+                                          ...(detail.study?.id ? { selectedStudyId: detail.study.id } : {}),
+                                        },
+                                      })
+                                    }
+                                  >
+                                    <Calendar className="w-3.5 h-3.5" />
+                                    {perms.can_plan ? (detail.scheduled ? 'Takvimde Yeniden Önizle & Planla →' : 'Takvimde Önizle & Planla →') : 'Takvimde Önizle →'}
+                                  </button>
+                                )}
+                                {detail.scheduled && detail.study?.id && canOpenPlanning && (
+                                  <button
+                                    type="button"
+                                    className={ghostBtn}
+                                    onClick={() => navigate('/planning', { state: { selectedStudyId: detail.study.id } })}
+                                  >
+                                    Operasyonel Takvimi Aç →
+                                  </button>
+                                )}
+                                {perms.can_export_study_plan && (() => {
+                                  const detailCanDocx = !detail.study_code_pending && (!detail.parent_sample_id || Boolean(detail.study?.id))
+                                    && hasProtocolCapability(detail.protocol_readiness, 'study_plan_docx', true);
+                                  return (
+                                    <button
+                                      type="button"
+                                      className={ghostBtn}
+                                      onClick={() => handleDocx(detail)}
+                                      disabled={busy[`docx-${detail.id}`] || !detailCanDocx}
+                                      title={!detailCanDocx ? 'Bu test şablonu için temiz Word Study Plan şablonu henüz doğrulanmadığından indirme kapalıdır.' : undefined}
+                                    >
+                                      {busy[`docx-${detail.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !detailCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
+                                      Study Plan İndir (.docx)
+                                    </button>
+                                  );
+                                })()}
+                              </div>
+
+                              {wf3 && !wf3.not_applicable && (
+                                <div data-testid="workflow-step-3" className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-1">
+                                  <p className="text-xs font-semibold text-slate-900">{wf3.title}</p>
+                                  <AnimalOrder key={detail.id} step={wf3} busy={busy['wf-3']} onAction={(body) => doWorkflow(3, body)} />
+                                </div>
+                              )}
+                              {renderApprovalRow(wf6)}
+                            </UnifiedStepCard>
+                          )}
+
+                          {/* 13) Taslak & Final Raporlama */}
+                          {!detail.request_only && perms.can_view_planning && (
+                            <UnifiedStepCard
+                              stepNo="13"
+                              testId="unified-step-13"
+                              title={t('Taslak ve Final Raporlama', 'Draft and Final Reporting')}
+                              roleLabel={t('ÇY · KG · TBY · Satış', 'SD · QA · TBY · Sales')}
+                              done={Boolean(wf11?.done || detail.report_status?.final_sent_date)}
+                              actions={
+                                editing === 'draft_date' ? (
+                                  <>
+                                    <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
+                                    <LinkBtn strong onClick={saveEdit} disabled={draftSaveDisabled}>
+                                      {saving ? 'Kaydediliyor…' : 'Kaydet'}
+                                    </LinkBtn>
+                                  </>
+                                ) : (
+                                  canEditDraftDates && (
+                                    <LinkBtn onClick={() => startEdit('draft_date')}>
+                                      {t('Taslak tarihi gir', 'Enter draft date')}
+                                    </LinkBtn>
+                                  )
+                                )
+                              }
+                            >
+                              {editing === 'draft_date' && (
+                                <div
+                                  data-testid="draft-date-editor"
+                                  className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                    <span>
+                                      {t('Mevcut planlanan gönderim:', 'Current planned submission:')}{' '}
+                                      <strong className="font-mono text-slate-900">
+                                        {detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : '—'}
+                                      </strong>
+                                    </span>
+                                    <span>
+                                      {t('Mevcut gerçekleşen gönderim:', 'Current actual submission:')}{' '}
+                                      <strong className="font-mono text-slate-900">
+                                        {detail.report_status?.draft_delivered_date ? fmtD(detail.report_status.draft_delivered_date) : '—'}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                                    <FormField label={t('Taslak rapor tarihi', 'Draft report date')}>
+                                      <input
+                                        type="date"
+                                        data-testid="draft-report-date-input"
+                                        className={inputCls}
+                                        value={draftDateVal}
+                                        onChange={(e) => {
+                                          const nextDate = e.target.value;
+                                          setForm({
+                                            ...form,
+                                            draft_report_entry_date: nextDate,
+                                            draft_report_entry_type: defaultDraftEntryType(nextDate, todayIso),
+                                          });
+                                        }}
+                                      />
+                                    </FormField>
+                                    <div className="space-y-1.5">
+                                      <span className="block text-[11px] text-slate-500">
+                                        {t('Tarih türü (kaydetmeden önce seçimi kontrol edin)', 'Date type (review before saving)')}
+                                      </span>
+                                      <div className="flex flex-col gap-1.5">
+                                        <label
+                                          className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-xs cursor-pointer ${
+                                            draftTypeVal === 'planned'
+                                              ? 'border-blue-400 bg-blue-50 text-blue-900 font-medium'
+                                              : 'border-slate-200 bg-white text-slate-700'
+                                          }`}
+                                        >
+                                          <input
+                                            type="radio"
+                                            name="draft_report_entry_type"
+                                            data-testid="draft-type-planned"
+                                            value="planned"
+                                            checked={draftTypeVal === 'planned'}
+                                            onChange={() => setForm({ ...form, draft_report_entry_type: 'planned' })}
+                                          />
+                                          <span>{t('Planlanan gönderim', 'Planned submission')}</span>
+                                        </label>
+                                        <label
+                                          className={`flex items-center gap-2 rounded border px-2.5 py-1.5 text-xs ${
+                                            isFutureDraftDate(draftDateVal, todayIso)
+                                              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                                              : draftTypeVal === 'actual'
+                                              ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-medium cursor-pointer'
+                                              : 'border-slate-200 bg-white text-slate-700 cursor-pointer'
+                                          }`}
+                                        >
+                                          <input
+                                            type="radio"
+                                            name="draft_report_entry_type"
+                                            data-testid="draft-type-actual"
+                                            value="actual"
+                                            disabled={isFutureDraftDate(draftDateVal, todayIso)}
+                                            checked={draftTypeVal === 'actual'}
+                                            onChange={() => setForm({ ...form, draft_report_entry_type: 'actual' })}
+                                          />
+                                          <span>{t('Gerçekleşen gönderim', 'Actual submission')}</span>
+                                        </label>
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {draftDateVal && isTodayDraftDate(draftDateVal, todayIso) && !draftTypeVal && (
+                                    <p data-testid="draft-today-prompt" className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+                                      {t(
+                                        'Bugünün tarihi seçildi. Kaydetmeden önce "Planlanan gönderim" veya "Gerçekleşen gönderim" seçimi yapmalısınız.',
+                                        'Today’s date was entered. Please choose "Planned submission" or "Actual submission" before saving.'
+                                      )}
+                                    </p>
+                                  )}
+                                  {draftDateVal && isFutureDraftDate(draftDateVal, todayIso) && (
+                                    <p className="text-[11px] text-blue-700">
+                                      {t(
+                                        'İleri tarih girildiği için "Planlanan gönderim" otomatik seçildi. Takvim ilerlediğinde otomatik teslimata dönüşmez.',
+                                        'Future date defaults to "Planned submission". It will never auto-convert to delivered as the calendar advances.'
+                                      )}
+                                    </p>
+                                  )}
+                                  {draftDateVal && isPastDraftDate(draftDateVal, todayIso) && (
+                                    <p className="text-[11px] text-slate-600">
+                                      {t(
+                                        'Geçmiş tarih girildiği için "Gerçekleşen gönderim" otomatik seçildi; isterseniz "Planlanan gönderim" seçerek geçmiş bir tarihi hedef olarak da kaydedebilirsiniz.',
+                                        'Past date defaults to "Actual submission"; you may switch to "Planned submission" to save a past date as a target.'
+                                      )}
+                                    </p>
+                                  )}
+                                  {draftDateVal && draftTypeVal && (
+                                    <p data-testid="draft-entry-preview" className="text-[11px] text-slate-700 font-medium">
+                                      {draftTypeVal === 'planned'
+                                        ? t(
+                                            `Kaydedilecek: ${fmtD(draftDateVal)} → Planlanan gönderim (hedef)`,
+                                            `Will save: ${fmtD(draftDateVal)} → Planned submission (target)`
+                                          )
+                                        : detail.dates?.draft_due
+                                        ? t(
+                                            `Kaydedilecek: ${fmtD(draftDateVal)} → Gerçekleşen gönderim (hedef ${fmtD(detail.dates.draft_due)} korunur)`,
+                                            `Will save: ${fmtD(draftDateVal)} → Actual submission (target ${fmtD(detail.dates.draft_due)} preserved)`
+                                          )
+                                        : t(
+                                            `Kaydedilecek: ${fmtD(draftDateVal)} → Gerçekleşen gönderim`,
+                                            `Will save: ${fmtD(draftDateVal)} → Actual submission`
+                                          )}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              <dl className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+                                <Field
+                                  label={t('Planlanan gönderim (Taslak hedef)', 'Planned submission (Draft target)')}
+                                  value={detail.dates?.draft_due ? fmtD(detail.dates.draft_due) : null}
+                                  mono
+                                />
+                                <Field
+                                  label={t('Gerçekleşen gönderim (Taslak teslimi)', 'Actual submission (Draft delivery)')}
+                                  value={
+                                    detail.report_status?.delivery_note_conflict ? (
+                                      <span className="inline-flex flex-wrap items-center gap-1.5 text-orange-800">
+                                        <span className="font-semibold">{t('Teyit bekliyor', 'Confirmation pending')}</span>
+                                        {detail.report_status.excel_unconfirmed_draft_date && (
+                                          <span className="font-mono text-[11px] text-slate-600">
+                                            (Excel U: {fmtD(detail.report_status.excel_unconfirmed_draft_date)})
+                                          </span>
+                                        )}
+                                      </span>
+                                    ) : detail.report_status?.draft_delivered_date ? (
+                                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                                        <span className="font-mono tabular-nums">
+                                          {fmtD(detail.report_status.draft_delivered_date)} · {t('Teslim edildi', 'Delivered')}
+                                        </span>
+                                        {(detail.report_status.draft_delivery_source_label || detail.report_status.draft_delivery_source === 'user_confirmed') && (
+                                          <span
+                                            className={`rounded border px-1.5 py-0.5 text-[10px] font-sans font-semibold ${
+                                              detail.report_status.draft_delivery_source === 'user_confirmed'
+                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                : 'border-slate-200 bg-slate-50 text-slate-700'
+                                            }`}
+                                          >
+                                            {t(detail.report_status.draft_delivery_source_label || 'Kullanıcı teyidi')}
+                                          </span>
+                                        )}
+                                        {variance && (
+                                          <span
+                                            data-testid="draft-variance-badge"
+                                            className={`rounded border px-1.5 py-0.5 text-[10px] font-sans font-semibold ${varianceCls}`}
+                                          >
+                                            {variance.text}
+                                          </span>
+                                        )}
+                                      </span>
+                                    ) : null
+                                  }
+                                />
+                                <Field
+                                  label="Müşteri taslak onayı"
+                                  value={
+                                    detail.report_status?.delivery_note_conflict
+                                      ? t('Taslak teyidi bekleniyor', 'Draft confirmation pending')
+                                      : detail.report_status?.customer_approved
+                                      ? `${t('Onaylandı', 'Approved')}${detail.report_status.customer_approved_at ? ` · ${fmtD(detail.report_status.customer_approved_at)}` : ''}`
+                                      : detail.report_status?.draft_delivered
+                                      ? t('Müşteri incelemesinde', 'In Customer Review')
+                                      : t('Bekleniyor', 'Pending')
+                                  }
+                                />
+                                <Field
+                                  label={t('Final ödeme bekleme durumu', 'Final payment hold status')}
+                                  value={
+                                    detail.report_status?.final_payment_hold ? (
+                                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                                        <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                                          {t('Ödeme nedeniyle bekliyor', 'Pending payment')}
+                                        </span>
+                                        <span className="text-[11px] text-slate-500">
+                                          {detail.report_status.final_payment_hold_source === 'source_note'
+                                            ? t('(Kaynak notu — yalnız final rapora ilişkin)', '(Source note — final report only)')
+                                            : t('(Kullanıcı / Satış teyidi)', '(User / Sales confirmed)')}
+                                        </span>
+                                      </span>
+                                    ) : null
+                                  }
+                                />
+                                <Field
+                                  label="Final rapor gönderimi (gerçekleşen)"
+                                  value={
+                                    detail.report_status?.final_sent_date
+                                      ? `${fmtD(detail.report_status.final_sent_date)} · ${t('Gönderildi', 'Sent')}`
+                                      : null
+                                  }
+                                  mono
+                                />
+                              </dl>
+
+                              {detail.report_status?.delivery_note_conflict && (() => {
+                                const isSdQaConflict = detail.report_status.delivery_note_conflict_owner === 'SD_QA';
+                                const canConfirmConflict = isSdQaConflict
+                                  ? Boolean(detail.sample_permissions?.can_confirm_sd_qa_delivery ?? perms.can_confirm_sd_qa_delivery)
+                                  : Boolean(detail.sample_permissions?.can_confirm_sales_delivery ?? perms.can_edit_sales);
+                                return (
+                                  <div
+                                    data-testid="delivery-note-conflict-box"
+                                    className="rounded-lg border border-orange-300 bg-orange-50/80 p-3 space-y-2 text-xs"
+                                  >
+                                    <p className="font-semibold text-orange-900">
+                                      {isSdQaConflict
+                                        ? t(
+                                            'Ödeme yapılmış — Açık konu teknik revizyon ve taslak teslimi (ÇY / QA teyidi bekleniyor)',
+                                            'Payment completed — Open item is technical revision & draft delivery (SD / QA confirmation pending)'
+                                          )
+                                        : t(
+                                            'Tarih ile kaynak notu çelişiyor — Satış teyidi bekleniyor',
+                                            'Date conflicts with source note — Sales confirmation pending'
+                                          )}
+                                    </p>
+                                    {detail.report_status.excel_unconfirmed_draft_date && (
+                                      <p className="text-[11px] text-orange-900">
+                                        <span className="font-semibold">{t('Excel U tarihi (teyit bekliyor):', 'Excel Col U date (pending confirmation):')}</span>{' '}
+                                        <span className="font-mono">{fmtD(detail.report_status.excel_unconfirmed_draft_date)}</span>
+                                      </p>
+                                    )}
+                                    {detail.report_status.source_note_excerpt && (
+                                      <p className="text-[11px] text-orange-950/90 leading-relaxed">
+                                        <span className="font-semibold">{t('Ham kaynak notu:', 'Raw source note:')}</span>{' '}
+                                        {detail.report_status.source_note_excerpt}
+                                      </p>
+                                    )}
+                                    {canConfirmConflict && (
+                                      <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {!isSdQaConflict && (
+                                          <button
+                                            type="button"
+                                            disabled={busy['sales-confirm']}
+                                            onClick={() => doSalesDeliveryConfirmation('draft_sent_final_payment_hold')}
+                                            className="rounded border border-amber-400 bg-white hover:bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 disabled:opacity-40"
+                                          >
+                                            {t('Taslak gönderildi · Final ödeme bekliyor', 'Draft sent · Final awaits payment')}
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          disabled={busy['sales-confirm']}
+                                          onClick={() => doSalesDeliveryConfirmation('draft_sent_no_payment_hold')}
+                                          className="rounded border border-emerald-300 bg-white hover:bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 disabled:opacity-40"
+                                        >
+                                          {isSdQaConflict
+                                            ? t('Taslak gönderildi (revizyon tamamlandı)', 'Draft sent (revision completed)')
+                                            : t('Taslak gönderildi (ödeme beklemiyor)', 'Draft sent (no payment hold)')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busy['sales-confirm']}
+                                          onClick={() => doSalesDeliveryConfirmation('draft_not_sent')}
+                                          className="rounded border border-slate-300 bg-white hover:bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-40"
+                                        >
+                                          {isSdQaConflict
+                                            ? t('Taslak henüz gönderilmedi (revizyon sürüyor)', 'Draft not sent yet (revision ongoing)')
+                                            : t('Taslak henüz gönderilmedi', 'Draft not sent yet')}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+
+                              {!detail.report_status?.delivery_note_conflict && detail.report_status?.final_payment_hold && (
+                                <div
+                                  data-testid="final-payment-hold-box"
+                                  className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-1 text-xs"
+                                >
+                                  <p className="font-semibold text-amber-900">
+                                    {t('Final rapor ödeme nedeniyle bekliyor', 'Final report awaiting payment')}
+                                    {detail.report_status.final_payment_hold_source === 'source_note'
+                                      ? ` · ${t('Kaynak notundan doğrulandı (yalnız final rapor)', 'From source note (final report only)')}`
+                                      : detail.report_status.note_conflict_confirmed_by
+                                      ? ` · ${t('Teyit:', 'Confirmed by:')} ${detail.report_status.note_conflict_confirmed_by}`
+                                      : ''}
+                                  </p>
+                                  {detail.report_status.final_payment_hold_note && (
+                                    <p className="text-[11px] text-amber-950">{detail.report_status.final_payment_hold_note}</p>
+                                  )}
+                                  {detail.report_status.source_note_excerpt && (
+                                    <p className="text-[11px] text-slate-700 leading-relaxed">
+                                      <span className="font-semibold">{t('Ham kaynak notu (korunur):', 'Raw source note (preserved):')}</span>{' '}
+                                      {detail.report_status.source_note_excerpt}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {renderApprovalRow(wf9)}
+                              {renderApprovalRow(wf11)}
+                            </UnifiedStepCard>
+                          )}
                         </ol>
                       </section>
-                  </details>
-                  )}
+                    );
+                  })()}
 
                   {/* Çekmecenin EN ALTI: TLP Talep Kodu ve GLP Çalışma Kodu (Yalnız GLPtoTLP + SYSADMIN) */}
                   {drawerId !== 'new' && (

@@ -160,15 +160,21 @@ test('right drawer orders Rev.01 workflow primary, legacy lab sections collapsib
     const row = view.root.findAllByType('tr').find((tr) => tr.props.onClick);
     await act(async () => row.props.onClick());
 
-    // Render full JSON tree and assert exact top-to-bottom DOM order inside drawer
+    // Render full JSON tree and assert ONE unified single-design drawer order with ZERO old duplicate sections
     const htmlOrder = JSON.stringify(view.toJSON());
     const idxSalesOps = htmlOrder.indexOf('"data-testid":"sales-ops-workflow"');
-    const idxLegacy = htmlOrder.indexOf('"data-testid":"legacy-lab-sections"');
+    const idxLabSteps = htmlOrder.indexOf('"data-testid":"lab-lifecycle-steps"');
+    const idxStep11 = htmlOrder.indexOf('"data-testid":"unified-step-11"');
+    const idxStep12 = htmlOrder.indexOf('"data-testid":"unified-step-12"');
+    const idxStep13 = htmlOrder.indexOf('"data-testid":"unified-step-13"');
     const idxCodeBottom = htmlOrder.indexOf('"data-testid":"drawer-code-management-bottom"');
 
     assert.ok(idxSalesOps > 0, 'Expected sales-ops-workflow section in drawer');
-    assert.ok(idxLegacy > idxSalesOps, 'Expected legacy-lab-sections collapsible below sales-ops-workflow');
-    assert.ok(idxCodeBottom > idxLegacy, 'Expected TLP / GLP code editors at the very bottom below legacy sections');
+    assert.ok(idxLabSteps > idxSalesOps, 'Expected unified lab-lifecycle-steps (11-13) directly below sales-ops-workflow');
+    assert.ok(idxStep11 > idxLabSteps && idxStep12 > idxStep11 && idxStep13 > idxStep12, 'Expected steps 11 -> 12 -> 13 in order');
+    assert.ok(idxCodeBottom > idxStep13, 'Expected TLP / GLP code editors at the very bottom below unified lab steps');
+    assert.equal(htmlOrder.includes('"data-testid":"legacy-lab-sections"'), false, 'Old collapsible legacy-lab-sections must be completely removed');
+    assert.equal(htmlOrder.includes('Satış ve sevkiyat işlemleri'), false, 'Old ShipmentDetails must be completely removed');
 
     // Bottom code section contains both RequestCodeEditor and StudyCodeAssignment for GLPtoTLP/SYSADMIN
     const bottomBox = view.root.findByProps({ 'data-testid': 'drawer-code-management-bottom' });

@@ -66,6 +66,8 @@ export default function SalesOpsWorkflow({
   onOcrStepUpload,
   ocrBusy = false,
   ocrResult = null,
+  canApplyDiff = false,
+  onApplyDiff = null,
 }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -100,6 +102,13 @@ export default function SalesOpsWorkflow({
       test_item_name: d01.test_item_name ?? next?.sample_snapshot?.test_item_name ?? '',
       quote_no: d01.quote_no ?? next?.sample_snapshot?.quote_no ?? '',
       quote_date: d01.quote_date || '',
+      contacts: Array.isArray(d01.contacts)
+        ? d01.contacts
+        : Array.isArray(next?.sample_snapshot?.contacts)
+        ? next.sample_snapshot.contacts
+        : Array.isArray(sample?.contacts)
+        ? sample.contacts
+        : [],
     });
     setS02Note(byKey['02']?.data?.supporting_note || '');
     const d03 = byKey['03']?.data || {};
@@ -335,14 +344,17 @@ export default function SalesOpsWorkflow({
               <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                 Süreç Tamamlandı
               </span>
-            ) : state.workflow_mode === 'legacy_compatible' ? (
-              <span className="rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                Geçmiş Kayıt (Eski Akış Korunur)
-              </span>
             ) : (
-              <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
-                Aktif Adım: {state.current_step}
-              </span>
+              <>
+                <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+                  Aktif Adım: {state.current_step || '01'}
+                </span>
+                {state.workflow_mode === 'legacy_compatible' && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                    Eksik adımlar geriye dönük tamamlanabilir
+                  </span>
+                )}
+              </>
             )}
           </div>
           <p className="text-[11px] text-slate-500 mt-0.5">
@@ -542,6 +554,59 @@ export default function SalesOpsWorkflow({
                           <input type="date" className={inputCls} disabled={!step.can_act} value={s01Form.quote_date || ''}
                             onChange={(e) => setS01Form({ ...s01Form, quote_date: e.target.value })} />
                         </label>
+                        <div className="sm:col-span-2 space-y-1.5">
+                          <span className="block text-[11px] text-slate-500">İlgili Kişiler (isim ve e-posta)</span>
+                          {(s01Form.contacts || []).length === 0 && !step.can_act ? (
+                            <p className="text-[11px] text-slate-400">—</p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {(s01Form.contacts || []).map((c, idx) => (
+                                <div key={idx} className="flex items-center gap-1.5">
+                                  <input
+                                    className={inputCls}
+                                    disabled={!step.can_act}
+                                    placeholder="Ad Soyad"
+                                    value={c.name || ''}
+                                    onChange={(e) => {
+                                      const next = [...(s01Form.contacts || [])];
+                                      next[idx] = { ...next[idx], name: e.target.value };
+                                      setS01Form({ ...s01Form, contacts: next });
+                                    }}
+                                  />
+                                  <input
+                                    className={inputCls}
+                                    disabled={!step.can_act}
+                                    placeholder="e-posta"
+                                    value={c.email || ''}
+                                    onChange={(e) => {
+                                      const next = [...(s01Form.contacts || [])];
+                                      next[idx] = { ...next[idx], email: e.target.value };
+                                      setS01Form({ ...s01Form, contacts: next });
+                                    }}
+                                  />
+                                  {step.can_act && (
+                                    <button
+                                      type="button"
+                                      className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-500 hover:border-red-300 hover:text-red-700"
+                                      onClick={() => setS01Form({ ...s01Form, contacts: (s01Form.contacts || []).filter((_, i) => i !== idx) })}
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {step.can_act && (
+                            <button
+                              type="button"
+                              className="text-[11px] font-medium text-blue-700 hover:underline"
+                              onClick={() => setS01Form({ ...s01Form, contacts: [...(s01Form.contacts || []), { name: '', email: '' }] })}
+                            >
+                              + İlgili kişi ekle
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="space-y-2">
@@ -660,6 +725,23 @@ export default function SalesOpsWorkflow({
                         <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-900">
                           OCR ile {ocrResult.applied.length} boş alan otomatik dolduruldu:{' '}
                           {ocrResult.applied.map((a) => `${a.label}=${a.value}`).join(', ')}
+                        </div>
+                      )}
+                      {ocrResult?.differences?.length > 0 && (
+                        <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-950 space-y-1.5">
+                          <p className="font-semibold">Mevcut kayıtla belgedeki değerler arasında fark tespit edildi:</p>
+                          <ul className="space-y-0.5">
+                            {ocrResult.differences.map((d) => (
+                              <li key={d.field}>
+                                <strong>{d.label}:</strong> mevcut <code>{d.current || '—'}</code> ↔ belge <strong>{d.document_value}</strong>
+                              </li>
+                            ))}
+                          </ul>
+                          {canApplyDiff && onApplyDiff && (
+                            <button type="button" disabled={isBusy} className={btnCls} onClick={onApplyDiff}>
+                              Belgelerdeki değerleri uygula
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -941,6 +1023,26 @@ export default function SalesOpsWorkflow({
                   {/* ==================== STEP 06 (FM.060 GENERATOR) ==================== */}
                   {step.key === '06' && !step.locked && (
                     <div className="space-y-3">
+                      {(sample?.contract_commitment_date || sample?.contract_commitment_excluded) && (
+                        <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 flex flex-wrap items-center gap-2">
+                          <span className="font-semibold">Müşteri taahhüt tarihi:</span>
+                          {sample.contract_commitment_date ? (
+                            <span className="font-mono">{fmtDate(sample.contract_commitment_date)}</span>
+                          ) : (
+                            <span>Kapsam dışı · {sample.contract_commitment_note}</span>
+                          )}
+                          {sample.is_contract_deadline_exceeded && (
+                            <span className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                              Sözleşme Termini Aşılıyor
+                            </span>
+                          )}
+                          {sample.contract_deadline_passed_while_payment_hold && (
+                            <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              Tarih geçti · Final ödeme bekleniyor
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {FM060_FIELD_SPECS.map(([key, lbl, kind]) => (
                           <label key={key} className={`block ${kind === 'textarea' || key === 'sponsor_address' || key === 'studies_included' ? 'sm:col-span-2' : ''}`}>

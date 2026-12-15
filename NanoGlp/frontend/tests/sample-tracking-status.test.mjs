@@ -637,24 +637,23 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
 });
 
 for (const [name, owned] of [
-  ['Teknisyen', []], ['Satış', ['a']], ['Numune Kabul', ['b']], ['TBY', ['c']],
-  ['Satış ve Numune Kabul', ['a', 'b']], ['Sistem yöneticisi', ['a', 'b', 'c']],
+  ['Teknisyen', []], ['Satış', []], ['Numune Kabul', ['11']], ['TBY', ['12']],
+  ['Satış ve Numune Kabul', ['11']], ['Sistem yöneticisi', ['11', '12']],
 ]) {
-  test(name + ' sees all sections and edits only its assigned sections', async () => {
+  test(name + ' sees unified lab cards (11-12) and edits only its assigned steps', async () => {
     const permissions = { can_view_sales: true, can_view_trm: true, can_view_planning: true,
-      can_edit_sales: owned.includes('a'), can_edit_trm: owned.includes('b'), can_assign_planning: owned.includes('c') };
+      can_edit_sales: name.includes('Satış') || name.includes('Sistem'), can_edit_trm: owned.includes('11'), can_assign_planning: owned.includes('12') };
     const ctx = await open({ menus: ['samples'], permissions });
     try {
-      for (const letter of ['a', 'b', 'c']) {
-        const section = ctx.view.root.findAllByType('section').find(s =>
-          s.findAllByType('h4').some(h => text(h).startsWith(letter + ')')));
-        assert.ok(section, letter);
-        const edit = section.findAllByType('button').find(b => ['Düzenle', 'ÇY ata', 'Şablon / ÇY ata'].includes(text(b)));
-        assert.equal(Boolean(edit), owned.includes(letter), letter);
+      for (const stepNo of ['11', '12']) {
+        const card = ctx.view.root.findByProps({ 'data-testid': `unified-step-${stepNo}` });
+        assert.ok(card, stepNo);
+        const edit = card.findAllByType('button').find(b => ['Düzenle', 'ÇY ata'].includes(text(b)));
+        assert.equal(Boolean(edit), owned.includes(stepNo), stepNo);
         if (edit) {
           await act(async () => edit.props.onClick());
-          assert.ok(section.findAllByType('button').some(b => text(b) === 'Kaydet'));
-          const back = section.findAllByType('button').find(b => text(b) === 'Vazgeç');
+          assert.ok(card.findAllByType('button').some(b => text(b) === 'Kaydet'));
+          const back = card.findAllByType('button').find(b => text(b) === 'Vazgeç');
           await act(async () => back.props.onClick());
         }
       }

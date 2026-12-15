@@ -579,7 +579,7 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-041')).props.onClick(); });
     assert.match(text(view.root), /Excel U kaydı/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-contract-passed-payment-badge' })), /Sözleşme tarihi geçti \(Ödeme bekleniyor\)/);
-    assert.doesNotMatch(text(view.root.findByProps({ 'data-testid': 'workflow-step-7' })), /- Bekliyor/);
+    assert.doesNotMatch(text(view.root.findByProps({ 'data-testid': 'lab-lifecycle-steps' })), /- Bekliyor/);
 
     // Open 037 drawer -> SD/QA conflict box without payment-hold button, Step 10 done, Step 9 waiting
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-037')).props.onClick(); });

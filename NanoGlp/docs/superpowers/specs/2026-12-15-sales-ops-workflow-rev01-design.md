@@ -55,9 +55,12 @@ Veri saklama: `SampleShipment.data["rev01"]` (mevcut `sample_shipments` tablosun
 ## 4. Sağ Çekmece Yerleşimi (`SampleTracking.jsx`)
 
 1. **Çekmece Üstü:** Talep/Çalışma Kodu özeti, durum rozetleri, `Çalışma Bilgileri (Belgeden Okunan Testler & Belge Çelişkileri)` ve çoklu test bağlantıları.
-2. **Ana Akış (`GLP Satış & Operasyon İş Akışı — Rev.01`):** `01` → `10` (+ `08A`) dikey adım kartları. Tamamlanan adımlar yeşil onay + özet; aktif adım açık form; kilitli adımlar kilit ikonu + beklenen önkoşul açıklaması.
-3. **İkincil / Açılır Laboratuvar Bölümleri (`<details>`):** Mevcut `Numune Kabul (TRM Teknik Alanlar)`, `Otomatik Takvim & Rapor Tarihleri` ve `11 Adımlı Teknik Çalışma Akışı` (tarihsel kayıtlar ve laboratuvar operasyonları için korunur).
-4. **Çekmecenin En Altı:** **`TLP Talep Kodu & GLP Çalışma Kodu Yönetimi`** — düzenleme/atama yalnız `GLPTOTLP` ve `SYSADMIN` kullanıcılarına açık.
+2. **Tek Birleşik İş Akışı (`01` → `13`):**
+   - `01` → `10` (+ `08A`) — Satış, Sözleşme ve Sevkiyat sıralı kapıları (`İlgili kişiler` Adım `01`'de, OCR fark uygulama Adım `02`'de, `Müşteri taahhüt tarihi` Adım `06`'da). Eski `▶ Satış ve sevkiyat işlemleri`, `a)` özeti ve katlanabilir eski çekmece tamamen kaldırılmıştır.
+   - `11` — Laboratuvar Teknik Kabul, Ekstraksiyon ve Hayvan / Sarf (TRM'ye özgü tekrar etmeyen alanlar).
+   - `12` — Planlama, Takvim, ÇY Atama, `Study Plan (.docx)` ve Resmî Çalışma Planı İmzası (`ÇY / KG` → `Study Initiation Date`).
+   - `13` — Taslak & Final Raporlama (Planlanan/Gerçekleşen Taslak Rapor, Müşteri Onayı, Final Ödeme/Çelişki Teyidi, Final Rapor Onayları).
+3. **Çekmecenin En Altı:** **`TLP Talep Kodu & GLP Çalışma Kodu Yönetimi`** — düzenleme/atama yalnız `GLPTOTLP` ve `SYSADMIN` kullanıcılarına açık.
 
 ---
 

@@ -138,6 +138,7 @@ class StepActionPayload(BaseModel):
     quote_no: Optional[str] = Field(default=None, max_length=100)
     quote_date: Optional[date] = None
     sales_manager: Optional[str] = Field(default=None, max_length=255)
+    contacts: Optional[List[Dict[str, str]]] = None
     complete: Optional[bool] = None
     # Step 02
     supporting_note: Optional[str] = Field(default=None, max_length=500)
@@ -613,6 +614,7 @@ def public_state(
             "requested_analysis": sample.requested_analysis,
             "test_item_name": sample.test_item_name,
             "quote_no": sample.quote_no,
+            "contacts": sample.contacts if isinstance(sample.contacts, list) else [],
             "payment_status": sample.payment_status,
             "istanbul_arrival_date": sample.istanbul_arrival_date.isoformat() if sample.istanbul_arrival_date else None,
             "lab_arrival_date": sample.lab_arrival_date.isoformat() if sample.lab_arrival_date else None,
@@ -727,6 +729,14 @@ def execute_step(
             sample.template_code = ss.infer_template_code(sample.requested_analysis)
         if payload.quote_date is not None:
             s01["quote_date"] = payload.quote_date.isoformat()
+        if payload.contacts is not None:
+            cleaned_contacts = [
+                {"name": str(c.get("name") or "").strip(), "email": str(c.get("email") or "").strip()}
+                for c in payload.contacts
+                if isinstance(c, dict) and (str(c.get("name") or "").strip() or str(c.get("email") or "").strip())
+            ]
+            s01["contacts"] = cleaned_contacts
+            sample.contacts = cleaned_contacts
         s01["updated"] = _stamp(user)
         if payload.complete or s01.get("done"):
             missing = _missing_step_01(sample, rev)
