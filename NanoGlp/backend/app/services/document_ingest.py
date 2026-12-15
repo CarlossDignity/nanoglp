@@ -140,6 +140,7 @@ def apply_document_autofill(
     study: Optional[Study],
     related_samples: List[SampleRecord],
     overwrite: bool = False,
+    allow_empty_technical_fill: bool = False,
 ) -> Dict[str, Any]:
     """
     Klasördeki tüm belgelerden birleştirilmiş (aggregate_dossier) alanları SampleRecord'a ve bağlı Study'ye yazar.
@@ -173,6 +174,11 @@ def apply_document_autofill(
     if permissions["can_edit_trm"]:
         writable_fields.update(sample_service.TRM_FIELDS)
         writable_fields.update(("extraction_polar", "extraction_non_polar"))
+    # Rev.01 Adım 02 (TIIS/CoA/MSDS OCR): Satış Sorumlusu boş teknik alanları yalnızca boşken doldurabilir (üzerine yazamaz).
+    empty_only_fields = set()
+    if allow_empty_technical_fill and permissions["can_edit_sales"]:
+        empty_only_fields.update(sample_service.TRM_FIELDS)
+        empty_only_fields.update(("extraction_polar", "extraction_non_polar"))
 
     for doc_key, s_attr, _study_attr, label in AUTOFILL_FIELDS:
         entry = merged.get(doc_key)
@@ -182,7 +188,7 @@ def apply_document_autofill(
         source = entry.get("source_filename")
         found[s_attr] = {"value": value, "label": label, "source_filename": source}
         current = getattr(sample, s_attr)
-        if s_attr in writable_fields and is_empty(current):
+        if (s_attr in writable_fields or s_attr in empty_only_fields) and is_empty(current):
             setattr(sample, s_attr, value)
             changed_attrs.append(s_attr)
             applied.append({"field": s_attr, "label": label, "value": value, "source_filename": source})
@@ -456,6 +462,7 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
             "status": item.get("status") or "PARSED",
             "category": item.get("doc_category"),
             "category_label": item.get("doc_category_label"),
+            "doc_role": item.get("doc_role"),
             "error": item.get("error"),
         }
         for item in items
@@ -471,13 +478,26 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+DRAFT_NO_OCR_ROLE_LABELS = {
+    "quote_pdf": ("QUOTE_PDF", "Teklif PDF"),
+    "customer_approval": ("CUSTOMER_APPROVAL", "Müşteri Onay Beyanı"),
+}
+
+
 def stage_draft_documents(
     files_payload: List[Tuple[str, Optional[str], bytes]],
     user: User,
     draft_token: Optional[str] = None,
+    *,
+    run_ocr: bool = True,
+    doc_role: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Yeni kayıt kaydedilmeden önce yüklenen belgeleri geçici olarak okuyup form önizlemesi döndürür."""
+    """Yeni kayıt kaydedilmeden önce belgeleri geçici olarak saklar; run_ocr=True ise OCR önizlemesi üretir."""
     from fastapi import HTTPException
+
+    norm_role = (doc_role or "").strip().lower() or None
+    if norm_role and norm_role not in DRAFT_NO_OCR_ROLE_LABELS:
+        raise HTTPException(422, f"Geçersiz taslak belge rolü: {doc_role}")
 
     if draft_token:
         draft_dir, manifest = _load_manifest(draft_token, user)
@@ -501,11 +521,12 @@ def stage_draft_documents(
                 raise ValueError("Dosya adı eksik.")
             if not data:
                 raise ValueError("Dosya boş.")
+            draft_allowed = SUPPORTED_EXTENSIONS if run_ocr else (set(SUPPORTED_EXTENSIONS) | {"docx", "doc", "xls", "webp"})
             try:
                 safe_name, ext = validate_and_sanitize_upload(
                     raw_filename=raw_name,
                     content=data,
-                    allowed_extensions=SUPPORTED_EXTENSIONS,
+                    allowed_extensions=draft_allowed,
                     max_mb=settings.MAX_UPLOAD_MB,
                 )
             except HTTPException as he:
@@ -524,29 +545,37 @@ def stage_draft_documents(
                 "content_type": content_type,
                 "size_bytes": len(data),
                 "sha256": sha256,
-                "ai_model": settings.OPENAI_MODEL,
+                "ai_model": settings.OPENAI_MODEL if run_ocr else None,
                 "extracted_data": None,
                 "extraction_method": None,
                 "doc_category": None,
                 "doc_category_label": None,
+                "doc_role": norm_role,
                 "primary_study_code": None,
                 "study_codes": [],
-                "status": "PARSED",
+                "status": "STORED" if not run_ocr else "PARSED",
                 "error": None,
             }
-            try:
-                parsed = document_parser.parse_document(data, safe_name)
-                item["extracted_data"] = parsed
-                item["extraction_method"] = parsed.get("extraction_method")
-                item["doc_category"] = parsed.get("doc_category")
-                item["doc_category_label"] = parsed.get("doc_category_label")
-                item["primary_study_code"] = parsed.get("primary_study_code")
-                item["study_codes"] = parsed.get("study_codes") or []
-                item["ai_model"] = parsed.get("ai_model") or settings.OPENAI_MODEL
-                item["status"] = "NEEDS_REVIEW" if parsed.get("needs_review") else "PARSED"
-            except DocumentParsingError as exc:
-                item["status"] = "FAILED"
-                item["error"] = exc.message
+            if not run_ocr:
+                cat, lbl = DRAFT_NO_OCR_ROLE_LABELS.get(norm_role or "", ("QUOTE_APPROVAL", "Teklif / Onay Belgesi"))
+                item["extraction_method"] = "STORED_NO_OCR"
+                item["doc_category"] = cat
+                item["doc_category_label"] = lbl
+                item["status"] = "STORED"
+            else:
+                try:
+                    parsed = document_parser.parse_document(data, safe_name)
+                    item["extracted_data"] = parsed
+                    item["extraction_method"] = parsed.get("extraction_method")
+                    item["doc_category"] = parsed.get("doc_category")
+                    item["doc_category_label"] = parsed.get("doc_category_label")
+                    item["primary_study_code"] = parsed.get("primary_study_code")
+                    item["study_codes"] = parsed.get("study_codes") or []
+                    item["ai_model"] = parsed.get("ai_model") or settings.OPENAI_MODEL
+                    item["status"] = "NEEDS_REVIEW" if parsed.get("needs_review") else "PARSED"
+                except DocumentParsingError as exc:
+                    item["status"] = "FAILED"
+                    item["error"] = exc.message
             manifest["items"].append(item)
         except HTTPException:
             raise
@@ -628,6 +657,7 @@ def attach_draft_documents(
     created_files: List[Path] = []
     created_docs: List[Document] = []
     results: List[Dict[str, Any]] = []
+    sales_ops_attachments: Dict[str, Any] = {}
 
     try:
         for item in items:
@@ -654,7 +684,7 @@ def attach_draft_documents(
                 dossier_key=sample.study_code,
                 dossier_label=label,
                 uploaded_by_id=user.id,
-                ai_model=item.get("ai_model") or settings.OPENAI_MODEL,
+                ai_model=item.get("ai_model"),
                 extracted_data=item.get("extracted_data"),
                 extraction_method=item.get("extraction_method"),
                 doc_category=item.get("doc_category"),
@@ -667,18 +697,32 @@ def attach_draft_documents(
             db.add(doc)
             db.flush()
             created_docs.append(doc)
+            doc_role = item.get("doc_role")
+            if doc_role in DRAFT_NO_OCR_ROLE_LABELS:
+                entry = {
+                    "filename": doc.original_filename,
+                    "stored_name": final_name,
+                    "size_bytes": doc.size_bytes,
+                    "ext": f".{ext}",
+                    "actor_id": user.id,
+                    "actor_name": user.full_name,
+                    "actor_username": user.username,
+                    "at": datetime.utcnow().isoformat(timespec="seconds"),
+                }
+                sales_ops_attachments[doc_role] = entry
             db.add(
                 AuditLog(
                     user_id=user.id,
                     entity_name="Document",
                     entity_id=doc.id,
-                    action="DOCUMENT_UPLOAD_AI_PARSE",
+                    action="DOCUMENT_UPLOAD_STORED" if doc.extraction_method == "STORED_NO_OCR" else "DOCUMENT_UPLOAD_AI_PARSE",
                     new_values={
                         "filename": doc.original_filename,
                         "sha256": doc.sha256,
                         "status": doc.status,
                         "dossier_key": sample.study_code,
                         "doc_category": doc.doc_category,
+                        "doc_role": doc_role,
                         "source": "samples_new_draft",
                     },
                     reason=(
@@ -694,14 +738,18 @@ def attach_draft_documents(
                 "status": doc.status,
                 "category": doc.doc_category,
                 "category_label": doc.doc_category_label,
+                "doc_role": doc_role,
                 "extraction_method": doc.extraction_method,
                 "uploaded_at": doc.uploaded_at.isoformat() if doc.uploaded_at else None,
                 "error": doc.error_message,
                 "ok": doc.status != "FAILED",
             })
 
-        autofill = apply_document_autofill(
-            db, sample, list(reversed(created_docs)), user, study=None, related_samples=[], overwrite=False
+        ocr_docs = [d for d in reversed(created_docs) if d.extraction_method != "STORED_NO_OCR"]
+        autofill = (
+            apply_document_autofill(db, sample, ocr_docs, user, study=None, related_samples=[], overwrite=False)
+            if ocr_docs
+            else {"applied": [], "differences": [], "fields": {}, "propagated_to": [], "requested_tests": [], "template_resolution": None}
         )
         summary = {
             "documents": results,
@@ -712,6 +760,7 @@ def attach_draft_documents(
             "propagated_to": autofill["propagated_to"],
             "requested_tests": autofill.get("requested_tests", []),
             "template_resolution": autofill.get("template_resolution"),
+            "sales_ops_attachments": sales_ops_attachments,
         }
         return summary, draft_dir, created_files
     except Exception:

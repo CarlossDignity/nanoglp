@@ -148,6 +148,9 @@ class CytotoxicityMttTests(unittest.TestCase):
         self.tech = User(username="cy_tech", email="tech@example.com", full_name="CY Tech", hashed_password=get_password_hash("Test1234!"), role=UserRole.TECHNICIAN, is_active=True)
         self.manager = User(username="cy_manager", full_name="CY Manager", role=UserRole.PLANNING_COORDINATOR)
         self.db.add_all([self.admin, self.sd, self.qa, self.tech, self.manager])
+        self.db.flush()
+        from app.models.user import UserRoleMembership
+        self.db.add(UserRoleMembership(user_id=self.manager.id, role_code="GLPTOTLP"))
         self.db.commit()
         for u in (self.admin, self.sd, self.qa, self.tech):
             self.db.refresh(u)

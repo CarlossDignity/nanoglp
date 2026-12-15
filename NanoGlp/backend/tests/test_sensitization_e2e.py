@@ -86,6 +86,8 @@ class SensitizationGpmtE2ETests(unittest.TestCase):
         self.admin = mk("admin_s", "Sistem Yöneticisi", UserRole.SYSADMIN.value)
         self.sales = mk("ilknur_s", "İlknur Satış", "SALES")
         self.tby = mk("umut_s", "Umut TBY", UserRole.PLANNING_COORDINATOR.value)
+        from app.models.user import UserRoleMembership
+        self.db.add(UserRoleMembership(user_id=self.tby.id, role_code="GLPTOTLP"))
         self.sd = mk("ezgi_s", "Ezgi ÇY", UserRole.STUDY_DIRECTOR.value)
         self.qa = mk("selin_s", "Selin QA", UserRole.QA.value)
         self.tech = mk("tech_s", "İn Vivo Teknisyen", UserRole.TECHNICIAN.value)

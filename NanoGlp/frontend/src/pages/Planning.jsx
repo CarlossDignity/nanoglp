@@ -159,8 +159,8 @@ export default function Planning({ onScheduled, mode = 'all' }) {
   const isPlanningOnly = mode === 'planning';
   const isCalendarOnly = mode === 'calendar';
   const { user, isReadOnly, hasRole } = useAuth();
-  const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'TFM', 'STUDY_DIRECTOR');
-  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER');
+  const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'TFM', 'STUDY_DIRECTOR');
+  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER');
   const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const { t, tr, lang, formatStatusBadge } = usePreferences();
   const location = useLocation();

@@ -78,6 +78,9 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.vet = User(username="pr_vet", email="vet@example.com", full_name="PR Vet", hashed_password=get_password_hash("Test1234!"), role=UserRole.VET, is_active=True)
         self.manager = User(username="pr_manager", full_name="PR Manager", role=UserRole.PLANNING_COORDINATOR)
         self.db.add_all([self.admin, self.sd, self.qa, self.tech, self.vet, self.manager])
+        self.db.flush()
+        from app.models.user import UserRoleMembership
+        self.db.add(UserRoleMembership(user_id=self.manager.id, role_code="GLPTOTLP"))
         self.db.commit()
         for u in (self.admin, self.sd, self.qa, self.tech, self.vet):
             self.db.refresh(u)

@@ -529,7 +529,7 @@ test('Test Birim Yöneticisi can edit request code to TLP on an existing planned
   }
 });
 
-test('new record drawer shows DocUpload, runs pre-save OCR to fill inputs before Kaydet, and submits draft_token on save', async () => {
+test('new record drawer shows non-OCR quote/approval/photo upload, stages files with runOcr=false, and submits draft_token + quote_date on save', async () => {
   const createdPayloads = [];
   const draftUploads = [];
   globalThis.trackingFixture = {
@@ -548,20 +548,12 @@ test('new record drawer shows DocUpload, runs pre-save OCR to fill inputs before
         return {
           data: {
             draft_token: '0123456789abcdef0123456789abcdef',
-            documents: [{ file_id: 'aaaa1111bbbb2222', filename: 'TIIS_Test.pdf', ok: true, status: 'PARSED', category_label: 'Numune Bilgi Formu (TIIS)' }],
+            documents: [{ file_id: 'aaaa1111bbbb2222', filename: 'Teklif_2026.pdf', ok: true, status: 'STORED_NO_OCR', category_label: 'Teklif PDF' }],
             ok_count: 1,
             failed_count: 0,
-            suggested_fields: {
-              requested_analysis: 'İntrakütanöz Reaktivite Testi — ISO 10993-23',
-              test_item_name: 'Steril Hidrojel',
-              sponsor_name: 'Acme Biyomedikal',
-              contacts: [{ name: 'Ayşe Demir', email: 'ayse@acme.com' }],
-            },
-            extracted_fields: [
-              { field: 'sponsor_name', label: 'Sponsor', value: 'Acme Biyomedikal', source_filename: 'TIIS_Test.pdf', section: 'sales' },
-              { field: 'lot_no', label: 'Lot / Seri No', value: 'LOT-99', source_filename: 'TIIS_Test.pdf', section: 'trm' },
-            ],
-            requested_tests: [{ display_label: 'İntrakütanöz Reaktivite Testi — ISO 10993-23', source_page: 3, mark_status: 'CHECKED' }],
+            suggested_fields: {},
+            extracted_fields: [],
+            requested_tests: [],
           },
         };
       }
@@ -581,10 +573,10 @@ test('new record drawer shows DocUpload, runs pre-save OCR to fill inputs before
             dates: {},
             workflow: [],
             draft_documents_result: {
-              documents: [{ id: 10, filename: 'TIIS_Test.pdf', ok: true, status: 'PARSED', category_label: 'Numune Bilgi Formu (TIIS)' }],
+              documents: [{ id: 10, filename: 'Teklif_2026.pdf', ok: true, status: 'STORED_NO_OCR', category_label: 'Teklif PDF' }],
               ok_count: 1,
               failed_count: 0,
-              applied: [{ field: 'lot_no', label: 'Lot / Seri No', value: 'LOT-99', source_filename: 'TIIS_Test.pdf' }],
+              applied: [],
               differences: [],
               propagated_to: [],
               requested_tests: [],
@@ -601,27 +593,31 @@ test('new record drawer shows DocUpload, runs pre-save OCR to fill inputs before
     const newBtn = view.root.findAllByType('button').find((b) => text(b).includes('Yeni Kayıt'));
     await act(async () => newBtn.props.onClick());
 
-    // DocUpload must be visible directly inside the Yeni Kayıt screen before saving
-    assert.ok(text(view.root).includes('Çalışma Belgelerini (TIIS / CoA / FM.083 PDF) Yükle & Otomatik Doldur'));
+    // Non-OCR quote/approval/photo uploader must be visible inside Yeni Kayıt before saving
+    assert.ok(text(view.root).includes('Teklif PDF’i ve Müşteri Onay Beyanını Yükleyin'));
+    assert.ok(text(view.root).includes('OCR çalıştırılmaz'));
     const fileInput = view.root.findAllByType('input').find((inp) => inp.props.type === 'file');
     assert.ok(fileInput, 'Expected file input inside Yeni Kayıt drawer');
 
-    // Selecting a PDF triggers pre-save OCR and prefills visible form inputs before Kaydet
+    // Selecting a PDF stages it with runOcr: false & docRole: 'quote_pdf' (no OCR autofill)
     await act(async () => {
-      await fileInput.props.onChange({ target: { files: [{ name: 'TIIS_Test.pdf' }], value: '' } });
+      await fileInput.props.onChange({ target: { files: [{ name: 'Teklif_2026.pdf' }], value: '' } });
     });
     assert.equal(draftUploads.length, 1);
+    assert.deepEqual(draftUploads[0][2], { runOcr: false, docRole: 'quote_pdf' });
 
-    const inputs = view.root.findAllByType('input');
-    const analysisInput = inputs.find((inp) => inp.props.value === 'İntrakütanöz Reaktivite Testi — ISO 10993-23');
-    const itemInput = inputs.find((inp) => inp.props.value === 'Steril Hidrojel');
-    const sponsorInput = inputs.find((inp) => inp.props.value === 'Acme Biyomedikal');
-    const contactNameInput = inputs.find((inp) => inp.props.value === 'Ayşe Demir');
-    const contactEmailInput = inputs.find((inp) => inp.props.value === 'ayse@acme.com');
-    assert.ok(analysisInput && itemInput && sponsorInput && contactNameInput && contactEmailInput, 'Expected OCR values prefilled into visible inputs before Kaydet');
-
-    // User reviews and tweaks Sponsor before clicking Kaydet
-    await act(async () => sponsorInput.props.onChange({ target: { value: 'Acme Biyomedikal A.Ş.' } }));
+    // User fills fields manually (no OCR prefill in Step 01)
+    const labelInput = (labelText) => {
+      const label = view.root.findAllByType('label').find((l) => text(l).includes(labelText));
+      assert.ok(label, `Expected label containing ${labelText}`);
+      return label.findByType('input');
+    };
+    await act(async () => labelInput('Talep edilen analiz').props.onChange({ target: { value: 'Akut Sistemik Toksisite — ISO 10993-11' } }));
+    await act(async () => labelInput('Test maddesinin adı').props.onChange({ target: { value: 'Steril Hidrojel' } }));
+    await act(async () => labelInput('Sponsor').props.onChange({ target: { value: 'Acme Biyomedikal A.Ş.' } }));
+    await act(async () => labelInput('Fatura edilecek firma').props.onChange({ target: { value: 'Acme Finans A.Ş.' } }));
+    await act(async () => labelInput('Teklif no').props.onChange({ target: { value: 'T26-9910' } }));
+    await act(async () => labelInput('Teklif tarihi').props.onChange({ target: { value: '2026-12-10' } }));
 
     const saveBtn = view.root.findAllByType('button').find((b) => text(b) === 'Kaydet');
     assert.ok(saveBtn);
@@ -630,9 +626,11 @@ test('new record drawer shows DocUpload, runs pre-save OCR to fill inputs before
     assert.equal(createdPayloads.length, 1);
     assert.equal(createdPayloads[0].draft_token, '0123456789abcdef0123456789abcdef');
     assert.equal(createdPayloads[0].sponsor_name, 'Acme Biyomedikal A.Ş.');
+    assert.equal(createdPayloads[0].billing_company, 'Acme Finans A.Ş.');
     assert.equal(createdPayloads[0].test_item_name, 'Steril Hidrojel');
-    assert.equal(createdPayloads[0].requested_analysis, 'İntrakütanöz Reaktivite Testi — ISO 10993-23');
-    assert.deepEqual(createdPayloads[0].contacts, [{ name: 'Ayşe Demir', email: 'ayse@acme.com' }]);
+    assert.equal(createdPayloads[0].requested_analysis, 'Akut Sistemik Toksisite — ISO 10993-11');
+    assert.equal(createdPayloads[0].quote_no, 'T26-9910');
+    assert.equal(createdPayloads[0].quote_date, '2026-12-10');
   } finally {
     view.unmount();
   }

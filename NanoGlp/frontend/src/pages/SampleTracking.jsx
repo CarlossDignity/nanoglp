@@ -1,5 +1,6 @@
 import AnimalOrder from '../components/AnimalOrder';
 import SampleShipment from '../components/SampleShipment';
+import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -200,8 +201,8 @@ function StudyCodeAssignment({ sample, t, onSaved }) {
         </form>
       ) : <p className="font-mono text-xs text-slate-800">{sample.official_study_code || '—'}</p>}
       {sample.study_code_pending && <p className="mt-2 text-xs text-amber-800">
-        {t('Planlama ve belge üretimi için Test Birim Yöneticisi çalışma kodunu atamalıdır.',
-          'The Test Unit Manager must assign a study code before planning and document generation.')}
+        {t('Planlama ve belge üretimi için GLPtoTLP yetkili kullanıcı (veya Sistem Yöneticisi) çalışma kodunu atamalıdır.',
+          'An authorized GLPtoTLP user (or System Admin) must assign a study code before planning and document generation.')}
       </p>}
       {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
     </Section>
@@ -222,6 +223,8 @@ function DocUpload({
   onRemoveDraftFile = null,
   draftConflicts = [],
   onApplyDraftConflict = null,
+  draftDocRole = 'quote_pdf',
+  onDraftDocRoleChange = null,
 }) {
   const { t } = usePreferences();
   const inputRef = useRef(null);
@@ -231,7 +234,7 @@ function DocUpload({
     if (files.length) onFiles(files);
   };
   return (
-    <div className={compact || draftMode ? 'mb-4' : 'px-6 py-4 border-b border-slate-200 bg-slate-50/60'}>
+    <div className={compact || draftMode ? 'mb-4' : 'px-6 py-4 border-b border-slate-200 bg-slate-50/60'} data-testid={draftMode ? 'new-record-quote-upload' : 'sample-doc-upload'}>
       <input
         ref={inputRef}
         type="file"
@@ -258,15 +261,33 @@ function DocUpload({
           drag ? 'border-slate-900 bg-white' : 'border-slate-300 bg-white'
         }`}
       >
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-900">
-            {compact ? 'Belgeden Doldur (TIIS / CoA / FM.083 PDF)' : 'Çalışma Belgelerini (TIIS / CoA / FM.083 PDF) Yükle & Otomatik Doldur'}
+            {draftMode
+              ? 'Teklif PDF’i ve Müşteri Onay Beyanını Yükleyin'
+              : compact
+              ? 'Belgeden Doldur (TIIS / CoA / MSDS PDF — OCR)'
+              : 'TIIS / CoA / MSDS Belgelerini Yükle & OCR ile Otomatik Doldur'}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
             {draftMode
-              ? "Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF'ten okunarak form alanlarına aktarılır. Dosyaları buraya sürükleyin veya seçin; Kaydet ile kayıt ve belgeler birlikte kaydedilir."
-              : "Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF'ten okunarak çalışma kaydına yazılır. Dosyaları buraya sürükleyin veya seçin."}
+              ? 'Teklif PDF’i ve müşteri onayını içeren sözleşme veya mail görüntüsünü seçin. Bu aşamada OCR çalıştırılmaz (TIIS / CoA / MSDS OCR okuması 02. adımda, numune fotoğrafları ise numune İstanbul’a ulaştıktan sonra 04. adımda eklenir).'
+              : 'Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF’ten OCR ile okunarak boş alanlara yazılır.'}
           </p>
+          {draftMode && onDraftDocRoleChange && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] text-slate-600 font-medium">Yüklenecek belge türü:</span>
+              <select
+                aria-label="Yüklenecek belge türü"
+                className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+                value={draftDocRole}
+                onChange={(e) => onDraftDocRoleChange(e.target.value)}
+              >
+                <option value="quote_pdf">Teklif PDF’i</option>
+                <option value="customer_approval">Müşteri Onay Beyanı (Sözleşme / Mail Görüntüsü)</option>
+              </select>
+            </div>
+          )}
         </div>
         <button
           type="button"
@@ -275,7 +296,7 @@ function DocUpload({
           className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 rounded px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap"
         >
           {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5 text-slate-500" />}
-          {busy ? 'Vision OCR okuyor…' : 'PDF Seç'}
+          {busy ? (draftMode ? 'Dosya ekleniyor…' : 'Vision OCR okuyor…') : 'PDF / Belge Seç'}
         </button>
       </div>
 
@@ -557,6 +578,7 @@ export default function SampleTracking() {
   const [draftDocToken, setDraftDocToken] = useState(null);
   const [draftDocResult, setDraftDocResult] = useState(null);
   const [draftDocConflicts, setDraftDocConflicts] = useState([]);
+  const [draftDocRole, setDraftDocRole] = useState('quote_pdf');
 
   const perms = data?.permissions || {};
 
@@ -955,6 +977,7 @@ export default function SampleTracking() {
         const createPayload = {
           ...payload,
           glp_type: form.glp_type || 'GLP',
+          ...(form.quote_date ? { quote_date: form.quote_date } : {}),
           ...(draftDocToken ? { draft_token: draftDocToken } : {}),
         };
         const res = await createSample(createPayload);
@@ -1036,20 +1059,20 @@ export default function SampleTracking() {
     setDocBusy(true);
     setDrawerError(null);
     try {
-      const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken);
+      const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken, {
+        runOcr: false,
+        docRole: draftDocRole,
+      });
       const dataOut = res.data || {};
       setDraftDocToken(dataOut.draft_token || null);
       setDraftDocResult(dataOut);
-      const { nextForm, conflicts } = mergeDraftSuggestions(dataOut.suggested_fields || {}, form);
-      setForm(nextForm);
-      setDraftDocConflicts(conflicts);
+      setDraftDocConflicts([]);
       setNotice(
-        `Yeni kayıt önizlemesi: ${dataOut.ok_count || 0} belge okundu` +
-          (dataOut.extracted_fields?.length ? `, ${dataOut.extracted_fields.length} alan çıkarıldı` : '') +
-          (dataOut.failed_count ? `, ${dataOut.failed_count} belge okunamadı.` : '. Alanları kontrol edip Kaydet’e basın.')
+        `Yeni kayıt belgeleri eklendi (OCR çalıştırılmadı): ${dataOut.ok_count || 0} dosya hazır` +
+          (dataOut.failed_count ? `, ${dataOut.failed_count} dosya eklenemedi.` : '. Kaydet’e bastığınızda 01. adıma bağlanır.')
       );
     } catch (err) {
-      setDrawerError(extractError(err, 'Belgeler okunamadı.'));
+      setDrawerError(extractError(err, 'Belgeler eklenemedi.'));
     } finally {
       setDocBusy(false);
     }
@@ -1079,7 +1102,7 @@ export default function SampleTracking() {
     setDraftDocConflicts((prev) => prev.filter((item) => item.field !== conflict.field));
   };
 
-  const handleDocFiles = async (files) => {
+  const handleDocFiles = async (files, stepKey = null) => {
     const bad = files.filter((f) => !DOC_ACCEPT.includes((f.name.split('.').pop() || '').toLowerCase()));
     if (bad.length) {
       setDrawerError(`Desteklenmeyen dosya türü: ${bad.map((b) => b.name).join(', ')} (PDF, PNG, JPG, XLSX, TXT, CSV).`);
@@ -1089,7 +1112,7 @@ export default function SampleTracking() {
     setDrawerError(null);
     setDocResult(null);
     try {
-      const res = await uploadSampleDocuments(drawerId, files);
+      const res = await uploadSampleDocuments(drawerId, files, false, stepKey);
       setDocResult(res.data);
       setDetail(res.data.sample);
       setNotice(
@@ -2112,15 +2135,152 @@ export default function SampleTracking() {
                     </Section>
                   )}
 
-                  {/* a) Satış ve sevkiyat */}
-                  {(drawerId === 'new' || (!detail.parent_sample_id && perms.can_view_sales)) && (
+                  {/* Ana Satış & Operasyon Sıralı İş Akışı (Rev.01) */}
+                  {drawerId !== 'new' && !detail.parent_sample_id && (
+                    <SalesOpsWorkflow
+                      key={`sales-ops-${detail.id}`}
+                      sample={detail}
+                      t={t}
+                      onOcrStepUpload={(files) => handleDocFiles(files, '02')}
+                      ocrBusy={docBusy}
+                      ocrResult={docResult}
+                      onSampleRefresh={async () => {
+                        try {
+                          const refreshed = await getSample(detail.id);
+                          setDetail(refreshed.data);
+                        } catch {
+                          // ignore if closed
+                        }
+                        await load();
+                      }}
+                    />
+                  )}
+
+                  {/* Yeni Kayıt formu (drawerId === 'new') */}
+                  {drawerId === 'new' && (
                   <Section
-                    title={t('a) Satış ve Sevkiyat', 'a) Sales and Shipment')}
-                    hint={t('Teklif, müşteri belgeleri, sevkiyat onayı ve Edirne teslimi.', 'Quotation, customer documents, shipment approval and receipt in Edirne.')}
+                    title={t('01) Yeni Talep — Teklif ve Müşteri Onayı', '01) New Request — Quotation and Customer Approval')}
+                    hint={t('Teklif PDF’i ve müşteri onay beyanı OCR çalıştırılmadan eklenir; numune fotoğrafları numune İstanbul’a ulaştıktan sonra 04. adımda yüklenir.', 'Quotation PDF and customer approval are stored without OCR; sample photos are uploaded in Step 04 after Istanbul arrival.')}
+                    actions={
+                      <LinkBtn strong onClick={saveEdit} disabled={saving || docBusy}>
+                        {docBusy ? 'Dosyalar ekleniyor…' : saving ? 'Kaydediliyor…' : 'Kaydet'}
+                      </LinkBtn>
+                    }
+                  >
+                    {perms.can_upload_documents && (
+                      <DocUpload
+                        draftMode
+                        busy={docBusy}
+                        onFiles={handleDraftDocFiles}
+                        draftResult={draftDocResult}
+                        onRemoveDraftFile={handleRemoveDraftFile}
+                        draftConflicts={draftDocConflicts}
+                        onApplyDraftConflict={applyDraftConflict}
+                        draftDocRole={draftDocRole}
+                        onDraftDocRoleChange={setDraftDocRole}
+                      />
+                    )}
+                    <div className="grid grid-cols-2 gap-3">
+                      <FormField label={t('Talep türü (GLP / Non-GLP)', 'Request type (GLP / Non-GLP)')} wide>
+                        <select className={inputCls} value={form.glp_type || 'GLP'}
+                          onChange={(event) => setForm({ ...form, glp_type: event.target.value })}>
+                          <option value="GLP">GLP</option>
+                          <option value="NON-GLP">Non-GLP</option>
+                        </select>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {t('Talep kodu kayıt açıldığında otomatik oluşturulur (örn. TLP2026-001).', 'The request code is generated when the record is created (e.g. TLP2026-001).')}
+                        </p>
+                      </FormField>
+                      <FormField label="Talep edilen analiz" wide>
+                        <input className={inputCls} value={form.requested_analysis || ''} onChange={(e) => setForm({ ...form, requested_analysis: e.target.value })} />
+                      </FormField>
+                      <FormField label="Test maddesinin adı">
+                        <input className={inputCls} value={form.test_item_name || ''} onChange={(e) => setForm({ ...form, test_item_name: e.target.value })} />
+                      </FormField>
+                      <FormField label="Sponsor">
+                        <input className={inputCls} value={form.sponsor_name || ''} onChange={(e) => setForm({ ...form, sponsor_name: e.target.value })} />
+                      </FormField>
+                      <FormField label="Fatura edilecek firma">
+                        <input className={inputCls} value={form.billing_company || ''} onChange={(e) => setForm({ ...form, billing_company: e.target.value })} />
+                      </FormField>
+                      <FormField label="Teklif no">
+                        <input className={`${inputCls} font-mono`} value={form.quote_no || ''} onChange={(e) => setForm({ ...form, quote_no: e.target.value })} />
+                      </FormField>
+                      <FormField label="Teklif tarihi (FM.060 için)">
+                        <input type="date" className={inputCls} value={form.quote_date || ''} onChange={(e) => setForm({ ...form, quote_date: e.target.value })} />
+                      </FormField>
+                      <FormField label="Satış yöneticisi">
+                        <input className={inputCls} value={form.sales_manager || ''} onChange={(e) => setForm({ ...form, sales_manager: e.target.value })} />
+                      </FormField>
+                      <div className="col-span-2">
+                        <span className="block text-[11px] text-slate-500 mb-1">İlgili kişiler (isim ve e-posta)</span>
+                        <div className="space-y-1.5">
+                          {(form.contacts || []).map((c, idx) => (
+                            <div key={idx} className="flex items-center gap-1.5">
+                              <input
+                                className={inputCls}
+                                placeholder="Ad Soyad"
+                                value={c.name || ''}
+                                onChange={(e) => {
+                                  const next = [...form.contacts];
+                                  next[idx] = { ...next[idx], name: e.target.value };
+                                  setForm({ ...form, contacts: next });
+                                }}
+                              />
+                              <input
+                                className={inputCls}
+                                placeholder="e-posta"
+                                value={c.email || ''}
+                                onChange={(e) => {
+                                  const next = [...form.contacts];
+                                  next[idx] = { ...next[idx], email: e.target.value };
+                                  setForm({ ...form, contacts: next });
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="text-slate-400 hover:text-red-700 p-1"
+                                onClick={() => setForm({ ...form, contacts: form.contacts.filter((_, i) => i !== idx) })}
+                                aria-label="Kişiyi kaldır"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className="mt-1.5 text-xs text-blue-700 hover:underline"
+                          onClick={() => setForm({ ...form, contacts: [...(form.contacts || []), { name: '', email: '' }] })}
+                        >
+                          + Kişi ekle
+                        </button>
+                      </div>
+                    </div>
+                  </Section>
+                  )}
+
+                  {/* İkincil / Açılır Mevcut Laboratuvar ve Teknik Bölümler (eski kayıtlar ve laboratuvar operasyonları korunur) */}
+                  {drawerId !== 'new' && (
+                  <details
+                    data-testid="legacy-lab-sections"
+                    open={Boolean(detail.legacy_archive || editing || detail.scheduled || detail.parent_sample_id)}
+                    className="border-b border-slate-200"
+                  >
+                    <summary className="cursor-pointer select-none px-6 py-3.5 bg-slate-50/70 hover:bg-slate-100/70 text-xs font-semibold text-slate-700 flex items-center justify-between">
+                      <span>{t('Laboratuvar Teknik Kabul, Takvim / Rapor Tarihleri ve 11 Adımlı Teknik Akış')}</span>
+                      <span className="text-[11px] font-normal text-slate-500">{t('Aç / Kapat')}</span>
+                    </summary>
+
+                  {/* a) Satış ve sevkiyat (özet / geçmiş düzenleme) */}
+                  {(!detail.parent_sample_id && perms.can_view_sales) && (
+                  <Section
+                    title={t('a) Satış ve Sevkiyat Özeti', 'a) Sales and Shipment Summary')}
+                    hint={t('Kayıt özeti, müşteri belgeleri ve eski sevkiyat geçmişi.', 'Summary, customer documents and legacy shipment history.')}
                     actions={
                       editing === 'sales' ? (
                         <>
-                          {drawerId !== 'new' && <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>}
+                          <LinkBtn onClick={() => setEditing(null)}>Vazgeç</LinkBtn>
                           <LinkBtn strong onClick={saveEdit} disabled={saving || docBusy}>
                             {docBusy ? 'Belgeler okunuyor…' : saving ? 'Kaydediliyor…' : 'Kaydet'}
                           </LinkBtn>
@@ -2132,30 +2292,7 @@ export default function SampleTracking() {
                   >
                     {editing === 'sales' ? (
                       <>
-                        {drawerId === 'new' && perms.can_upload_documents && (
-                          <DocUpload
-                            draftMode
-                            busy={docBusy}
-                            onFiles={handleDraftDocFiles}
-                            draftResult={draftDocResult}
-                            onRemoveDraftFile={handleRemoveDraftFile}
-                            draftConflicts={draftDocConflicts}
-                            onApplyDraftConflict={applyDraftConflict}
-                          />
-                        )}
                         <div className="grid grid-cols-2 gap-3">
-                        {drawerId === 'new' && (
-                          <FormField label={t('Talep türü', 'Request type')} wide>
-                            <select className={inputCls} value={form.glp_type || 'GLP'}
-                              onChange={(event) => setForm({ ...form, glp_type: event.target.value })}>
-                              <option value="GLP">GLP</option>
-                              <option value="NON-GLP">Non-GLP</option>
-                            </select>
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              {t('Talep kodu kayıt açıldığında otomatik oluşturulur (örn. TLP2026-001).', 'The request code is generated when the record is created (e.g. TLP2026-001).')}
-                            </p>
-                          </FormField>
-                        )}
                         <FormField label="Talep edilen analiz" wide>
                           <input className={inputCls} value={form.requested_analysis || ''} onChange={(e) => setForm({ ...form, requested_analysis: e.target.value })} />
                         </FormField>
@@ -2314,18 +2451,8 @@ export default function SampleTracking() {
                   </Section>
                   )}
 
-                  {drawerId !== 'new' && (
-                    <>
-                      <RequestCodeEditor key={`req-${detail.id}`} sample={detail} t={t} onSaved={(updated) => {
-                        setDetail(updated);
-                        load();
-                      }} />
-                      <StudyCodeAssignment key={detail.id} sample={detail} t={t} onSaved={(updated) => {
-                        setDetail(updated);
-                        load();
-                      }} />
-                      {/* b) Numune kabul */}
-                      {perms.can_view_trm && (
+                  {/* b) Numune kabul */}
+                  {perms.can_view_trm && (
                       <Section
                         title="b) Numune Kabul — Test ve Referans Madde"
                         hint={detail.parent_sample_id ? 'Ortak numune bilgileri ana kayıtta düzenlenir.' : 'Kabul bilgilerini Numune Kabul veya sistem yöneticisi düzenler.'}
@@ -3245,7 +3372,21 @@ export default function SampleTracking() {
                           })}
                         </ol>
                       </section>
-                    </>
+                  </details>
+                  )}
+
+                  {/* Çekmecenin EN ALTI: TLP Talep Kodu ve GLP Çalışma Kodu (Yalnız GLPtoTLP + SYSADMIN) */}
+                  {drawerId !== 'new' && (
+                    <div data-testid="drawer-code-management-bottom" className="border-t-2 border-slate-200 bg-slate-50/70">
+                      <RequestCodeEditor key={`req-${detail.id}`} sample={detail} t={t} onSaved={(updated) => {
+                        setDetail(updated);
+                        load();
+                      }} />
+                      <StudyCodeAssignment key={detail.id} sample={detail} t={t} onSaved={(updated) => {
+                        setDetail(updated);
+                        load();
+                      }} />
+                    </div>
                   )}
                 </>
               )}

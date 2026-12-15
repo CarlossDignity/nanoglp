@@ -62,6 +62,9 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         self.tech = User(username="ap_tech", email="tech@example.com", full_name="AP Tech", hashed_password=get_password_hash("Test1234!"), role=UserRole.TECHNICIAN, is_active=True)
         self.vet = User(username="ap_vet", email="vet@example.com", full_name="AP Vet", hashed_password=get_password_hash("Test1234!"), role=UserRole.VET, is_active=True)
         self.db.add_all([self.admin, self.sd, self.other_sd, self.qa, self.mgmt, self.tfm, self.tech, self.vet])
+        self.db.flush()
+        from app.models.user import UserRoleMembership
+        self.db.add(UserRoleMembership(user_id=self.mgmt.id, role_code="GLPTOTLP"))
         self.db.commit()
         for u in (self.admin, self.sd, self.other_sd, self.qa, self.mgmt, self.tfm, self.tech, self.vet):
             self.db.refresh(u)

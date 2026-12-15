@@ -370,6 +370,11 @@ def _validate_sample_template_for_planning(
 
     req_norm = resolve_template_code(requested_template_code) if requested_template_code else None
     if sample is not None:
+        from app.services import sales_ops_workflow as _sales_ops
+
+        cancel_err = _sales_ops.is_sample_cancelled_for_planning(db, sample)
+        if cancel_err:
+            raise HTTPException(409, cancel_err)
         if sample.study_code_pending:
             raise HTTPException(409, "Önce Test Birim Yöneticisi çalışma kodunu atamalıdır.")
         if is_container_only(db, sample):
@@ -516,7 +521,7 @@ def api_preview_schedule(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER", "TFM", "STUDY_DIRECTOR") or (
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER", "GLP_LAB_MANAGER", "TFM", "STUDY_DIRECTOR") or (
         getattr(current_user, "screen_permissions", {}) or {}
     ).get("planning", "READ") == "NONE":
         raise HTTPException(
@@ -626,7 +631,7 @@ def api_schedule_new_study(
     yeni çalışmanın adımlarını ve çakışmalarını (9 saat iş yükü, biyolojik kilitler, kaynak çakışmaları)
     tespit eder ve Conflict tablosuna kaydeder.
     """
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER") or (
+    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER", "GLP_LAB_MANAGER") or (
         getattr(current_user, "screen_permissions", {}) or {}
     ).get("planning", "WRITE") != "WRITE":
         raise HTTPException(
@@ -1672,7 +1677,7 @@ def api_update_step_status(
 
     if has_role(current_user, UserRole.STUDY_DIRECTOR) and not has_role(current_user, "SYSADMIN", "ADMIN") and step.study and step.study.study_director_id != current_user.id and current_user.id not in step.assignee_ids:
         raise HTTPException(403, "Başka çalışmanın görevini güncelleyemezsiniz.")
-    if set(user_role_codes(current_user)) <= {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE"}:
+    if set(user_role_codes(current_user)) <= {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE", "SALES", "SALES_SUPPORT", "GLPTOTLP", "GLP_LAB_MANAGER", "TRM_KABUL", "TRM_ACCEPTANCE"}:
         raise HTTPException(403, "Bu rol görev durumunu güncelleyemez.")
     if set(user_role_codes(current_user)) <= {"TECHNICIAN", "ANALYST", "TECH", "VET", "QA", "EXECUTIVE"} and current_user.id not in step.assignee_ids:
         raise HTTPException(

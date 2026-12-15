@@ -17,7 +17,8 @@ def tracking_permissions(user):
     samples_access = screens.get("samples", "WRITE")
     planning = screens.get("planning", "WRITE")
     admin = has_role(user, *samples.SUPER_ROLES)
-    prepares = not permissions["is_read_only"] and (admin or has_role(user, "PLAN_PREPARER"))
+    can_write_samples = samples_access == "WRITE" or (admin and samples_access == "READ")
+    prepares = not permissions["is_read_only"] and (admin or has_role(user, "PLAN_PREPARER", "GLP_LAB_MANAGER"))
     is_qa = has_role(user, "QA")
     can_confirm_sd_qa = bool(
         admin
@@ -25,14 +26,17 @@ def tracking_permissions(user):
         or (samples_access != "NONE" and is_qa)
     )
     permissions.update(
-        can_assign_study_code=samples_access != "NONE" and (admin or has_role(user, "PLANNING_COORDINATOR")),
-        can_edit_request_code=samples_access != "NONE" and (admin or has_role(user, "PLANNING_COORDINATOR")),
+        can_assign_study_code=samples_access != "NONE" and (admin or has_role(user, "GLPTOTLP")),
+        can_edit_request_code=samples_access != "NONE" and (admin or has_role(user, "GLPTOTLP")),
+        can_edit_sales_support=can_write_samples and (admin or has_role(user, "SALES_SUPPORT")),
+        can_edit_tby=can_write_samples and (admin or has_role(user, "PLANNING_COORDINATOR")),
+        can_edit_lab_manager=can_write_samples and (admin or has_role(user, "GLP_LAB_MANAGER")),
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
-        can_confirm_sales_delivery=bool(permissions["can_edit_sales"]),
+        can_confirm_sales_delivery=bool(permissions["can_edit_sales"] or (can_write_samples and has_role(user, "SALES_SUPPORT"))),
         can_confirm_sd_qa_delivery=can_confirm_sd_qa,
         can_plan=prepares and planning == "WRITE",
-        can_preview=planning != "NONE" and (admin or has_role(user, "PLAN_PREPARER", "TFM", "STUDY_DIRECTOR")),
+        can_preview=planning != "NONE" and (admin or has_role(user, "PLAN_PREPARER", "GLP_LAB_MANAGER", "TFM", "STUDY_DIRECTOR")),
         scoped_sd_id=user.id if not admin and has_role(user, "STUDY_DIRECTOR") else None,
         scoped_qa_id=user.id if not admin and is_qa and not has_role(user, "STUDY_DIRECTOR") else None,
         actor_id=user.id,

@@ -111,7 +111,7 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
 
   const canManageReport = !isReadOnly && (hasRole('TFM', 'SYSADMIN', 'ADMIN') ||
     (hasRole('STUDY_DIRECTOR') && study?.study_director_id === user?.id));
-  const reviewerRoles = roles.filter((code) => !['PLAN_PREPARER', 'PLANNING_COORDINATOR', 'EXECUTIVE', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(code));
+  const reviewerRoles = roles.filter((code) => !['PLAN_PREPARER', 'PLANNING_COORDINATOR', 'EXECUTIVE', 'SALES', 'SALES_SUPPORT', 'GLPTOTLP', 'GLP_LAB_MANAGER', 'TRM_KABUL', 'TRM_ACCEPTANCE'].includes(code));
   const canReview = reviewerRoles.length > 0;
   const canUploadOrEnter = !isReadOnly && reviewerRoles.some((code) => code !== 'QA');
 

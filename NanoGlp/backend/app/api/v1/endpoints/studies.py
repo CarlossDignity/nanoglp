@@ -54,13 +54,17 @@ def create_study(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if has_role(current_user, "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "PLAN_PREPARER") and not has_role(current_user, "SYSADMIN", "ADMIN"):
+    if has_role(current_user, "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "PLAN_PREPARER", "SALES_SUPPORT", "GLPTOTLP", "GLP_LAB_MANAGER") and not has_role(current_user, "SYSADMIN", "ADMIN"):
         raise HTTPException(403, "Taslak planı Numune & Çalışma Takip kaydından Plan Hazırlayan açabilir.")
     from app.services.sample_requested_tests import children_for
+    from app.services import sales_ops_workflow as _sales_ops
 
     sample = db.query(SampleRecord).filter_by(study_code=study_in.study_code.strip().upper()).first()
     if sample is None:
         raise HTTPException(409, "Önce Numune ve Çalışma Takip üzerinden talep açın.")
+    cancel_err = _sales_ops.is_sample_cancelled_for_planning(db, sample)
+    if cancel_err:
+        raise HTTPException(409, cancel_err)
     if sample.needs_official_code or sample.parent_sample_id or children_for(db, sample):
         raise HTTPException(409, "Taslak planı Numune Takip üzerinden ilgili test için hazırlayın.")
     existing = db.query(Study).filter(Study.study_code == study_in.study_code).first()
@@ -347,8 +351,34 @@ def complete_study(
     except raw_svc.VerificationServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
 
+    from app.models.sample import SampleShipment
+    from app.services import sales_ops_workflow as _sales_ops
+    from app.utils.facility_time import facility_today
+    import copy
+
     old_status = study.status.value if hasattr(study.status, "value") else str(study.status)
+    completed_on = facility_today()
     study.status = StudyStatus.COMPLETED
+    linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
+    if linked_sample is None and getattr(study, "official_study_code", None):
+        linked_sample = (
+            db.query(SampleRecord)
+            .filter(SampleRecord.official_study_code == study.official_study_code)
+            .first()
+        )
+    sample_sync_info = None
+    if linked_sample is not None and not _sales_ops.is_sample_cancelled_for_planning(db, linked_sample):
+        prev_end = linked_sample.experiment_end_date.isoformat() if linked_sample.experiment_end_date else None
+        linked_sample.experiment_end_date = completed_on
+        if linked_sample.parent_sample_id is None:
+            ship_row = db.get(SampleShipment, linked_sample.id)
+            if ship_row is not None and isinstance(ship_row.data, dict) and isinstance(ship_row.data.get("rev01"), dict):
+                sdata = copy.deepcopy(ship_row.data)
+                s05 = sdata["rev01"].setdefault("steps", {}).setdefault("05", {})
+                s05["actual_completed_date"] = completed_on.isoformat()
+                s05["actual_completed_by"] = current_user.full_name
+                ship_row.data = sdata
+        sample_sync_info = {"sample_id": linked_sample.id, "prev_experiment_end_date": prev_end, "experiment_end_date": completed_on.isoformat()}
     db.add(
         AuditLog(
             user_id=current_user.id,
@@ -356,10 +386,15 @@ def complete_study(
             entity_name="Study",
             entity_id=study.id,
             action="COMPLETE_STUDY",
-            old_values={"status": old_status},
-            new_values={"status": StudyStatus.COMPLETED.value},
-            reason=f"{current_user.full_name}: '{study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı.",
+            old_values={"status": old_status, **(({"sample": sample_sync_info}) if sample_sync_info else {})},
+            new_values={"status": StudyStatus.COMPLETED.value, "completed_date": completed_on.isoformat()},
+            reason=f"{current_user.full_name}: '{study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı ({completed_on.isoformat()}).",
         )
     )
     db.commit()
-    return {"status": StudyStatus.COMPLETED.value, "study_id": study.id, "study_code": study.study_code}
+    return {
+        "status": StudyStatus.COMPLETED.value,
+        "study_id": study.id,
+        "study_code": study.study_code,
+        "completed_date": completed_on.isoformat(),
+    }

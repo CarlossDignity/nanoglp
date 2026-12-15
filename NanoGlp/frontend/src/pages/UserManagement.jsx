@@ -49,13 +49,17 @@ const DEFAULT_ROLE_OPTIONS = [
   { role_code: 'EXECUTIVE', role_label: 'Üst Yönetim (GM / GMY)' },
   { role_code: 'SYSADMIN', role_label: 'Sistem Proje Yöneticisi (SYSADMIN)' },
   { role_code: 'TFM', role_label: 'Tesis Yöneticisi (TY)' },
+  { role_code: 'GLP_LAB_MANAGER', role_label: 'GLP Laboratuvar Müdürü' },
   { role_code: 'STUDY_DIRECTOR', role_label: 'Çalışma Yöneticisi (SD)' },
-  { role_code: 'PLANNING_COORDINATOR', role_label: 'Test Birim Yöneticisi (TBY)' },
+  { role_code: 'PLANNING_COORDINATOR', role_label: 'GLP Test Birim Yöneticisi (TBY)' },
+  { role_code: 'PLAN_PREPARER', role_label: 'Plan Hazırlayan' },
   { role_code: 'QA', role_label: 'Kalite Güvence (QA)' },
   { role_code: 'TECHNICIAN', role_label: 'Teknisyen' },
   { role_code: 'ANALYST', role_label: 'Analist' },
-  { role_code: 'SALES', role_label: 'Satış' },
-  { role_code: 'TRM_KABUL', role_label: 'TRM Kabul (Test ve Referans Madde Kabul)' },
+  { role_code: 'SALES', role_label: 'Satış Sorumlusu' },
+  { role_code: 'SALES_SUPPORT', role_label: 'Satış Destek Personeli' },
+  { role_code: 'GLPTOTLP', role_label: 'GLP / TLP Kod Yetkisi (GLPtoTLP)' },
+  { role_code: 'TRM_KABUL', role_label: 'GLP Numune Kabul Sorumlusu (TRM)' },
 ];
 
 const ACCESS_CYCLE = ['NONE', 'READ', 'WRITE'];

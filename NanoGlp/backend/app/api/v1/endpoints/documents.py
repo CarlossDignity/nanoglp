@@ -354,6 +354,8 @@ def reparse_all_documents(
     errors: List[Dict[str, Any]] = []
 
     for doc in docs:
+        if doc.extraction_method == "STORED_NO_OCR":
+            continue
         if only_unparsed_vision and doc.extraction_method == "PDF_VISION" and doc.doc_category:
             continue
         file_path = os.path.join(settings.UPLOAD_DIR, doc.stored_filename)

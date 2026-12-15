@@ -18,17 +18,20 @@ import {
 const AuthContext = createContext(null);
 
 export const USER_ADMIN_ROLES = ['SYSADMIN', 'ADMIN'];
-export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLAN_PREPARER', 'ADMIN'];
+export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'ADMIN'];
 export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'PLANNING_COORDINATOR', 'QA', 'EXECUTIVE'];
 
 export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   EXECUTIVE: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
   SALES: ['samples'],
+  SALES_SUPPORT: ['samples'],
+  GLPTOTLP: ['samples'],
   TRM_KABUL: ['samples'],
   TRM_ACCEPTANCE: ['samples'],
   SYSADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
   ADMIN: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts', 'my_tasks', 'users', 'settings'],
   TFM: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
+  GLP_LAB_MANAGER: ['samples', 'planning', 'studies', 'conflicts'],
   STUDY_DIRECTOR: ['samples', 'planning', 'studies', 'conflicts', 'my_tasks'],
   PLANNING_COORDINATOR: ['samples', 'personnel', 'studies', 'conflicts'],
   PLAN_PREPARER: ['samples', 'planning'],
@@ -78,7 +81,7 @@ export function buildClientScreenPermissions(userObj) {
   const fallbackRo =
     userObj?.is_read_only !== undefined && userObj?.is_read_only !== null
       ? Boolean(userObj.is_read_only)
-      : ['QA', 'EXECUTIVE', 'PLANNING_COORDINATOR'].includes(role);
+      : ['QA', 'EXECUTIVE'].includes(role);
   const rawSp = userObj?.screen_permissions && typeof userObj.screen_permissions === 'object'
     ? userObj.screen_permissions
     : {};
@@ -104,7 +107,7 @@ export function getDefaultRouteForRole(roleCode, allowedMenus = []) {
   if (['TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(r)) {
     return '/my-tasks';
   }
-  if (['STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'SALES', 'TRM_KABUL', 'TRM_ACCEPTANCE', 'QA'].includes(r)) {
+  if (['STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'GLP_LAB_MANAGER', 'SALES', 'SALES_SUPPORT', 'GLPTOTLP', 'TRM_KABUL', 'TRM_ACCEPTANCE', 'QA'].includes(r)) {
     return '/samples';
   }
   if (Array.isArray(allowedMenus) && allowedMenus.includes('dashboard')) return '/';

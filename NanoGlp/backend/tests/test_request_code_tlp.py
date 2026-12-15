@@ -93,6 +93,9 @@ class TlpRequestCodeTests(unittest.TestCase):
             is_active=True,
         )
         self.db.add_all([umut, anoop])
+        self.db.flush()
+        from app.models.user import UserRoleMembership
+        self.db.add(UserRoleMembership(user_id=umut.id, role_code="GLPTOTLP"))
         self.db.commit()
 
         self.client = TestClient(app)

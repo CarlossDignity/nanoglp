@@ -433,6 +433,21 @@ export const getSampleShipmentFile = (id, kind) =>
   api.get(`/samples/${id}/shipment/files/${kind}`, { responseType: 'blob' });
 export const getShipmentCustomerDocument = (id, documentId) =>
   api.get(`/samples/${id}/shipment/customer-documents/${documentId}`, { responseType: 'blob' });
+export const getSampleSalesOps = (id) => api.get(`/samples/${id}/sales-ops`);
+export const submitSalesOpsStep = (id, stepKey, data) => api.post(`/samples/${id}/sales-ops/step/${stepKey}`, data);
+export const uploadSalesOpsFile = (id, stepKey, kind, revision, file) => {
+  const form = new FormData();
+  form.append('revision', String(revision));
+  form.append('file', file);
+  return api.post(`/samples/${id}/sales-ops/step/${stepKey}/files/${kind}`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+export const getSalesOpsFile = (id, kind, index = 0) =>
+  api.get(`/samples/${id}/sales-ops/files/${kind}`, { params: { index }, responseType: 'blob' });
+export const generateSalesOpsAgreement = (id, data) =>
+  api.post(`/samples/${id}/sales-ops/step/06/generate-agreement`, data);
+export const cancelSalesOps = (id, data) => api.post(`/samples/${id}/sales-ops/cancel`, data);
 export const createSample = (data) => api.post('/samples', data);
 export const updateSample = (id, data) => api.put(`/samples/${id}`, data);
 export const deleteSample = (id, cascadeStudy = true) =>
@@ -462,19 +477,24 @@ export const downloadTiisTestSource = (sampleId, documentId) =>
   api.get(`/samples/${sampleId}/documents/${documentId}/source`, { responseType: 'blob' });
 export const reviewTiisTestMark = (sampleId, documentId, decision) =>
   api.post(`/samples/${sampleId}/documents/${documentId}/test-review`, decision);
-export const uploadSampleDocuments = (id, files, overwrite = false) => {
+export const uploadSampleDocuments = (id, files, overwrite = false, stepKey = null) => {
   const form = new FormData();
   Array.from(files).forEach((f) => form.append('files', f));
+  const params = {};
+  if (overwrite) params.overwrite = true;
+  if (stepKey) params.step_key = stepKey;
   return api.post(`/samples/${id}/documents`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    params: overwrite ? { overwrite: true } : {},
+    params,
     timeout: 600000,
   });
 };
-export const uploadDraftSampleDocuments = (files, draftToken = null) => {
+export const uploadDraftSampleDocuments = (files, draftToken = null, options = {}) => {
   const form = new FormData();
   Array.from(files).forEach((f) => form.append('files', f));
   if (draftToken) form.append('draft_token', draftToken);
+  if (options.runOcr === false) form.append('run_ocr', 'false');
+  if (options.docRole) form.append('doc_role', options.docRole);
   return api.post('/samples/draft-documents', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 600000,

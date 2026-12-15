@@ -224,7 +224,7 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/v1/samples/{sample_id}/study-plan-docx").status_code, 409)
         self.assertEqual(self.db.query(Study).count(), 0)
 
-        manager = User(username="fixture_tby", full_name="Fixture TBY", role="PLANNING_COORDINATOR")
+        manager = User(username="fixture_tby", full_name="Fixture TBY", role="GLPTOTLP")
         manager.allowed_menus = ["samples"]
         manager.screen_permissions = {"samples": "READ"}
         self.db.add(manager)

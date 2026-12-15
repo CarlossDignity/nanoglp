@@ -29,6 +29,7 @@ from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
 from app.services import sample_access, sample_requested_tests as requested_tests
 from app.services import sample_shipment as shipment
+from app.services import sales_ops_workflow as sales_ops
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.protocol_registry import (
     ProtocolReadinessError,
@@ -73,6 +74,7 @@ class SampleIn(BaseModel):
     sponsor_name: Optional[str] = None
     contacts: Optional[List[ContactIn]] = None
     quote_no: Optional[str] = None
+    quote_date: Optional[date] = None
     sales_manager: Optional[str] = None
     expected_arrival_date: Optional[date] = None
     study_agreement_date: Optional[date] = None
@@ -426,6 +428,7 @@ def _payload_dict(payload: SampleIn) -> Dict[str, Any]:
     data = payload.model_dump(exclude_unset=True)
     data.pop("apply_to_related", None)
     data.pop("draft_token", None)
+    data.pop("quote_date", None)
     return data
 
 
@@ -588,6 +591,13 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     try:
         if draft_token:
             draft_result, draft_dir, created_files = di.attach_draft_documents(db, draft_token, sample, current_user)
+        sales_ops.initialize_for_new_sample(
+            db,
+            sample,
+            current_user,
+            quote_date=payload.quote_date,
+            staged_attachments=(draft_result or {}).get("sales_ops_attachments"),
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -629,10 +639,12 @@ def export_sample_tracking(db: Session = Depends(get_db), current_user: User = D
     )
 
 
-@router.post("/draft-documents", summary="Yeni Kayıt Öncesi Belgeleri Oku ve Form Alanlarını Önizle")
+@router.post("/draft-documents", summary="Yeni Kayıt Öncesi Belgeleri Yükle (run_ocr=False ise OCR çalıştırmadan saklar)")
 def upload_draft_sample_documents(
     files: List[UploadFile] = File(..., description="Bir veya birden fazla PDF / görüntü / Excel belgesi"),
     draft_token: Optional[str] = Form(None),
+    run_ocr: bool = Form(True),
+    doc_role: Optional[str] = Form(None),
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
@@ -652,7 +664,7 @@ def upload_draft_sample_documents(
             )
         payload_files.append((raw_name, f.content_type, data))
     token = (draft_token or "").strip() or None
-    return di.stage_draft_documents(payload_files, current_user, draft_token=token)
+    return di.stage_draft_documents(payload_files, current_user, draft_token=token, run_ocr=run_ocr, doc_role=doc_role)
 
 
 @router.delete("/draft-documents/{draft_token}/{file_id}", summary="Yeni Kayıt Taslağından Tek Belgeyi Kaldır")
@@ -697,7 +709,7 @@ def update_request_code(
 ):
     perms = sample_access.tracking_permissions(current_user)
     if not perms["can_edit_request_code"]:
-        raise HTTPException(403, "Talep kodunu yalnızca Test Birim Yöneticisi veya sistem yöneticisi düzenleyebilir.")
+        raise HTTPException(403, "Talep kodunu yalnızca GLPtoTLP yetkili kullanıcı veya sistem yöneticisi düzenleyebilir.")
     if db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     sample = _get_or_404(db, sample_id)
@@ -747,7 +759,7 @@ def assign_official_study_code(
 ):
     perms = sample_access.tracking_permissions(current_user)
     if not perms["can_assign_study_code"]:
-        raise HTTPException(403, "Çalışma kodunu yalnızca Test Birim Yöneticisi veya sistem yöneticisi atayabilir.")
+        raise HTTPException(403, "Çalışma kodunu yalnızca GLPtoTLP yetkili kullanıcı veya sistem yöneticisi atayabilir.")
     if db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     sample = _get_or_404(db, sample_id)
@@ -831,6 +843,9 @@ def update_sample_shipment(
     db: Session = Depends(get_db), current_user: User = Depends(require_samples_access),
 ):
     sample = _shipment_sample(db, sample_id, writable=True)
+    cancel_err = sales_ops.is_sample_cancelled_for_planning(db, sample)
+    if cancel_err:
+        raise HTTPException(409, cancel_err)
     row = db.get(SampleShipment, sample.id)
     shipment.assert_revision(row, payload.revision)
     old_data = row.data if row else {}
@@ -848,6 +863,9 @@ def upload_shipment_file(
     db: Session = Depends(get_db), current_user: User = Depends(require_samples_access),
 ):
     sample = _shipment_sample(db, sample_id, writable=True)
+    cancel_err = sales_ops.is_sample_cancelled_for_planning(db, sample)
+    if cancel_err:
+        raise HTTPException(409, cancel_err)
     role = shipment.ATTACHMENT_ROLES.get(kind)
     if not role:
         raise HTTPException(404, "Sevkiyat belgesi türü bulunamadı.")
@@ -914,6 +932,95 @@ def get_shipment_customer_document(
     media_type = SHIPMENT_PREVIEW_TYPES.get(path.suffix.lower(), "application/octet-stream")
     return FileResponse(path, filename=doc.original_filename, media_type=media_type,
                         headers={"Cache-Control": "private, no-store"})
+
+
+# ==================== GLP SATIŞ VE OPERASYON İŞ AKIŞI (REV.01) ====================
+
+
+@router.get("/{sample_id}/sales-ops", summary="GLP Satış ve Operasyon 11 Adımlı Sıralı İş Akışı Durumu (Rev.01)")
+def get_sample_sales_ops(
+    sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id)
+    perms = sample_access.tracking_permissions(current_user)
+    state = sales_ops.public_state(db, sample, db.get(SampleShipment, sample.id), current_user, perms, dossier_docs=_dossier_docs(db, sample))
+    if sample.id != sample_id:
+        state["permissions"] = dict.fromkeys(state["permissions"], False)
+        state["can_early_cancel"] = False
+        for st in state["steps"]:
+            st["can_act"] = False
+            for sub in ("can_sign_receiving", "can_sign_tby", "can_return", "can_record_edirne_receipt", "can_upload_sample_photos"):
+                if sub in st:
+                    st[sub] = False
+    return state
+
+
+@router.post("/{sample_id}/sales-ops/step/{step_key}", summary="Rev.01 İş Akışı Adımını Kaydet / Onayla / İade Et")
+def post_sample_sales_ops_step(
+    sample_id: int,
+    step_key: str,
+    payload: sales_ops.StepActionPayload,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    perms = sample_access.tracking_permissions(current_user)
+    return sales_ops.execute_step(db, sample, current_user, perms, step_key.upper(), payload)
+
+
+@router.post("/{sample_id}/sales-ops/step/{step_key}/files/{kind}", summary="Rev.01 Adım Belgesi / Fotoğrafı Yükle (OCR Çalıştırmadan)")
+def post_sample_sales_ops_file(
+    sample_id: int,
+    step_key: str,
+    kind: str,
+    revision: int = Form(ge=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    perms = sample_access.tracking_permissions(current_user)
+    content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    return sales_ops.upload_step_file(
+        db, sample, current_user, perms, step_key.upper(), kind, revision, file.filename or "", content,
+    )
+
+
+@router.get("/{sample_id}/sales-ops/files/{kind}", summary="Rev.01 İş Akışı Belgesini Önizle / İndir")
+def get_sample_sales_ops_file(
+    sample_id: int,
+    kind: str,
+    index: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id)
+    path, filename, media = sales_ops.get_stored_file(db, sample, kind, index=index)
+    return FileResponse(path, filename=filename, media_type=media, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/{sample_id}/sales-ops/step/06/generate-agreement", summary="Adım 06: FM.060 Sponsor Sözleşmesi (.docx) Otomatik Oluştur")
+def generate_sample_sales_ops_agreement(
+    sample_id: int,
+    payload: sales_ops.GenerateAgreementPayload,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    perms = sample_access.tracking_permissions(current_user)
+    return sales_ops.generate_step_06_agreement(db, sample, current_user, perms, payload)
+
+
+@router.post("/{sample_id}/sales-ops/cancel", summary="Sevkiyat Öncesi Gerekçeli Çalışma İptali")
+def cancel_sample_sales_ops(
+    sample_id: int,
+    payload: sales_ops.EarlyCancelPayload,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    perms = sample_access.tracking_permissions(current_user)
+    return sales_ops.early_cancel(db, sample, current_user, perms, payload)
 
 
 class RequestedTestsConfirmationIn(BaseModel):
@@ -1524,11 +1631,12 @@ def review_tiis_test_mark(
     return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
 
 
-@router.post("/{sample_id}/documents", summary="Çekmeceden PDF Yükle (TIIS / CoA / FM.083) ve Çalışma Alanlarını Otomatik Doldur")
+@router.post("/{sample_id}/documents", summary="Çekmeceden PDF Yükle (TIIS / CoA / MSDS / FM.083) ve OCR ile Boş Alanları Otomatik Doldur")
 def upload_sample_documents(
     sample_id: int,
     files: List[UploadFile] = File(..., description="Bir veya birden fazla PDF / görüntü / Excel belgesi"),
     overwrite: bool = False,
+    step_key: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
@@ -1538,6 +1646,24 @@ def upload_sample_documents(
     sample = _get_or_404(db, sample_id)
     if sample.parent_sample_id:
         raise HTTPException(409, "Ortak talep belgelerini ana numune kaydına yükleyin.")
+    normalized_step = step_key.strip().upper() if step_key and step_key.strip() else None
+    if normalized_step is not None and normalized_step != "02":
+        raise HTTPException(422, f"Geçersiz belge yükleme adımı: {normalized_step}")
+    is_step_02_upload = normalized_step == "02"
+    if is_step_02_upload and not sales_ops.role_flags(current_user, perms)["sales"]:
+        raise HTTPException(403, "Adım 02 teknik belge yükleme yetkisi yalnızca Satış Sorumlusu veya Sistem Yöneticisindedir.")
+    ship_row = db.get(SampleShipment, sample.id)
+    rev01 = (ship_row.data or {}).get("rev01") if (ship_row and isinstance(ship_row.data, dict)) else None
+    if isinstance(rev01, dict):
+        if rev01.get("cancelled"):
+            raise HTTPException(409, "İptal edilmiş çalışmaya belge yüklenemez.")
+        prereq = sales_ops._step_prerequisite_error(rev01, "02")
+        if prereq:
+            raise HTTPException(409, prereq)
+        if is_step_02_upload:
+            post_err = sales_ops._step_post_lock_error(rev01, "02")
+            if post_err:
+                raise HTTPException(409, post_err)
     if not files:
         raise HTTPException(status_code=400, detail="En az bir dosya seçin.")
 
@@ -1583,7 +1709,14 @@ def upload_sample_documents(
         else []
     )
     autofill = di.apply_document_autofill(
-        db, sample, _dossier_docs(db, sample), current_user, study, related, overwrite=overwrite
+        db,
+        sample,
+        _dossier_docs(db, sample),
+        current_user,
+        study,
+        related,
+        overwrite=overwrite,
+        allow_empty_technical_fill=is_step_02_upload,
     )
     for shared_sample in (sample, *related):
         ss.sync_requested_test_shared_fields(db, shared_sample, ss.REQUEST_SHARED_FIELDS)

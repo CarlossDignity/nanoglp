@@ -1,0 +1,751 @@
+"""End-to-end TDD suite for GLP Satış ve Operasyon İş Akışı (Rev.01).
+
+Covers:
+1. New roles (SALES_SUPPORT, GLP_LAB_MANAGER, GLPTOTLP) & PLANNING_COORDINATOR samples:WRITE migration.
+2. Strict TLP / GLP code RBAC isolation: ONLY GLPTOTLP + SYSADMIN (PLANNING_COORDINATOR without GLPTOTLP -> 403).
+3. Step 01 non-OCR Quote PDF / Customer Approval / Sample Photo upload vs Step 02 OCR autofill.
+4. Strict sequential gates (01 -> 02 -> 03(⇄02) -> 04(Istanbul gate) -> 05 -> 06(FM.060 DOCX) -> 07 -> 08 -> 08A -> 09(2 distinct users) -> 10).
+5. Step 08A & early cancellation locking Steps 09, 10, and /planning (HTTP 409).
+6. Real FM.060 Sponsor Agreement DOCX verification (merged cells, quote_no/quote_date, zero T26004641IT/04.03.2026 leakage).
+7. complete_study automatically recording completion date onto SampleRecord.experiment_end_date.
+8. Legacy record non-breakage.
+"""
+
+import atexit
+from datetime import date, timedelta
+import io
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+_TMP = tempfile.TemporaryDirectory(prefix="nanoglp_sales_ops_rev01_", ignore_cleanup_errors=True)
+atexit.register(lambda: _TMP.cleanup())
+os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP.name).as_posix()}/rev01.db"
+os.environ["UPLOAD_DIR"] = f"{Path(_TMP.name).as_posix()}/uploads"
+os.environ["SEED_DEMO_SAMPLES"] = "false"
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from docx import Document as DocxDocument
+from fastapi.testclient import TestClient
+import pymupdf
+
+from app.database import Base, SessionLocal, engine
+from app.main import _initialize_database, app
+from app.models.role_permission import RolePermission, ensure_default_role_permissions, apply_sales_ops_role_update
+from app.models.sample import SampleRecord
+from app.models.study import Study, StudyStatus
+from app.models.user import User, UserRole, UserRoleMembership
+from app.seed import seed_default_equipment
+from app.services import acute_study as ac_svc
+from app.services import document_parser
+from app.services.scheduling_engine import schedule_new_study
+from app.utils.facility_time import facility_today
+from app.utils.security import create_access_token, get_password_hash
+
+
+def _auth(user: User) -> dict[str, str]:
+    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+    token = create_access_token({"sub": str(user.id), "username": user.username, "role": role_val})
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _make_pdf(text: str) -> bytes:
+    with pymupdf.open() as doc:
+        p = doc.new_page()
+        p.insert_text((50, 72), text)
+        return doc.tobytes()
+
+
+# Minimal valid 1x1 PNG
+VALID_PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+    b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+class SalesOpsWorkflowRev01Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+        engine.dispose()
+
+    def setUp(self):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        self.db = SessionLocal()
+        ensure_default_role_permissions(self.db)
+        apply_sales_ops_role_update(self.db)
+        seed_default_equipment(self.db)
+
+        def mk(username: str, full_name: str, roles: list[str]) -> User:
+            u = User(
+                username=username,
+                full_name=full_name,
+                email=f"{username}@nanolab.com.tr",
+                hashed_password=get_password_hash("Test1234!"),
+                role=roles[0],
+                is_active=True,
+            )
+            self.db.add(u)
+            self.db.flush()
+            for extra in roles[1:]:
+                self.db.add(UserRoleMembership(user_id=u.id, role_code=extra))
+            self.db.flush()
+            return u
+
+        self.admin = mk("sysadmin_r1", "Sistem Yöneticisi", [UserRole.SYSADMIN.value])
+        self.sales = mk("sales_r1", "İlknur Satış", ["SALES"])
+        self.support = mk("support_r1", "Sude Satış Destek", ["SALES_SUPPORT"])
+        self.tby = mk("tby_r1", "Test Birim Yöneticisi", [UserRole.PLANNING_COORDINATOR.value])
+        self.lab_mgr = mk("labmgr_r1", "Emine Lab Müdürü", ["GLP_LAB_MANAGER"])
+        self.trm = mk("trm_r1", "Koray Numune Kabul", ["TRM_KABUL"])
+        self.umut_code = mk("umut_r1", "Umut Kod Yetkili", ["GLPTOTLP"])
+        self.dual_09 = mk("dual_r1", "Çift Rol Yetkili", ["TRM_KABUL", UserRole.PLANNING_COORDINATOR.value])
+        self.sd = mk("sd_r1", "Ezgi ÇY", [UserRole.STUDY_DIRECTOR.value])
+        self.qa = mk("qa_r1", "Selin QA", [UserRole.QA.value])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_01_role_catalog_and_glptotlp_code_isolation(self):
+        # Verify all 3 new roles exist and PLANNING_COORDINATOR has samples:WRITE
+        roles = {r.role_code: r for r in self.db.query(RolePermission).all()}
+        for code in ("SALES_SUPPORT", "GLP_LAB_MANAGER", "GLPTOTLP"):
+            self.assertIn(code, roles)
+            self.assertEqual(roles[code].screen_permissions["samples"], "WRITE")
+        self.assertEqual(roles["PLANNING_COORDINATOR"].screen_permissions["samples"], "WRITE")
+        self.assertEqual(roles["SALES"].role_label, "Satış Sorumlusu")
+
+        # Create a sample as SALES
+        s = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Ege Biyo",
+                "billing_company": "Ege Biyo A.Ş.",
+                "requested_analysis": "Akut Sistemik Toksisite — ISO 10993-11",
+                "test_item_name": "Kateter A",
+            },
+        )
+        self.assertEqual(s.status_code, 201, s.text)
+        sid = s.json()["id"]
+
+        # PLANNING_COORDINATOR WITHOUT GLPTOTLP MUST get 403 on study-code and request-code!
+        for actor in (self.tby, self.sales, self.support, self.lab_mgr, self.trm):
+            r1 = self.client.put(f"/api/v1/samples/{sid}/study-code", headers=_auth(actor), json={"study_code": "GLP2026-X1"})
+            self.assertEqual(r1.status_code, 403, f"{actor.username} should get 403 on study-code")
+            r2 = self.client.put(f"/api/v1/samples/{sid}/request-code", headers=_auth(actor), json={"request_code": "TLP2026-999"})
+            self.assertEqual(r2.status_code, 403, f"{actor.username} should get 403 on request-code")
+
+        # User WITH GLPTOTLP (Umut) succeeds on both!
+        ok_req = self.client.put(f"/api/v1/samples/{sid}/request-code", headers=_auth(self.umut_code), json={"request_code": "TLP2026-777"})
+        self.assertEqual(ok_req.status_code, 200, ok_req.text)
+        self.assertEqual(ok_req.json()["request_code"], "TLP2026-777")
+        ok_study = self.client.put(f"/api/v1/samples/{sid}/study-code", headers=_auth(self.umut_code), json={"study_code": "GLP2026-UMUT-01"})
+        self.assertEqual(ok_study.status_code, 200, ok_study.text)
+        self.assertEqual(ok_study.json()["official_study_code"], "GLP2026-UMUT-01")
+
+        # SYSADMIN ALSO succeeds on both!
+        ok_adm = self.client.put(f"/api/v1/samples/{sid}/study-code", headers=_auth(self.admin), json={"study_code": "GLP2026-ADM-01"})
+        self.assertEqual(ok_adm.status_code, 200, ok_adm.text)
+
+    def test_02_full_sequential_01_to_10_flow_gates_ocr_fm060_and_dual_approval(self):
+        # Step 01 intake: upload quote_pdf, customer_approval, sample_photos WITHOUT running OCR!
+        with patch.object(document_parser, "parse_document", side_effect=AssertionError("OCR MUST NOT run in Step 01!")):
+            d1 = self.client.post(
+                "/api/v1/samples/draft-documents",
+                headers=_auth(self.sales),
+                data={"run_ocr": "false", "doc_role": "quote_pdf"},
+                files={"files": ("Teklif_T26_DEMO_77.pdf", io.BytesIO(_make_pdf("Teklif T26-DEMO-77")), "application/pdf")},
+            )
+            self.assertEqual(d1.status_code, 200, d1.text)
+            token = d1.json()["draft_token"]
+
+            d2 = self.client.post(
+                "/api/v1/samples/draft-documents",
+                headers=_auth(self.sales),
+                data={"draft_token": token, "run_ocr": "false", "doc_role": "customer_approval"},
+                files={"files": ("Musteri_Onay_Mail.png", io.BytesIO(VALID_PNG), "image/png")},
+            )
+            self.assertEqual(d2.status_code, 200, d2.text)
+
+            created = self.client.post(
+                "/api/v1/samples",
+                headers=_auth(self.sales),
+                json={
+                    "glp_type": "GLP",
+                    "sponsor_name": "Kuzey Medikal A.Ş.",
+                    "billing_company": "Kuzey Medikal Finans Ltd.",
+                    "requested_analysis": "Akut Sistemik Toksisite Testi — ISO 10993-11",
+                    "test_item_name": "Steril Kateter Pro",
+                    "quote_no": "T26-DEMO-77",
+                    "quote_date": "2026-12-10",
+                    "draft_token": token,
+                },
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            sid = created.json()["id"]
+
+        # Step 01 should be auto-completed with quote_pdf + customer_approval (no sample photos at quote stage!)
+        st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sales)).json()
+        by_key = {s["key"]: s for s in st["steps"]}
+        self.assertTrue(by_key["01"]["done"])
+        self.assertEqual(st["current_step"], "02")
+        self.assertTrue(by_key["03"]["locked"])
+        # Uploading sample_photos on Step 01 is rejected (404) because sample photos belong to Step 04 post-Istanbul arrival
+        bad_photo_01 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/01/files/sample_photos",
+            headers=_auth(self.sales),
+            data={"revision": str(st["revision"])},
+            files={"file": ("premature.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(bad_photo_01.status_code, 404, bad_photo_01.text)
+
+        # Direct jump to Step 03 before Step 02 completes -> MUST fail 409!
+        jump03 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/03",
+            headers=_auth(self.tby),
+            json={"revision": st["revision"], "decision": "APPROVE", "area_calculation": "100 cm2", "required_quantity": "20 adet"},
+        )
+        self.assertEqual(jump03.status_code, 409, jump03.text)
+
+        # Step 02: Upload TIIS/CoA PDF WITH OCR -> fills empty fields automatically!
+        fake_tiis = {
+            "extraction_method": "VISION_OCR_MOCK",
+            "doc_category": "TIIS_FORM",
+            "doc_category_label": "Numune Bilgi Formu (TIIS)",
+            "lot_batch_no": "LOT-2026-PRO",
+            "manufacture_date": "01.10.2026",
+            "expiry_date": "01.10.2029",
+            "storage_conditions": "Oda Sıcaklığı (15-25°C)",
+            "requested_tests": [
+                {"name": "Akut Sistemik Toksisite", "standard": "ISO 10993-11", "mark_status": "CHECKED", "source_page": 2}
+            ],
+        }
+        with patch.object(document_parser, "parse_document", return_value=fake_tiis):
+            up02 = self.client.post(
+                f"/api/v1/samples/{sid}/documents?step_key=02",
+                headers=_auth(self.sales),
+                files={"files": ("TIIS_Kateter.pdf", io.BytesIO(_make_pdf("TIIS")), "application/pdf")},
+            )
+        self.assertEqual(up02.status_code, 200, up02.text)
+        self.assertEqual(up02.json()["sample"]["lot_no"], "LOT-2026-PRO")
+
+        # Complete Step 02
+        st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sales)).json()
+        s02 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/02",
+            headers=_auth(self.sales),
+            json={"revision": st["revision"], "supporting_note": "TIIS + MSDS yüklendi", "complete": True},
+        )
+        self.assertEqual(s02.status_code, 200, s02.text)
+        rev = s02.json()["revision"]
+
+        # Step 03: Reject back to Step 02 (requires reason), verify Step 02 reopens & Step 04 stays locked!
+        rej_no_reason = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/03",
+            headers=_auth(self.tby),
+            json={"revision": rev, "decision": "REJECT", "reason": ""},
+        )
+        self.assertEqual(rej_no_reason.status_code, 422)
+        rej = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/03",
+            headers=_auth(self.tby),
+            json={"revision": rev, "decision": "REJECT", "reason": "MSDS sayfası eksik, tekrar yükleyin"},
+        )
+        self.assertEqual(rej.status_code, 200, rej.text)
+        by_key = {s["key"]: s for s in rej.json()["steps"]}
+        self.assertEqual(by_key["02"]["status"], "returned")
+        self.assertFalse(by_key["02"]["done"])
+        self.assertTrue(by_key["04"]["locked"])
+        rev = rej.json()["revision"]
+
+        # Resubmit Step 02 -> Approve Step 03 with area_calculation + required_quantity
+        resub = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/02",
+            headers=_auth(self.sales),
+            json={"revision": rev, "supporting_note": "Eksik MSDS eklendi", "complete": True},
+        )
+        self.assertEqual(resub.status_code, 200, resub.text)
+        rev = resub.json()["revision"]
+
+        app03 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/03",
+            headers=_auth(self.tby),
+            json={
+                "revision": rev,
+                "decision": "APPROVE",
+                "area_calculation": "120 cm² (6 cm²/mL)",
+                "required_quantity": "24 adet (yedek dahil)",
+            },
+        )
+        self.assertEqual(app03.status_code, 200, app03.text)
+        rev = app03.json()["revision"]
+
+        # Step 04: arrived_istanbul = False MUST keep Step 05 LOCKED (409)!
+        s04_no = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/04",
+            headers=_auth(self.support),
+            json={
+                "revision": rev,
+                "payment_status": "Ön ödeme alındı",
+                "payment_amount": "5640",
+                "payment_currency": "EUR",
+                "arrived_istanbul": False,
+            },
+        )
+        self.assertEqual(s04_no.status_code, 200, s04_no.text)
+        by_key = {s["key"]: s for s in s04_no.json()["steps"]}
+        self.assertEqual(by_key["04"]["status"], "waiting_istanbul")
+        self.assertFalse(by_key["04"]["done"])
+        self.assertTrue(by_key["05"]["locked"])
+        rev = s04_no.json()["revision"]
+
+        blocked05 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=_auth(self.lab_mgr),
+            json={"revision": rev, "analysis_start_date": "2027-01-05", "analysis_end_date": "2027-01-13"},
+        )
+        self.assertEqual(blocked05.status_code, 409, blocked05.text)
+
+        # Sample photo upload BEFORE Istanbul arrival MUST fail 409!
+        photo_before = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/04/files/sample_photos",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("early.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(photo_before.status_code, 409, photo_before.text)
+
+        # Now mark arrived_istanbul = True -> unlocks Step 05 & enables sample photo upload in Step 04!
+        s04_yes = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/04",
+            headers=_auth(self.support),
+            json={
+                "revision": rev,
+                "payment_status": "Ön ödeme alındı",
+                "payment_amount": "5640",
+                "payment_currency": "EUR",
+                "arrived_istanbul": True,
+                "istanbul_arrival_date": facility_today().isoformat(),
+            },
+        )
+        self.assertEqual(s04_yes.status_code, 200, s04_yes.text)
+        rev = s04_yes.json()["revision"]
+
+        # Upload sample photo in Step 04 now that sample has arrived in Istanbul -> 200!
+        photo_ok = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/04/files/sample_photos",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Numune_Istanbul_1.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(photo_ok.status_code, 200, photo_ok.text)
+        self.assertEqual(len(photo_ok.json()["files"]["sample_photos"]), 1)
+        rev = photo_ok.json()["revision"]
+
+        # Step 05: GLP_LAB_MANAGER auto-calculates end date from ISO_10993_11_ACUTE (8 days after start)
+        s05 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=_auth(self.lab_mgr),
+            json={"revision": rev, "analysis_start_date": "2027-01-05", "auto_calculate_end": True},
+        )
+        self.assertEqual(s05.status_code, 200, s05.text)
+        d05 = next(s["data"] for s in s05.json()["steps"] if s["key"] == "05")
+        self.assertEqual(d05["analysis_end_date"], "2027-01-13")
+        rev = s05.json()["revision"]
+
+        # Step 06: Generate real FM.060 Sponsor Agreement DOCX!
+        defaults06 = next(s["data"]["fm060_defaults"] for s in s05.json()["steps"] if s["key"] == "06")
+        self.assertEqual(defaults06["lot_no"], "LOT-2026-PRO")
+        self.assertEqual(defaults06["required_quantity"], "24 adet (yedek dahil)")
+        self.assertEqual(defaults06["quote_no"], "T26-DEMO-77")
+        self.assertEqual(defaults06["quote_date"], "10.12.2026")
+        defaults06.update({
+            "sponsor_address": "Teknopark Cad. No:12, İzmir / Türkiye",
+            "authorized_person": "Dr. Deniz Kaya",
+            "phone": "+90 232 555 0101",
+            "email": "deniz@kuzeymed.com.tr",
+            "tax_office_no": "Bornova VD / 1234567890",
+            "report_language": "Both Language",
+            "planned_send_date": "20.12.2026",
+        })
+        gen06 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/06/generate-agreement",
+            headers=_auth(self.support),
+            json={"revision": rev, "fields": defaults06},
+        )
+        self.assertEqual(gen06.status_code, 200, gen06.text)
+        rev = gen06.json()["revision"]
+
+        dl06 = self.client.get(f"/api/v1/samples/{sid}/sales-ops/files/generated_agreement", headers=_auth(self.support))
+        self.assertEqual(dl06.status_code, 200)
+        doc = DocxDocument(io.BytesIO(dl06.content))
+        full_txt = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+            c.text for t in doc.tables for r in t.rows for c in r.cells
+        )
+        for needle in (
+            "Kuzey Medikal A.Ş.",
+            "Teknopark Cad. No:12",
+            "Dr. Deniz Kaya",
+            "Bornova VD / 1234567890",
+            "LOT-2026-PRO",
+            "24 adet (yedek dahil)",
+            "05.01.2027",
+            "13.01.2027",
+            "T26-DEMO-77",
+            "10.12.2026",
+            "Both English and Turkish",
+            "TR38 0006 2001 1510 0006 2939 47",
+        ):
+            self.assertIn(needle, full_txt)
+        for forbidden in ("T26004641IT", "04.03.2026", "{{QUOTE_NO}}", "{{QUOTE_DATE}}"):
+            self.assertNotIn(forbidden, full_txt)
+
+        # Step 07: Upload wet-signed Sponsor Agreement
+        up07 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/07/files/signed_agreement",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Imzali_FM060.pdf", io.BytesIO(_make_pdf("Signed FM060")), "application/pdf")},
+        )
+        self.assertEqual(up07.status_code, 200, up07.text)
+        rev = up07.json()["revision"]
+
+        # Step 08: Upload cargo photo
+        up08 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/08/files/shipment_photo",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Kargo.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(up08.status_code, 200, up08.text)
+        rev = up08.json()["revision"]
+
+        # Step 08A: Not cancelled (Hayır) -> unlocks Step 09!
+        s08a = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/08A",
+            headers=_auth(self.support),
+            json={"revision": rev, "cancelled": False},
+        )
+        self.assertEqual(s08a.status_code, 200, s08a.text)
+        rev = s08a.json()["revision"]
+
+        # Step 09: Dual-role user approves `receiving` -> tries to also approve `tby` -> MUST fail 409!
+        s09_1 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=_auth(self.dual_09),
+            json={"revision": rev, "approval_slot": "receiving"},
+        )
+        self.assertEqual(s09_1.status_code, 200, s09_1.text)
+        rev = s09_1.json()["revision"]
+
+        self_dual = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=_auth(self.dual_09),
+            json={"revision": rev, "approval_slot": "tby"},
+        )
+        self.assertEqual(self_dual.status_code, 409, self_dual.text)
+
+        # Step 10 still locked with only 1 of 2 approvals!
+        premature10 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Fatura.pdf", io.BytesIO(_make_pdf("Invoice")), "application/pdf")},
+        )
+        self.assertEqual(premature10.status_code, 409, premature10.text)
+
+        # Distinct TBY user signs `tby` -> Step 09 completes -> unlocks Step 10!
+        s09_2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=_auth(self.tby),
+            json={"revision": rev, "approval_slot": "tby"},
+        )
+        self.assertEqual(s09_2.status_code, 200, s09_2.text)
+        rev = s09_2.json()["revision"]
+
+        # Optional Edirne receipt by TRM
+        ed = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=_auth(self.trm),
+            json={"revision": rev, "approval_slot": "edirne_receipt", "edirne_receipt_date": facility_today().isoformat()},
+        )
+        self.assertEqual(ed.status_code, 200, ed.text)
+        rev = ed.json()["revision"]
+
+        # Step 10: Free early upload of invoice + final payment status update -> COMPLETED!
+        up10 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Fatura_2026_77.pdf", io.BytesIO(_make_pdf("Invoice 77")), "application/pdf")},
+        )
+        self.assertEqual(up10.status_code, 200, up10.text)
+        rev = up10.json()["revision"]
+
+        done10 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10",
+            headers=_auth(self.support),
+            json={"revision": rev, "payment_status": "Ödeme yapıldı.", "invoice_no": "FTR-2026-77", "final_payment_amount": "5640 EUR"},
+        )
+        self.assertEqual(done10.status_code, 200, done10.text)
+        self.assertEqual(done10.json()["overall_status"], "COMPLETED")
+        self.assertEqual(done10.json()["completed_steps"], 11)
+
+    def test_03_cancellation_blocks_downstream_and_planning_and_complete_study_syncs_end_date(self):
+        # 1. Early cancel -> blocks Steps 09/10 and /planning/preview-schedule (409)
+        s = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "İptal Firma",
+                "billing_company": "İptal Firma",
+                "requested_analysis": "Akut Sistemik Toksisite — ISO 10993-11",
+                "test_item_name": "Test Ürün",
+            },
+        ).json()
+        sid = s["id"]
+        self.client.put(f"/api/v1/samples/{sid}/study-code", headers=_auth(self.umut_code), json={"study_code": "GLP2026-CANC-01"})
+        st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.support)).json()
+        c_res = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/cancel",
+            headers=_auth(self.support),
+            json={"revision": st["revision"], "cancel_reason": "Sponsor çalışmadan vazgeçti"},
+        )
+        self.assertEqual(c_res.status_code, 200, c_res.text)
+        self.assertEqual(c_res.json()["overall_status"], "CANCELLED")
+        self.assertEqual(c_res.json()["sample_snapshot"]["stored_status"], "CANCELLED")
+
+        # Planning MUST reject cancelled study with 409!
+        prev = self.client.post(
+            "/api/v1/planning/preview-schedule",
+            headers=_auth(self.admin),
+            json={"sample_id": sid, "acclimatization_start_date": "2027-02-01", "study_director_id": self.sd.id, "template_code": "ISO_10993_11_ACUTE"},
+        )
+        self.assertEqual(prev.status_code, 409, prev.text)
+        self.assertIn("iptal", prev.text.lower())
+
+        # 2. complete_study automatically writes facility_today() into SampleRecord.experiment_end_date!
+        s2 = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Bitiş Firma",
+                "billing_company": "Bitiş Firma",
+                "requested_analysis": "Akut Sistemik Toksisite — ISO 10993-11",
+                "test_item_name": "Bitiş Kateter",
+            },
+        ).json()
+        sid2 = s2["id"]
+        self.client.put(f"/api/v1/samples/{sid2}/study-code", headers=_auth(self.umut_code), json={"study_code": "GLP2026-DONE-01"})
+        sample2 = self.db.get(SampleRecord, sid2)
+        study = Study(
+            study_code=sample2.study_code,
+            official_study_code="GLP2026-DONE-01",
+            title="Acute Done Demo",
+            test_item_name="Bitiş Kateter",
+            sponsor_name="Bitiş Firma",
+            template_code="ISO_10993_11_ACUTE",
+            study_director_id=self.sd.id,
+            qa_officer_id=self.qa.id,
+            status=StudyStatus.DRAFT,
+        )
+        self.db.add(study)
+        self.db.flush()
+        schedule_new_study(self.db, study_id=study.id, acclimatization_start_date=date(2027, 3, 1), template_code="ISO_10993_11_ACUTE")
+        study.status = StudyStatus.APPROVED
+        self.db.commit()
+
+        # Satisfy Acute verified raw forms so complete_study passes its GLP raw-data gate
+        pdf_bytes = _make_pdf("GLP2026-DONE-01")
+        for form, rows in (
+            ("FM090", [{"group": "", "animal": "", "period": "D0", "field": "morning_mortality", "value": "Hayır"}]),
+            ("FM091", [{"group": "G1", "animal": "1", "period": "D0", "field": "clinical_sign", "value": "1"}]),
+            ("FM084", [{"group": "G1", "animal": "1", "period": "D0", "field": "weight_g", "value": "20.5"}]),
+        ):
+            r = ac_svc.save_digital(self.db, sample2, self.sd, form, ac_svc.DigitalInput(revision=0, reason="", rows=rows))
+            u = ac_svc.store_file(self.db, sample2, self.sd, form, f"{form}.pdf", pdf_bytes, r["revision"], "")
+            ac_svc.verify_observations(
+                self.db, sample2, self.qa, form,
+                ac_svc.VerifyInput(revision=u["revision"], decision="VERIFIED", reason="Doğrulandı", rows=[{k: x[k] for k in ("group", "animal", "period", "field")} for x in rows]),
+            )
+
+        comp = self.client.post(f"/api/v1/studies/{study.id}/complete", headers=_auth(self.sd))
+        self.assertEqual(comp.status_code, 200, comp.text)
+        self.db.expire_all()
+        refreshed = self.db.get(SampleRecord, sid2)
+        self.assertEqual(refreshed.experiment_end_date, facility_today())
+        # Must NOT prematurely mark stored_status=COMPLETED before draft/final report delivery
+        self.assertNotEqual(refreshed.stored_status, "COMPLETED")
+        sales_ops_after = self.client.get(f"/api/v1/samples/{sid2}/sales-ops", headers=_auth(self.admin)).json()
+        s05_after = next(x["data"] for x in sales_ops_after["steps"] if x["key"] == "05")
+        self.assertEqual(s05_after["actual_completed_date"], facility_today().isoformat())
+
+    def test_04_legacy_record_remains_compatible_and_invoice_reminder_triggers_within_7_days(self):
+        legacy = SampleRecord(
+            study_code="GLP2026-009",
+            glp_type="GLP",
+            sponsor_name="Eski Sponsor",
+            requested_analysis="İntrakütanöz — ISO 10993-23",
+            planned_start=date(2026, 9, 1),
+            planned_end=facility_today() + timedelta(days=5),
+            stored_status="ONGOING",
+            workflow={"_legacy_ongoing": True, "1": {"done": True}},
+        )
+        self.db.add(legacy)
+        self.db.commit()
+        st = self.client.get(f"/api/v1/samples/{legacy.id}/sales-ops", headers=_auth(self.support))
+        self.assertEqual(st.status_code, 200, st.text)
+        body = st.json()
+        self.assertEqual(body["workflow_mode"], "legacy_compatible")
+        step10 = next(x for x in body["steps"] if x["key"] == "10")
+        self.assertTrue(step10["data"]["invoice_reminder_due"])
+        self.assertEqual(step10["data"]["days_until_analysis_end"], 5)
+        # Step 10 MUST be unlocked & actionable on legacy ongoing records (I6)
+        self.assertFalse(step10["locked"])
+        self.assertTrue(step10["can_act"])
+        up_inv = self.client.post(
+            f"/api/v1/samples/{legacy.id}/sales-ops/step/10/files/invoice_file",
+            headers=_auth(self.support),
+            data={"revision": str(body["revision"])},
+            files={"file": ("legacy_fatura.pdf", io.BytesIO(_make_pdf("INV")), "application/pdf")},
+        )
+        self.assertEqual(up_inv.status_code, 200, up_inv.text)
+        fin10 = self.client.post(
+            f"/api/v1/samples/{legacy.id}/sales-ops/step/10",
+            headers=_auth(self.support),
+            json={"revision": up_inv.json()["revision"], "payment_status": "Ödeme yapıldı"},
+        )
+        self.assertEqual(fin10.status_code, 200, fin10.text)
+
+    def test_05_adversarial_immutability_bypass_and_rbac_hardening(self):
+        from app.services.scheduling_engine import is_eligible_lab_personnel
+        from app.services.raw_data_verification import NON_REVIEWER_ROLES
+
+        # C3: New non-lab roles must NOT be eligible for lab workload or raw-data review or direct POST /studies
+        for non_lab in (self.support, self.umut_code, self.lab_mgr):
+            self.assertFalse(is_eligible_lab_personnel(non_lab), f"{non_lab.username} leaked into lab workload")
+        for code in ("SALES_SUPPORT", "GLPTOTLP", "GLP_LAB_MANAGER"):
+            self.assertIn(code, NON_REVIEWER_ROLES)
+
+        r_direct_study = self.client.post(
+            "/api/v1/studies",
+            headers=_auth(self.support),
+            json={
+                "study_code": "GLP2026-FORBID",
+                "title": "Hack",
+                "test_item_name": "Item",
+                "study_director_id": self.sd.id,
+                "template_code": "ISO_10993_23_IC",
+            },
+        )
+        self.assertEqual(r_direct_study.status_code, 403, r_direct_study.text)
+
+        # C2: Unfinished Step 01 blocks POST /{id}/documents even WITHOUT step_key=02, and invalid step_key=99 -> 422
+        r_inc = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "GLP", "sponsor_name": "Eksik Firma", "requested_analysis": "Akut"},
+        )
+        self.assertEqual(r_inc.status_code, 201)
+        inc_id = r_inc.json()["id"]
+        # I4: arrived_istanbul starts as None (not False)
+        st_inc = self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.sales)).json()
+        s04_inc = next(x["data"] for x in st_inc["steps"] if x["key"] == "04")
+        self.assertIsNone(s04_inc["arrived_istanbul"])
+
+        bypass_doc = self.client.post(
+            f"/api/v1/samples/{inc_id}/documents",
+            headers=_auth(self.sales),
+            files={"files": ("TIIS.pdf", io.BytesIO(_make_pdf("TIIS")), "application/pdf")},
+        )
+        self.assertEqual(bypass_doc.status_code, 409, bypass_doc.text)
+
+        bad_step = self.client.post(
+            f"/api/v1/samples/{inc_id}/documents?step_key=99",
+            headers=_auth(self.sales),
+            files={"files": ("TIIS.pdf", io.BytesIO(_make_pdf("TIIS")), "application/pdf")},
+        )
+        self.assertEqual(bad_step.status_code, 422, bad_step.text)
+
+        # C1 + I5: Reach Step 09, test RETURN populates Step 08 returned_from_09, then complete Step 09 and prove immutability
+        for kind, fname, content in (
+            ("quote_pdf", "t.pdf", _make_pdf("Q")),
+            ("customer_approval", "a.png", VALID_PNG),
+        ):
+            cur = self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.sales)).json()
+            self.client.post(
+                f"/api/v1/samples/{inc_id}/sales-ops/step/01/files/{kind}",
+                headers=_auth(self.sales),
+                data={"revision": str(cur["revision"])},
+                files={"file": (fname, io.BytesIO(content), "application/octet-stream")},
+            )
+        cur = self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.sales)).json()
+        r01 = self.client.post(
+            f"/api/v1/samples/{inc_id}/sales-ops/step/01",
+            headers=_auth(self.sales),
+            json={"revision": cur["revision"], "billing_company": "Eksik Finans", "test_item_name": "Tüp", "quote_no": "Q-1", "quote_date": "2026-12-01", "complete": True},
+        )
+        self.assertEqual(r01.status_code, 200, r01.text)
+        with patch.object(document_parser, "parse_document", return_value={"extraction_method": "MOCK", "doc_category": "TIIS_FORM", "lot_batch_no": "L1"}):
+            u2 = self.client.post(
+                f"/api/v1/samples/{inc_id}/documents?step_key=02",
+                headers=_auth(self.sales),
+                files={"files": ("tiis.pdf", io.BytesIO(_make_pdf("T")), "application/pdf")},
+            )
+            self.assertEqual(u2.status_code, 200, u2.text)
+        cur = self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.sales)).json()
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/02", headers=_auth(self.sales), json={"revision": cur["revision"], "complete": True}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/03", headers=_auth(self.tby), json={"revision": rev, "decision": "APPROVE", "area_calculation": "50 cm2", "required_quantity": "10 adet"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/04", headers=_auth(self.support), json={"revision": rev, "payment_status": "Ön ödeme alındı", "payment_amount": "1000", "arrived_istanbul": True}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/05", headers=_auth(self.lab_mgr), json={"revision": rev, "analysis_start_date": "2026-12-20", "analysis_end_date": "2027-01-05"}).json()["revision"]
+        st6 = self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.support)).json()
+        defs = next(x["data"]["fm060_defaults"] for x in st6["steps"] if x["key"] == "06")
+        defs.update(sponsor_address="İstanbul", authorized_person="Ali", phone="+90 212 555 0000", email="ali@eksik.com", tax_office_no="123", quote_no="Q-1", quote_date="01.12.2026", planned_send_date="18.12.2026")
+        r06 = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/06/generate-agreement", headers=_auth(self.support), json={"revision": rev, "fields": defs})
+        self.assertEqual(r06.status_code, 200, r06.text)
+        rev = r06.json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07/files/signed_agreement", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("sig.pdf", io.BytesIO(_make_pdf("S")), "application/pdf")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08/files/shipment_photo", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("kargo.png", io.BytesIO(VALID_PNG), "image/png")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": False}).json()["revision"]
+
+        # I5: Step 09 RETURN before completion marks Step 08 returned with reason
+        ret09 = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "Kargo etiketi okunmuyor"})
+        self.assertEqual(ret09.status_code, 200, ret09.text)
+        s08_ret = next(x for x in ret09.json()["steps"] if x["key"] == "08")
+        self.assertEqual(s08_ret["status"], "returned")
+        self.assertEqual(s08_ret["data"]["returned_from_09"]["reason"], "Kargo etiketi okunmuyor")
+        rev = ret09.json()["revision"]
+
+        # Re-complete 08 -> 08A -> both 09 approvals
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.support), json={"revision": rev, "cargo_note": "Etiket yenilendi"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": False}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "approval_slot": "receiving"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.tby), json={"revision": rev, "approval_slot": "tby"}).json()["revision"]
+
+        # C1: After Step 09 completes, 08A cancel, 09 RETURN, 01 edit, 06 regenerate, and 07 re-upload MUST ALL FAIL 409!
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": True, "cancel_reason": "Geç iptal"}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "Onay sonrası iade"}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/01", headers=_auth(self.sales), json={"revision": rev, "sponsor_name": "Değişmiş"}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/06/generate-agreement", headers=_auth(self.support), json={"revision": rev, "fields": defs}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07/files/signed_agreement", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("hack.pdf", io.BytesIO(_make_pdf("H")), "application/pdf")}).status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

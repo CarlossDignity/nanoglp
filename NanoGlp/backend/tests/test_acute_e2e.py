@@ -84,6 +84,9 @@ class AcuteSystemicToxicityE2ETests(unittest.TestCase):
         self.tech = User(username="ac_tech", email="tech@test.local", full_name="Tech One", hashed_password=get_password_hash("Test1234!"), role=UserRole.TECHNICIAN, is_active=True)
         self.vet = User(username="ac_vet", email="vet@test.local", full_name="Vet One", hashed_password=get_password_hash("Test1234!"), role=UserRole.VET, is_active=True)
         self.db.add_all([self.admin, self.sales, self.tby, self.sd, self.qa, self.tech, self.vet])
+        self.db.flush()
+        from app.models.user import UserRoleMembership
+        self.db.add(UserRoleMembership(user_id=self.tby.id, role_code="GLPTOTLP"))
         self.db.commit()
         for u in (self.admin, self.sales, self.tby, self.sd, self.qa, self.tech, self.vet):
             self.db.refresh(u)

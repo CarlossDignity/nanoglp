@@ -155,10 +155,28 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
     },
     {
         "role_code": "PLANNING_COORDINATOR",
-        "role_label": "Test Birim Yöneticisi (TBY)",
+        "role_label": "GLP Test Birim Yöneticisi (TBY)",
         "allowed_menus": ["samples", "personnel", "studies", "conflicts"],
-        "screen_permissions": {key: "READ" for key in ("samples", "personnel", "studies", "conflicts")},
-        "is_read_only": True,
+        "screen_permissions": {
+            "samples": "WRITE",
+            "personnel": "READ",
+            "studies": "READ",
+            "conflicts": "READ",
+        },
+        "is_read_only": False,
+        "is_system": True,
+    },
+    {
+        "role_code": "GLP_LAB_MANAGER",
+        "role_label": "GLP Laboratuvar Müdürü",
+        "allowed_menus": ["samples", "planning", "studies", "conflicts"],
+        "screen_permissions": {
+            "samples": "WRITE",
+            "planning": "WRITE",
+            "studies": "READ",
+            "conflicts": "READ",
+        },
+        "is_read_only": False,
         "is_system": True,
     },
     {
@@ -226,7 +244,23 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
     },
     {
         "role_code": "SALES",
-        "role_label": "Satış",
+        "role_label": "Satış Sorumlusu",
+        "allowed_menus": ["samples"],
+        "screen_permissions": {"samples": "WRITE"},
+        "is_read_only": False,
+        "is_system": True,
+    },
+    {
+        "role_code": "SALES_SUPPORT",
+        "role_label": "Satış Destek Personeli",
+        "allowed_menus": ["samples"],
+        "screen_permissions": {"samples": "WRITE"},
+        "is_read_only": False,
+        "is_system": True,
+    },
+    {
+        "role_code": "GLPTOTLP",
+        "role_label": "GLP / TLP Kod Yetkisi (GLPtoTLP)",
         "allowed_menus": ["samples"],
         "screen_permissions": {"samples": "WRITE"},
         "is_read_only": False,
@@ -307,6 +341,37 @@ def apply_planning_role_update(db: Session) -> None:
         if overrides.get("planning") in {"READ", "NONE"}:
             del overrides["planning"]
             anoop.custom_screen_permissions = overrides
+    db.add(RolePolicyUpdate(name=revision))
+    db.flush()
+
+
+def apply_sales_ops_role_update(db: Session) -> None:
+    """Create missing Rev.01 workflow roles (SALES_SUPPORT, GLP_LAB_MANAGER, GLPTOTLP) and grant PLANNING_COORDINATOR samples:WRITE once."""
+    revision = "sales-ops-workflow-roles-v1"
+    if db.get(RolePolicyUpdate, revision):
+        return
+    defaults = {item["role_code"]: item for item in DEFAULT_ROLE_PERMISSIONS}
+    existing = {r.role_code: r for r in db.query(RolePermission).all()}
+    for code in ("SALES_SUPPORT", "GLP_LAB_MANAGER", "GLPTOTLP"):
+        if code not in existing and code in defaults:
+            item = defaults[code]
+            sp = build_screen_permissions(item.get("screen_permissions"), item["allowed_menus"], bool(item["is_read_only"]))
+            menus, _, _, ro = derive_menus_from_screen_permissions(sp)
+            db.add(RolePermission(
+                role_code=code, role_label=item["role_label"],
+                allowed_menus=menus, screen_permissions=sp, is_read_only=ro, is_system=True,
+            ))
+    tby = existing.get("PLANNING_COORDINATOR")
+    if tby is not None:
+        screens = build_screen_permissions(tby.screen_permissions, tby.allowed_menus, tby.is_read_only)
+        screens["samples"] = "WRITE"
+        tby.screen_permissions = screens
+        menus, _, _, ro = derive_menus_from_screen_permissions(screens)
+        tby.allowed_menus, tby.is_read_only = menus, ro
+        tby.role_label = defaults["PLANNING_COORDINATOR"]["role_label"]
+    sales_row = existing.get("SALES")
+    if sales_row is not None and sales_row.role_label == "Satış":
+        sales_row.role_label = "Satış Sorumlusu"
     db.add(RolePolicyUpdate(name=revision))
     db.flush()
 
