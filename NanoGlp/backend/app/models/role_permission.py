@@ -346,22 +346,17 @@ def apply_planning_role_update(db: Session) -> None:
 
 
 def apply_sales_ops_role_update(db: Session) -> None:
-    """Create missing Rev.01 workflow roles (SALES_SUPPORT, GLP_LAB_MANAGER, GLPTOTLP) and grant PLANNING_COORDINATOR samples:WRITE once."""
+    """Grant existing PLANNING_COORDINATOR row samples:WRITE and refine default SALES label once.
+
+    Missing Rev.01 default roles (SALES_SUPPORT, GLP_LAB_MANAGER, GLPTOTLP) are inherited through
+    get_role_permission_map and persisted on demand via ensure_default_role_permissions so production
+    startup never seeds new role_permissions rows unexpectedly.
+    """
     revision = "sales-ops-workflow-roles-v1"
     if db.get(RolePolicyUpdate, revision):
         return
     defaults = {item["role_code"]: item for item in DEFAULT_ROLE_PERMISSIONS}
-    existing = {r.role_code: r for r in db.query(RolePermission).all()}
-    for code in ("SALES_SUPPORT", "GLP_LAB_MANAGER", "GLPTOTLP"):
-        if code not in existing and code in defaults:
-            item = defaults[code]
-            sp = build_screen_permissions(item.get("screen_permissions"), item["allowed_menus"], bool(item["is_read_only"]))
-            menus, _, _, ro = derive_menus_from_screen_permissions(sp)
-            db.add(RolePermission(
-                role_code=code, role_label=item["role_label"],
-                allowed_menus=menus, screen_permissions=sp, is_read_only=ro, is_system=True,
-            ))
-    tby = existing.get("PLANNING_COORDINATOR")
+    tby = db.query(RolePermission).filter_by(role_code="PLANNING_COORDINATOR").first()
     if tby is not None:
         screens = build_screen_permissions(tby.screen_permissions, tby.allowed_menus, tby.is_read_only)
         screens["samples"] = "WRITE"
@@ -369,7 +364,7 @@ def apply_sales_ops_role_update(db: Session) -> None:
         menus, _, _, ro = derive_menus_from_screen_permissions(screens)
         tby.allowed_menus, tby.is_read_only = menus, ro
         tby.role_label = defaults["PLANNING_COORDINATOR"]["role_label"]
-    sales_row = existing.get("SALES")
+    sales_row = db.query(RolePermission).filter_by(role_code="SALES").first()
     if sales_row is not None and sales_row.role_label == "Satış":
         sales_row.role_label = "Satış Sorumlusu"
     db.add(RolePolicyUpdate(name=revision))
