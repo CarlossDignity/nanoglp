@@ -7,7 +7,7 @@ from app.services import sample_service as samples
 from app.services.protocol_registry import CYTOTOXICITY_CODE, build_readiness_payload
 from app.services.templates import TEMPLATES
 from app.services.study_approvals import get_plan_approval_tracking
-from app.services.sample_document_state import resolve_sample_document_state
+from app.services.sample_document_state import detect_document_conflicts, resolve_sample_document_state
 from app.services import sample_requested_tests as requested_tests
 
 
@@ -115,6 +115,7 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     rows, resolution = resolve_sample_document_state(db, sample, study=study, dossier_docs=dossier_docs)
     result["document_requested_tests"] = rows
     result["template_resolution"] = resolution
+    result["document_conflicts"] = detect_document_conflicts(db, sample, dossier_docs=dossier_docs)
     detailed = kwargs.get("detailed", True)
     if sample.parent_sample_id:
         result["requested_test_label"] = sample.confirmed_test["display_label"]

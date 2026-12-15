@@ -91,9 +91,13 @@ class TestCatalogMatcherUnitTests(unittest.TestCase):
         sens = tcm.match_test_to_catalog(name="Sensitizasyon Testi", sub_method=None, standard="ISO 10993-10", strict_standard=True)
         self.assertEqual(sens["test_key"], "ISO_10993_10_SENS")
         self.assertEqual(sens["catalog_template_code"], "ISO_10993_10_SENS")
-        self.assertFalse(sens["template_ready"])
-        self.assertEqual(sens["status_label"], "Planlama şablonu hazır değil")
+        self.assertTrue(sens["template_ready"])
         self.assertEqual(sens["display_label"], "Sensitizasyon Testi · ISO 10993-10")
+
+        imp = tcm.match_test_to_catalog(name="İmplantasyon Testi", sub_method=None, standard="ISO 10993-6", strict_standard=True)
+        self.assertEqual(imp["catalog_template_code"], "ISO_10993_6_IMP")
+        self.assertFalse(imp["template_ready"])
+        self.assertEqual(imp["status_label"], "Planlama şablonu hazır değil")
 
         cyto = tcm.match_test_to_catalog(name="İn Vitro Sitotoksisite Testi", sub_method=None, standard="ISO 10993-5", strict_standard=True)
         self.assertEqual(cyto["test_key"], "ISO_10993_5_CYTO")
@@ -138,17 +142,16 @@ class TestCatalogMatcherUnitTests(unittest.TestCase):
         self.assertIsNone(ambig["matched_template_code"])
         self.assertFalse(ambig["auto_bind"])
 
-        # Unique analysis tie-breaker matching Sensitization -> TEMPLATE_NOT_READY
+        # Unique analysis tie-breaker matching Sensitization -> MATCHED_ACTIVE (now ready!)
         sens_match = tcm.resolve_sample_template_match(
             sample_study_code="GLP2026-099",
             sample_requested_analysis="Sensitizasyon Testi — ISO 10993-10",
             sample_template_code=None,
             document_tests=two_tests,
         )
-        self.assertEqual(sens_match["status"], "TEMPLATE_NOT_READY")
-        self.assertEqual(sens_match["label"], "Planlama şablonu hazır değil")
+        self.assertEqual(sens_match["status"], "MATCHED_ACTIVE")
         self.assertIn("Sensitizasyon Testi", sens_match["matched_test_label"])
-        self.assertIsNone(sens_match["matched_template_code"])
+        self.assertEqual(sens_match["matched_template_code"], "ISO_10993_10_SENS")
 
         # Two tests including IC + Sensitization: with unique IC analysis -> MATCHED_ACTIVE
         ic_and_sens = [
@@ -445,7 +448,7 @@ class TiisOcrEndToEndIntegrationTests(unittest.TestCase):
         self.assertEqual(len(tests), 2)
         self.assertEqual({row["display_study_code"] for row in tests}, {sample.study_code})
         self.assertEqual(len({row["id"] for row in tests}), 2)
-        self.assertEqual({row["template_resolution"]["status"] for row in tests}, {"TEMPLATE_NOT_READY"})
+        self.assertEqual({row["template_resolution"]["status"] for row in tests}, {"TEMPLATE_NOT_READY", "MATCHED_ACTIVE"})
         self.assertEqual(self.client.post(path, json={"confirmation_token": token}).status_code, 200)
         listed = self.client.get("/api/v1/samples").json()["items"]
         self.assertEqual([row["id"] for row in listed], [sample.id])

@@ -146,7 +146,18 @@ def api_get_overview(
         svc.authorize_study_access(db, study, current_user, action="READ")
         overview = svc.build_study_report_readiness(db, study, include_supporting_check=include_supporting_check)
         if study.template_code in {"ISO_10993_11_ACUTE", "ISO_10993_10_SENS"}:
-            overview["linked_sample_id"] = db.query(SampleRecord.id).filter_by(study_code=study.study_code).scalar()
+            from sqlalchemy import or_
+
+            overview["linked_sample_id"] = (
+                db.query(SampleRecord.id)
+                .filter(
+                    or_(
+                        SampleRecord.study_code == study.study_code,
+                        SampleRecord.official_study_code == study.study_code,
+                    )
+                )
+                .scalar()
+            )
         return overview
     except svc.VerificationServiceError as exc:
         _raise_service_error(exc)

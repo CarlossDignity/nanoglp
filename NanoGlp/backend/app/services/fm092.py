@@ -1,4 +1,5 @@
 """Source-linked FM.092 challenge rows for the sample tracking drawer."""
+from datetime import datetime, timezone
 import base64
 import hashlib
 from pathlib import Path
@@ -47,6 +48,13 @@ class DigitalInput(BaseModel):
     rows: list[DigitalReading] = Field(max_length=2000)
 
 
+class VerifyChallengeInput(BaseModel):
+    revision: int = Field(ge=0)
+    decision: Literal["VERIFIED", "RETURNED", "RESCAN_REQUESTED"] = "VERIFIED"
+    reason: str = Field(min_length=3, max_length=500)
+    animals: list[Animal] = Field(min_length=1, max_length=500)
+
+
 class PageReview(BaseModel):
     revision: int
     source_digest: str
@@ -71,7 +79,9 @@ def scoped_sample(db, sample_id, user, write=False, *, protocol_code=SENSITIZATI
     access = (getattr(user, "screen_permissions", {}) or {}).get("samples", "NONE")
     if access == "NONE" or (write and (access != "WRITE" or getattr(user, "is_read_only", False))):
         raise HTTPException(403, "Numune Takip yetkisi gerekiyor.")
-    study = sample_service.find_study(db, sample.study_code)
+    study = sample_service.find_study(db, sample.study_code) or (
+        sample_service.find_study(db, sample.official_study_code) if sample.official_study_code else None
+    )
     if study:
         try:
             authorize_study_access(db, study, user, action="SOURCE_DRAFT" if write else "READ")
@@ -142,6 +152,9 @@ def store_source(db, sample, user, filename, content, revision, reason):
         path.write_bytes(content)
         record.storage_name, record.filename, record.digest = path.name, filename, digest
         record.page_count, record.pages, record.ocr_pages = count, [], []
+        dig = db.get(SampleFM092Digital, sample.id)
+        if dig is not None and isinstance(dig.verifications, dict):
+            dig.verifications = {"_entry_meta": dict(dig.verifications.get("_entry_meta") or {}), "by_animal": {}}
         commit(db, record, user, before, "FM092_SOURCE", reason)
     except Exception:
         path.unlink(missing_ok=True)
@@ -201,6 +214,9 @@ def read_page(db, sample, user, page, digest):
     before = state(record)
     record.ocr_pages = [p for p in record.ocr_pages or [] if p["page"] != page] + [
         {**reading.model_dump(), "page": page}]
+    dig = db.get(SampleFM092Digital, sample.id)
+    if dig is not None and isinstance(dig.verifications, dict):
+        dig.verifications = {"_entry_meta": dict(dig.verifications.get("_entry_meta") or {}), "by_animal": {}}
     commit(db, record, user, before, "FM092_OCR")
     return {**reading.model_dump(), "workspace": workspace(db, sample)}
 
@@ -231,6 +247,25 @@ def save_digital(db, sample, user, payload):
     else:
         record = SampleFM092Digital(sample_id=sample.id)
         db.add(record)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    ver_box = dict(record.verifications or {}) if isinstance(record.verifications, dict) else {}
+    entry_meta = dict(ver_box.get("_entry_meta") or {})
+    study_code_changed = bool(before["study_code"] and before["study_code"] != sample.display_study_code)
+    by_animal = {} if study_code_changed else dict(ver_box.get("by_animal") or {})
+    old_by_animal = {r["animal"]: r for r in (before["rows"] or [])}
+    valid_animals = {str(r["animal"]) for r in rows}
+    for r in rows:
+        a_key = str(r["animal"])
+        if old_by_animal.get(r["animal"]) != r or a_key not in entry_meta:
+            entry_meta[a_key] = {"entered_by_id": user.id, "entered_by_name": user.full_name, "entered_at": now_iso}
+            by_animal.pop(a_key, None)
+    for k in list(by_animal.keys()):
+        if k not in valid_animals:
+            by_animal.pop(k, None)
+    for k in list(entry_meta.keys()):
+        if k not in valid_animals:
+            entry_meta.pop(k, None)
+    record.verifications = {"_entry_meta": entry_meta, "by_animal": by_animal}
     record.study_code, record.rows = sample.display_study_code, rows
     try:
         db.flush()
@@ -244,9 +279,85 @@ def save_digital(db, sample, user, payload):
     return workspace(db, sample)
 
 
+def verify_challenge(db, sample, user, payload: VerifyChallengeInput):
+    if sample.study_code_pending:
+        raise HTTPException(422, "Doğrulama için önce resmî çalışma kodu atanmalıdır.")
+    record = db.get(SampleFM092Digital, sample.id)
+    if not record or not record.rows:
+        raise HTTPException(422, "Doğrulanacak dijital FM.092 kaydı bulunamadı.")
+    check_revision(record, payload.revision)
+    ws = workspace(db, sample)
+    if payload.decision == "VERIFIED":
+        if not ws.get("source_digest"):
+            raise HTTPException(
+                409,
+                "FM.092 tarama PDF yüklenmeden doğrulama yapılamaz. Önce kâğıt form taramasını yükleyin.",
+            )
+        if any(i.get("issue") == "STUDY_CODE" for i in (ws.get("source_issues") or [])):
+            raise HTTPException(
+                409,
+                "FM.092 taramasında çalışma kodu uyuşmazlığı var; önce doğru taramayı yükleyin.",
+            )
+    comp_by_animal = {row["animal"]: row for row in ws["comparison"]}
+    ver_box = dict(record.verifications or {}) if isinstance(record.verifications, dict) else {}
+    entry_meta = dict(ver_box.get("_entry_meta") or {})
+    by_animal = dict(ver_box.get("by_animal") or {})
+    before = {"revision": record.revision, "by_animal": dict(by_animal)}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for animal in payload.animals:
+        row = comp_by_animal.get(animal)
+        if not row or row["digital_group"] is None:
+            raise HTTPException(422, f"Hayvan #{animal} için dijital kayıt bulunamadı.")
+        if payload.decision == "VERIFIED" and any(f["status"] == "IDENTITY_CONFLICT" for f in row["fields"].values()):
+            raise HTTPException(
+                409,
+                f"Hayvan #{animal} için kimlik çelişkisi var; önce grup/hayvan eşleşmesini çözün.",
+            )
+        a_key = str(animal)
+        meta = entry_meta.get(a_key) or {}
+        entered_by = meta.get("entered_by_id")
+        if payload.decision == "VERIFIED":
+            if entered_by is None:
+                raise HTTPException(
+                    409,
+                    f"Hayvan #{animal} dijital kaydının yazar izi eksik; kaydı gerekçeyle güncelleyin.",
+                )
+            if int(entered_by) == int(user.id):
+                raise HTTPException(
+                    403,
+                    "İkinci kişi doğrulaması kuralı: Dijital kaydı giren veya düzelten kullanıcı kendi kaydını doğrulayamaz.",
+                )
+        by_animal[a_key] = {
+            "decision": payload.decision,
+            "verified_by_id": user.id,
+            "verified_by_name": user.full_name,
+            "verified_at": now_iso,
+            "reason": payload.reason.strip(),
+            "digital_revision": record.revision,
+            "source_pages": row["pages"],
+            "field_statuses": {k: v["status"] for k, v in row["fields"].items()},
+        }
+    record.verifications = {"_entry_meta": entry_meta, "by_animal": by_animal}
+    try:
+        db.flush()
+        db.add(AuditLog(user_id=user.id, user_email=user.email, entity_name="SampleFM092Digital",
+                        entity_id=sample.id, action=f"FM092_{payload.decision}", old_values=before,
+                        new_values={"revision": record.revision, "by_animal": by_animal},
+                        reason=payload.reason.strip()))
+        db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        db.rollback()
+        raise HTTPException(409, "Eşzamanlı güncelleme var. Kaydı yeniden açın.") from exc
+    return workspace(db, sample)
+
+
 def workspace(db, sample):
     source = state(db.get(SampleFM092, sample.id))
-    digital = digital_state(db.get(SampleFM092Digital, sample.id))
+    dig_rec = db.get(SampleFM092Digital, sample.id)
+    digital = digital_state(dig_rec)
+    ver_box = dig_rec.verifications if (dig_rec and isinstance(dig_rec.verifications, dict)) else {}
+    entry_meta = ver_box.get("_entry_meta") or {}
+    by_animal = ver_box.get("by_animal") or {}
     expected = sample.display_study_code.strip().upper()
     digital_current = not digital["rows"] or (digital["study_code"] or "").strip().upper() == expected
     manual = {r["animal"]: r for r in digital["rows"]}
@@ -262,6 +373,8 @@ def workspace(db, sample):
             if row["animal"] is not None:
                 scanned.setdefault(row["animal"], []).append((page, row))
     comparison = []
+    matched_count = 0
+    mismatch_count = 0
     for animal in sorted(scanned.keys() | manual.keys()):
         entry = manual.get(animal)
         candidates = scanned.get(animal, [])
@@ -282,10 +395,35 @@ def workspace(db, sample):
                 status = "DIGITAL_MISSING"
             else:
                 status = "MATCH" if left == right else "MISMATCH"
+            if status == "MATCH":
+                matched_count += 1
+            elif status == "MISMATCH":
+                mismatch_count += 1
             fields[key] = {"digital": left, "ocr": right, "status": status}
-        comparison.append({"animal": animal, "digital_group": entry["group"] if entry else None,
-                           "ocr_group": group, "pages": [p["page"] for p, _ in candidates], "fields": fields})
-    return {**source, "digital": digital, "comparison": comparison, "source_issues": issues}
+        a_key = str(animal)
+        meta = entry_meta.get(a_key) or {}
+        ver = by_animal.get(a_key)
+        comparison.append({
+            "animal": animal,
+            "digital_group": entry["group"] if entry else None,
+            "ocr_group": group,
+            "pages": [p["page"] for p, _ in candidates],
+            "fields": fields,
+            "entered_by_id": meta.get("entered_by_id"),
+            "entered_by_name": meta.get("entered_by_name"),
+            "verification": ver,
+            "verified": bool(ver and ver.get("decision") == "VERIFIED"),
+        })
+    verified_count = sum(1 for row in comparison if row["verified"])
+    return {
+        **source,
+        "digital": digital,
+        "comparison": comparison,
+        "source_issues": issues,
+        "verified_count": verified_count,
+        "matched_count": matched_count,
+        "mismatch_count": mismatch_count,
+    }
 
 
 def save_page(db, sample, user, page, review):

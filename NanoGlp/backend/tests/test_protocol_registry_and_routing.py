@@ -135,35 +135,28 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.assertFalse(cyto.capabilities["uses_system_calibration"])
         self.assertGreaterEqual(len(cyto.pending_confirmations), 6)
 
-        # Unready 3rd catalog test
+        # Unready catalog test (ISO_10993_6_IMP)
+        imp = resolve_protocol("ISO_10993_6_IMP")
+        self.assertEqual(imp.template_code, "ISO_10993_6_IMP")
+        self.assertEqual(imp.template_version, UNREADY_CATALOG_VERSION)
+        self.assertEqual(imp.lifecycle_status, "NOT_READY")
+        self.assertFalse(imp.capabilities["planning_preview"])
+        self.assertFalse(imp.capabilities["draft_schedule"])
+        self.assertFalse(imp.capabilities["study_plan_docx"])
+        self.assertFalse(imp.capabilities["draft_report_docx"])
+        self.assertFalse(imp.capabilities["raw_data_verification"])
+        self.assertFalse(imp.capabilities["fm084_legacy_routes"])
+        imp_readiness = build_readiness_payload(imp.template_code, capability="draft_schedule")
+        self.assertFalse(imp_readiness["ready"])
+        self.assertEqual(imp_readiness["readiness_status"], "PROTOCOL_NOT_READY")
+
+        # Sensitization and Acute are now registered PRODUCTION protocols (never fall back to IC/FM084)
         sens = resolve_protocol("ISO_10993_10_SENS")
-        self.assertEqual(sens.template_code, "ISO_10993_10_SENS")
-        self.assertEqual(sens.template_version, UNREADY_CATALOG_VERSION)
-        self.assertEqual(sens.lifecycle_status, "NOT_READY")
-        self.assertFalse(sens.capabilities["planning_preview"])
-        self.assertFalse(sens.capabilities["draft_schedule"])
-        self.assertFalse(sens.capabilities["study_plan_docx"])
-        self.assertFalse(sens.capabilities["draft_report_docx"])
-        self.assertFalse(sens.capabilities["raw_data_verification"])
+        self.assertEqual(sens.lifecycle_status, "PRODUCTION")
         self.assertFalse(sens.capabilities["fm084_legacy_routes"])
-        sens_readiness = build_readiness_payload(sens.template_code, capability="draft_schedule")
-        self.assertFalse(sens_readiness["ready"])
-        self.assertEqual(sens_readiness["readiness_status"], "PROTOCOL_NOT_READY")
-        self.assertEqual(
-            {item["key"] for item in sens_readiness["pending_confirmations"]},
-            {
-                "protocol_implementation",
-                "ethics_and_test_system",
-                "gpmt_schedule",
-                "gpmt_scoring_sources",
-                "gpmt_templates_and_approvals",
-            },
-        )
         acute = resolve_protocol("ISO_10993_11_ACUTE")
-        self.assertEqual(
-            [item["key"] for item in acute.pending_confirmations],
-            ["acute_schedule", "acute_report"],
-        )
+        self.assertEqual(acute.lifecycle_status, "PRODUCTION")
+        self.assertFalse(acute.capabilities["fm084_legacy_routes"])
 
         # Unknown template code raises explicit error (never silently falls back to IC)
         with self.assertRaises(UnknownProtocolError):
@@ -349,10 +342,10 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
 
     def test_04_unready_third_catalog_test_never_falls_back_to_ic_or_fm084(self):
         r_s = self.open_coded_sample(**{
-            "study_code": "SYNTH-PR-SENS-01",
+            "study_code": "SYNTH-PR-IMP-01",
             "glp_type": "GLP",
-            "template_code": "ISO_10993_10_SENS",
-            "requested_analysis": "Sensitizasyon Testi — ISO 10993-10",
+            "template_code": "ISO_10993_6_IMP",
+            "requested_analysis": "İmplantasyon Testi — ISO 10993-6",
             "test_item_name": "Sentetik Kateter",
             "sponsor_name": "Sentetik Sponsor",
             "study_director_name": self.sd.full_name,
@@ -362,8 +355,8 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
 
         # Preview & plan blocked with structured 409 PROTOCOL_NOT_READY
         for url, payload in (
-            ("/api/v1/planning/preview-schedule", {"sample_id": sample_id, "template_code": "ISO_10993_10_SENS", "acclimatization_start_date": "2026-12-14", "study_director_id": self.sd.id}),
-            ("/api/v1/planning/schedule-study", {"sample_id": sample_id, "template_code": "ISO_10993_10_SENS", "acclimatization_start_date": "2026-12-14", "study_director_id": self.sd.id}),
+            ("/api/v1/planning/preview-schedule", {"sample_id": sample_id, "template_code": "ISO_10993_6_IMP", "acclimatization_start_date": "2026-12-14", "study_director_id": self.sd.id}),
+            ("/api/v1/planning/schedule-study", {"sample_id": sample_id, "template_code": "ISO_10993_6_IMP", "acclimatization_start_date": "2026-12-14", "study_director_id": self.sd.id}),
             (f"/api/v1/samples/{sample_id}/plan", {"start_date": "2026-12-14"}),
         ):
             r = self.client.post(url, headers=self.h_admin, json=payload)
@@ -371,20 +364,20 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
             self.assertEqual(r.json()["detail"]["readiness"]["readiness_status"], "PROTOCOL_NOT_READY")
 
         # A historical record can still be rendered with its original protocol.
-        legacy_sample = SampleRecord(study_code="SYNTH-PR-SENS-LEGACY", requested_analysis="Sensitizasyon Testi")
+        legacy_sample = SampleRecord(study_code="SYNTH-PR-IMP-LEGACY", requested_analysis="İmplantasyon Testi")
         self.db.add(legacy_sample)
         self.db.add(SampleRecord(study_code="SYNTH-PR-BAD"))
         self.db.commit()
         r_st = self.client.post("/api/v1/studies", headers=self.h_admin, json={
             "study_code": legacy_sample.study_code,
-            "title": "Sensitizasyon Test",
-            "template_code": "ISO_10993_10_SENS",
+            "title": "İmplantasyon Test",
+            "template_code": "ISO_10993_6_IMP",
             "test_item_name": "Sentetik Kateter",
             "study_director_id": self.sd.id,
         })
         self.assertEqual(r_st.status_code, 201, r_st.text)
         st_json = r_st.json()
-        self.assertEqual(st_json["template_code"], "ISO_10993_10_SENS")
+        self.assertEqual(st_json["template_code"], "ISO_10993_6_IMP")
         self.assertEqual(st_json["template_version"], UNREADY_CATALOG_VERSION)
         self.assertEqual(st_json["protocol_readiness"]["readiness_status"], "PROTOCOL_NOT_READY")
         study_id = st_json["id"]
@@ -403,7 +396,7 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         ):
             r = self.client.get(url, headers=self.h_sd)
             self.assertEqual(r.status_code, 409, f"GET {url}: {r.status_code} {r.text}")
-            self.assertEqual(r.json()["detail"]["readiness"]["template_code"], "ISO_10993_10_SENS")
+            self.assertEqual(r.json()["detail"]["readiness"]["template_code"], "ISO_10993_6_IMP")
 
         # Unknown template code in POST /studies rejected with 422
         r_bad = self.client.post("/api/v1/studies", headers=self.h_admin, json={
@@ -490,16 +483,16 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         }).json()["id"]
         cy_id = self.client.post(f"/api/v1/samples/{cy_s}/plan", headers=self.h_admin, json={"start_date": "2026-12-21"}).json()["plan"]["study_id"]
 
-        sens_study = Study(
-            study_code="SYNTH-XPROT-SENS", title="Sensitizasyon", test_item_name="T",
-            template_code="ISO_10993_10_SENS", study_director_id=self.sd.id, status=StudyStatus.DRAFT,
+        imp_study = Study(
+            study_code="SYNTH-XPROT-IMP", title="İmplantasyon", test_item_name="T",
+            template_code="ISO_10993_6_IMP", study_director_id=self.sd.id, status=StudyStatus.DRAFT,
         )
-        self.db.add(sens_study)
+        self.db.add(imp_study)
         self.db.commit()
-        self.db.refresh(sens_study)
+        self.db.refresh(imp_study)
 
-        # 1. FM084 workspace & manual entry MUST be rejected on CYTO and SENS with 409
-        for sid, expected_code in ((cy_id, "FORM_NOT_ALLOWED_FOR_PROTOCOL"), (sens_study.id, "PROTOCOL_NOT_READY")):
+        # 1. FM084 workspace & manual entry MUST be rejected on CYTO and unready IMP with 409
+        for sid, expected_code in ((cy_id, "FORM_NOT_ALLOWED_FOR_PROTOCOL"), (imp_study.id, "PROTOCOL_NOT_READY")):
             r_ws = self.client.get(f"/api/v1/studies/{sid}/raw-verification/workspace?form_code=FM084", headers=self.h_sd)
             self.assertEqual(r_ws.status_code, 409, r_ws.text)
             self.assertEqual(r_ws.json()["detail"]["code"], expected_code)

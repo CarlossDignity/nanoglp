@@ -599,18 +599,29 @@ def _find_next_available_water_bath_offset(
         if ex_ext["uses_polar"]:
             polar_intervals.append((other_start, other_end, ex.study or ex, key_id))
 
+    extraction_days = sorted({
+        ts.day
+        for ts in (getattr(template, "steps", None) or ())
+        if ts.step_type == "Ekstraksiyon" or "Ekstraksiyon" in (ts.name or "")
+    }) or [extraction_day]
+
     for candidate_offset in range(max(0, current_offset) + 1, max(0, current_offset) + 60):
-        cand_ex_date = acclimatization_start_date + timedelta(days=extraction_day + candidate_offset)
-        wb_start = datetime.combine(cand_ex_date, time(8, 0))
-        wb_end = wb_start + timedelta(hours=72)
+        all_windows_ok = True
+        for ex_day in extraction_days:
+            cand_ex_date = acclimatization_start_date + timedelta(days=ex_day + candidate_offset)
+            wb_start = datetime.combine(cand_ex_date, time(8, 0))
+            wb_end = wb_start + timedelta(hours=72)
 
-        apolar_peak = peak_concurrent_usage(wb_start, wb_end, apolar_intervals, include_self=True)
-        polar_peak = peak_concurrent_usage(wb_start, wb_end, polar_intervals, include_self=True)
+            apolar_peak = peak_concurrent_usage(wb_start, wb_end, apolar_intervals, include_self=True)
+            polar_peak = peak_concurrent_usage(wb_start, wb_end, polar_intervals, include_self=True)
 
-        apolar_ok = (not study_ext["uses_apolar"]) or (apolar_peak <= max_apolar)
-        polar_ok = (not study_ext["uses_polar"]) or (polar_peak <= max_polar)
-        if apolar_ok and polar_ok:
-            return candidate_offset, cand_ex_date
+            apolar_ok = (not study_ext["uses_apolar"]) or (apolar_peak <= max_apolar)
+            polar_ok = (not study_ext["uses_polar"]) or (polar_peak <= max_polar)
+            if not (apolar_ok and polar_ok):
+                all_windows_ok = False
+                break
+        if all_windows_ok:
+            return candidate_offset, acclimatization_start_date + timedelta(days=extraction_day + candidate_offset)
 
     fallback_offset = max(0, current_offset) + 3
     return fallback_offset, acclimatization_start_date + timedelta(days=extraction_day + fallback_offset)

@@ -124,6 +124,20 @@ class AcuteStudyForm(Base):
     source = Column(JSON, nullable=True)
     digital = Column(JSON, nullable=True)
     readings = Column(JSON, nullable=True)
+    verifications = Column(JSON, nullable=True)
+    __mapper_args__ = {"version_id_col": revision}
+
+
+class SensitizationStudyForm(Base):
+    __tablename__ = "sample_sensitization_study_forms"
+
+    sample_id = Column(Integer, ForeignKey("sample_records.id", ondelete="CASCADE"), primary_key=True)
+    form = Column(String(20), primary_key=True)
+    revision = Column(Integer, nullable=False, default=1)
+    source = Column(JSON, nullable=True)
+    digital = Column(JSON, nullable=True)
+    readings = Column(JSON, nullable=True)
+    verifications = Column(JSON, nullable=True)
     __mapper_args__ = {"version_id_col": revision}
 
 
@@ -134,6 +148,7 @@ class SampleFM092Digital(Base):
     revision = Column(Integer, nullable=False, default=1)
     study_code = Column(String(100), nullable=False)
     rows = Column(JSON, nullable=False, default=list)
+    verifications = Column(JSON, nullable=True)
     __mapper_args__ = {"version_id_col": revision}
 
 

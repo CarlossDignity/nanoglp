@@ -3,10 +3,12 @@
 from datetime import date
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.models.study import Study
 from app.models.user import User
@@ -27,6 +29,12 @@ class CytoPlateSaveInput(BaseModel):
     group_map: Dict[str, List[str]]
     morphology_note: Optional[str] = None
     change_reason: Optional[str] = None
+
+
+class CytoReferenceFormInput(BaseModel):
+    revision: int = Field(0, ge=0)
+    reason: str = Field(default="", max_length=500)
+    fields: Dict[str, Any] = Field(default_factory=dict)
 
 
 def _get_study_or_404(db: Session, study_id: int) -> Study:
@@ -100,3 +108,86 @@ def api_get_cytotoxicity_report_data(
         raise pre.to_http_exception() from pre
     except raw_svc.VerificationServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
+
+
+@router.put("/reference-forms/{form_code}", summary="Sitotoksisite Referans Formu Dijital Alanlarını Kaydet (FM.235–FM.243, FM.088, FM.027)")
+def api_save_cytotoxicity_reference_form(
+    study_id: int,
+    form_code: str,
+    payload: CytoReferenceFormInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    study = _get_study_or_404(db, study_id)
+    try:
+        raw_svc.authorize_study_access(db, study, current_user, action="MANUAL_ENTRY")
+        return cyto_svc.save_reference_form(
+            db,
+            study,
+            current_user,
+            form_code=form_code,
+            fields=payload.fields,
+            revision=payload.revision,
+            reason=payload.reason,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    except raw_svc.VerificationServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve)) from ve
+
+
+@router.post("/reference-forms/{form_code}/source", summary="Sitotoksisite Referans Formu PDF Yükle")
+def api_upload_cytotoxicity_reference_source(
+    study_id: int,
+    form_code: str,
+    file: UploadFile = File(...),
+    revision: int = Form(0),
+    reason: str = Form("", max_length=500),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    study = _get_study_or_404(db, study_id)
+    try:
+        raw_svc.authorize_study_access(db, study, current_user, action="SCAN_UPLOAD")
+        content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+        return cyto_svc.upload_reference_form_source(
+            db,
+            study,
+            current_user,
+            form_code=form_code,
+            filename=file.filename or "reference.pdf",
+            content=content,
+            revision=revision,
+            reason=reason,
+        )
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    except raw_svc.VerificationServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve)) from ve
+
+
+@router.get("/reference-forms/{form_code}/source", summary="Sitotoksisite Referans Formu PDF İndir")
+def api_download_cytotoxicity_reference_source(
+    study_id: int,
+    form_code: str,
+    digest: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    study = _get_study_or_404(db, study_id)
+    try:
+        raw_svc.authorize_study_access(db, study, current_user, action="READ")
+        src, path = cyto_svc.get_reference_form_source(db, study, form_code, digest)
+        return FileResponse(path, filename=src["name"], headers={"Cache-Control": "no-store"})
+    except ProtocolReadinessError as pre:
+        raise pre.to_http_exception() from pre
+    except raw_svc.VerificationServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=str(fnf)) from fnf
+    except ValueError as ve:
+        raise HTTPException(status_code=409, detail=str(ve)) from ve

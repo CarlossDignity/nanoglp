@@ -18,8 +18,11 @@ from app.services.templates import DEFAULT_TEMPLATE_CODE, TEMPLATES, resolve_tem
 INTRACUTANEOUS_CODE = "ISO_10993_23_IC"
 CYTOTOXICITY_CODE = "ISO_10993_5_CYTO"
 SENSITIZATION_CODE = "ISO_10993_10_SENS"
+ACUTE_CODE = "ISO_10993_11_ACUTE"
 
 INTRACUTANEOUS_PROD_VERSION = "ic-v1"
+ACUTE_PROD_VERSION = "acute-v1"
+SENSITIZATION_PROD_VERSION = "sens-gpmt-v1"
 CYTOTOXICITY_DRAFT_VERSION = "cyto-mtt-l929-draft-v0"
 UNREADY_CATALOG_VERSION = "catalog-unready-v0"
 
@@ -263,6 +266,65 @@ _UNREADY_CAPABILITIES: Dict[str, bool] = {
     "sample_workflow_final_sign": False,
 }
 
+_ACUTE_CAPABILITIES: Dict[str, bool] = {
+    "planning_preview": True,
+    "draft_schedule": True,
+    "operational_plan_approval": True,
+    "study_plan_docx": True,
+    "raw_data_verification": True,
+    "raw_data_in_draft_test_mode": False,
+    "cytotoxicity_mtt_workspace": False,
+    "acute_sample_workspace": True,
+    "sensitization_sample_workspace": False,
+    "draft_report_docx": True,
+    "final_report_release": True,
+    "customer_draft_approval": True,
+    "shared_sources": False,
+    "fm084_legacy_routes": False,
+    "sd_ic_workspace": False,
+    "uses_water_bath_72h": True,
+    "uses_animals": True,
+    "uses_study_approval_workflow": True,
+    "uses_system_calibration": False,
+    "sample_workflow_plan_sign": True,
+    "sample_workflow_final_sign": True,
+}
+
+_SENS_CAPABILITIES: Dict[str, bool] = {
+    "planning_preview": True,
+    "draft_schedule": True,
+    "operational_plan_approval": True,
+    "study_plan_docx": True,
+    "raw_data_verification": True,
+    "raw_data_in_draft_test_mode": False,
+    "cytotoxicity_mtt_workspace": False,
+    "acute_sample_workspace": False,
+    "sensitization_sample_workspace": True,
+    "draft_report_docx": True,
+    "final_report_release": True,
+    "customer_draft_approval": True,
+    "shared_sources": False,
+    "fm084_legacy_routes": False,
+    "sd_ic_workspace": False,
+    "uses_water_bath_72h": True,
+    "uses_animals": True,
+    "uses_study_approval_workflow": True,
+    "uses_system_calibration": False,
+    "sample_workflow_plan_sign": True,
+    "sample_workflow_final_sign": True,
+}
+
+_NON_IC_IN_VIVO_BLOCK_REASONS: Dict[str, Tuple[str, str]] = {
+    "fm084_legacy_routes": (
+        "PROTOCOL_NOT_SUPPORTED_BY_FM084",
+        "İntrakütanöz FM.084 / FM.180 uçları yalnızca ISO 10993-23 İntrakütanöz Reaktivite çalışmaları için geçerlidir.",
+    ),
+    "sd_ic_workspace": (
+        "PROTOCOL_NOT_SUPPORTED_BY_FM084",
+        "İntrakütanöz SD rapor alanı yalnızca ISO 10993-23 çalışmaları için geçerlidir.",
+    ),
+}
+
 _REGISTERED_SPECS: Dict[Tuple[str, str], ProtocolSpec] = {
     (INTRACUTANEOUS_CODE, INTRACUTANEOUS_PROD_VERSION): ProtocolSpec(
         template_code=INTRACUTANEOUS_CODE,
@@ -278,6 +340,36 @@ _REGISTERED_SPECS: Dict[Tuple[str, str], ProtocolSpec] = {
         capability_block_reasons={},
         study_plan_builder_key="IC_STUDY_PLAN_DOCX",
         draft_report_builder_key="IC_DRAFT_REPORT_DOCX",
+    ),
+    (ACUTE_CODE, ACUTE_PROD_VERSION): ProtocolSpec(
+        template_code=ACUTE_CODE,
+        template_version=ACUTE_PROD_VERSION,
+        standard=TEMPLATES[ACUTE_CODE].standard,
+        title=TEMPLATES[ACUTE_CODE].title,
+        category="IN_VIVO",
+        lifecycle_status="PRODUCTION",
+        readiness_status="READY",
+        schedule_mode="FIXED_STANDARD",
+        capabilities=dict(_ACUTE_CAPABILITIES),
+        pending_confirmations=(),
+        capability_block_reasons=dict(_NON_IC_IN_VIVO_BLOCK_REASONS),
+        study_plan_builder_key="ACUTE_STUDY_PLAN_DOCX",
+        draft_report_builder_key="ACUTE_DRAFT_REPORT_DOCX",
+    ),
+    (SENSITIZATION_CODE, SENSITIZATION_PROD_VERSION): ProtocolSpec(
+        template_code=SENSITIZATION_CODE,
+        template_version=SENSITIZATION_PROD_VERSION,
+        standard=TEMPLATES[SENSITIZATION_CODE].standard,
+        title=TEMPLATES[SENSITIZATION_CODE].title,
+        category="IN_VIVO",
+        lifecycle_status="PRODUCTION",
+        readiness_status="READY",
+        schedule_mode="FIXED_STANDARD",
+        capabilities=dict(_SENS_CAPABILITIES),
+        pending_confirmations=(),
+        capability_block_reasons=dict(_NON_IC_IN_VIVO_BLOCK_REASONS),
+        study_plan_builder_key="SENS_STUDY_PLAN_DOCX",
+        draft_report_builder_key="SENS_DRAFT_REPORT_DOCX",
     ),
     (CYTOTOXICITY_CODE, CYTOTOXICITY_DRAFT_VERSION): ProtocolSpec(
         template_code=CYTOTOXICITY_CODE,
@@ -298,6 +390,8 @@ _REGISTERED_SPECS: Dict[Tuple[str, str], ProtocolSpec] = {
 
 DEFAULT_VERSIONS_BY_CODE: Dict[str, str] = {
     INTRACUTANEOUS_CODE: INTRACUTANEOUS_PROD_VERSION,
+    ACUTE_CODE: ACUTE_PROD_VERSION,
+    SENSITIZATION_CODE: SENSITIZATION_PROD_VERSION,
     CYTOTOXICITY_CODE: CYTOTOXICITY_DRAFT_VERSION,
 }
 
@@ -420,6 +514,48 @@ def resolve_protocol(
     return _unready_spec_for(canonical, version)
 
 
+def _build_action_availability(spec: ProtocolSpec) -> Dict[str, Dict[str, Any]]:
+    def _item(cap_key: str, label: str, fallback_reason: str) -> Dict[str, Any]:
+        avail = bool(spec.capabilities.get(cap_key, False))
+        reason = None
+        if not avail:
+            _, reason = spec.capability_block_reasons.get(cap_key, ("PROTOCOL_NOT_READY", fallback_reason))
+        return {"available": avail, "label": label, "reason": reason}
+
+    return {
+        "planning": _item(
+            "draft_schedule",
+            "Planlama ve takvim",
+            f"{spec.standard} için planlama takvim şablonu henüz tanımlanmadı.",
+        ),
+        "raw_data": _item(
+            "raw_data_verification",
+            "Ham veri girişi ve tarama karşılaştırması",
+            f"{spec.standard} için dijital ham veri kartları henüz açılmadı.",
+        ),
+        "study_plan_docx": _item(
+            "study_plan_docx",
+            "Taslak çalışma planı (.docx)",
+            f"{spec.standard} için Word Çalışma Planı üreticisi henüz doğrulanmadı.",
+        ),
+        "draft_report_docx": _item(
+            "draft_report_docx",
+            "Taslak rapor (.docx)",
+            f"{spec.standard} için Word Taslak Rapor üreticisi henüz doğrulanmadı.",
+        ),
+        "approval": _item(
+            "operational_plan_approval",
+            "Operasyonel plan onayı",
+            f"{spec.standard} için operasyonel plan onayı teyit bekleyen maddeler nedeniyle kapalı.",
+        ),
+        "final_report": _item(
+            "final_report_release",
+            "Nihai rapor yayını",
+            f"{spec.standard} için nihai rapor serbest bırakma akışı henüz kapalı.",
+        ),
+    }
+
+
 def build_readiness_payload(
     study_or_code: Any = None,
     *,
@@ -444,11 +580,11 @@ def build_readiness_payload(
         if not is_ready:
             if spec.lifecycle_status == "DRAFT_TEST_MODE":
                 blocking.append(
-                    "In Vitro Sitotoksisite (ISO 10993-5) test ortamında taslak modundadır; resmî Word üretimi ve operasyonel plan onayı teyit bekleyen maddeler doğrulanana kadar kapalıdır."
+                    "In Vitro Sitotoksisite (ISO 10993-5): Ham veri girişi, MTT hesabı ve taslak planlama açık; Word plan/rapor üretimi ve operasyonel plan onayı teyit bekleyen maddeler doğrulanana kadar kapalı."
                 )
             else:
                 blocking.append(
-                    f"{spec.standard} — {spec.title} ({spec.template_code}) henüz sistemde yürütme ve raporlama için hazır değildir."
+                    f"{spec.standard} — {spec.title} ({spec.template_code}): planlama takvimi ve rapor üreticisi henüz tanımlanmadı."
                 )
 
     return {
@@ -463,6 +599,7 @@ def build_readiness_payload(
         "ready": is_ready,
         "capability": capability,
         "capabilities": dict(spec.capabilities),
+        "action_availability": _build_action_availability(spec),
         "blocking_reasons": blocking,
         "pending_confirmations": [dict(item) for item in spec.pending_confirmations],
     }
@@ -534,6 +671,14 @@ def build_study_plan_for_study(db: Any, study: Any) -> bytes:
         from app.services.study_plan_docx import generate_study_plan_docx
 
         return generate_study_plan_docx(db, study)
+    if spec.study_plan_builder_key == "ACUTE_STUDY_PLAN_DOCX":
+        from app.services.acute_docx import build_acute_study_plan_docx
+
+        return build_acute_study_plan_docx(db, study)
+    if spec.study_plan_builder_key == "SENS_STUDY_PLAN_DOCX":
+        from app.services.sensitization_docx import build_sensitization_study_plan_docx
+
+        return build_sensitization_study_plan_docx(db, study)
     raise ProtocolReadinessError(
         code="STUDY_PLAN_TEMPLATE_NOT_READY",
         message=f"{spec.template_code}@{spec.template_version} için Study Plan Word üreticisi tanımlı değil.",
@@ -554,6 +699,14 @@ def build_draft_report_for_study(db: Any, study: Any) -> bytes:
         from app.services import fm084 as fm084_service
 
         return fm084_service.build_draft_report(db, study)
+    if spec.draft_report_builder_key == "ACUTE_DRAFT_REPORT_DOCX":
+        from app.services.acute_docx import build_acute_draft_report_docx
+
+        return build_acute_draft_report_docx(db, study)
+    if spec.draft_report_builder_key == "SENS_DRAFT_REPORT_DOCX":
+        from app.services.sensitization_docx import build_sensitization_draft_report_docx
+
+        return build_sensitization_draft_report_docx(db, study)
     raise ProtocolReadinessError(
         code="REPORT_GENERATOR_NOT_READY",
         message=f"{spec.template_code}@{spec.template_version} için Taslak Rapor Word üreticisi tanımlı değil.",

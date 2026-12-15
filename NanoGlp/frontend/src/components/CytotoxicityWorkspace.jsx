@@ -9,10 +9,13 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import {
+  downloadCytotoxicityReferenceSource,
   extractError,
   getCytotoxicityReportData,
   getCytotoxicityWorkspace,
   saveCytotoxicityPlate,
+  saveCytotoxicityReferenceForm,
+  uploadCytotoxicityReferenceSource,
   uploadRawScanBatch,
 } from '../services/api';
 
@@ -482,22 +485,18 @@ export default function CytotoxicityWorkspace({ study, overview, canEdit, onSave
         </div>
       )}
 
-      {/* Reference Forms Pending Confirmation (Non-blocking info only) */}
-      {(ws?.reference_forms_pending_confirmation || []).length > 0 && (
-        <div className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-2">
-          <div className="text-xs font-semibold text-[#101828] flex items-center gap-1.5">
-            <Info className="h-3.5 w-3.5 text-[#6941C6]" />
-            <span>Referans In Vitro Formları (Zorunluluk & Kapanış Kuralları Teyit Bekliyor)</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-            {ws.reference_forms_pending_confirmation.map((rf) => (
-              <div key={rf.form_code} className="rounded-lg border border-[#F2F4F7] bg-[#FCFCFD] p-2.5">
-                <div className="font-semibold text-[#101828]">{rf.label}</div>
-                <div className="text-[#667085] mt-0.5">{rf.note}</div>
-              </div>
-            ))}
-          </div>
-        </div>
+      {/* Actionable Reference In Vitro Forms (FM.235–FM.243, FM.088, FM.027) */}
+      {(ws?.reference_forms?.length || ws?.reference_forms_pending_confirmation?.length) > 0 && (
+        <CytoReferenceFormsSection
+          studyId={study.id}
+          forms={ws.reference_forms?.length ? ws.reference_forms : ws.reference_forms_pending_confirmation}
+          openDecisions={ws.open_decisions || []}
+          canEdit={canEdit}
+          onWorkspaceUpdated={(nextWs) => {
+            setWs(nextWs);
+            onSaved?.();
+          }}
+        />
       )}
 
       {/* Report Data Source Summary */}
@@ -508,8 +507,252 @@ export default function CytotoxicityWorkspace({ study, overview, canEdit, onSave
             Morfoloji durumu: <strong>{reportData.morphology?.status}</strong>.
           </div>
           <span className="inline-flex items-center gap-1 rounded-full border border-[#FEDF89] bg-[#FFFAEB] px-2.5 py-0.5 text-[11px] font-semibold text-[#B54708]">
-            <CheckCircle2 className="h-3 w-3" /> Word Çıktısı Teyit Bekliyor (Kilitli)
+            <CheckCircle2 className="h-3 w-3" /> Word Çıktısı Teyit Bekliyor (MTT &amp; Referans Veri Girişi Açık)
           </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CytoReferenceFormsSection({ studyId, forms, openDecisions, canEdit, onWorkspaceUpdated }) {
+  const [expanded, setExpanded] = useState({});
+  const [drafts, setDrafts] = useState({});
+  const [reasons, setReasons] = useState({});
+  const [busyCode, setBusyCode] = useState('');
+  const [errByCode, setErrByCode] = useState({});
+  const [okByCode, setOkByCode] = useState({});
+
+  const toggle = (rf) => {
+    setExpanded((prev) => ({ ...prev, [rf.form_code]: !prev[rf.form_code] }));
+    setDrafts((prev) => (prev[rf.form_code] ? prev : { ...prev, [rf.form_code]: { ...(rf.fields || {}) } }));
+  };
+
+  const handleSave = async (rf) => {
+    setBusyCode(rf.form_code);
+    setErrByCode((prev) => ({ ...prev, [rf.form_code]: '' }));
+    setOkByCode((prev) => ({ ...prev, [rf.form_code]: '' }));
+    try {
+      const { data } = await saveCytotoxicityReferenceForm(studyId, rf.form_code, {
+        revision: rf.revision || 0,
+        reason: reasons[rf.form_code] || '',
+        fields: drafts[rf.form_code] || rf.fields || {},
+      });
+      setReasons((prev) => ({ ...prev, [rf.form_code]: '' }));
+      setOkByCode((prev) => ({ ...prev, [rf.form_code]: `${rf.short_name} kaydedildi.` }));
+      onWorkspaceUpdated(data);
+    } catch (err) {
+      setErrByCode((prev) => ({ ...prev, [rf.form_code]: extractError(err, 'Form kaydedilemedi.') }));
+    } finally {
+      setBusyCode('');
+    }
+  };
+
+  const handleUpload = async (rf, file) => {
+    if (!file) return;
+    setBusyCode(rf.form_code);
+    setErrByCode((prev) => ({ ...prev, [rf.form_code]: '' }));
+    setOkByCode((prev) => ({ ...prev, [rf.form_code]: '' }));
+    try {
+      const { data } = await uploadCytotoxicityReferenceSource(
+        studyId,
+        rf.form_code,
+        file,
+        rf.revision || 0,
+        reasons[rf.form_code] || ''
+      );
+      setReasons((prev) => ({ ...prev, [rf.form_code]: '' }));
+      setOkByCode((prev) => ({ ...prev, [rf.form_code]: `${file.name} yüklendi.` }));
+      onWorkspaceUpdated(data);
+    } catch (err) {
+      setErrByCode((prev) => ({ ...prev, [rf.form_code]: extractError(err, 'PDF yüklenemedi.') }));
+    } finally {
+      setBusyCode('');
+    }
+  };
+
+  const handleDownload = async (rf) => {
+    try {
+      const res = await downloadCytotoxicityReferenceSource(studyId, rf.form_code, rf.source.digest);
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = rf.source.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      setErrByCode((prev) => ({ ...prev, [rf.form_code]: extractError(err, 'PDF indirilemedi.') }));
+    }
+  };
+
+  return (
+    <div data-testid="cyto-reference-forms" className="rounded-xl border border-[#EAECF0] bg-white p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-[#101828] flex items-center gap-1.5">
+          <Info className="h-3.5 w-3.5 text-[#6941C6]" />
+          <span>In Vitro Destek ve Süreç Formları (FM.235–FM.243, FM.088, FM.027)</span>
+        </div>
+        <span className="text-[11px] text-[#667085]">
+          Eşlenen alanlar dijital girilebilir; arşiv formları PDF olarak saklanır.
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        {forms.map((rf) => {
+          const isOpen = Boolean(expanded[rf.form_code]);
+          const isArchive = rf.storage_mode === 'ARCHIVE_SUPPORTING';
+          const curDraft = drafts[rf.form_code] || rf.fields || {};
+          return (
+            <div
+              key={rf.form_code}
+              data-testid={`cyto-ref-card-${rf.form_code}`}
+              className={`rounded-xl border p-3 space-y-2 ${isOpen ? 'md:col-span-2 border-[#D6BBFB] bg-[#FCFCFD]' : 'border-[#EAECF0] bg-white'}`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => toggle(rf)}
+                    className="text-left font-semibold text-[#101828] hover:text-[#6941C6]"
+                  >
+                    {rf.label}
+                  </button>
+                  <div className="text-[11px] text-[#475467] mt-0.5">
+                    <strong>Rapor Bölümü:</strong> {(rf.report_sections || []).join(' · ')}
+                  </div>
+                  <div className="text-[11px] text-[#667085] mt-0.5">
+                    <strong>Etkilediği Aşama:</strong> {rf.stage_impact}
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    isArchive
+                      ? 'border-slate-300 bg-slate-100 text-slate-700'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  {isArchive ? 'Arşiv / Destek Belgesi' : 'Rapor Alanına Bağlı'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#475467] pt-1 border-t border-[#F2F4F7]">
+                <span>
+                  Dolu alan: <strong>{rf.filled_field_count || 0}/{rf.digital_fields_schema?.length || 0}</strong>
+                  {' · '}
+                  PDF: <strong>{rf.source ? `${rf.source.name} (${rf.source.count} s.)` : 'Yüklenmedi'}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => toggle(rf)}
+                  className="rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                >
+                  {isOpen ? 'Kapat' : canEdit ? 'Veri Gir / PDF Yükle' : 'İncele'}
+                </button>
+              </div>
+
+              {rf.open_question && (
+                <div className="rounded-md border border-[#FEDF89] bg-[#FFFAEB] px-2.5 py-1.5 text-[11px] text-[#93370D]">
+                  <strong>Teyit Bekleyen Karar:</strong> {rf.open_question}
+                </div>
+              )}
+
+              {errByCode[rf.form_code] && (
+                <p className="rounded border border-[#FECDCA] bg-[#FEF3F2] px-2 py-1 text-[11px] text-[#B42318]">
+                  {errByCode[rf.form_code]}
+                </p>
+              )}
+              {okByCode[rf.form_code] && (
+                <p className="rounded border border-[#ABEFC6] bg-[#ECFDF3] px-2 py-1 text-[11px] text-[#027A48]">
+                  {okByCode[rf.form_code]}
+                </p>
+              )}
+
+              {isOpen && (
+                <div className="space-y-2.5 pt-2 border-t border-[#EAECF0]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(rf.digital_fields_schema || []).map((field) => (
+                      <label key={field.key} className="block">
+                        <span className="text-[11px] font-medium text-[#344054]">{field.label}</span>
+                        <input
+                          disabled={!canEdit || busyCode === rf.form_code}
+                          value={curDraft[field.key] || ''}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [rf.form_code]: { ...(prev[rf.form_code] || rf.fields || {}), [field.key]: e.target.value },
+                            }))
+                          }
+                          className="mt-0.5 w-full rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  {canEdit && (rf.revision || 0) > 0 && (
+                    <input
+                      value={reasons[rf.form_code] || ''}
+                      onChange={(e) => setReasons((prev) => ({ ...prev, [rf.form_code]: e.target.value }))}
+                      placeholder="Güncelleme / kaynak değiştirme gerekçesi"
+                      className="w-full rounded-lg border border-[#FEDF89] bg-[#FFFAEB] px-2.5 py-1.5 text-xs"
+                    />
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        disabled={busyCode === rf.form_code}
+                        onClick={() => handleSave(rf)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#7F56D9] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#6941C6] disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>{rf.short_name} Alanlarını Kaydet</span>
+                      </button>
+                    )}
+                    {canEdit && (
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]">
+                        <FileUp className="h-3.5 w-3.5 text-[#6941C6]" />
+                        <span>PDF Yükle</span>
+                        <input
+                          type="file"
+                          accept=".pdf,application/pdf"
+                          hidden
+                          disabled={busyCode === rf.form_code}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUpload(rf, f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    )}
+                    {rf.source && (
+                      <button
+                        type="button"
+                        onClick={() => handleDownload(rf)}
+                        className="text-xs font-medium text-[#6941C6] underline"
+                      >
+                        {rf.source.name} İndir
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {openDecisions.length > 0 && (
+        <div className="rounded-lg border border-[#FEDF89] bg-[#FFFAEB] p-3 space-y-1">
+          <div className="text-[11px] font-semibold text-[#7A2E0E]">
+            Laboratuvar / QA Dönüşü Bekleyen Sitotoksisite Kararları ({openDecisions.length})
+          </div>
+          <ul className="list-disc pl-4 text-[11px] text-[#93370D] space-y-0.5">
+            {openDecisions.map((d) => (
+              <li key={d.form_code}>
+                <strong>{d.label}:</strong> {d.question}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

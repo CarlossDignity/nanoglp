@@ -251,6 +251,25 @@ export const saveCytotoxicityPlate = (studyId, solventPhase, data) =>
 export const getCytotoxicityReportData = (studyId) =>
   api.get(`/studies/${studyId}/cytotoxicity/report-data`);
 
+export const saveCytotoxicityReferenceForm = (studyId, formCode, data) =>
+  api.put(`/studies/${studyId}/cytotoxicity/reference-forms/${formCode}`, data);
+
+export const uploadCytotoxicityReferenceSource = (studyId, formCode, file, revision = 0, reason = '') => {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('revision', String(revision));
+  form.append('reason', reason);
+  return api.post(`/studies/${studyId}/cytotoxicity/reference-forms/${formCode}/source`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+
+export const downloadCytotoxicityReferenceSource = (studyId, formCode, digest) =>
+  api.get(`/studies/${studyId}/cytotoxicity/reference-forms/${formCode}/source`, {
+    params: { digest },
+    responseType: 'blob',
+  });
+
 export const getStudyApprovals = (studyId, params = {}) =>
   api.get(`/studies/${studyId}/approvals`, { params });
 
@@ -354,6 +373,8 @@ export const updateSampleRequestCode = (id, requestCode) =>
 export const saveFm092Digital = (id, data) => api.put(`/samples/${id}/fm092/digital`, data);
 export const getAcuteForm = (id, form) => api.get(`/samples/${id}/acute/${form}`);
 export const saveAcuteDigital = (id, form, payload) => api.put(`/samples/${id}/acute/${form}/digital`, payload);
+export const saveAcuteMetadata = (id, form, payload) => api.put(`/samples/${id}/acute/${form}/metadata`, payload);
+export const verifyAcuteForm = (id, form, payload) => api.post(`/samples/${id}/acute/${form}/verify`, payload);
 export const uploadAcuteSource = (id, code, file, revision, reason) => {
   const data = new FormData();
   data.append('file', file);
@@ -368,6 +389,24 @@ export const getAcuteImage = (id, page, digest, form) =>
 export const readAcutePage = (id, form, page, digest) =>
   api.post(`/samples/${id}/acute/${form}/pages/${page}/read`, null, { params: { digest } });
 export const getFm092 = (id) => api.get(`/samples/${id}/fm092`);
+export const verifyFm092 = (id, payload) => api.post(`/samples/${id}/fm092/verify`, payload);
+export const getSensForm = (id, form) => api.get(`/samples/${id}/sensitization/${form}`);
+export const saveSensDigital = (id, form, payload) => api.put(`/samples/${id}/sensitization/${form}/digital`, payload);
+export const saveSensMetadata = (id, form, payload) => api.put(`/samples/${id}/sensitization/${form}/metadata`, payload);
+export const verifySensForm = (id, form, payload) => api.post(`/samples/${id}/sensitization/${form}/verify`, payload);
+export const uploadSensSource = (id, code, file, revision, reason) => {
+  const data = new FormData();
+  data.append('file', file);
+  data.append('revision', revision);
+  data.append('reason', reason);
+  return api.post(`/samples/${id}/sensitization/${code}/source`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
+};
+export const downloadSensSource = (id, form, digest) =>
+  api.get(`/samples/${id}/sensitization/${form}/source`, { params: { digest }, responseType: 'blob' });
+export const getSensImage = (id, page, digest, form) =>
+  api.get(`/samples/${id}/sensitization/${form}/pages/${page}/image`, { params: { digest }, responseType: 'blob' });
+export const readSensPage = (id, form, page, digest) =>
+  api.post(`/samples/${id}/sensitization/${form}/pages/${page}/read`, null, { params: { digest } });
 export const uploadFm092 = (id, file, revision, reason) => {
   const form = new FormData();
   form.append('file', file);

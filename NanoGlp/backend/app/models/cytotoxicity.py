@@ -63,3 +63,25 @@ class CytotoxicityPlateVersion(Base):
     entered_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     plate_record = relationship("CytotoxicityPlateRecord", back_populates="versions")
+
+
+class CytotoxicityReferenceFormRecord(Base):
+    """Per-study digital fields and uploaded supporting/scanned PDF for Cytotoxicity reference forms."""
+
+    __tablename__ = "cytotoxicity_reference_forms"
+    __table_args__ = (
+        UniqueConstraint("study_id", "form_code", name="uq_cyto_ref_form_study_code"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    study_id = Column(Integer, ForeignKey("studies.id", ondelete="CASCADE"), nullable=False, index=True)
+    form_code = Column(String(20), nullable=False)  # FM235, FM237, FM240, FM241, FM242, FM243, FM088, FM027
+    revision = Column(Integer, nullable=False, default=1)
+    fields_json = Column(JSON, nullable=False, default=dict)
+    source_json = Column(JSON, nullable=True)  # {"file": ..., "name": ..., "digest": ..., "count": ...}
+    updated_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    updated_by_name = Column(String(150), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __mapper_args__ = {"version_id_col": revision}

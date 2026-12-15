@@ -77,3 +77,75 @@ def infer_sample_template_code(requested_analysis: Optional[str]) -> Optional[st
     if not requested_analysis:
         return None
     return tcm.match_test_to_catalog(name=requested_analysis, strict_standard=False)["catalog_template_code"]
+
+
+_CONFLICT_FIELDS: Tuple[Tuple[str, str], ...] = (
+    ("test_item_name", "Test maddesinin adı"),
+    ("lot_no", "Lot / Seri no"),
+    ("sponsor_name", "Sponsor"),
+    ("billing_company", "Fatura firması"),
+    ("manufacture_date", "Üretim tarihi"),
+    ("expiry_date", "Son kullanma tarihi"),
+    ("storage_condition", "Saklama koşulu"),
+    ("extraction_polar_solvent", "Polar çözücü"),
+    ("extraction_non_polar_solvent", "Apolar çözücü"),
+    ("animal_species", "Hayvan türü"),
+    ("animal_count", "Hayvan sayısı"),
+    ("hadyek_no", "HADYEK protokol no"),
+)
+
+
+def _norm_conflict_value(val: Any) -> str:
+    if val is None:
+        return ""
+    text = " ".join(str(val).split()).strip()
+    return text
+
+
+def detect_document_conflicts(
+    db: Session,
+    sample: SampleRecord,
+    dossier_docs: Optional[List[Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Detect conflicting OCR-extracted field values across uploaded documents of the same study."""
+    docs = dossier_docs
+    if docs is None:
+        if sample.study_code:
+            docs = (
+                db.query(Document)
+                .filter(Document.dossier_key == sample.study_code)
+                .order_by(Document.uploaded_at.desc(), Document.id.desc())
+                .all()
+            )
+        else:
+            docs = []
+    conflicts: List[Dict[str, Any]] = []
+    for field_key, field_label in _CONFLICT_FIELDS:
+        seen_by_norm: Dict[str, Dict[str, Any]] = {}
+        for doc in docs:
+            if getattr(doc, "status", None) == "FAILED":
+                continue
+            data = getattr(doc, "extracted_data", None)
+            if not isinstance(data, dict):
+                continue
+            raw_val = data.get(field_key)
+            cleaned = _norm_conflict_value(raw_val)
+            if not cleaned or cleaned in ("-", "—", "N/A", "TBD"):
+                continue
+            norm = tcm.fold_tr(cleaned)
+            source_pages = data.get("source_pages") if isinstance(data.get("source_pages"), dict) else {}
+            page_no = source_pages.get(field_key) or data.get("source_page")
+            if norm not in seen_by_norm:
+                seen_by_norm[norm] = {
+                    "value": cleaned,
+                    "source_doc": getattr(doc, "original_filename", None) or getattr(doc, "filename", None) or f"Belge #{getattr(doc, 'id', '')}",
+                    "doc_category": data.get("doc_category") or getattr(doc, "doc_category", None),
+                    "source_page": page_no,
+                }
+        if len(seen_by_norm) > 1:
+            conflicts.append({
+                "field": field_key,
+                "label": field_label,
+                "values": list(seen_by_norm.values()),
+            })
+    return conflicts

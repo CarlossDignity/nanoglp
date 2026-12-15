@@ -96,11 +96,15 @@ class IntakeTests(unittest.TestCase):
             director = db.query(User).filter_by(username="STUDY_DIRECTOR").one()
             study = Study(title="Source review", study_code="GLP-A", test_item_name="Fixture",
                           template_code="ISO_10993_10_SENS", study_director_id=director.id)
+            unready_study = Study(title="Unready review", study_code="GLP-IMP", test_item_name="Fixture",
+                                  template_code="ISO_10993_6_IMP", study_director_id=director.id)
             db.add(study)
+            db.add(unready_study)
             db.add(SampleRecord(parent_sample_id=2, study_code="GLP-child", template_code="ISO_10993_10_SENS"))
             db.commit()
+            authorize_study_access(db, study, director, action="SCAN_UPLOAD")
             with self.assertRaises(VerificationServiceError):
-                authorize_study_access(db, study, director, action="SCAN_UPLOAD")
+                authorize_study_access(db, unready_study, director, action="SCAN_UPLOAD")
         dep.close()
         self.assertEqual(self.upload(url="/samples/2/fm092").status_code, 422)
         self.role = "STUDY_DIRECTOR"

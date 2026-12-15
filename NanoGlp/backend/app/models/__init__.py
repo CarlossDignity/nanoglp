@@ -12,7 +12,7 @@ from app.models.calibration import SystemCalibration
 from app.models.role_permission import RolePermission
 from app.models.test_restriction import TestRestriction
 from app.models.room_capacity import AnimalRoomCapacity
-from app.models.sample import SampleRecord
+from app.models.sample import AcuteStudyForm, SampleRecord, SensitizationStudyForm
 from app.models.raw_data_verification import (
     RawManualEntry,
     RawManualEntryVersion,
@@ -28,7 +28,11 @@ from app.models.notifications import (
     RawDataNotificationConfig,
     RawDataComplianceAlert,
 )
-from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityPlateVersion
+from app.models.cytotoxicity import (
+    CytotoxicityPlateRecord,
+    CytotoxicityPlateVersion,
+    CytotoxicityReferenceFormRecord,
+)
 from app.models.study_approval import StudyApprovalStep
 
 __all__ = [
@@ -38,6 +42,8 @@ __all__ = [
     "TestRestriction",
     "AnimalRoomCapacity",
     "SampleRecord",
+    "AcuteStudyForm",
+    "SensitizationStudyForm",
     "RawManualEntry",
     "RawManualEntryVersion",
     "RawScanBatch",
@@ -51,6 +57,7 @@ __all__ = [
     "RawDataComplianceAlert",
     "CytotoxicityPlateRecord",
     "CytotoxicityPlateVersion",
+    "CytotoxicityReferenceFormRecord",
     "StudyApprovalStep",
     "User",
     "UserRole",

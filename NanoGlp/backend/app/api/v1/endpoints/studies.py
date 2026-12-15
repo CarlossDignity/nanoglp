@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.conflict import Conflict
-from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityPlateVersion
+from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityPlateVersion, CytotoxicityReferenceFormRecord
 from app.models.document import Document
 from app.models.raw_data_verification import (
     RawDraftApproval,
@@ -131,6 +131,8 @@ def export_study_plan_docx(
         raise pre.to_http_exception() from pre
     except UnknownProtocolError as ue:
         raise HTTPException(status_code=422, detail=str(ue)) from ue
+    except ValueError as ve:
+        raise HTTPException(status_code=409, detail=str(ve)) from ve
     safe_code = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code or f"Study_{study.id}")
     filename = f"GLP_Study_Plan_Draft_{safe_code}.docx"
 
@@ -159,6 +161,7 @@ def purge_study_cascade(db: Session, study: Study, *, delete_linked_sample: bool
     scode = study.study_code
 
     db.query(StudyApprovalStep).filter(StudyApprovalStep.study_id == sid).delete(synchronize_session=False)
+    db.query(CytotoxicityReferenceFormRecord).filter(CytotoxicityReferenceFormRecord.study_id == sid).delete(synchronize_session=False)
     plate_ids = [p[0] for p in db.query(CytotoxicityPlateRecord.id).filter(CytotoxicityPlateRecord.study_id == sid).all()]
     if plate_ids:
         db.query(CytotoxicityPlateVersion).filter(CytotoxicityPlateVersion.plate_record_id.in_(plate_ids)).delete(synchronize_session=False)
@@ -223,6 +226,7 @@ def reset_all_operational_data(
     docs_count = db.query(Document).count()
 
     db.query(StudyApprovalStep).delete(synchronize_session=False)
+    db.query(CytotoxicityReferenceFormRecord).delete(synchronize_session=False)
     db.query(CytotoxicityPlateVersion).delete(synchronize_session=False)
     db.query(CytotoxicityPlateRecord).delete(synchronize_session=False)
     db.query(RawReportApproval).delete(synchronize_session=False)

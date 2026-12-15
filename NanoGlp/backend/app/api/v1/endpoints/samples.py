@@ -23,7 +23,7 @@ from app.models.user import User, UserRole, has_role
 from app.config import settings
 from app.models.document import Document
 from app.services import document_ingest as di
-from app.services import acute_study, fm092, sample_service as ss
+from app.services import acute_study, fm092, sample_service as ss, sensitization_study
 from app.services.sample_tracking_xlsx import build_study_status_workbook
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
@@ -129,6 +129,41 @@ def _get_or_404(db: Session, sample_id: int) -> SampleRecord:
     return s
 
 
+from fastapi import Body
+
+
+class DigestBody(BaseModel):
+    digest: str
+
+
+def _can_verify_sample_raw_data(db: Session, sample: SampleRecord, user: User) -> bool:
+    if not has_role(user, "QA", "STUDY_DIRECTOR", "TFM", *ss.SUPER_ROLES):
+        return False
+    if getattr(user, "is_read_only", False) and not has_role(user, "QA"):
+        return False
+    study = ss.find_study(db, sample.study_code) or (
+        ss.find_study(db, sample.official_study_code) if sample.official_study_code else None
+    )
+    if study is not None:
+        from app.services.raw_data_verification import VerificationServiceError, authorize_study_access
+        try:
+            authorize_study_access(db, study, user, action="REVIEW")
+        except VerificationServiceError:
+            return False
+        return True
+    if has_role(user, *ss.SUPER_ROLES, "TFM", "QA"):
+        return True
+    return has_role(user, "STUDY_DIRECTOR") and sample_access._owns_director_assignment(db, sample, None, user.id)
+
+
+def _scoped_sample_for_verify(db: Session, sample_id: int, user: User, *, protocol_code: str):
+    """Allow authorized second-person verifiers (QA, assigned SD, TFM, Admin) even when QA is operational read-only."""
+    sample = fm092.scoped_sample(db, sample_id, user, write=False, protocol_code=protocol_code)
+    if not _can_verify_sample_raw_data(db, sample, user):
+        raise HTTPException(403, "Ham veri doğrulaması için atanmış QA, ÇY, TBY veya sistem yöneticisi yetkisi gerekir.")
+    return sample
+
+
 @router.get("/{sample_id}/acute/{form}")
 def acute_workspace(sample_id: int, form: str, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
     sample = fm092.scoped_sample(db, sample_id, user, protocol_code=acute_study.CODE)
@@ -139,7 +174,9 @@ def acute_workspace(sample_id: int, form: str, db: Session = Depends(get_db), us
         if exc.status_code != 403:
             raise
         writable = False
-    return {**acute_study.workspace(db, sample, form), "can_edit": writable,
+    can_verify = _can_verify_sample_raw_data(db, sample, user)
+    return {**acute_study.workspace(db, sample, form), "can_edit": writable, "can_verify": can_verify,
+            "current_user_id": user.id,
             "forms": [acute_study.spec(code) for code in acute_study.FORMS]}
 
 
@@ -148,6 +185,20 @@ def acute_digital(sample_id: int, form: str, payload: acute_study.DigitalInput, 
                   user: User = Depends(require_samples_access)):
     sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
     return acute_study.save_digital(db, sample, user, form, payload)
+
+
+@router.put("/{sample_id}/acute/{form}/metadata")
+def acute_metadata(sample_id: int, form: str, payload: acute_study.MetadataInput, db: Session = Depends(get_db),
+                   user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
+    return acute_study.save_metadata(db, sample, user, form, payload)
+
+
+@router.post("/{sample_id}/acute/{form}/verify")
+def acute_verify(sample_id: int, form: str, payload: acute_study.VerifyInput, db: Session = Depends(get_db),
+                 user: User = Depends(require_samples_access)):
+    sample = _scoped_sample_for_verify(db, sample_id, user, protocol_code=acute_study.CODE)
+    return acute_study.verify_observations(db, sample, user, form, payload)
 
 
 @router.post("/{sample_id}/acute/{form}/source")
@@ -175,10 +226,14 @@ def acute_image(sample_id: int, form: str, page: int, digest: str, db: Session =
 
 
 @router.post("/{sample_id}/acute/{form}/pages/{page}/read")
-def acute_ocr(sample_id: int, form: str, page: int, digest: str, db: Session = Depends(get_db),
+def acute_ocr(sample_id: int, form: str, page: int, digest: Optional[str] = None,
+              body: Optional[DigestBody] = Body(default=None), db: Session = Depends(get_db),
               user: User = Depends(require_samples_access)):
     sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=acute_study.CODE)
-    return acute_study.read_page(db, sample, user, form, page, digest)
+    eff_digest = digest or (body.digest if body else "")
+    if not eff_digest:
+        raise HTTPException(422, "Kaynak özeti (digest) gereklidir.")
+    return acute_study.read_page(db, sample, user, form, page, eff_digest)
 
 
 @router.get("/{sample_id}/fm092")
@@ -191,7 +246,140 @@ def fm092_state(sample_id: int, db: Session = Depends(get_db), user: User = Depe
         if exc.status_code != 403:
             raise
         writable = False
-    return {**fm092.workspace(db, sample), "can_edit": writable}
+    can_verify = _can_verify_sample_raw_data(db, sample, user)
+    return {
+        **fm092.workspace(db, sample),
+        "can_edit": writable,
+        "can_verify": can_verify,
+        "current_user_id": user.id,
+        "conditional_flags": sensitization_study.get_conditional_flags(db, sample),
+    }
+
+
+@router.post("/{sample_id}/fm092/verify")
+def fm092_verify(
+    sample_id: int,
+    payload: fm092.VerifyChallengeInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = _scoped_sample_for_verify(db, sample_id, user, protocol_code=sensitization_study.CODE)
+    return fm092.verify_challenge(db, sample, user, payload)
+
+
+@router.get("/{sample_id}/sensitization/{form}")
+def sens_workspace(sample_id: int, form: str, db: Session = Depends(get_db), user: User = Depends(require_samples_access)):
+    sample = fm092.scoped_sample(db, sample_id, user, protocol_code=sensitization_study.CODE)
+    try:
+        fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=sensitization_study.CODE)
+        writable = True
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        writable = False
+    can_verify = _can_verify_sample_raw_data(db, sample, user)
+    return {
+        **sensitization_study.workspace(db, sample, form),
+        "can_edit": writable,
+        "can_verify": can_verify,
+        "current_user_id": user.id,
+        "forms": [sensitization_study.spec(code) for code in sensitization_study.FORMS],
+    }
+
+
+@router.put("/{sample_id}/sensitization/{form}/digital")
+def sens_digital(
+    sample_id: int,
+    form: str,
+    payload: sensitization_study.DigitalInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=sensitization_study.CODE)
+    return sensitization_study.save_digital(db, sample, user, form, payload)
+
+
+@router.put("/{sample_id}/sensitization/{form}/metadata")
+def sens_metadata(
+    sample_id: int,
+    form: str,
+    payload: sensitization_study.MetadataInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=sensitization_study.CODE)
+    return sensitization_study.save_metadata(db, sample, user, form, payload)
+
+
+@router.post("/{sample_id}/sensitization/{form}/verify")
+def sens_verify(
+    sample_id: int,
+    form: str,
+    payload: sensitization_study.VerifyInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = _scoped_sample_for_verify(db, sample_id, user, protocol_code=sensitization_study.CODE)
+    return sensitization_study.verify_observations(db, sample, user, form, payload)
+
+
+@router.post("/{sample_id}/sensitization/{form}/source")
+def sens_upload(
+    sample_id: int,
+    form: str,
+    file: UploadFile = File(...),
+    revision: int = Form(...),
+    reason: str = Form("", max_length=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=sensitization_study.CODE)
+    content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    return sensitization_study.store_file(db, sample, user, form, file.filename, content, revision, reason)
+
+
+@router.get("/{sample_id}/sensitization/{form}/source")
+def sens_download(
+    sample_id: int,
+    form: str,
+    digest: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = fm092.scoped_sample(db, sample_id, user, protocol_code=sensitization_study.CODE)
+    record, path = sensitization_study.source_file(db, sample, form, digest)
+    return FileResponse(path, filename=record.source["name"], headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{sample_id}/sensitization/{form}/pages/{page}/image")
+def sens_image(
+    sample_id: int,
+    form: str,
+    page: int,
+    digest: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = fm092.scoped_sample(db, sample_id, user, protocol_code=sensitization_study.CODE)
+    record, path = sensitization_study.source_file(db, sample, form, digest)
+    return Response(sensitization_study.page_image(record, path, page), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{sample_id}/sensitization/{form}/pages/{page}/read")
+def sens_ocr(
+    sample_id: int,
+    form: str,
+    page: int,
+    digest: Optional[str] = None,
+    body: Optional[DigestBody] = Body(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_samples_access),
+):
+    sample = fm092.scoped_sample(db, sample_id, user, write=True, protocol_code=sensitization_study.CODE)
+    eff_digest = digest or (body.digest if body else "")
+    if not eff_digest:
+        raise HTTPException(422, "Kaynak özeti (digest) gereklidir.")
+    return sensitization_study.read_page(db, sample, user, form, page, eff_digest)
 
 
 @router.post("/{sample_id}/fm092/source")
@@ -1436,6 +1624,8 @@ def download_study_plan(
         raise pre.to_http_exception() from pre
     except UnknownProtocolError as ue:
         raise HTTPException(status_code=422, detail=str(ue)) from ue
+    except ValueError as ve:
+        raise HTTPException(status_code=409, detail=str(ve)) from ve
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", study.export_study_code)
     filename = f"GLP_Study_Plan_Draft_{safe}.docx"
     db.add(

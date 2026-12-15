@@ -3746,6 +3746,18 @@ def check_study_raw_data_and_scan_completeness(
         readiness = build_readiness_payload(study, capability="raw_data_verification")
         return False, readiness["blocking_reasons"] or [PILOT_TEMPLATE_UNAVAILABLE]
 
+    if proto.template_code == "ISO_10993_11_ACUTE":
+        from app.services.acute_docx import build_acute_report_readiness
+
+        ar = build_acute_report_readiness(db, study)
+        return bool(ar["can_generate_draft_report"]), list(ar["blocking_reasons"])
+
+    if proto.template_code == "ISO_10993_10_SENS":
+        from app.services.sensitization_docx import build_sensitization_report_readiness
+
+        sr = build_sensitization_report_readiness(db, study)
+        return bool(sr["can_generate_draft_report"]), list(sr["blocking_reasons"])
+
     prof = get_study_form_profile(study)
     all_entry_codes = prof["manual_forms"] + prof["shared_or_manual_forms"]
     reasons: list[str] = []
@@ -3812,6 +3824,101 @@ def build_study_report_readiness(
 
     proto_spec = resolve_protocol(study)
     proto_readiness = build_readiness_payload(study)
+
+    if proto_spec.template_code in ("ISO_10993_11_ACUTE", "ISO_10993_10_SENS"):
+        if proto_spec.template_code == "ISO_10993_11_ACUTE":
+            from app.services.acute_docx import build_acute_report_readiness
+
+            proto_rep = build_acute_report_readiness(db, study)
+        else:
+            from app.services.sensitization_docx import build_sensitization_report_readiness
+
+            proto_rep = build_sensitization_report_readiness(db, study)
+
+        can_draft = bool(proto_rep["can_generate_draft_report"])
+        fp = proto_rep["draft_fingerprint"]
+        latest_draft_approval = (
+            db.query(RawDraftApproval)
+            .filter(RawDraftApproval.study_id == study.id)
+            .order_by(RawDraftApproval.draft_version.desc(), RawDraftApproval.id.desc())
+            .first()
+        )
+        latest_final_release = (
+            db.query(RawReportApproval)
+            .filter(RawReportApproval.study_id == study.id)
+            .order_by(RawReportApproval.approved_at.desc(), RawReportApproval.id.desc())
+            .first()
+        )
+        customer_approval_valid = bool(
+            latest_draft_approval
+            and latest_draft_approval.customer_approved
+            and latest_draft_approval.draft_fingerprint == fp
+        )
+        blocking_list = list(proto_rep.get("blocking_reasons", []))
+        return {
+            "study_id": study.id,
+            "study_code": study.study_code,
+            "display_study_code": study.display_study_code,
+            "study_title": study.title,
+            "template_code": proto_spec.template_code,
+            "template_version": proto_spec.template_version,
+            "raw_data_mode": "DUAL_ENTRY",
+            "pilot_protocol_supported": True,
+            "protocol_readiness": proto_readiness,
+            "draft_fingerprint": fp,
+            "internal_verification_ready": can_draft,
+            "raw_data_and_scans_complete": can_draft,
+            "missing_raw_or_scan_reasons": [] if can_draft else blocking_list,
+            "can_generate_draft_report": can_draft,
+            "can_record_customer_draft_approval": can_draft and bool(proto_spec.capabilities.get("customer_draft_approval", False)),
+            "customer_approval_valid": customer_approval_valid,
+            "can_release_final_report": can_draft and customer_approval_valid and bool(proto_spec.capabilities.get("final_report_release", False)),
+            "can_approve_final_report": can_draft and customer_approval_valid and bool(proto_spec.capabilities.get("final_report_release", False)),
+            "is_early_preview": not can_draft,
+            "blocking_items": [
+                {"form_code": None, "section": None, "message": m}
+                for m in blocking_list
+            ],
+            "blocking_reasons": blocking_list,
+            "missing_fields": list(proto_rep.get("missing_fields", [])),
+            "protocol_report_readiness": proto_rep,
+            "forms": list(proto_rep.get("forms", [])),
+            "fm177": None,
+            "supporting_docs": None,
+            "fields": list(proto_rep.get("traceability", [])),
+            "latest_draft_approval": (
+                {
+                    "id": latest_draft_approval.id,
+                    "draft_version": latest_draft_approval.draft_version,
+                    "draft_fingerprint": latest_draft_approval.draft_fingerprint,
+                    "matches_current_draft": latest_draft_approval.draft_fingerprint == fp,
+                    "customer_approved": latest_draft_approval.customer_approved,
+                    "customer_approver_name": latest_draft_approval.customer_approver_name,
+                    "customer_approval_ref": latest_draft_approval.customer_approval_ref,
+                    "customer_approved_at": (
+                        latest_draft_approval.customer_approved_at.isoformat()
+                        if latest_draft_approval.customer_approved_at
+                        else None
+                    ),
+                    "recorded_by_name": latest_draft_approval.recorded_by_name,
+                }
+                if latest_draft_approval
+                else None
+            ),
+            "latest_final_approval": (
+                {
+                    "id": latest_final_release.id,
+                    "draft_approval_id": latest_final_release.draft_approval_id,
+                    "draft_version": latest_final_release.draft_version,
+                    "approved_by_name": latest_final_release.approved_by_name,
+                    "approved_by_role": latest_final_release.approved_by_role,
+                    "approved_at": latest_final_release.approved_at.isoformat() if latest_final_release.approved_at else None,
+                    "reason": latest_final_release.reason,
+                }
+                if latest_final_release
+                else None
+            ),
+        }
 
     forms_summary: list[dict[str, Any]] = []
     all_trace_fields: list[dict[str, Any]] = []

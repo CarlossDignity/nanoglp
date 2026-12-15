@@ -43,7 +43,7 @@ import AcuteStudyForms from './AcuteStudyForms';
 import SensitizationSourceCheck from './SensitizationSourceCheck';
 import { usePreferences } from '../state/PreferencesContext';
 import StudyApprovalsPanel from './StudyApprovalsPanel';
-import { getLifecycleBadge, hasProtocolCapability } from '../utils/protocolReadiness';
+import { getActionAvailabilityList, getLifecycleBadge, hasProtocolCapability } from '../utils/protocolReadiness';
 
 const STATUS_STYLE = {
   Planlandı: 'bg-[#F9FAFB] text-[#475467] border-[#EAECF0]',
@@ -521,8 +521,10 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
   const lifecycleBadge = getLifecycleBadge(readiness || study);
   const protocolCode = readiness?.template_code || study.template_code;
   const acute = protocolCode === 'ISO_10993_11_ACUTE';
-  const hasSourceForms = acute || protocolCode === 'ISO_10993_10_SENS';
-  const sourceView = hasSourceForms && (activeView === 'ham_veriler' || (acute && activeView === 'belgeler'));
+  const sens = protocolCode === 'ISO_10993_10_SENS';
+  const hasSourceForms = acute || sens;
+  const sourceView = hasSourceForms && (activeView === 'ham_veriler' || activeView === 'belgeler');
+  const actionList = getActionAvailabilityList(readiness);
   const isCyto = Boolean(readiness?.capabilities?.cytotoxicity_mtt_workspace);
   const hasSdIcWorkspace = hasProtocolCapability(readiness, 'sd_ic_workspace', true);
   const hasApprovalsWorkflow = hasProtocolCapability(readiness, 'uses_study_approval_workflow', true);
@@ -577,14 +579,14 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
               >
                 Ham Veriler
               </button>
-              {acute && (
+              {hasSourceForms && (
                 <button type="button" data-testid="study-tab-documents" onClick={() => setActiveView('belgeler')}
                   aria-pressed={activeView === 'belgeler'}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold ${activeView === 'belgeler' ? 'bg-white shadow-xs' : 'text-[#475467]'}`}>
                   {t('Çalışma Belgeleri', 'Study Documents')}
                 </button>
               )}
-              {canReview && !pilotProtocolUnavailable && (
+              {canReview && !hasSourceForms && !pilotProtocolUnavailable && (
                 <button
                   type="button"
                   data-testid="study-tab-inceleme"
@@ -668,12 +670,19 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
           {sourceView && overview && (overview.linked_sample_id ? (
             acute ? <>
               <div hidden={activeView !== 'ham_veriler'}>
-                <AcuteStudyForms key={'raw-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} t={t} />
+                <AcuteStudyForms key={'raw-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} t={t} onUpdated={loadAll} />
               </div>
               <div hidden={activeView !== 'belgeler'}>
-                <AcuteStudyForms key={'docs-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} documents t={t} />
+                <AcuteStudyForms key={'docs-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} documents t={t} onUpdated={loadAll} />
               </div>
-            </> : <SensitizationSourceCheck key={overview.linked_sample_id} sampleId={overview.linked_sample_id} t={t} />
+            </> : <>
+              <div hidden={activeView !== 'ham_veriler'}>
+                <SensitizationSourceCheck key={'raw-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} t={t} onUpdated={loadAll} />
+              </div>
+              <div hidden={activeView !== 'belgeler'}>
+                <SensitizationSourceCheck key={'docs-' + overview.linked_sample_id} sampleId={overview.linked_sample_id} documents t={t} onUpdated={loadAll} />
+              </div>
+            </>
           ) : <p role="status">{t('Bu çalışmaya bağlı numune takip kaydı bulunamadı.', 'No linked sample tracking record was found for this study.')}</p>)}
 
           {pilotProtocolUnavailable && !sourceView && (
@@ -697,6 +706,23 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                   </span>
                 )}
               </div>
+              {actionList.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {actionList.map((act) => (
+                    <span
+                      key={act.key}
+                      title={act.reason}
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        act.available
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border-amber-300 bg-white text-[#93370D]'
+                      }`}
+                    >
+                      {act.label}: {act.statusLabel}
+                    </span>
+                  ))}
+                </div>
+              )}
               {readiness?.blocking_reasons?.length > 0 && (
                 <ul className="list-disc pl-5 space-y-1 text-[#7A2E0E]">
                   {readiness.blocking_reasons.map((reason, idx) => (
@@ -1516,20 +1542,27 @@ export default function StudyRawDataModal({ study, initialView = 'ham_veriler', 
                     disabled={!canExportDraftWord || !overview.raw_data_and_scans_complete || Boolean(busy)}
                     title={
                       !canExportDraftWord
-                        ? 'Bu test şablonu için resmî Word taslak rapor üretimi teyit beklediği için kapalıdır.'
+                        ? readiness?.action_availability?.draft_report_docx?.reason || 'Bu test şablonu için resmî Word taslak rapor üretimi teyit beklediği için kapalıdır.'
                         : overview.raw_data_and_scans_complete
                         ? 'Taslak Rapor İndir (.docx)'
-                        : 'Eksik ham veri veya yüklenmemiş tarama (PDF) varken taslak rapor alınamaz.'
+                        : (overview.missing_raw_or_scan_reasons?.[0] || 'Eksik ham veri veya doğrulanmamış kayıt nedeniyle taslak rapor alınamaz.')
                     }
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
                       canExportDraftWord && overview.raw_data_and_scans_complete
                         ? 'border border-[#D0D5DD] bg-white text-[#344054] hover:bg-[#F9FAFB]'
-                        : 'border border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] opacity-70 cursor-not-allowed'
+                        : 'border border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] opacity-80 cursor-not-allowed'
                     }`}
                   >
                     {canExportDraftWord && overview.raw_data_and_scans_complete ? <FileDown className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
                     Taslak Rapor İndir (.docx)
                   </button>
+                  {(!canExportDraftWord || !overview.raw_data_and_scans_complete) && (
+                    <span className="text-[11px] font-medium text-[#B54708] max-w-xs">
+                      {!canExportDraftWord
+                        ? (readiness?.action_availability?.draft_report_docx?.reason || 'Taslak rapor şablonu teyit bekliyor.')
+                        : (overview.missing_raw_or_scan_reasons?.[0] || 'Doğrulanmış ham veri bekleniyor.')}
+                    </span>
+                  )}
                   {canManageReport && (
                     <>
                       <button

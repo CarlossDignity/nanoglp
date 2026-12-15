@@ -2073,6 +2073,32 @@ export default function SampleTracking() {
                             )
                           }
                         />
+                        {detail.document_conflicts?.length > 0 && (
+                          <div
+                            data-testid="sample-document-conflicts"
+                            className="col-span-full rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5"
+                          >
+                            <div className="font-semibold text-amber-900">
+                              {t('Yüklenen Belgeler Arasında Çelişen Bilgiler', 'Conflicting Values Across Uploaded Documents')} ({detail.document_conflicts.length})
+                            </div>
+                            <ul className="space-y-1">
+                              {detail.document_conflicts.map((conf) => (
+                                <li key={conf.field} className="rounded border border-amber-200 bg-white px-2.5 py-1.5">
+                                  <span className="font-semibold">{conf.label}:</span>{' '}
+                                  {(conf.values || []).map((v, vi) => (
+                                    <span key={vi} className="inline-block mr-2">
+                                      <strong>{v.value}</strong>{' '}
+                                      <span className="text-slate-500">
+                                        ({v.source_doc}{v.source_page ? `, s.${v.source_page}` : ''})
+                                      </span>
+                                      {vi < conf.values.length - 1 ? ' ↔' : ''}
+                                    </span>
+                                  ))}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </dl>
                       {!detail.request_only && !detail.study?.id && detail.protocol_readiness?.template_code === 'ISO_10993_11_ACUTE' && (
                         <AcuteStudyForms key={detail.id} sampleId={detail.id} documents t={t} />

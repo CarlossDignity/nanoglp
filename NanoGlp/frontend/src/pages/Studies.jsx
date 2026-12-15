@@ -32,6 +32,7 @@ import { usePreferences } from '../state/PreferencesContext';
 import StudyRawDataModal from '../components/StudyRawDataModal';
 import { fmtMinutes, fmtTime, todayISO, ROLE_SHORT } from '../utils/format';
 import {
+  getActionAvailabilityList,
   getLifecycleBadge,
   getProtocolCode,
   getProtocolVersion,
@@ -327,6 +328,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
           const canPlanDocx = hasProtocolCapability(readiness, 'study_plan_docx', true);
           const canReportDocx = hasProtocolCapability(readiness, 'draft_report_docx', true);
           const isNonProd = Boolean(readiness && readiness.lifecycle_status !== 'PRODUCTION');
+          const actionAvailability = getActionAvailabilityList(readiness);
           return (
           <div key={study.id} data-testid={`study-card-${study.display_study_code || study.study_code}`} className="bg-white border border-slate-200 rounded-lg p-5 shadow-xs space-y-3">
             <div className="flex items-start justify-between gap-2">
@@ -364,6 +366,23 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                   <span>{lifecycleBadge.label}</span>
                   <span className="font-mono text-[10px]">{readiness.readiness_status}</span>
                 </div>
+                {actionAvailability.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {actionAvailability.map((act) => (
+                      <span
+                        key={act.key}
+                        title={act.reason}
+                        className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                          act.available
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-amber-200 bg-white text-amber-900'
+                        }`}
+                      >
+                        {act.label}: {act.statusLabel}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {readiness.blocking_reasons?.[0] && (
                   <p className="leading-snug">{readiness.blocking_reasons[0]}</p>
                 )}
@@ -454,6 +473,11 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 )}
                 <span>Study Plan Taslağı İndir (.docx)</span>
               </button>
+              {!canPlanDocx && readiness?.action_availability?.study_plan_docx?.reason && (
+                <p className="text-[11px] text-amber-800 px-1">
+                  Plan (.docx) kapalı: {readiness.action_availability.study_plan_docx.reason}
+                </p>
+              )}
               {planErrors[study.id] && (
                 <p className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
                   {planErrors[study.id]}
@@ -518,7 +542,7 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 disabled={reportDownloads[study.id]?.pending || !canReportDocx}
                 title={
                   !canReportDocx
-                    ? 'Bu test şablonu için resmî Word rapor üretimi henüz açılmamıştır.'
+                    ? (readiness?.action_availability?.draft_report_docx?.reason || 'Bu test şablonu için resmî Word rapor üretimi henüz açılmamıştır.')
                     : 'Study Report İndir (.docx)'
                 }
                 onClick={async () => {
@@ -547,6 +571,11 @@ export default function Studies({ studies = [], personnel = [], onRefresh }) {
                 )}
                 <span>Study Report İndir (.docx)</span>
               </button>
+              {!canReportDocx && (
+                <p className="text-[11px] text-amber-800 px-1">
+                  Taslak rapor kapalı: {readiness?.action_availability?.draft_report_docx?.reason || readiness?.blocking_reasons?.[0] || 'Temiz Word şablonu teyit bekliyor.'}
+                </p>
+              )}
               {reportDownloads[study.id]?.error && (
                 <p role="alert" className="rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
                   {reportDownloads[study.id].error}

@@ -19,14 +19,24 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
 import math
+from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
 
+import pymupdf
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.audit_log import AuditLog
-from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityPlateVersion
+from app.models.cytotoxicity import (
+    CytotoxicityPlateRecord,
+    CytotoxicityPlateVersion,
+    CytotoxicityReferenceFormRecord,
+)
+from app.utils.file_security import validate_and_sanitize_upload
 from app.models.raw_data_verification import RawManualEntry, RawManualEntryVersion
 from app.models.study import Study
 from app.models.user import User
@@ -70,15 +80,162 @@ GROUP_LABELS: Dict[str, str] = {
     "BLANK_BOTTOM": "Blank Alt Kenar",
 }
 
-CYTO_REFERENCE_FORMS_PENDING: Tuple[Dict[str, str], ...] = (
-    {"form_code": "FM235", "label": "FM.235 — Ekstrakt Hazırlama Kaydı", "status": "PENDING_CONFIRMATION", "note": "Zorunluluk ve rapor akışı teyit bekliyor."},
-    {"form_code": "FM237", "label": "FM.237 — Hücre Kültürü Çalışma Kaydı", "status": "PENDING_CONFIRMATION", "note": "Hücre pasaj/sayım alan eşlemesi teyit bekliyor."},
-    {"form_code": "FM240", "label": "FM.240 — Numune ve Ekstrakt Görünüm Kaydı", "status": "PENDING_CONFIRMATION", "note": "Polar/Apolar görünüm & test edilen kısım ayrımı teyit bekliyor."},
-    {"form_code": "FM241", "label": "FM.241 — 96 Kuyucuklu Plak Ekim / Uygulama Kaydı", "status": "PENDING_CONFIRMATION", "note": "Zaman damgası ve dilüsyon bağlantısı teyit bekliyor."},
-    {"form_code": "FM242", "label": "FM.242 — Pozitif / Negatif Kontrol Kaydı", "status": "PENDING_CONFIRMATION", "note": "Kontrol lot ve hazırlık alanları teyit bekliyor."},
-    {"form_code": "FM243", "label": "FM.243 — Mikroskobik Değerlendirme Kaydı", "status": "PENDING_CONFIRMATION", "note": "Morfoloji rapor metni kaynağı teyit bekliyor; FM.243 'Uygun' kaydından otomatik metin üretilmez."},
-    {"form_code": "FM088", "label": "FM.088 — Çevresel İzleme / Sterilite Kaydı", "status": "PENDING_CONFIRMATION", "note": "Çevresel izleme kapanış kuralı teyit bekliyor."},
-    {"form_code": "FM027", "label": "FM.027 — Cihaz / Ortam Sıcaklık Günlüğü", "status": "PENDING_CONFIRMATION", "note": "Hangi cihaz ve tarih aralığının bağlayıcı olduğu teyit bekliyor."},
+CYTO_REFERENCE_FORM_SPECS: Tuple[Dict[str, Any], ...] = (
+    {
+        "form_code": "FM235",
+        "short_name": "FM.235",
+        "label": "FM.235 — Besiyeri Hazırlama Kayıt Formu",
+        "storage_mode": "MAPPED_FORM",
+        "status": "MAPPED_ACTIVE",
+        "report_sections": ["7.2 Growth Conditions (Besiyeri ve Büyüme Koşulları)"],
+        "stage_impact": "Hücre kültürü besiyeri izlenebilirliği; eksikken Taslak Rapor Bölüm 7.2 eksik alan uyarısı gösterir.",
+        "open_question": "FM.235 eksikken taslak rapor üretimi yalnızca uyarı mı vermeli yoksa taslak rapor üretimini engellemeli mi? (ÇY/QA)",
+        "note": "Bölüm 7.2 büyüme koşullarını besler. Dijital alanlar girilebilir ve taranmış PDF eklenebilir.",
+        "digital_fields_schema": [
+            {"key": "media_name", "label": "Besiyeri adı (örn. MEM / DMEM + %10 FBS)"},
+            {"key": "prep_date", "label": "Hazırlama tarihi"},
+            {"key": "lot_or_batch", "label": "Lot / Seri no"},
+            {"key": "sterility_check", "label": "Sterilite / görsel kontrol"},
+            {"key": "prepared_by", "label": "Hazırlayan personel"},
+        ],
+    },
+    {
+        "form_code": "FM237",
+        "short_name": "FM.237",
+        "label": "FM.237 — Hücre Pasaj İşlemleri Formu",
+        "storage_mode": "MAPPED_FORM",
+        "status": "MAPPED_ACTIVE",
+        "report_sections": ["7.2 Test System (Hücre Hattı / Katalog / Lot)", "8.2 Hücre Kültürü ve Pasaj Hazırlığı"],
+        "stage_impact": "Hücre ekimi ve pasaj izlenebilirliği; eksikken Bölüm 7.2 ve 8.2 eksik kalır.",
+        "open_question": None,
+        "note": "Bölüm 7.2 (hücre hattı, katalog/lot no) ve Bölüm 8.2 (pasaj sayısı, ekim yoğunluğu) alanlarını besler.",
+        "digital_fields_schema": [
+            {"key": "cell_line", "label": "Hücre hattı (örn. L929)"},
+            {"key": "catalog_no", "label": "Katalog no"},
+            {"key": "lot_no", "label": "Lot no"},
+            {"key": "passage_no", "label": "Pasaj sayısı"},
+            {"key": "seeding_density", "label": "Ekim yoğunluğu (hücre/mL)"},
+            {"key": "passage_date", "label": "Pasaj / ekim tarihi"},
+        ],
+    },
+    {
+        "form_code": "FM240",
+        "short_name": "FM.240",
+        "label": "FM.240 — Ekstraksiyon Formu (Numune ve Koşul Hazırlığı)",
+        "storage_mode": "MAPPED_FORM",
+        "status": "MAPPED_ACTIVE",
+        "report_sections": ["6.1 Test Item", "8.1 Ekstraksiyon Koşulları ve Görünüm", "8.5 Çevresel Kontrol (PCA/DRBC)"],
+        "stage_impact": "Numune ekstraksiyon oranı ve ekstrakt görünüm kaydı; eksikken Bölüm 8.1 ve 8.5 eksik kalır.",
+        "open_question": None,
+        "note": "Ekstraksiyon oranı, polar/apolar görünüm (renk/berraklık/partikül) ve PCA/DRBC ortam kontrolünü besler.",
+        "digital_fields_schema": [
+            {"key": "extraction_ratio", "label": "Ekstraksiyon oranı (örn. 3 cm²/mL veya 0.2 g/mL)"},
+            {"key": "tested_part", "label": "Test edilen kısım"},
+            {"key": "polar_appearance", "label": "Polar ekstrakt görünümü (renk/berraklık/partikül)"},
+            {"key": "apolar_appearance", "label": "Apolar ekstrakt görünümü (renk/berraklık/partikül)"},
+            {"key": "env_pca_drbc", "label": "Çevresel izleme (PCA / DRBC sonucu)"},
+        ],
+    },
+    {
+        "form_code": "FM241",
+        "short_name": "FM.241",
+        "label": "FM.241 — Ekstraksiyon Formu (Süre, Dilüsyon ve Kontroller)",
+        "storage_mode": "MAPPED_FORM",
+        "status": "MAPPED_ACTIVE",
+        "report_sections": ["1 & 8.1 Gerçekleşen Ekstraksiyon Süresi", "6.3 Pozitif / Negatif Kontroller", "8.3 Dilüsyon Serisi"],
+        "stage_impact": "Gerçekleşen süre, kontrol maddeleri ve dilüsyon izlenebilirliği; eksikken Bölüm 6.3, 8.1 ve 8.3 eksik kalır.",
+        "open_question": None,
+        "note": "Gerçekleşen ekstraksiyon süresi, pozitif/negatif kontrol lot ve oranları ile dilüsyon serisini besler.",
+        "digital_fields_schema": [
+            {"key": "actual_extraction_duration", "label": "Gerçekleşen ekstraksiyon süresi (örn. 72s / 24s)"},
+            {"key": "extraction_temp_c", "label": "Ekstraksiyon sıcaklığı (°C)"},
+            {"key": "positive_control_desc", "label": "Pozitif kontrol (madde / lot / oran)"},
+            {"key": "negative_control_desc", "label": "Negatif kontrol (madde / lot / oran)"},
+            {"key": "dilutions_prepared", "label": "Hazırlanan dilüsyonlar (örn. %100, %50, %25, %12.5)"},
+        ],
+    },
+    {
+        "form_code": "FM242",
+        "short_name": "FM.242",
+        "label": "FM.242 — Plakaya Aktarım Formu",
+        "storage_mode": "MAPPED_FORM",
+        "status": "MAPPED_ACTIVE",
+        "report_sections": ["8.3 Plakaya Aktarım ve İnkübasyon", "8.5 Çevresel Kontrol (PCA/DRBC)"],
+        "stage_impact": "96 kuyucuklu plakaya aktarım ve 24s inkübasyon kaydı; eksikken Bölüm 8.3 ve 8.5 eksik kalır.",
+        "open_question": None,
+        "note": "Plakaya aktarım tarihi, inkübasyon koşulları ve çevresel PCA/DRBC kontrolünü besler.",
+        "digital_fields_schema": [
+            {"key": "transfer_date", "label": "Plakaya aktarım tarihi"},
+            {"key": "incubation_duration", "label": "İnkübasyon süresi (örn. 24 saat)"},
+            {"key": "incubation_conditions", "label": "İnkübasyon koşulu (örn. 37±1°C, %5 CO₂)"},
+            {"key": "env_pca_drbc", "label": "Çevresel izleme (PCA / DRBC sonucu)"},
+        ],
+    },
+    {
+        "form_code": "FM243",
+        "short_name": "FM.243",
+        "label": "FM.243 — MTT Aşaması Formu",
+        "storage_mode": "MAPPED_FORM",
+        "status": "MAPPED_WITH_OPEN_MORPHOLOGY",
+        "report_sections": ["8.4 MTT Boyama ve Okuma", "8.5 Çevresel Kontrol (PCA/DRBC)"],
+        "stage_impact": "MTT işlem ve okuma dalga boyu kaydı. UYARI: FM.243 üzerindeki 'Uygun' işareti ayrıntılı Bölüm 11.1 morfoloji rapor metni üretmez.",
+        "open_question": "FM.243'te yalnızca 'Uygun' işareti vardır; Bölüm 11.1 ayrıntılı morfoloji rapor metninin hangi form/alandan geleceği ÇY/QA teyidi bekliyor.",
+        "note": "Bölüm 8.4 (MTT 2s, izopropanol, 570/630 nm) ve 8.5'i besler; 'Uygun' işaretinden morfoloji metni üretilmez.",
+        "digital_fields_schema": [
+            {"key": "mtt_date", "label": "MTT aşaması tarihi"},
+            {"key": "mtt_incubation_hours", "label": "MTT inkübasyon süresi (örn. 2 saat)"},
+            {"key": "solvent_used", "label": "Çözücü (örn. İzopropanol)"},
+            {"key": "wavelengths_nm", "label": "Ölçüm dalga boyları (örn. 570 nm / 630 nm)"},
+            {"key": "microscopic_check", "label": "Mikroskobik ön kontrol (Uygun / Not — rapor metni üretmez)"},
+            {"key": "env_pca_drbc", "label": "Çevresel izleme (PCA / DRBC sonucu)"},
+        ],
+    },
+    {
+        "form_code": "FM088",
+        "short_name": "FM.088",
+        "label": "FM.088 — Çalışmada Kullanılan SOP ve Cihaz Listeleri",
+        "storage_mode": "ARCHIVE_SUPPORTING",
+        "status": "ARCHIVE_SUPPORTING",
+        "report_sections": ["Doğrudan rapor tablosuna gitmez (Arşiv / Destekleyici GLP Belgesi — SOP Listesi + Cihaz Listesi)"],
+        "stage_impact": "Yalnızca belge/arşiv kaydı olarak saklanır; doğrudan rapor bölümü beslemez.",
+        "open_question": "FM.088 (SOP Listesi ve Cihaz Listesi) eksikken taslak rapor çıkarılabilir mi, yoksa yalnızca çalışma kapanışı mı engellenmeli? (QA / TFM)",
+        "note": "SOP Listesi ve Cihaz Listesi belgeleri destekleyici GLP arşiv kaydı olarak saklanır.",
+        "digital_fields_schema": [
+            {"key": "sop_list_ref", "label": "SOP Listesi belge / revizyon notu"},
+            {"key": "device_list_ref", "label": "Cihaz Listesi belge / kalibrasyon notu"},
+        ],
+    },
+    {
+        "form_code": "FM027",
+        "short_name": "FM.027",
+        "label": "FM.027 — Cihaz / Ortam Sıcaklık ve Nem İzleme Formu",
+        "storage_mode": "ARCHIVE_SUPPORTING",
+        "status": "ARCHIVE_SUPPORTING",
+        "report_sections": ["Arşiv / Destekleyici Kayıt (Opsiyonel özet: Bölüm 6.1 saklama koşulu & Bölüm 7.2 cihaz uygunluğu)"],
+        "stage_impact": "Çok sayfalı cihaz/ortam sıcaklık-nem kayıtları arşiv belgesi olarak saklanır; doğrudan ham veri tablosuna aktarılmaz.",
+        "open_question": "FM.027 kapsamında hangi cihaz günlüklerinin (CO₂ inkübatör, buzdolabı, -20°C, ortam) çalışma kapanışında zorunlu olacağı QA/Laboratuvar teyidi bekliyor.",
+        "note": "Cihaz/ortam sıcaklık ve nem izleme kayıtları arşiv belgesi olarak saklanır; özet not girilebilir.",
+        "digital_fields_schema": [
+            {"key": "monitored_devices", "label": "İzlenen cihazlar (inkübatör, buzdolabı, derin dondurucu, ortam)"},
+            {"key": "storage_temp_range", "label": "Saklama sıcaklık aralığı özeti"},
+            {"key": "compliance_status", "label": "Limit uygunluğu (Uygun / Sapma var)"},
+        ],
+    },
+)
+
+CYTO_REFERENCE_FORM_BY_CODE: Dict[str, Dict[str, Any]] = {
+    spec["form_code"]: spec for spec in CYTO_REFERENCE_FORM_SPECS
+}
+
+CYTO_REFERENCE_FORMS_PENDING: Tuple[Dict[str, str], ...] = tuple(
+    {
+        "form_code": spec["form_code"],
+        "label": spec["label"],
+        "status": spec["status"],
+        "storage_mode": spec["storage_mode"],
+        "note": spec["note"],
+    }
+    for spec in CYTO_REFERENCE_FORM_SPECS
 )
 
 
@@ -689,6 +846,200 @@ def save_plate_record(
     return build_cytotoxicity_workspace(db, study)
 
 
+def _normalize_ref_form_code(form_code: str) -> str:
+    norm = re.sub(r"[^A-Z0-9]", "", str(form_code or "").upper())
+    if norm not in CYTO_REFERENCE_FORM_BY_CODE:
+        raise ValueError(f"Tanımlı sitotoksisite referans formu değil: '{form_code}'.")
+    return norm
+
+
+def _serialize_reference_forms(db: Session, study: Study) -> List[Dict[str, Any]]:
+    stored = {
+        r.form_code: r
+        for r in db.query(CytotoxicityReferenceFormRecord)
+        .filter(CytotoxicityReferenceFormRecord.study_id == study.id)
+        .all()
+    }
+    out: List[Dict[str, Any]] = []
+    for spec in CYTO_REFERENCE_FORM_SPECS:
+        rec = stored.get(spec["form_code"])
+        src = rec.source_json if (rec and isinstance(rec.source_json, dict)) else None
+        fields = dict(rec.fields_json or {}) if (rec and isinstance(rec.fields_json, dict)) else {}
+        filled_count = sum(1 for v in fields.values() if str(v or "").strip())
+        out.append({
+            **spec,
+            "revision": rec.revision if rec else 0,
+            "fields": fields,
+            "filled_field_count": filled_count,
+            "source": {k: v for k, v in src.items() if k != "file"} if src else None,
+            "updated_by_name": rec.updated_by_name if rec else None,
+            "updated_at": rec.updated_at.isoformat() if (rec and rec.updated_at) else None,
+        })
+    return out
+
+
+def save_reference_form(
+    db: Session,
+    study: Study,
+    user: User,
+    *,
+    form_code: str,
+    fields: Dict[str, Any],
+    revision: int = 0,
+    reason: str = "",
+) -> Dict[str, Any]:
+    require_protocol_capability(study, "cytotoxicity_mtt_workspace", action_label="Sitotoksisite referans form kaydı", status_code=409)
+    norm = _normalize_ref_form_code(form_code)
+    spec = CYTO_REFERENCE_FORM_BY_CODE[norm]
+    allowed_keys = {f["key"] for f in spec["digital_fields_schema"]}
+    cleaned: Dict[str, str] = {}
+    for k, v in (fields or {}).items():
+        if k in allowed_keys:
+            cleaned[k] = str(v or "").strip()
+
+    rec = (
+        db.query(CytotoxicityReferenceFormRecord)
+        .filter(CytotoxicityReferenceFormRecord.study_id == study.id, CytotoxicityReferenceFormRecord.form_code == norm)
+        .first()
+    )
+    current_rev = rec.revision if rec else 0
+    if revision != current_rev:
+        raise ValueError("Referans form başka bir işlemde güncellendi. Sayfayı yenileyip tekrar deneyin.")
+    before = dict(rec.fields_json or {}) if rec else {}
+    if rec and before and cleaned != before and not (reason or "").strip():
+        raise ValueError("Mevcut referans form alanlarını güncellemek için düzeltme gerekçesi girin.")
+
+    if rec is None:
+        rec = CytotoxicityReferenceFormRecord(
+            study_id=study.id,
+            form_code=norm,
+            revision=1,
+            fields_json=cleaned,
+            updated_by_id=user.id,
+            updated_by_name=user.full_name,
+        )
+        db.add(rec)
+    else:
+        rec.fields_json = cleaned
+        rec.updated_by_id = user.id
+        rec.updated_by_name = user.full_name
+        rec.updated_at = datetime.utcnow()
+    db.flush()
+
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            user_email=user.email,
+            entity_name="CytotoxicityReferenceFormRecord",
+            entity_id=study.id,
+            action="CYTO_REF_FORM_SAVE",
+            old_values={"form_code": norm, "fields": before},
+            new_values={"form_code": norm, "revision": rec.revision, "fields": cleaned},
+            reason=(reason or "").strip() or f"{user.full_name}: {spec['short_name']} kaydedildi.",
+        )
+    )
+    db.commit()
+    return build_cytotoxicity_workspace(db, study)
+
+
+def upload_reference_form_source(
+    db: Session,
+    study: Study,
+    user: User,
+    *,
+    form_code: str,
+    filename: str,
+    content: bytes,
+    revision: int = 0,
+    reason: str = "",
+) -> Dict[str, Any]:
+    require_protocol_capability(study, "cytotoxicity_mtt_workspace", action_label="Sitotoksisite referans belge yükleme", status_code=409)
+    norm = _normalize_ref_form_code(form_code)
+    spec = CYTO_REFERENCE_FORM_BY_CODE[norm]
+    clean_name, ext = validate_and_sanitize_upload(filename, content, {"pdf"}, settings.MAX_UPLOAD_MB)
+    digest = hashlib.sha256(content).hexdigest()
+    try:
+        with pymupdf.open(stream=content, filetype="pdf") as pdf:
+            if pdf.needs_pass or not 1 <= len(pdf) <= 200:
+                raise ValueError("Okunabilir, en fazla 200 sayfalık bir PDF seçin.")
+            page_count = len(pdf)
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+
+    rec = (
+        db.query(CytotoxicityReferenceFormRecord)
+        .filter(CytotoxicityReferenceFormRecord.study_id == study.id, CytotoxicityReferenceFormRecord.form_code == norm)
+        .first()
+    )
+    if rec and rec.source_json and rec.source_json.get("digest") == digest:
+        return build_cytotoxicity_workspace(db, study)
+    current_rev = rec.revision if rec else 0
+    if revision != current_rev:
+        raise ValueError("Referans form başka bir işlemde güncellendi. Sayfayı yenileyin.")
+    if rec and rec.source_json and not (reason or "").strip():
+        raise ValueError("Mevcut kaynak PDF'i değiştirmek için gerekçe girin.")
+
+    dest_dir = Path(settings.UPLOAD_DIR) / "cytotoxicity_ref"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid4().hex}.{ext}"
+    dest_path = dest_dir / stored_name
+    try:
+        dest_path.write_bytes(content)
+        old_source = rec.source_json if rec else None
+        if rec is None:
+            rec = CytotoxicityReferenceFormRecord(
+                study_id=study.id,
+                form_code=norm,
+                revision=1,
+                fields_json={},
+                source_json={"file": stored_name, "name": clean_name, "digest": digest, "count": page_count},
+                updated_by_id=user.id,
+                updated_by_name=user.full_name,
+            )
+            db.add(rec)
+        else:
+            rec.source_json = {"file": stored_name, "name": clean_name, "digest": digest, "count": page_count}
+            rec.updated_by_id = user.id
+            rec.updated_by_name = user.full_name
+            rec.updated_at = datetime.utcnow()
+        db.flush()
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                user_email=user.email,
+                entity_name="CytotoxicityReferenceFormRecord",
+                entity_id=study.id,
+                action="CYTO_REF_FORM_SOURCE",
+                old_values={"form_code": norm, "source": old_source},
+                new_values={"form_code": norm, "revision": rec.revision, "source": rec.source_json},
+                reason=(reason or "").strip() or f"{user.full_name}: {spec['short_name']} PDF yüklendi.",
+            )
+        )
+        db.commit()
+    except Exception:
+        dest_path.unlink(missing_ok=True)
+        raise
+    return build_cytotoxicity_workspace(db, study)
+
+
+def get_reference_form_source(db: Session, study: Study, form_code: str, digest: str) -> Tuple[Dict[str, Any], Path]:
+    require_protocol_capability(study, "cytotoxicity_mtt_workspace", action_label="Sitotoksisite referans belge indirme", status_code=409)
+    norm = _normalize_ref_form_code(form_code)
+    rec = (
+        db.query(CytotoxicityReferenceFormRecord)
+        .filter(CytotoxicityReferenceFormRecord.study_id == study.id, CytotoxicityReferenceFormRecord.form_code == norm)
+        .first()
+    )
+    if not rec or not rec.source_json:
+        raise FileNotFoundError("Referans form kaynağı yüklenmemiş.")
+    if rec.source_json.get("digest") != digest:
+        raise ValueError("Kaynak PDF değişti. Ekranı yenileyin.")
+    path = Path(settings.UPLOAD_DIR) / "cytotoxicity_ref" / rec.source_json["file"]
+    if not path.is_file():
+        raise FileNotFoundError("Kaynak PDF depolama alanında bulunamadı.")
+    return rec.source_json, path
+
+
 def build_cytotoxicity_workspace(db: Session, study: Study) -> Dict[str, Any]:
     require_protocol_capability(study, "cytotoxicity_mtt_workspace", action_label="Sitotoksisite çalışma alanı", status_code=409)
     records = (
@@ -700,6 +1051,7 @@ def build_cytotoxicity_workspace(db: Session, study: Study) -> Dict[str, Any]:
     for rec in records:
         by_phase[rec.solvent_phase] = _serialize_plate(rec)
 
+    ref_forms = _serialize_reference_forms(db, study)
     return {
         "study_id": study.id,
         "study_code": study.display_study_code,
@@ -710,7 +1062,13 @@ def build_cytotoxicity_workspace(db: Session, study: Study) -> Dict[str, Any]:
             {"key": k, "label": GROUP_LABELS[k]} for k in ALL_CANONICAL_GROUPS
         ],
         "plates": by_phase,
+        "reference_forms": ref_forms,
         "reference_forms_pending_confirmation": [dict(x) for x in CYTO_REFERENCE_FORMS_PENDING],
+        "open_decisions": [
+            {"form_code": rf["form_code"], "label": rf["short_name"], "question": rf["open_question"]}
+            for rf in ref_forms
+            if rf.get("open_question")
+        ],
         "morphology_policy": {
             "status": "PENDING_CONFIRMATION",
             "note": "Mikroskobik morfoloji rapor metni kaynağı teyit bekliyor; FM.243 'Uygun' kaydından otomatik metin üretilmez.",
@@ -787,5 +1145,6 @@ def build_cytotoxicity_report_data(db: Session, study: Study) -> Dict[str, Any]:
             "apolar_manual_note": plates["APOLAR"].morphology_note if "APOLAR" in plates else None,
             "note": "Rapor morfoloji metni kaynağı teyit bekliyor; FM.243 'Uygun' kaydından otomatik cümle üretilmez.",
         },
+        "reference_forms": _serialize_reference_forms(db, study),
         "reference_forms_pending_confirmation": [dict(x) for x in CYTO_REFERENCE_FORMS_PENDING],
     }

@@ -587,6 +587,79 @@ class CytotoxicityMttTests(unittest.TestCase):
         row_25_v2 = next(r for r in ws_v2["rows"] if r["page_key"] == "FM245-APOLAR" and r["row_key"] == "TEST_25")
         self.assertEqual(row_25_v2["manual_entry"]["entry_status"], "CORRECTED")
 
+    def test_09_reference_forms_8_forms_mapping_digital_pdf_and_non_fabricated_morphology(self):
+        ws0 = self.client.get(f"/api/v1/studies/{self.study_id}/cytotoxicity/workspace", headers=self.h_sd).json()
+        refs = {r["form_code"]: r for r in ws0["reference_forms"]}
+        self.assertEqual(
+            set(refs.keys()),
+            {"FM235", "FM237", "FM240", "FM241", "FM242", "FM243", "FM088", "FM027"},
+        )
+        # Verify verified GLP2026-035 titles and storage modes
+        self.assertIn("Besiyeri", refs["FM235"]["label"])
+        self.assertEqual(refs["FM235"]["storage_mode"], "MAPPED_FORM")
+        self.assertEqual(refs["FM088"]["storage_mode"], "ARCHIVE_SUPPORTING")
+        self.assertEqual(refs["FM027"]["storage_mode"], "ARCHIVE_SUPPORTING")
+        self.assertTrue(refs["FM088"]["open_question"])
+        self.assertTrue(refs["FM243"]["open_question"])
+
+        # Save mapped digital fields on FM235 and FM243 ("Uygun" MUST NOT fabricate morphology)
+        r235 = self.client.put(
+            f"/api/v1/studies/{self.study_id}/cytotoxicity/reference-forms/FM235",
+            headers=self.h_tech,
+            json={
+                "revision": 0,
+                "fields": {"media_name": "MEM + %10 FBS", "prep_date": "2026-12-15", "lot_or_batch": "B-2026-01"},
+            },
+        )
+        self.assertEqual(r235.status_code, 200, r235.text)
+        fm235_saved = next(r for r in r235.json()["reference_forms"] if r["form_code"] == "FM235")
+        self.assertEqual(fm235_saved["revision"], 1)
+        self.assertEqual(fm235_saved["fields"]["media_name"], "MEM + %10 FBS")
+
+        # Updating FM235 without reason fails with 422
+        r235_bad = self.client.put(
+            f"/api/v1/studies/{self.study_id}/cytotoxicity/reference-forms/FM235",
+            headers=self.h_tech,
+            json={"revision": 1, "fields": {"media_name": "DMEM + %10 FBS"}},
+        )
+        self.assertEqual(r235_bad.status_code, 422, r235_bad.text)
+
+        r243 = self.client.put(
+            f"/api/v1/studies/{self.study_id}/cytotoxicity/reference-forms/FM243",
+            headers=self.h_tech,
+            json={
+                "revision": 0,
+                "fields": {"wavelengths_nm": "570 nm / 630 nm", "microscopic_check": "Uygun"},
+            },
+        )
+        self.assertEqual(r243.status_code, 200, r243.text)
+
+        # Upload archive PDF for FM088
+        pdf_bytes = _make_pdf(["FM.088 SOP ve Cihaz Listesi"])
+        up88 = self.client.post(
+            f"/api/v1/studies/{self.study_id}/cytotoxicity/reference-forms/FM088/source",
+            headers=self.h_tech,
+            data={"revision": 0, "reason": ""},
+            files={"file": ("FM088_SOP_Cihaz.pdf", pdf_bytes, "application/pdf")},
+        )
+        self.assertEqual(up88.status_code, 200, up88.text)
+        fm088_saved = next(r for r in up88.json()["reference_forms"] if r["form_code"] == "FM088")
+        self.assertEqual(fm088_saved["source"]["name"], "FM088_SOP_Cihaz.pdf")
+
+        # Download back FM088 PDF
+        dl88 = self.client.get(
+            f"/api/v1/studies/{self.study_id}/cytotoxicity/reference-forms/FM088/source",
+            params={"digest": fm088_saved["source"]["digest"]},
+            headers=self.h_sd,
+        )
+        self.assertEqual(dl88.status_code, 200)
+        self.assertTrue(dl88.content.startswith(b"%PDF"))
+
+        # Report data preserves non-fabricated morphology policy even when FM243 has "Uygun"
+        rep = self.client.get(f"/api/v1/studies/{self.study_id}/cytotoxicity/report-data", headers=self.h_sd).json()
+        self.assertEqual(rep["morphology"]["status"], "PENDING_CONFIRMATION")
+        self.assertIsNone(rep["morphology"]["polar_manual_note"])
+
 
 if __name__ == "__main__":
     unittest.main()

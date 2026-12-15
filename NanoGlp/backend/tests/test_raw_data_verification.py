@@ -1271,18 +1271,18 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             [template["code"] for template in response.json()["templates"]],
-            ["ISO_10993_23_IC", "ISO_10993_5_CYTO"],
+            ["ISO_10993_23_IC", "ISO_10993_5_CYTO", "ISO_10993_10_SENS", "ISO_10993_11_ACUTE"],
         )
 
-        # Unready 3rd catalog test (ISO_10993_10_SENS) has empty forms and blocked draft-report
+        # Unready catalog test (ISO_10993_6_IMP) has empty forms and blocked draft-report
         study_id, _ = self._create_study("SYNTH-2026-PILOT-SCOPE", {})
         with SessionLocal() as db:
             study = db.get(Study, study_id)
-            study.template_code = "ISO_10993_10_SENS"
+            study.template_code = "ISO_10993_6_IMP"
             db.commit()
             self.assertEqual(svc.list_form_templates(study), [])
             self.assertFalse(svc.check_study_raw_data_and_scan_completeness(db, study)[0])
-            self.assertEqual(study.template_code, "ISO_10993_10_SENS")
+            self.assertEqual(study.template_code, "ISO_10993_6_IMP")
 
         draft = self.client.get(
             f"/api/v1/studies/{study_id}/raw-verification/draft-report",
