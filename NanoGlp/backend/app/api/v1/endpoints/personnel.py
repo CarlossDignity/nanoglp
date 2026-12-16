@@ -83,6 +83,25 @@ def create_personnel(
     )
     db.add(user)
     try:
+        db.flush()
+        from app.services.audit_trail import record_audit_event
+
+        record_audit_event(
+            db,
+            user=current_user,
+            entity_name="User",
+            entity_id=user.id,
+            action="CREATE_PERSONNEL",
+            category="CREATE",
+            module="USERS_ROLES",
+            new_values={
+                "username": user.username,
+                "full_name": user.full_name,
+                "email": user.email,
+                "role": role_code,
+            },
+            reason=f"{current_user.full_name}: '{user.full_name}' ({user.username}) personeli eklendi.",
+        )
         db.commit()
     except IntegrityError:
         db.rollback()

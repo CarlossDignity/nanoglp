@@ -40,6 +40,7 @@ from app.services.sample_document_state import assign_sample_template, infer_sam
 from app.services import sample_access, sample_requested_tests as requested_tests
 from app.services import sample_shipment as shipment
 from app.services import sales_ops_workflow as sales_ops
+from app.services.audit_trail import record_audit_event, _json_safe as _audit_json_safe
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.protocol_registry import (
     ProtocolReadinessError,
@@ -227,6 +228,20 @@ def acute_download(sample_id: int, form: str, digest: str, db: Session = Depends
                    user: User = Depends(require_samples_access)):
     sample = fm092.scoped_sample(db, sample_id, user, protocol_code=acute_study.CODE)
     record, path = acute_study.source_file(db, sample, form, digest)
+    record_audit_event(
+        db,
+        user=user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="RAW_DATA",
+        new_values={"filename": record.source["name"], "form": form, "source": "acute_raw_pdf"},
+        reason=f"{user.full_name}: '{sample.display_study_code}' Akut {form} kaynak PDF indirildi ({record.source['name']}).",
+    )
+    db.commit()
     return FileResponse(path, filename=record.source["name"], headers={"Cache-Control": "no-store"})
 
 
@@ -361,6 +376,20 @@ def sens_download(
 ):
     sample = fm092.scoped_sample(db, sample_id, user, protocol_code=sensitization_study.CODE)
     record, path = sensitization_study.source_file(db, sample, form, digest)
+    record_audit_event(
+        db,
+        user=user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="RAW_DATA",
+        new_values={"filename": record.source["name"], "form": form, "source": "sensitization_raw_pdf"},
+        reason=f"{user.full_name}: '{sample.display_study_code}' Sensitizasyon {form} kaynak PDF indirildi ({record.source['name']}).",
+    )
+    db.commit()
     return FileResponse(path, filename=record.source["name"], headers={"Cache-Control": "no-store"})
 
 
@@ -605,11 +634,23 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Talep kaydı aynı anda açıldı. İşlemi yeniden deneyin.") from exc
-    db.add(
-        AuditLog(
-            user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id, action="CREATE_SAMPLE",
-            new_values={"request_code": code}, reason=f"{current_user.username}: '{code}' numune kaydı oluşturuldu.",
-        )
+    initial_vals = {"request_code": code, "glp_type": sample.glp_type, "stored_status": sample.stored_status}
+    for f_name in ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS:
+        val = getattr(sample, f_name, None)
+        if val not in (None, "", []):
+            initial_vals[f_name] = _audit_json_safe(val)
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="CREATE_SAMPLE",
+        study_code=code,
+        request_code=code,
+        category="CREATE",
+        module="SAMPLES",
+        new_values=initial_vals,
+        reason=f"{current_user.full_name} ({current_user.username}): '{code}' numune kaydı oluşturuldu.",
     )
     draft_result = None
     draft_dir = None
@@ -655,11 +696,25 @@ def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depe
 def export_sample_tracking(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
     today = ss.facility_today()
     items = _tracking_items(db, sample_access.tracking_permissions(current_user), today, for_export=True)
+    filename = f"study-status-{today.isoformat()}.xlsx"
+    workbook_bytes = build_study_status_workbook(items)
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=0,
+        action="EXPORT_SAMPLES_EXCEL",
+        category="EXPORT",
+        module="SAMPLES",
+        new_values={"filename": filename, "row_count": len(items)},
+        reason=f"{current_user.full_name} ({current_user.username}): Tüm çalışmalar Excel olarak indirildi ({filename}, {len(items)} kayıt).",
+    )
+    db.commit()
     return Response(
-        build_study_status_workbook(items),
+        workbook_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": f'attachment; filename="study-status-{today.isoformat()}.xlsx"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "private, no-store",
         },
     )
@@ -938,6 +993,20 @@ def get_shipment_file(
     path = Path(settings.UPLOAD_DIR) / "shipment" / attachment["stored_name"]
     if not path.is_file():
         raise HTTPException(404, "Sevkiyat dosyası bulunamadı.")
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="SALES_OPS",
+        new_values={"filename": attachment["filename"], "kind": kind, "source": "shipment_file"},
+        reason=f"{current_user.full_name}: '{sample.display_study_code}' sevkiyat dosyası görüntülendi/indirildi ({attachment['filename']}).",
+    )
+    db.commit()
     return FileResponse(path, filename=attachment["filename"], media_type=SHIPMENT_PREVIEW_TYPES[path.suffix],
                         headers={"Cache-Control": "private, no-store"})
 
@@ -956,6 +1025,20 @@ def get_shipment_customer_document(
     if path.parent != root or not path.is_file():
         raise HTTPException(404, "Müşteri belgesi bulunamadı.")
     media_type = SHIPMENT_PREVIEW_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="Document",
+        entity_id=doc.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="DOCUMENTS",
+        new_values={"filename": doc.original_filename, "document_id": doc.id, "source": "customer_document"},
+        reason=f"{current_user.full_name}: '{sample.display_study_code}' müşteri belgesi görüntülendi/indirildi ({doc.original_filename}).",
+    )
+    db.commit()
     return FileResponse(path, filename=doc.original_filename, media_type=media_type,
                         headers={"Cache-Control": "private, no-store"})
 
@@ -1022,6 +1105,20 @@ def get_sample_sales_ops_file(
 ):
     sample = _shipment_sample(db, sample_id)
     path, filename, media = sales_ops.get_stored_file(db, sample, kind, index=index)
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="SALES_OPS",
+        new_values={"filename": filename, "kind": kind, "index": index, "source": "sales_ops_file"},
+        reason=f"{current_user.full_name}: '{sample.display_study_code}' iş akışı belgesi görüntülendi/indirildi ({filename}).",
+    )
+    db.commit()
     return FileResponse(path, filename=filename, media_type=media, headers={"Cache-Control": "private, no-store"})
 
 
@@ -1185,6 +1282,13 @@ def update_sample(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"Test şablonu otomatik eşleşme ({cur_res['matched_template_code']}) ile çelişemez.",
                 )
+    tracked_fields = (
+        ss.SALES_FIELDS
+        + ss.TRM_FIELDS
+        + ss.PLANNING_FIELDS
+        + ("stored_status", "draft_report_date", "final_report_date")
+    )
+    before_snapshot = {f: _audit_json_safe(getattr(sample, f, None)) for f in tracked_fields}
     try:
         changed = ss.apply_field_updates(sample, data, ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS)
         if "template_code" in changed:
@@ -1244,23 +1348,71 @@ def update_sample(
                 other_fields = trm_changes
                 if sample.confirmed_test or other.confirmed_test or requested_tests.is_container_only(db, other):
                     other_fields = {key: value for key, value in trm_changes.items() if key in ss.REQUEST_SHARED_FIELDS}
+                other_before = {f: _audit_json_safe(getattr(other, f, None)) for f in other_fields}
                 related_changed = ss.apply_field_updates(other, other_fields, ss.TRM_FIELDS)
                 related_study_changed = ss.sync_sample_shared_fields(db, other, set(other_fields) | set(related_changed))
                 ss.sync_requested_test_shared_fields(db, other, set(other_fields) | set(related_changed))
                 if related_changed or related_study_changed:
                     propagated.append(other.study_code)
+                    rel_old = {f: other_before.get(f) for f in related_changed}
+                    rel_new = {f: _audit_json_safe(getattr(other, f, None)) for f in related_changed}
+                    rel_new["changed"] = related_changed
+                    record_audit_event(
+                        db,
+                        user=current_user,
+                        entity_name="SampleRecord",
+                        entity_id=other.id,
+                        action="UPDATE_SAMPLE",
+                        study_code=other.official_study_code or other.study_code,
+                        request_code=other.intake_request_code,
+                        category="UPDATE",
+                        module="SAMPLES",
+                        old_values=rel_old or None,
+                        new_values=rel_new,
+                        reason=f"{current_user.full_name}: '{sample.display_study_code}' kaydından ortak numune güncellemesi uygulandı.",
+                    )
         if "lab_arrival_date" in changed and sample.lab_arrival_date and (sample.stored_status or "").upper() in ("", "EXPECTED"):
             sample.stored_status = "PLANNED"
         if changed or study_changed or propagated:
-            db.add(
-                AuditLog(
-                    user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id, action="UPDATE_SAMPLE",
-                    new_values={"changed": changed, "study_changed": study_changed, "propagated_to": propagated},
-                    reason=(
-                        f"{current_user.username}: '{sample.study_code}' numune kaydı güncellendi"
-                        + (f" (ortak güncelleme: {', '.join(propagated)})." if propagated else ".")
-                    ),
-                )
+            after_snapshot = {f: _audit_json_safe(getattr(sample, f, None)) for f in tracked_fields}
+            diff_old: Dict[str, Any] = {}
+            diff_new: Dict[str, Any] = {}
+            for f in tracked_fields:
+                if before_snapshot[f] != after_snapshot[f]:
+                    diff_old[f] = before_snapshot[f]
+                    diff_new[f] = after_snapshot[f]
+            if has_sales_confirm:
+                if sales_confirmation:
+                    diff_new["sales_delivery_confirmation"] = sales_confirmation
+                if final_payment_hold is not None:
+                    diff_new["final_payment_hold"] = final_payment_hold
+                if final_payment_hold_note:
+                    diff_new["final_payment_hold_note"] = final_payment_hold_note
+            if has_draft_entry and draft_entry_date is not None:
+                diff_new["draft_report_entry_date"] = draft_entry_date.isoformat()
+                if draft_entry_type:
+                    diff_new["draft_report_entry_type"] = draft_entry_type
+            diff_new["changed"] = changed
+            if study_changed:
+                diff_new["study_changed"] = study_changed
+            if propagated:
+                diff_new["propagated_to"] = propagated
+            record_audit_event(
+                db,
+                user=current_user,
+                entity_name="SampleRecord",
+                entity_id=sample.id,
+                action="UPDATE_SAMPLE",
+                study_code=sample.official_study_code or sample.study_code,
+                request_code=sample.intake_request_code,
+                category="UPDATE",
+                module="SAMPLES",
+                old_values=diff_old or None,
+                new_values=diff_new,
+                reason=(
+                    f"{current_user.full_name} ({current_user.username}): '{sample.display_study_code}' numune kaydı güncellendi"
+                    + (f" (ortak güncelleme: {', '.join(propagated)})." if propagated else ".")
+                ),
             )
         db.flush()
         out = sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
@@ -1318,6 +1470,7 @@ def bulk_delete_samples(
 
     deleted_ids: List[int] = []
     deleted_codes: List[str] = []
+    deleted_meta: List[Dict[str, Any]] = []
     deleted_studies_count = 0
     skipped: List[Dict[str, Any]] = []
 
@@ -1333,29 +1486,45 @@ def bulk_delete_samples(
                 "reason": "Birden fazla test içeren kayıtlar toplu silinemez.",
             })
             continue
-        code = sample.study_code
-        if _delete_sample_record(db, sample, payload.cascade_study):
+        code = sample.official_study_code or sample.study_code
+        req_c = sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None)
+        snap = {
+            "study_code": code,
+            "request_code": req_c,
+            "sponsor_name": sample.sponsor_name,
+            "test_item_name": sample.test_item_name,
+            "sales_manager": sample.sales_manager,
+            "stored_status": sample.stored_status,
+        }
+        del_study = _delete_sample_record(db, sample, payload.cascade_study)
+        if del_study:
             deleted_studies_count += 1
+        snap["deleted_linked_study"] = del_study
         deleted_ids.append(sid)
         deleted_codes.append(code)
+        deleted_meta.append({"id": sid, "study_code": code, "request_code": req_c, "snap": snap})
 
     if deleted_ids:
-        db.add(
-            AuditLog(
-                user_id=current_user.id,
-                user_email=current_user.email,
+        for item in deleted_meta:
+            record_audit_event(
+                db,
+                user=current_user,
                 entity_name="SampleRecord",
-                entity_id=deleted_ids[0],
+                entity_id=item["id"],
                 action="BULK_DELETE_SAMPLES",
+                study_code=item["study_code"],
+                request_code=item["request_code"],
+                category="DELETE",
+                module="SAMPLES",
                 old_values={
+                    **item["snap"],
                     "deleted_ids": deleted_ids,
                     "deleted_codes": deleted_codes,
                     "deleted_studies_count": deleted_studies_count,
                     "skipped_count": len(skipped),
                 },
-                reason=f"{current_user.username}: {len(deleted_ids)} numune kaydı toplu silindi ({', '.join(deleted_codes[:5])}{'…' if len(deleted_codes) > 5 else ''}).",
+                reason=f"{current_user.full_name} ({current_user.username}): '{item['study_code']}' kaydı toplu silme ile silindi ({len(deleted_ids)} kayıt).",
             )
-        )
         db.commit()
     return {
         "status": "success",
@@ -1381,20 +1550,32 @@ def delete_sample(
             detail="Numune ve çalışma kaydı silme yetkisi yalnızca Sistem Yöneticisi (SYSADMIN) hesabına tanımlıdır.",
         )
     sample = _get_or_404(db, sample_id)
-    code = sample.study_code
+    code = sample.official_study_code or sample.study_code
+    req_c = sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None)
     if sample.parent_sample_id or requested_tests.children_for(db, sample):
         raise HTTPException(409, "Birden fazla test içeren kayıtlar Numune Takip üzerinden silinemez.")
+    snap = {
+        "study_code": code,
+        "request_code": req_c,
+        "sponsor_name": sample.sponsor_name,
+        "test_item_name": sample.test_item_name,
+        "sales_manager": sample.sales_manager,
+        "stored_status": sample.stored_status,
+    }
     deleted_study = _delete_sample_record(db, sample, cascade_study)
-    db.add(
-        AuditLog(
-            user_id=current_user.id,
-            user_email=current_user.email,
-            entity_name="SampleRecord",
-            entity_id=sample_id,
-            action="DELETE_SAMPLE",
-            old_values={"study_code": code, "deleted_linked_study": deleted_study},
-            reason=f"{current_user.username}: '{code}' numune kaydı silindi.",
-        )
+    snap["deleted_linked_study"] = deleted_study
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample_id,
+        action="DELETE_SAMPLE",
+        study_code=code,
+        request_code=req_c,
+        category="DELETE",
+        module="SAMPLES",
+        old_values=snap,
+        reason=f"{current_user.full_name} ({current_user.username}): '{code}' numune kaydı silindi.",
     )
     db.commit()
     return {"status": "success", "deleted_id": sample_id, "deleted_linked_study": deleted_study}
@@ -1681,6 +1862,20 @@ def download_tiis_test_source(
     source = (root / doc.stored_filename).resolve()
     if source.parent != root or not source.is_file():
         raise HTTPException(404, "TIIS kaynak dosyası bulunamadı.")
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="Document",
+        entity_id=doc.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="DOCUMENTS",
+        new_values={"filename": doc.original_filename, "document_id": doc.id, "source": "tiis_source"},
+        reason=f"{current_user.full_name}: '{sample.display_study_code}' TIIS kaynak belgesi indirildi ({doc.original_filename}).",
+    )
+    db.commit()
     return FileResponse(source, filename=doc.original_filename, media_type="application/octet-stream")
 
 

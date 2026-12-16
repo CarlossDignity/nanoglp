@@ -298,6 +298,144 @@ class SystemAuditTrailTests(unittest.TestCase):
         finally:
             clear_audit_actor()
 
+    def test_03_business_diffs_and_export_logging(self):
+        import pymupdf
+
+        def _pdf_bytes(text: str) -> bytes:
+            with pymupdf.open() as doc:
+                p = doc.new_page()
+                p.insert_text((50, 72), text)
+                return doc.tobytes()
+
+        # 1. Create sample -> CREATE_SAMPLE captures initial fields + request_code
+        cr = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "GLP", "quote_no": "TEK-AUD-01", "sales_manager": "İlknur Toklu"},
+        )
+        self.assertEqual(cr.status_code, 201, cr.text)
+        sid = cr.json()["id"]
+        req_code = cr.json()["request_code"]
+
+        create_log = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.entity_name == "SampleRecord", AuditLog.entity_id == sid, AuditLog.action == "CREATE_SAMPLE")
+            .first()
+        )
+        self.assertIsNotNone(create_log)
+        self.assertEqual(create_log.request_code, req_code)
+        self.assertEqual((create_log.new_values or {}).get("quote_no"), "TEK-AUD-01")
+        self.assertEqual((create_log.new_values or {}).get("sales_manager"), "İlknur Toklu")
+
+        # 2. Update study_note & sales_manager -> real old_values & new_values, NO duplicate ORM_UPDATE
+        up = self.client.put(
+            f"/api/v1/samples/{sid}",
+            headers=_auth(self.sales),
+            json={"study_note": "İlk not", "sales_manager": "Büşra Nur Aksan"},
+        )
+        self.assertEqual(up.status_code, 200, up.text)
+
+        up2 = self.client.put(
+            f"/api/v1/samples/{sid}",
+            headers=_auth(self.sales),
+            json={"study_note": "Güncellenmiş satış notu"},
+        )
+        self.assertEqual(up2.status_code, 200, up2.text)
+
+        upd_logs = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.entity_name == "SampleRecord", AuditLog.entity_id == sid)
+            .order_by(AuditLog.id.asc())
+            .all()
+        )
+        self.assertFalse(any(l.action == "ORM_UPDATE" for l in upd_logs))
+        last_upd = [l for l in upd_logs if l.action == "UPDATE_SAMPLE"][-1]
+        self.assertEqual((last_upd.old_values or {}).get("study_note"), "İlk not")
+        self.assertEqual((last_upd.new_values or {}).get("study_note"), "Güncellenmiş satış notu")
+        self.assertIn("study_note", (last_upd.new_values or {}).get("changed") or [])
+
+        # 3. Assign official study code -> GLP2026-AUD1 + upload quote_pdf + download it
+        assign = self.client.put(
+            f"/api/v1/samples/{sid}/study-code",
+            headers=_auth(self.umut),
+            json={"study_code": "GLP2026-AUD1"},
+        )
+        self.assertEqual(assign.status_code, 200, assign.text)
+
+        pdf = _pdf_bytes("Teklif AUD1")
+        st0 = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sales)).json()
+        up_file = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/01/files/quote_pdf",
+            headers=_auth(self.sales),
+            data={"revision": str(st0["revision"])},
+            files={"file": ("teklif_aud1.pdf", pdf, "application/pdf")},
+        )
+        self.assertEqual(up_file.status_code, 200, up_file.text)
+
+        # Rev.01 log must store compact diff (NOT giant raw 'steps' tree dump!)
+        rev_log = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.entity_name == "sample_sales_ops_rev01", AuditLog.entity_id == sid)
+            .order_by(AuditLog.id.desc())
+            .first()
+        )
+        self.assertIsNotNone(rev_log)
+        self.assertEqual(rev_log.study_code, "GLP2026-AUD1")
+        self.assertEqual(rev_log.request_code, req_code)
+        self.assertNotIn("steps", rev_log.new_values or {})
+
+        # Download uploaded quote_pdf -> logs EXPORT_DOCUMENT_DOWNLOAD
+        dl = self.client.get(f"/api/v1/samples/{sid}/sales-ops/files/quote_pdf", headers=_auth(self.sales))
+        self.assertEqual(dl.status_code, 200)
+        dl_log = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.action == "EXPORT_DOCUMENT_DOWNLOAD", AuditLog.entity_id == sid)
+            .order_by(AuditLog.id.desc())
+            .first()
+        )
+        self.assertIsNotNone(dl_log)
+        self.assertEqual(dl_log.category, "EXPORT")
+        self.assertEqual(dl_log.study_code, "GLP2026-AUD1")
+
+        # 4. Excel export -> logs EXPORT_SAMPLES_EXCEL
+        xlsx = self.client.get("/api/v1/samples/export-study-status", headers=_auth(self.sales))
+        self.assertEqual(xlsx.status_code, 200)
+        xlsx_log = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.action == "EXPORT_SAMPLES_EXCEL")
+            .order_by(AuditLog.id.desc())
+            .first()
+        )
+        self.assertIsNotNone(xlsx_log)
+        self.assertEqual(xlsx_log.category, "EXPORT")
+        self.assertGreaterEqual((xlsx_log.new_values or {}).get("row_count", 0), 1)
+
+        # 5. Bulk delete -> records study_code & request_code & old snapshot
+        bd = self.client.post(
+            "/api/v1/samples/bulk-delete",
+            headers=_auth(self.sysadmin),
+            json={"sample_ids": [sid]},
+        )
+        self.assertEqual(bd.status_code, 200, bd.text)
+        bd_log = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.action == "BULK_DELETE_SAMPLES", AuditLog.study_code == "GLP2026-AUD1")
+            .first()
+        )
+        self.assertIsNotNone(bd_log)
+        self.assertEqual(bd_log.request_code, req_code)
+
+        # 6. Equipment & room creation log explicitly
+        rm_res = self.client.post(
+            "/api/v1/rooms",
+            headers=_auth(self.sysadmin),
+            json={"name": "Denetim Odası", "code": "RM-AUD-1", "room_type": "LAB"},
+        )
+        self.assertEqual(rm_res.status_code, 201, rm_res.text)
+        self.assertIsNotNone(
+            self.db.query(AuditLog).filter(AuditLog.action == "CREATE_ROOM", AuditLog.entity_id == rm_res.json()["id"]).first()
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

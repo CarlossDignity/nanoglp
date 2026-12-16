@@ -20,6 +20,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
 from app.models.audit_log import AuditLog
+from app.services.audit_trail import record_audit_event
 from app.models.document import Document
 from app.models.sample import SampleRecord, SampleShipment
 from app.models.user import User, has_role
@@ -677,6 +678,69 @@ def _assert_revision(row: Optional[SampleShipment], revision: int) -> None:
         raise HTTPException(409, "Kayıt başka bir işlemde güncellendi. Sayfayı yenileyip tekrar deneyin.")
 
 
+def _flatten_rev01_for_diff(rev: Any) -> Dict[str, Any]:
+    """Flatten meaningful user-visible Rev.01 workflow fields for clean old -> new diffs."""
+    if not isinstance(rev, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    steps = rev.get("steps") or {}
+    if isinstance(steps, dict):
+        for skey, sdata in steps.items():
+            if not isinstance(sdata, dict):
+                continue
+            if "done" in sdata:
+                out[f"step_{skey}.done"] = bool(sdata.get("done"))
+            for field_k, field_v in sdata.items():
+                if field_k in ("done", "completed", "history", "returned_from_08", "last_return"):
+                    continue
+                if field_k == "approvals" and isinstance(field_v, dict):
+                    for slot, aval in field_v.items():
+                        out[f"step_{skey}.approval_{slot}"] = (
+                            aval.get("actor_name") or aval.get("actor_username") or True
+                            if isinstance(aval, dict)
+                            else aval
+                        )
+                elif field_k == "edirne_receipt" and isinstance(field_v, dict):
+                    out[f"step_{skey}.edirne_receipt_date"] = field_v.get("date")
+                elif field_k == "fields" and isinstance(field_v, dict):
+                    for fk, fv in field_v.items():
+                        if fv not in (None, ""):
+                            out[f"step_{skey}.{fk}"] = fv
+                elif field_v not in (None, "", []):
+                    out[f"step_{skey}.{field_k}"] = field_v
+    files = rev.get("files") or {}
+    if isinstance(files, dict):
+        for fkind, fmeta in files.items():
+            if isinstance(fmeta, list):
+                names = [m.get("filename") for m in fmeta if isinstance(m, dict) and m.get("filename")]
+                if names:
+                    out[f"file.{fkind}"] = ", ".join(names)
+            elif isinstance(fmeta, dict) and fmeta.get("filename"):
+                out[f"file.{fkind}"] = fmeta["filename"]
+    cancelled = rev.get("cancelled")
+    if isinstance(cancelled, dict):
+        out["cancelled"] = True
+        if cancelled.get("reason"):
+            out["cancel_reason"] = cancelled["reason"]
+    return out
+
+
+def _diff_rev01_states(old_rev: Any, new_rev: Any) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    old_flat = _flatten_rev01_for_diff(old_rev)
+    new_flat = _flatten_rev01_for_diff(new_rev)
+    diff_old: Dict[str, Any] = {}
+    diff_new: Dict[str, Any] = {}
+    for k in sorted(set(old_flat) | set(new_flat)):
+        ov = old_flat.get(k)
+        nv = new_flat.get(k)
+        if ov != nv:
+            if ov is not None:
+                diff_old[k] = ov
+            if nv is not None:
+                diff_new[k] = nv
+    return (diff_old or None), (diff_new or None)
+
+
 def _commit(
     db: Session,
     sample: SampleRecord,
@@ -692,17 +756,26 @@ def _commit(
         db.add(row)
     else:
         row.data = data
-    db.add(
-        AuditLog(
-            user_id=user.id,
-            user_email=user.email,
-            entity_name="sample_sales_ops_rev01",
-            entity_id=sample.id,
-            action=action,
-            old_values=old_data.get("rev01") if isinstance(old_data, dict) else None,
-            new_values=data.get("rev01"),
-            reason=reason or f"{user.full_name}: '{sample.display_study_code}' — {action}",
-        )
+    diff_old, diff_new = _diff_rev01_states(
+        old_data.get("rev01") if isinstance(old_data, dict) else None,
+        data.get("rev01"),
+    )
+    sc = sample.official_study_code or sample.study_code
+    rc = sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None)
+    explicit_cat = "EXPORT" if action == "SALES_OPS_GENERATE_FM060" else ("CANCEL" if "CANCEL" in action else None)
+    record_audit_event(
+        db,
+        user=user,
+        entity_name="sample_sales_ops_rev01",
+        entity_id=sample.id,
+        action=action,
+        study_code=sc,
+        request_code=rc,
+        category=explicit_cat,
+        module="SALES_OPS",
+        old_values=diff_old,
+        new_values=diff_new,
+        reason=reason or f"{user.full_name}: '{sample.display_study_code}' — {action}",
     )
     try:
         db.commit()

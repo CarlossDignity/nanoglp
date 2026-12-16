@@ -182,6 +182,21 @@ def api_download_cytotoxicity_reference_source(
     try:
         raw_svc.authorize_study_access(db, study, current_user, action="READ")
         src, path = cyto_svc.get_reference_form_source(db, study, form_code, digest)
+        from app.services.audit_trail import record_audit_event
+
+        record_audit_event(
+            db,
+            user=current_user,
+            entity_name="Study",
+            entity_id=study.id,
+            action="EXPORT_DOCUMENT_DOWNLOAD",
+            study_code=study.official_study_code or study.study_code,
+            category="EXPORT",
+            module="RAW_DATA",
+            new_values={"filename": src["name"], "form": form_code, "source": "cytotoxicity_reference_pdf"},
+            reason=f"{current_user.full_name}: '{study.export_study_code}' {form_code} kaynak PDF indirildi ({src['name']}).",
+        )
+        db.commit()
         return FileResponse(path, filename=src["name"], headers={"Cache-Control": "no-store"})
     except ProtocolReadinessError as pre:
         raise pre.to_http_exception() from pre

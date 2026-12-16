@@ -8,6 +8,7 @@ from app.models.user import User
 from app.schemas.equipment import EquipmentOut, EquipmentCreate
 from app.schemas.room import RoomOut, RoomCreate
 from app.utils.security import require_management_read, require_management_write
+from app.services.audit_trail import record_audit_event
 
 router = APIRouter(tags=["Envanter ve Laboratuvar Alanları"])
 
@@ -32,6 +33,18 @@ def create_equipment(
 
     eq = Equipment(**eq_in.model_dump())
     db.add(eq)
+    db.flush()
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="Equipment",
+        entity_id=eq.id,
+        action="CREATE_EQUIPMENT",
+        category="CREATE",
+        module="SETTINGS",
+        new_values=eq_in.model_dump(),
+        reason=f"{current_user.full_name}: '{eq.name}' ({eq.code}) cihazı eklendi.",
+    )
     db.commit()
     db.refresh(eq)
     return eq
@@ -57,6 +70,18 @@ def create_room(
 
     room = Room(**room_in.model_dump())
     db.add(room)
+    db.flush()
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="Room",
+        entity_id=room.id,
+        action="CREATE_ROOM",
+        category="CREATE",
+        module="SETTINGS",
+        new_values=room_in.model_dump(),
+        reason=f"{current_user.full_name}: '{room.name}' ({room.code}) odası eklendi.",
+    )
     db.commit()
     db.refresh(room)
     return room
