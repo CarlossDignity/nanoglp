@@ -68,6 +68,7 @@ export default function SalesOpsWorkflow({
   ocrResult = null,
   canApplyDiff = false,
   onApplyDiff = null,
+  salesManagers = [],
 }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -102,6 +103,7 @@ export default function SalesOpsWorkflow({
       test_item_name: d01.test_item_name ?? next?.sample_snapshot?.test_item_name ?? '',
       quote_no: d01.quote_no ?? next?.sample_snapshot?.quote_no ?? '',
       quote_date: d01.quote_date || '',
+      sales_manager: d01.sales_manager ?? next?.sample_snapshot?.sales_manager ?? sample?.sales_manager ?? '',
       contacts: Array.isArray(d01.contacts)
         ? d01.contacts
         : Array.isArray(next?.sample_snapshot?.contacts)
@@ -553,6 +555,24 @@ export default function SalesOpsWorkflow({
                           <span className="block text-[11px] text-slate-500 mb-0.5">Teklif Tarihi (FM.060 için)</span>
                           <input type="date" className={inputCls} disabled={!step.can_act} value={s01Form.quote_date || ''}
                             onChange={(e) => setS01Form({ ...s01Form, quote_date: e.target.value })} />
+                        </label>
+                        <label className="block sm:col-span-2">
+                          <span className="block text-[11px] text-slate-500 mb-0.5">Satış Sorumlusu</span>
+                          <input
+                            className={inputCls}
+                            list="sales-ops-managers-datalist"
+                            disabled={!step.can_act}
+                            value={s01Form.sales_manager || ''}
+                            onChange={(e) => setS01Form({ ...s01Form, sales_manager: e.target.value })}
+                            placeholder="Satış sorumlusu adı"
+                          />
+                          {salesManagers.length > 0 && (
+                            <datalist id="sales-ops-managers-datalist">
+                              {salesManagers.map((name) => (
+                                <option key={name} value={name} />
+                              ))}
+                            </datalist>
+                          )}
                         </label>
                         <div className="sm:col-span-2 space-y-1.5">
                           <span className="block text-[11px] text-slate-500">İlgili Kişiler (isim ve e-posta)</span>

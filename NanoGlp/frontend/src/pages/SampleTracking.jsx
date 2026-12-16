@@ -33,6 +33,7 @@ import {
   isTodayDraftDate,
 } from '../utils/draftReportDate';
 import { getLifecycleBadge, hasProtocolCapability } from '../utils/protocolReadiness';
+import { buildSalesManagerOptions, normalizeSalesManagerKey } from '../utils/salesManagerFilter';
 
 
 const fmtD = (iso) => {
@@ -571,7 +572,7 @@ export default function SampleTracking() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState({});
-  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' });
+  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' });
   const [openedFrom, setOpenedFrom] = useState('');
   const [openedTo, setOpenedTo] = useState('');
   const [openedSort, setOpenedSort] = useState('');
@@ -664,22 +665,23 @@ export default function SampleTracking() {
   const isOpenRecord = (i) => i.status !== 'COMPLETED' && i.status !== 'CANCELLED';
 
   const applyFilter = useCallback(
-    (source, { glp = 'ALL', status = 'ALL', sd = 'ALL', openOnly = false, overdue = false, subPhase = 'ALL', q = '' } = {}) =>
+    (source, { glp = 'ALL', status = 'ALL', sd = 'ALL', sales = 'ALL', openOnly = false, overdue = false, subPhase = 'ALL', q = '' } = {}) =>
       source
         .filter((i) => (glp === 'ALL' ? true : (i.glp_type || 'GLP') === glp))
         .filter((i) => (status === 'ALL' ? true : i.status === status))
         .filter((i) => (openOnly ? isOpenRecord(i) : true))
         .filter((i) => (sd === 'ALL' ? true : (i.study_director_name || 'Atanmamış') === sd))
+        .filter((i) => (sales === 'ALL' ? true : normalizeSalesManagerKey(i.sales_manager) === sales))
         .filter((i) => (overdue ? i.is_overdue : true))
         .filter((i) => matchesSubPhase(i, subPhase))
         .filter((i) => matchesSearch(i, q)),
     [matchesSearch]
   );
 
-  // KPI cards: match current glp + sd + q so clicking any card produces exact row count
+  // KPI cards: match current glp + sd + sales + q so clicking any card produces exact row count
   const cardUniverse = useMemo(
-    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.sd, filter.q]
+    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, sales: filter.sales, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.q]
   );
   const cardCounts = useMemo(
     () => ({
@@ -696,19 +698,20 @@ export default function SampleTracking() {
     [cardUniverse]
   );
 
-  // Manager open counts: match current glp + open status + overdue + subPhase + q so clicking a manager yields exact open_count rows
+  // Manager open counts: match current glp + open status + sales + overdue + subPhase + q so clicking a manager yields exact open_count rows
   const activeOpenStatus = filter.status !== 'ALL' && filter.status !== 'COMPLETED' && filter.status !== 'CANCELLED' ? filter.status : 'ALL';
   const managerUniverse = useMemo(
     () =>
       applyFilter(items, {
         glp: filter.glp,
         status: activeOpenStatus,
+        sales: filter.sales,
         openOnly: true,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
         q: filter.q,
       }),
-    [items, applyFilter, filter.glp, activeOpenStatus, filter.overdue, filter.subPhase, filter.q]
+    [items, applyFilter, filter.glp, activeOpenStatus, filter.sales, filter.overdue, filter.subPhase, filter.q]
   );
   const dynamicSdList = useMemo(() => {
     const counts = new Map();
@@ -725,10 +728,10 @@ export default function SampleTracking() {
     return out;
   }, [managerUniverse, summary?.by_study_director]);
 
-  // Sub-phase pills: match current glp + status + sd + openOnly + q (not overdue / subPhase)
+  // Sub-phase pills: match current glp + status + sd + sales + openOnly + q (not overdue / subPhase)
   const baseFilteredItems = useMemo(
-    () => applyFilter(items, { glp: filter.glp, status: filter.status, sd: filter.sd, openOnly: filter.openOnly, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.openOnly, filter.q]
+    () => applyFilter(items, { glp: filter.glp, status: filter.status, sd: filter.sd, sales: filter.sales, openOnly: filter.openOnly, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sales, filter.openOnly, filter.q]
   );
 
   const subPhaseCounts = useMemo(
@@ -765,17 +768,52 @@ export default function SampleTracking() {
       applyFilter(items, {
         status: filter.status,
         sd: filter.sd,
+        sales: filter.sales,
         openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
         q: filter.q,
       }),
-    [items, applyFilter, filter.status, filter.sd, filter.openOnly, filter.overdue, filter.subPhase, filter.q]
+    [items, applyFilter, filter.status, filter.sd, filter.sales, filter.openOnly, filter.overdue, filter.subPhase, filter.q]
   );
   const glpFilteredItems = useMemo(
-    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, overdue: filter.overdue, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.sd, filter.overdue, filter.q]
+    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, sales: filter.sales, overdue: filter.overdue, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.overdue, filter.q]
   );
+  const salesUniverse = useMemo(
+    () =>
+      applyFilter(items, {
+        glp: filter.glp,
+        status: filter.status,
+        sd: filter.sd,
+        openOnly: filter.openOnly,
+        overdue: filter.overdue,
+        subPhase: filter.subPhase,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.openOnly, filter.overdue, filter.subPhase, filter.q]
+  );
+  const salesManagerOptions = useMemo(
+    () => buildSalesManagerOptions(salesUniverse, items, t('Atanmamış', 'Unassigned'), filter.sales),
+    [salesUniverse, items, t, filter.sales]
+  );
+  const activeSalesLabel = useMemo(() => {
+    if (filter.sales === 'ALL') return '';
+    return salesManagerOptions.find((opt) => opt.key === filter.sales)?.label || filter.sales;
+  }, [filter.sales, salesManagerOptions]);
+  const salesManagerSuggestions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of [...(data?.sales_managers || []), ...salesManagerOptions.map((o) => o.label)]) {
+      const clean = String(raw || '').trim();
+      if (!clean || clean === t('Atanmamış', 'Unassigned')) continue;
+      const key = normalizeSalesManagerKey(clean);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out.sort((a, b) => a.localeCompare(b, 'tr'));
+  }, [data?.sales_managers, salesManagerOptions, t]);
   const countBy = (s) => glpFilteredItems.filter((i) => i.status === s).length;
   const countByGlp = (g) => typeUniverse.filter((i) => (i.glp_type || 'GLP') === g).length;
 
@@ -1458,6 +1496,22 @@ export default function SampleTracking() {
           placeholder="GLP no, test adı, numune veya sponsor ara…"
           className="w-72 border border-slate-300 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
         />
+        <select
+          aria-label={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
+          data-testid="sales-manager-filter"
+          value={filter.sales}
+          onChange={(e) => setFilter({ ...filter, sales: e.target.value })}
+          className="border border-slate-300 bg-white rounded px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
+        >
+          {[
+            { key: 'ALL', label: t('Tüm Satış Sorumluları', 'All Sales Managers'), count: salesUniverse.length },
+            ...salesManagerOptions,
+          ].map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label} ({opt.count})
+            </option>
+          ))}
+        </select>
         <div className="inline-flex items-center border border-slate-200 bg-white rounded p-0.5 text-xs">
           {[
             { key: 'ALL', label: 'Tümü', n: typeUniverse.length },
@@ -1557,17 +1611,26 @@ export default function SampleTracking() {
           })}
         </div>
 
-        {(filter.sd !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL') && (
+        {(filter.sd !== 'ALL' || filter.sales !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL') && (
           <button
             type="button"
-            onClick={() => setFilter({ ...filter, sd: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' })}
+            data-testid="clear-active-filters"
+            onClick={() => setFilter({ ...filter, sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' })}
             className="text-xs text-blue-700 hover:underline"
           >
-            {filter.sd !== 'ALL'
-              ? t(`ÇY: ${filter.sd}${filter.openOnly ? ' (açık)' : ''}`, `SD: ${filter.sd}${filter.openOnly ? ' (open)' : ''}`)
-              : filter.openOnly ? t('Açık çalışmalar', 'Open studies') : ''}
-            {filter.overdue ? t(' · Gecikmiş', ' · Overdue') : ''}
-            {filter.subPhase !== 'ALL' ? ` · ${filter.subPhase}` : ''}{t(' — filtreyi temizle', ' — clear filter')}
+            {[
+              filter.sd !== 'ALL'
+                ? t(`ÇY: ${filter.sd}${filter.openOnly ? ' (açık)' : ''}`, `SD: ${filter.sd}${filter.openOnly ? ' (open)' : ''}`)
+                : filter.openOnly
+                ? t('Açık çalışmalar', 'Open studies')
+                : '',
+              filter.sales !== 'ALL' ? t(`Satış: ${activeSalesLabel}`, `Sales: ${activeSalesLabel}`) : '',
+              filter.overdue ? t('Gecikmiş', 'Overdue') : '',
+              filter.subPhase !== 'ALL' ? filter.subPhase : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            {t(' — filtreyi temizle', ' — clear filter')}
           </button>
         )}
       </div>
@@ -1606,6 +1669,7 @@ export default function SampleTracking() {
               <th className="text-left px-3 py-2.5 font-medium">Test maddesi / Sponsor</th>
               <th className="text-left px-3 py-2.5 font-medium">Numune</th>
               <th className="text-left px-3 py-2.5 font-medium">Çalışma Yöneticisi</th>
+              <th className="text-left px-3 py-2.5 font-medium">{t('Satış Sorumlusu', 'Sales Manager')}</th>
               <th className="text-left px-3 py-2.5 font-medium">Takvim</th>
               <th className="text-left px-3 py-2.5 font-medium">Durum</th>
               <th className="text-left px-3 py-2.5 font-medium">İş akışı</th>
@@ -1615,13 +1679,13 @@ export default function SampleTracking() {
           <tbody className="divide-y divide-slate-100">
             {loading ? (
               <tr>
-                <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
                   Yükleniyor…
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
                   Filtreye uyan numune / çalışma kaydı yok.
                 </td>
               </tr>
@@ -1694,6 +1758,9 @@ export default function SampleTracking() {
                       {r.test_records?.length
                         ? <span className="text-slate-600">{t('Test bazında')}</span>
                         : r.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
+                    </td>
+                    <td className="px-3 py-2.5 align-top text-slate-800 whitespace-nowrap" data-testid="row-sales-manager">
+                      {r.sales_manager ? r.sales_manager : <span className="text-slate-400 italic">{t('Atanmamış', 'Unassigned')}</span>}
                     </td>
                     <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono tabular-nums text-slate-700">
                       {r.test_records?.length ? (
@@ -2160,6 +2227,7 @@ export default function SampleTracking() {
                       ocrResult={docResult}
                       canApplyDiff={canApplyDiff}
                       onApplyDiff={applyDiff}
+                      salesManagers={salesManagerSuggestions}
                       onSampleRefresh={async () => {
                         try {
                           const refreshed = await getSample(detail.id);
@@ -2225,8 +2293,20 @@ export default function SampleTracking() {
                       <FormField label="Teklif tarihi (FM.060 için)">
                         <input type="date" className={inputCls} value={form.quote_date || ''} onChange={(e) => setForm({ ...form, quote_date: e.target.value })} />
                       </FormField>
-                      <FormField label="Satış yöneticisi">
-                        <input className={inputCls} value={form.sales_manager || ''} onChange={(e) => setForm({ ...form, sales_manager: e.target.value })} />
+                      <FormField label="Satış Sorumlusu">
+                        <input
+                          className={inputCls}
+                          list="new-sample-sales-managers"
+                          value={form.sales_manager || ''}
+                          onChange={(e) => setForm({ ...form, sales_manager: e.target.value })}
+                        />
+                        {salesManagerSuggestions.length > 0 && (
+                          <datalist id="new-sample-sales-managers">
+                            {salesManagerSuggestions.map((name) => (
+                              <option key={name} value={name} />
+                            ))}
+                          </datalist>
+                        )}
                       </FormField>
                       <div className="col-span-2">
                         <span className="block text-[11px] text-slate-500 mb-1">İlgili kişiler (isim ve e-posta)</span>

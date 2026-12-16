@@ -614,6 +614,7 @@ def public_state(
             "requested_analysis": sample.requested_analysis,
             "test_item_name": sample.test_item_name,
             "quote_no": sample.quote_no,
+            "sales_manager": sample.sales_manager,
             "contacts": sample.contacts if isinstance(sample.contacts, list) else [],
             "payment_status": sample.payment_status,
             "istanbul_arrival_date": sample.istanbul_arrival_date.isoformat() if sample.istanbul_arrival_date else None,
@@ -717,6 +718,7 @@ def execute_step(
     if step_key == "01":
         _assert_role(flags, "sales", "Satış Sorumlusu")
         s01 = steps["01"]
+        s01_synced: set[str] = set()
         for f_name in ("glp_type", "sponsor_name", "billing_company", "requested_analysis", "test_item_name", "quote_no", "sales_manager"):
             val = getattr(payload, f_name)
             if val is not None:
@@ -725,6 +727,7 @@ def execute_step(
                     raise HTTPException(422, "Talep türü yalnızca 'GLP' veya 'NON-GLP' olabilir.")
                 s01[f_name] = clean
                 setattr(sample, f_name, clean or None)
+                s01_synced.add(f_name)
         if payload.requested_analysis is not None and not sample.confirmed_test and ss.find_study(db, sample.study_code) is None:
             sample.template_code = ss.infer_template_code(sample.requested_analysis)
         if payload.quote_date is not None:
@@ -737,6 +740,9 @@ def execute_step(
             ]
             s01["contacts"] = cleaned_contacts
             sample.contacts = cleaned_contacts
+            s01_synced.add("contacts")
+        if s01_synced:
+            ss.sync_requested_test_shared_fields(db, sample, s01_synced)
         s01["updated"] = _stamp(user)
         if payload.complete or s01.get("done"):
             missing = _missing_step_01(sample, rev)

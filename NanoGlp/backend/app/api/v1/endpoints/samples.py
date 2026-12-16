@@ -485,12 +485,17 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         db.query(User).filter(User.with_role(UserRole.STUDY_DIRECTOR), ~User.with_role(UserRole.TFM), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
     )
+    sales_users = (
+        db.query(User).filter(User.with_role("SALES"), User.is_active == True)  # noqa: E712
+        .order_by(User.full_name).all()
+    )
     return {
         "items": items,
         "summary": ss.build_summary(items),
         "reference_today": today.isoformat(),
         "permissions": perms,
         "study_directors": [u.full_name for u in sds],
+        "sales_managers": [u.full_name for u in sales_users],
         "templates": [
             {
                 "code": item["code"],
