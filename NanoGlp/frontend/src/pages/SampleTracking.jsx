@@ -1,6 +1,7 @@
 import AnimalOrder from '../components/AnimalOrder';
 import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
+import FilterDropdown from '../components/FilterDropdown';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpDown, Briefcase, Calendar, Check, Eye, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
@@ -689,7 +690,12 @@ export default function SampleTracking() {
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
     getUserRoles(user).includes('SYSADMIN');
   const [deletingRow, setDeletingRow] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [resetAllOpen, setResetAllOpen] = useState(false);
+  const [studyNoteDraft, setStudyNoteDraft] = useState('');
+  const [studyNoteSaving, setStudyNoteSaving] = useState(false);
+  const [studyNoteSaved, setStudyNoteSaved] = useState(false);
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -790,6 +796,7 @@ export default function SampleTracking() {
       i.test_item_code,
       i.study_director_name,
       i.sales_manager,
+      i.study_note,
       i.quote_no,
       i.animal_consumable_status,
       i.payment_status,
@@ -809,6 +816,9 @@ export default function SampleTracking() {
     }
     if (pendingAction === 'INVOICE_REMINDER') {
       return isOpenRecord(i) && Boolean(i.sales_ops_summary?.invoice_reminder_due);
+    }
+    if (pendingAction === 'OVERDUE_DRAFT') {
+      return matchesSubPhase(i, 'OVERDUE_DRAFT');
     }
     if (pendingAction === 'FINAL_PAYMENT_HOLD') {
       return isOpenRecord(i) && Boolean(i.report_status?.final_payment_hold);
@@ -857,6 +867,7 @@ export default function SampleTracking() {
       STUDY_CODE_PENDING: cardUniverse.filter((i) => matchesPendingAction(i, 'STUDY_CODE_PENDING')).length,
       SHIPMENT_APPROVAL: cardUniverse.filter((i) => matchesPendingAction(i, 'SHIPMENT_APPROVAL')).length,
       INVOICE_REMINDER: cardUniverse.filter((i) => matchesPendingAction(i, 'INVOICE_REMINDER')).length,
+      OVERDUE_DRAFT: cardUniverse.filter((i) => matchesPendingAction(i, 'OVERDUE_DRAFT')).length,
       FINAL_PAYMENT_HOLD: cardUniverse.filter((i) => matchesPendingAction(i, 'FINAL_PAYMENT_HOLD')).length,
     }),
     [cardUniverse]
@@ -1497,6 +1508,80 @@ export default function SampleTracking() {
     }
   };
 
+  const canDelete = Boolean(perms.can_delete) && !isReadOnly;
+
+  const deletableFilteredIds = useMemo(
+    () => filtered.filter((r) => !r.test_records?.length).map((r) => r.id),
+    [filtered]
+  );
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (!prev.length) return prev;
+      const visible = new Set(deletableFilteredIds);
+      const next = prev.filter((id) => visible.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [deletableFilteredIds]);
+
+  useEffect(() => {
+    setStudyNoteDraft(detail?.study_note || '');
+    setStudyNoteSaved(false);
+  }, [detail?.id, detail?.study_note]);
+
+  const allVisibleSelected =
+    deletableFilteredIds.length > 0 && deletableFilteredIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(deletableFilteredIds);
+    }
+  };
+
+  const toggleSelectRow = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const saveStudyNote = async () => {
+    if (!detail?.id) return;
+    setStudyNoteSaving(true);
+    setStudyNoteSaved(false);
+    setDrawerError(null);
+    try {
+      const { data: updated } = await updateSample(detail.id, { study_note: studyNoteDraft });
+      setDetail(updated);
+      setStudyNoteDraft(updated?.study_note || '');
+      setStudyNoteSaved(true);
+      await load();
+    } catch (err) {
+      setDrawerError(extractError(err, 'Çalışma notu kaydedilemedi.'));
+    } finally {
+      setStudyNoteSaving(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!selectedIds.length) return;
+    setError(null);
+    setNotice(null);
+    setBusyKey('bulk-del', true);
+    try {
+      const { data: res } = await sampleApi.bulkDeleteSamples(selectedIds, true);
+      if (drawerId && res.deleted_ids?.includes(drawerId)) closeDrawer();
+      setSelectedIds([]);
+      setBulkDeleteOpen(false);
+      const skippedText = res.skipped?.length ? ` (${res.skipped.length} kayıt atlandı)` : '';
+      setNotice(`${res.deleted_count} kayıt ve bağlı ${res.deleted_studies_count || 0} GLP çalışması silindi.${skippedText}`);
+      await load();
+    } catch (err) {
+      setError(extractError(err, 'Seçili kayıtlar silinemedi.'));
+    } finally {
+      setBusyKey('bulk-del', false);
+    }
+  };
+
   const handleConfirmDeleteRow = async () => {
     if (!deletingRow) return;
     setError(null);
@@ -1541,7 +1626,8 @@ export default function SampleTracking() {
   const PENDING_ACTION_ROWS = [
     { key: 'STUDY_CODE_PENDING', label: t('Çalışma kodu bekleyen', 'Awaiting study code'), dot: 'bg-amber-400', count: pendingActionCounts.STUDY_CODE_PENDING },
     { key: 'SHIPMENT_APPROVAL', label: t('Sevkiyat onayı bekleyen', 'Awaiting shipment approval'), dot: 'bg-indigo-500', count: pendingActionCounts.SHIPMENT_APPROVAL },
-    { key: 'INVOICE_REMINDER', label: t('Fatura hatırlatması (≤7g)', 'Invoice reminder (≤7d)'), dot: 'bg-red-500', count: pendingActionCounts.INVOICE_REMINDER },
+    { key: 'INVOICE_REMINDER', label: t('Fatura hatırlatması', 'Invoice reminder'), dot: 'bg-rose-500', count: pendingActionCounts.INVOICE_REMINDER },
+    { key: 'OVERDUE_DRAFT', label: t('Taslak raporu geciken', 'Overdue draft report'), dot: 'bg-red-600', count: pendingActionCounts.OVERDUE_DRAFT },
     { key: 'FINAL_PAYMENT_HOLD', label: t('Final ödeme bekleyen', 'Final awaiting payment'), dot: 'bg-orange-500', count: pendingActionCounts.FINAL_PAYMENT_HOLD },
   ];
 
@@ -1607,25 +1693,10 @@ export default function SampleTracking() {
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] border border-slate-200 bg-white rounded-lg overflow-hidden">
         <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-slate-200">
           {[
-            { key: 'expected', label: 'Beklenen Numune', dot: STATUS_META.EXPECTED.dot, sub: 'Numune henüz gelmedi' },
-            {
-              key: 'planned',
-              label: 'Planlanan Çalışma',
-              dot: STATUS_META.PLANNED.dot,
-              sub: `Otomatik planlanacak${cardCounts.planned_unscheduled ? ` · ${cardCounts.planned_unscheduled} takvimsiz` : ''}`,
-            },
-            {
-              key: 'ongoing',
-              label: 'Devam Eden Çalışma',
-              dot: STATUS_META.ONGOING.dot,
-              sub: summary
-                ? t(
-                    `${cardCounts.ongoing_in_experiment} Sahada Deneyde · ${cardCounts.ongoing_in_reporting} Rapor / QA Aşamasında · ${cardCounts.ongoing_in_customer_review} Müşteri İncelemesinde${cardCounts.ongoing_confirmation_pending ? ` · ${cardCounts.ongoing_confirmation_pending} Teyit Bekliyor` : ''}`,
-                    `${cardCounts.ongoing_in_experiment} In Experiment · ${cardCounts.ongoing_in_reporting} Reporting / QA · ${cardCounts.ongoing_in_customer_review} Customer Review${cardCounts.ongoing_confirmation_pending ? ` · ${cardCounts.ongoing_confirmation_pending} Confirmation Pending` : ''}`
-                  )
-                : 'Test / raporlama sürüyor',
-            },
-            { key: 'overdue', label: 'Gecikmiş İş', dot: 'bg-red-500', sub: 'Numune veya rapor süresi geçti', alert: true },
+            { key: 'expected', label: 'Beklenen Numune', dot: STATUS_META.EXPECTED.dot },
+            { key: 'planned', label: 'Planlanan Çalışma', dot: STATUS_META.PLANNED.dot },
+            { key: 'ongoing', label: 'Devam Eden Çalışma', dot: STATUS_META.ONGOING.dot },
+            { key: 'overdue', label: 'Gecikmiş İş', dot: 'bg-red-500', alert: true },
           ].map((cardItem) => (
             <button
               key={cardItem.key}
@@ -1643,15 +1714,14 @@ export default function SampleTracking() {
                       status: f.status === cardItem.key.toUpperCase() && !f.openOnly ? 'ALL' : cardItem.key.toUpperCase(),
                     }))
               }
-              className="text-left px-5 py-3.5 hover:bg-slate-50"
+              className="flex flex-col justify-center text-left px-5 py-4 hover:bg-slate-50"
             >
               <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 <Dot cls={cardItem.dot} /> {cardItem.label}
               </span>
-              <span className={`block mt-1 text-2xl font-semibold tabular-nums ${cardItem.alert && cardCounts.overdue ? 'text-red-700' : 'text-slate-900'}`}>
+              <span className={`block mt-1.5 text-2xl font-semibold tabular-nums ${cardItem.alert && cardCounts.overdue ? 'text-red-700' : 'text-slate-900'}`}>
                 {summary ? cardCounts[cardItem.key] : '—'}
               </span>
-              <span className="block text-[11px] text-slate-500 font-medium mt-0.5">{cardItem.sub}</span>
             </button>
           ))}
         </div>
@@ -1715,10 +1785,10 @@ export default function SampleTracking() {
           type="search"
           value={filter.q}
           onChange={(e) => setFilter({ ...filter, q: e.target.value })}
-          placeholder="GLP no, test adı, numune veya sponsor ara…"
-          className="h-8 w-64 border border-slate-300 rounded-lg px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
+          placeholder={t('GLP no, test adı, numune veya sponsor ara…', 'Search GLP number, test, sample or sponsor…')}
+          className="h-8 flex-1 min-w-[180px] max-w-[235px] border border-slate-300 rounded-lg px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-purple-600"
         />
-        <div className="inline-flex h-8 items-center border border-slate-200 bg-white rounded-lg p-0.5 text-xs">
+        <div className="inline-flex h-8 shrink-0 items-center border border-slate-200 bg-white rounded-lg p-0.5 text-xs">
           {[
             { key: 'ALL', label: 'Tümü', n: typeUniverse.length },
             { key: 'GLP', label: 'GLP', n: countByGlp('GLP') },
@@ -1738,116 +1808,64 @@ export default function SampleTracking() {
           ))}
         </div>
 
-        <div
-          className={`nl-filter-pill inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
-            filter.sd !== 'ALL'
-              ? 'border-purple-300 bg-purple-50 text-purple-900'
-              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-          }`}
-        >
-          <UserCheck className={`w-3.5 h-3.5 shrink-0 ${filter.sd !== 'ALL' ? 'text-purple-600' : 'text-slate-400'}`} />
-          <span className="text-[11px] font-medium text-slate-500 shrink-0">{t('ÇY:', 'SD:')}</span>
-          <select
-            aria-label={t('Çalışma Yöneticisi filtresi', 'Study Director filter')}
-            data-testid="study-director-filter"
-            className="nl-pill-select max-w-[165px] truncate text-xs font-medium text-slate-800 cursor-pointer"
-            value={filter.sd}
-            onChange={(e) => setFilter({ ...filter, sd: e.target.value, openOnly: false })}
-          >
-            {[
-              { key: 'ALL', label: t('Tümü', 'All'), count: sdUniverse.length },
-              ...studyDirectorOptions,
-            ].map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label} ({opt.count})
-              </option>
-            ))}
-          </select>
-          {filter.sd !== 'ALL' && (
-            <button
-              type="button"
-              data-testid="clear-study-director-filter"
-              aria-label={t('Çalışma Yöneticisi filtresini temizle', 'Clear Study Director filter')}
-              onClick={() => setFilter({ ...filter, sd: 'ALL', openOnly: false })}
-              className="text-purple-600 hover:text-purple-900 shrink-0"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
+        <FilterDropdown
+          testId="study-director-filter"
+          clearTestId="clear-study-director-filter"
+          icon={UserCheck}
+          prefix={t('ÇY:', 'SD:')}
+          ariaLabel={t('Çalışma Yöneticisi filtresi', 'Study Director filter')}
+          clearAriaLabel={t('Çalışma Yöneticisi filtresini temizle', 'Clear Study Director filter')}
+          value={filter.sd}
+          emptyValue="ALL"
+          onChange={(nextVal) => setFilter({ ...filter, sd: nextVal, openOnly: false })}
+          options={[
+            { key: 'ALL', label: t('Tümü', 'All'), count: sdUniverse.length },
+            ...studyDirectorOptions,
+          ]}
+          searchable
+          searchPlaceholder={t('Çalışma yöneticisi ara…', 'Search study director…')}
+          emptyText={t('Eşleşen kişi yok', 'No match')}
+        />
 
-        <div
-          className={`nl-filter-pill inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
-            filter.sales !== 'ALL'
-              ? 'border-purple-300 bg-purple-50 text-purple-900'
-              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-          }`}
-        >
-          <Briefcase className={`w-3.5 h-3.5 shrink-0 ${filter.sales !== 'ALL' ? 'text-purple-600' : 'text-slate-400'}`} />
-          <span className="text-[11px] font-medium text-slate-500 shrink-0">{t('Satış:', 'Sales:')}</span>
-          <select
-            aria-label={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
-            data-testid="sales-manager-filter"
-            className="nl-pill-select max-w-[165px] truncate text-xs font-medium text-slate-800 cursor-pointer"
-            value={filter.sales}
-            onChange={(e) => setFilter({ ...filter, sales: e.target.value })}
-          >
-            {[
-              { key: 'ALL', label: t('Tümü', 'All'), count: salesUniverse.length },
-              ...salesManagerOptions,
-            ].map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label} ({opt.count})
-              </option>
-            ))}
-          </select>
-          {filter.sales !== 'ALL' && (
-            <button
-              type="button"
-              data-testid="clear-sales-manager-filter"
-              aria-label={t('Satış Sorumlusu filtresini temizle', 'Clear Sales Manager filter')}
-              onClick={() => setFilter({ ...filter, sales: 'ALL' })}
-              className="text-purple-600 hover:text-purple-900 shrink-0"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
+        <FilterDropdown
+          testId="sales-manager-filter"
+          clearTestId="clear-sales-manager-filter"
+          icon={Briefcase}
+          prefix={t('Satış:', 'Sales:')}
+          ariaLabel={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
+          clearAriaLabel={t('Satış Sorumlusu filtresini temizle', 'Clear Sales Manager filter')}
+          value={filter.sales}
+          emptyValue="ALL"
+          onChange={(nextVal) => setFilter({ ...filter, sales: nextVal })}
+          options={[
+            { key: 'ALL', label: t('Tümü', 'All'), count: salesUniverse.length },
+            ...salesManagerOptions,
+          ]}
+          searchable
+          searchPlaceholder={t('Satış sorumlusu ara…', 'Search sales manager…')}
+          emptyText={t('Eşleşen kişi yok', 'No match')}
+        />
 
-        <div
-          className={`nl-filter-pill inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
-            openedSort
-              ? 'border-purple-300 bg-purple-50 text-purple-900'
-              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-          }`}
-        >
-          <ArrowUpDown className={`w-3.5 h-3.5 shrink-0 ${openedSort ? 'text-purple-600' : 'text-slate-400'}`} />
-          <span className="text-[11px] font-medium text-slate-500 shrink-0">{t('Sıra:', 'Sort:')}</span>
-          <select
-            aria-label={t('Sıralama', 'Sort by')}
-            data-testid="sort-order-filter"
-            className="nl-pill-select max-w-[165px] truncate text-xs font-medium text-slate-800 cursor-pointer"
-            value={openedSort}
-            onChange={(event) => setOpenedSort(event.target.value)}
-          >
-            <option value="">{t('Varsayılan', 'Default')}</option>
-            <option value="newest">{t('Açılış · Yeniden eskiye', 'Opened · Newest')}</option>
-            <option value="oldest">{t('Açılış · Eskiden yeniye', 'Opened · Oldest')}</option>
-          </select>
-          {openedSort && (
-            <button
-              type="button"
-              aria-label={t('Sıralamayı sıfırla', 'Reset sort')}
-              onClick={() => setOpenedSort('')}
-              className="text-purple-600 hover:text-purple-900 shrink-0"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
+        <FilterDropdown
+          testId="sort-order-filter"
+          clearTestId="clear-sort-order-filter"
+          icon={ArrowUpDown}
+          prefix={t('Sıra:', 'Sort:')}
+          ariaLabel={t('Sıralama', 'Sort by')}
+          clearAriaLabel={t('Sıralamayı sıfırla', 'Reset sort')}
+          value={openedSort}
+          emptyValue=""
+          onChange={(nextVal) => setOpenedSort(nextVal)}
+          options={[
+            { key: '', label: t('Varsayılan', 'Default') },
+            { key: 'newest', label: t('Açılış · Yeniden eskiye', 'Opened · Newest') },
+            { key: 'oldest', label: t('Açılış · Eskiden yeniye', 'Opened · Oldest') },
+          ]}
+          align="right"
+        />
       </div>
 
-      {/* Satır 2: Durum sekmeleri + alt aşama hapları */}
+      {/* Satır 2: Durum sekmeleri + (Devam eden seçiliyse) alt aşama hapları */}
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div className="flex flex-wrap items-center gap-1">
           {[{ key: 'ALL', label: 'Tüm Durumlar', n: glpFilteredItems.length }, ...STATUS_ORDER.map((s) => ({ key: s, label: STATUS_META[s].label, n: countBy(s) }))].map((c) => (
@@ -1866,72 +1884,62 @@ export default function SampleTracking() {
           ))}
         </div>
 
-        {/* Alt aşamalar: Devam eden seçiliyse 4 alt aşama + genel Taslak Raporu Geciken */}
-        <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-200 pl-3">
-          {[
-            ...(filter.status === 'ONGOING' || ['IN_EXPERIMENT', 'IN_REPORTING_QA', 'CUSTOMER_REVIEW', 'CONFIRMATION_PENDING'].includes(filter.subPhase)
-              ? [
-                  {
-                    key: 'IN_EXPERIMENT',
-                    label: t('Sahada Deneyde', 'In Experiment'),
-                    count: subPhaseCounts.IN_EXPERIMENT,
-                    activeCls: 'bg-emerald-600 text-white border-emerald-600',
-                    idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
-                  },
-                  {
-                    key: 'IN_REPORTING_QA',
-                    label: t('Rapor / QA Aşamasında', 'In Reporting / QA'),
-                    count: subPhaseCounts.IN_REPORTING_QA,
-                    activeCls: 'bg-blue-600 text-white border-blue-600',
-                    idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
-                  },
-                  {
-                    key: 'CUSTOMER_REVIEW',
-                    label: t('Müşteri İncelemesinde', 'In Customer Review'),
-                    count: subPhaseCounts.CUSTOMER_REVIEW,
-                    activeCls: 'bg-violet-600 text-white border-violet-600',
-                    idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
-                  },
-                  {
-                    key: 'CONFIRMATION_PENDING',
-                    label: t('Teyit Bekleyen', 'Confirmation Pending'),
-                    count: subPhaseCounts.CONFIRMATION_PENDING,
-                    activeCls: 'bg-orange-600 text-white border-orange-600',
-                    idleCls: 'border-orange-200 bg-orange-50/70 text-orange-800 hover:bg-orange-100',
-                  },
-                ]
-              : []),
-            {
-              key: 'OVERDUE_DRAFT',
-              label: t('Taslak Raporu Geciken', 'Overdue Draft Report'),
-              count: subPhaseCounts.OVERDUE_DRAFT,
-              activeCls: 'bg-red-600 text-white border-red-600',
-              idleCls: 'border-red-200 bg-red-50/70 text-red-800 hover:bg-red-100',
-            },
-          ].map((p) => {
-            const active = filter.subPhase === p.key;
-            return (
-              <button
-                key={p.key}
-                type="button"
-                data-testid={`subphase-pill-${p.key}`}
-                onClick={() =>
-                  setFilter((f) => ({
-                    ...f,
-                    overdue: false,
-                    subPhase: active ? 'ALL' : p.key,
-                  }))
-                }
-                className={`inline-flex items-center gap-1.5 border rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
-                  active ? p.activeCls : p.idleCls
-                }`}
-              >
-                <span>{p.label}</span>
-                <span className="font-mono font-semibold tabular-nums">({p.count})</span>
-              </button>
-            );
-          })}
-        </div>
+        {(filter.status === 'ONGOING' || ['IN_EXPERIMENT', 'IN_REPORTING_QA', 'CUSTOMER_REVIEW', 'CONFIRMATION_PENDING'].includes(filter.subPhase)) && (
+          <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-200 pl-3">
+            {[
+              {
+                key: 'IN_EXPERIMENT',
+                label: t('Sahada Deneyde', 'In Experiment'),
+                count: subPhaseCounts.IN_EXPERIMENT,
+                activeCls: 'bg-emerald-600 text-white border-emerald-600',
+                idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
+              },
+              {
+                key: 'IN_REPORTING_QA',
+                label: t('Rapor / QA Aşamasında', 'In Reporting / QA'),
+                count: subPhaseCounts.IN_REPORTING_QA,
+                activeCls: 'bg-blue-600 text-white border-blue-600',
+                idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
+              },
+              {
+                key: 'CUSTOMER_REVIEW',
+                label: t('Müşteri İncelemesinde', 'In Customer Review'),
+                count: subPhaseCounts.CUSTOMER_REVIEW,
+                activeCls: 'bg-violet-600 text-white border-violet-600',
+                idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
+              },
+              {
+                key: 'CONFIRMATION_PENDING',
+                label: t('Teyit Bekleyen', 'Confirmation Pending'),
+                count: subPhaseCounts.CONFIRMATION_PENDING,
+                activeCls: 'bg-orange-600 text-white border-orange-600',
+                idleCls: 'border-orange-200 bg-orange-50/70 text-orange-800 hover:bg-orange-100',
+              },
+            ].map((p) => {
+              const active = filter.subPhase === p.key;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  data-testid={`subphase-pill-${p.key}`}
+                  onClick={() =>
+                    setFilter((f) => ({
+                      ...f,
+                      overdue: false,
+                      subPhase: active ? 'ALL' : p.key,
+                    }))
+                  }
+                  className={`inline-flex items-center gap-1.5 border rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    active ? p.activeCls : p.idleCls
+                  }`}
+                >
+                  <span>{p.label}</span>
+                  <span className="font-mono font-semibold tabular-nums">({p.count})</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {(filter.sd !== 'ALL' || filter.sales !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL' || filter.pendingAction !== 'ALL') && (
           <button
@@ -1956,11 +1964,55 @@ export default function SampleTracking() {
         )}
       </div>
 
+      {/* Toplu silme seçim çubuğu (yalnızca SYSADMIN) */}
+      {canDelete && selectedIds.length > 0 && (
+        <div
+          data-testid="bulk-delete-bar"
+          className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-4 py-2 text-xs text-[#912018]"
+        >
+          <span className="font-semibold">
+            {selectedIds.length} {t('kayıt seçildi', 'records selected')}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="rounded-md border border-[#FECDCA] bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {t('Seçimi Temizle', 'Clear Selection')}
+            </button>
+            <button
+              type="button"
+              data-testid="bulk-delete-btn"
+              onClick={() => setBulkDeleteOpen(true)}
+              disabled={busy['bulk-del']}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#D92D20] px-3 py-1 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {t(`Seçilenleri Sil (${selectedIds.length})`, `Delete Selected (${selectedIds.length})`)}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tablo */}
       <div className="border border-slate-200 bg-white rounded-lg overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50/60">
             <tr>
+              {canDelete && (
+                <th className="w-9 px-3 py-2.5 text-center">
+                  <input
+                    type="checkbox"
+                    data-testid="select-all-samples-checkbox"
+                    aria-label={t('Görünür kayıtların tümünü seç', 'Select all visible records')}
+                    checked={allVisibleSelected}
+                    disabled={deletableFilteredIds.length === 0}
+                    onChange={toggleSelectAll}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-purple-600 cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="text-left px-4 py-2.5 font-medium">{t('Talep / Çalışma', 'Request / Study')}</th>
               <th className="text-left px-3 py-2.5 font-medium">{t('Açılış tarihi', 'Opened on')}</th>
               <th className="text-left px-3 py-2.5 font-medium">Test maddesi / Sponsor</th>
@@ -1976,13 +2028,13 @@ export default function SampleTracking() {
           <tbody className="divide-y divide-slate-100">
             {loading ? (
               <tr>
-                <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={canDelete ? 11 : 10} className="px-4 py-10 text-center text-slate-400">
                   Yükleniyor…
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={canDelete ? 11 : 10} className="px-4 py-10 text-center text-slate-400">
                   Filtreye uyan numune / çalışma kaydı yok.
                 </td>
               </tr>
@@ -1991,8 +2043,28 @@ export default function SampleTracking() {
                 const sm = STATUS_META[r.status];
                 const prog = r.workflow_progress || { done: r.progress, total: 11 };
                 const testNames = trackingTestNames(r);
+                const rowDeletable = !r.test_records?.length;
+                const rowSelected = selectedIds.includes(r.id);
                 return (
-                  <tr key={r.id} onClick={() => openDrawer(r.id)} className="hover:bg-slate-50/80 cursor-pointer">
+                  <tr
+                    key={r.id}
+                    onClick={() => openDrawer(r.id)}
+                    className={`hover:bg-slate-50/80 cursor-pointer ${rowSelected ? 'bg-purple-50/40' : ''}`}
+                  >
+                    {canDelete && (
+                      <td className="px-3 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          data-testid={`select-sample-checkbox-${r.id}`}
+                          aria-label={`${r.request_code || r.study_code} seç`}
+                          checked={rowSelected}
+                          disabled={!rowDeletable}
+                          title={!rowDeletable ? 'Birden fazla alt test içeren kayıtlar toplu silinemez.' : undefined}
+                          onChange={() => toggleSelectRow(r.id)}
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 accent-purple-600 cursor-pointer disabled:opacity-40"
+                        />
+                      </td>
+                    )}
                     <td className="px-4 py-2.5 align-top">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {r.serial_no != null && (
@@ -2182,7 +2254,7 @@ export default function SampleTracking() {
                           </button>
                           );
                         })()}
-                        {isYigit && !r.test_records?.length && (
+                        {canDelete && !r.test_records?.length && (
                           <button
                             type="button"
                             data-testid={`delete-sample-btn-${r.id}`}
@@ -2320,9 +2392,22 @@ export default function SampleTracking() {
                   </>
                 )}
               </div>
-              <button type="button" onClick={closeDrawer} className="text-slate-400 hover:text-slate-800" aria-label="Kapat">
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {canDelete && drawerId !== 'new' && detail && !detail.test_records?.length && (
+                  <button
+                    type="button"
+                    data-testid="drawer-delete-sample-btn"
+                    onClick={() => setDeletingRow(detail)}
+                    className="inline-flex items-center gap-1 border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] rounded px-2 py-1 text-[11px] font-semibold text-[#B42318]"
+                    title="Kaydı ve bağlı çalışmayı sil"
+                  >
+                    <Trash2 className="w-3 h-3" /> Sil
+                  </button>
+                )}
+                <button type="button" onClick={closeDrawer} className="text-slate-400 hover:text-slate-800" aria-label="Kapat">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </header>
 
             <div className="flex-1 overflow-y-auto">
@@ -2472,6 +2557,55 @@ export default function SampleTracking() {
                                   : t('Henüz belgeden okunan test yok', 'No tests extracted from documents yet')}
                               </span>
                             )
+                          }
+                        />
+                        <Field
+                          label={t('Çalışma Notu', 'Study Note')}
+                          wide
+                          value={
+                            <div data-testid="study-note-section" className="mt-1">
+                              {perms.can_edit_sales && !isReadOnly ? (
+                                <div className="space-y-1.5">
+                                  <textarea
+                                    data-testid="study-note-input"
+                                    rows={3}
+                                    maxLength={4000}
+                                    value={studyNoteDraft}
+                                    onChange={(e) => {
+                                      setStudyNoteDraft(e.target.value);
+                                      if (studyNoteSaved) setStudyNoteSaved(false);
+                                    }}
+                                    placeholder={t('Çalışma ile ilgili satış notu ekleyin…', 'Add a sales note about this study…')}
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-purple-400 focus:outline-none"
+                                  />
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-emerald-700 font-medium">
+                                      {studyNoteSaved ? t('Not kaydedildi.', 'Note saved.') : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      data-testid="study-note-save-btn"
+                                      disabled={studyNoteSaving || studyNoteDraft.trim() === String(detail.study_note || '').trim()}
+                                      onClick={saveStudyNote}
+                                      className="inline-flex items-center gap-1 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-medium text-white"
+                                    >
+                                      {studyNoteSaving ? t('Kaydediliyor…', 'Saving…') : t('Notu Kaydet', 'Save Note')}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : detail.study_note ? (
+                                <div
+                                  data-testid="study-note-readonly"
+                                  className="rounded-lg border border-amber-200/80 bg-amber-50/50 px-3 py-2 text-xs text-slate-800 whitespace-pre-wrap break-words"
+                                >
+                                  {detail.study_note}
+                                </div>
+                              ) : (
+                                <span data-testid="study-note-readonly" className="text-slate-400">
+                                  {t('Henüz çalışma notu eklenmedi', 'No study note yet')}
+                                </span>
+                              )}
+                            </div>
                           }
                         />
                         {detail.document_conflicts?.length > 0 && (
@@ -3578,6 +3712,45 @@ export default function SampleTracking() {
                   </p>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {bulkDeleteOpen && selectedIds.length > 0 && (
+        <div data-testid="bulk-delete-modal" className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FECDCA] bg-[#FEF3F2] text-[#D92D20]">
+                <Trash2 className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-[#101828]">
+                  {t(`Seçili ${selectedIds.length} Kaydı Sil`, `Delete ${selectedIds.length} Selected Records`)}
+                </h4>
+                <p className="mt-1 text-xs text-[#475467]">
+                  Seçilen <strong>{selectedIds.length}</strong> Numune Takip kaydı ve varsa bağlı GLP çalışmaları (takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy['bulk-del']}
+                onClick={() => setBulkDeleteOpen(false)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-xs font-semibold text-[#344054]"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-bulk-delete-btn"
+                disabled={busy['bulk-del']}
+                onClick={handleConfirmBulkDelete}
+                className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+              >
+                {busy['bulk-del'] ? 'Siliniyor…' : `${selectedIds.length} Kaydı Kalıcı Sil`}
+              </button>
             </div>
           </div>
         </div>

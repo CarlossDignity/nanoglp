@@ -370,7 +370,8 @@ test('SampleTracking empty state displays zero counts and allocates the request 
     const download = view.root.findAllByType('button').find(b => text(b) === 'Tüm Çalışmaları Excel İndir');
     await act(async () => download.props.onClick());
     assert.deepEqual(f.calls, [{ name: 'downloadSampleTrackingExcel', args: [] }]);
-    assert.match(fullText, /0 Sahada Deneyde · 0 Rapor \/ QA Aşamasında/);
+    assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-ongoing' })), /Devam Eden Çalışma0/);
+    assert.doesNotMatch(fullText, /Numune henüz gelmedi/);
     assert.doesNotMatch(fullText, /11 Sahada Deneyde/);
     assert.doesNotMatch(fullText, /22 Rapor \/ QA Aşamasında/);
     assert.doesNotMatch(fullText, /GLP2026-083/);
@@ -423,12 +424,12 @@ test('the tracking list sorts by the request opening date without opening date r
   try {
     const visibleRows = () => view.root.findAllByType('tr').filter((row) => row.props.onClick).map(text);
     assert.equal(view.root.findAllByProps({ type: 'date' }).length, 0);
-    const sort = view.root.findAllByType('select').find((input) => input.props.children
-      .some((child) => child.props.value === 'newest'));
-    await act(async () => sort.props.onChange({ target: { value: 'newest' } }));
+    await act(async () => view.root.findByProps({ 'data-testid': 'sort-order-filter' }).props.onClick());
+    await act(async () => view.root.findByProps({ 'data-testid': 'sort-order-filter-option-newest' }).props.onClick());
     assert.match(visibleRows()[0], /REQ-NEW.*14\.12\.2026/);
     assert.match(visibleRows()[2], /REQ-UNDATED/);
-    await act(async () => sort.props.onChange({ target: { value: 'oldest' } }));
+    await act(async () => view.root.findByProps({ 'data-testid': 'sort-order-filter' }).props.onClick());
+    await act(async () => view.root.findByProps({ 'data-testid': 'sort-order-filter-option-oldest' }).props.onClick());
     assert.match(visibleRows()[0], /REQ-OLD.*09\.12\.2026/);
   } finally {
     view.unmount();

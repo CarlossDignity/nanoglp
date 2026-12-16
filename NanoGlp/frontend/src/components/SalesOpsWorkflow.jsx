@@ -398,9 +398,6 @@ export default function SalesOpsWorkflow({
             <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
               {t('GLP Satış ve Operasyon İş Akışı (Rev.01)')}
             </h4>
-            <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-700">
-              {state.completed_steps}/{state.total_steps}
-            </span>
             {state.cancelled ? (
               <span data-testid="sales-ops-cancelled-badge" className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-800">
                 <Ban className="w-3 h-3" /> İptal Edildi
@@ -409,18 +406,7 @@ export default function SalesOpsWorkflow({
               <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                 Süreç Tamamlandı
               </span>
-            ) : (
-              <>
-                <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
-                  Aktif Adım: {state.current_step || '01'}
-                </span>
-                {state.workflow_mode === 'legacy_compatible' && (
-                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                    Eksik adımlar geriye dönük tamamlanabilir
-                  </span>
-                )}
-              </>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -616,12 +602,6 @@ export default function SalesOpsWorkflow({
                         {renderUploadSlot('01', 'quote_pdf', 'Teklif PDF’i *', step.can_act)}
                         {renderUploadSlot('01', 'customer_approval', 'Müşteri Onay Beyanı (Sözleşme / Mail Görüntüsü) *', step.can_act)}
                       </div>
-
-                      {!step.done && step.data?.missing_items?.length > 0 && (
-                        <p className="text-[11px] text-amber-800">
-                          01. adımı tamamlamak için eksikler: {step.data.missing_items.join(', ')}.
-                        </p>
-                      )}
 
                       {step.can_act && (
                         <div className="flex flex-wrap gap-2">
@@ -870,12 +850,6 @@ export default function SalesOpsWorkflow({
                             )}
                           </div>
                         </div>
-                      )}
-
-                      {!step.done && step.data?.missing_items?.length > 0 && (
-                        <p className="text-[11px] text-amber-800">
-                          02. adımı tamamlamak için eksikler: {step.data.missing_items.join(', ')}.
-                        </p>
                       )}
 
                       {step.can_act && (

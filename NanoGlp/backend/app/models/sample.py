@@ -72,6 +72,7 @@ class SampleRecord(Base):
     contacts = Column(JSON, nullable=True)
     quote_no = Column(String(100), nullable=True)
     sales_manager = Column(String(255), nullable=True)
+    study_note = Column(Text, nullable=True)
     expected_arrival_date = Column(Date, nullable=True)
 
     sample_status = Column(String(30), nullable=True)

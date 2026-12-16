@@ -17,7 +17,17 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
-from app.models.sample import APPROVAL_ROLES, PLAN_SIGNERS, WORKFLOW_STEPS, SampleRecord, SampleShipment
+from app.models.sample import (
+    APPROVAL_ROLES,
+    PLAN_SIGNERS,
+    WORKFLOW_STEPS,
+    AcuteStudyForm,
+    SampleFM092,
+    SampleFM092Digital,
+    SampleRecord,
+    SampleShipment,
+    SensitizationStudyForm,
+)
 from app.models.study import Study, StudyStatus
 from app.models.user import User, UserRole, has_role
 from app.config import settings
@@ -76,6 +86,7 @@ class SampleIn(BaseModel):
     quote_no: Optional[str] = None
     quote_date: Optional[date] = None
     sales_manager: Optional[str] = None
+    study_note: Optional[str] = Field(default=None, max_length=4000)
     expected_arrival_date: Optional[date] = None
     study_agreement_date: Optional[date] = None
     payment_status: Optional[str] = None
@@ -1264,32 +1275,116 @@ def update_sample(
         raise
 
 
-@router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil (Sadece Yiğit Kadir)")
+class BulkDeleteIn(BaseModel):
+    sample_ids: List[int] = Field(..., min_length=1, max_length=500)
+    cascade_study: bool = True
+
+
+def _delete_sample_record(db: Session, sample: SampleRecord, cascade_study: bool) -> bool:
+    from app.api.v1.endpoints.studies import purge_study_cascade
+
+    deleted_study = False
+    code = sample.study_code
+    if cascade_study and code:
+        linked_study = ss.find_study(db, code)
+        if linked_study is not None:
+            purge_study_cascade(db, linked_study, delete_linked_sample=False)
+            deleted_study = True
+    for child_model in (SampleShipment, AcuteStudyForm, SensitizationStudyForm, SampleFM092, SampleFM092Digital):
+        db.query(child_model).filter(child_model.sample_id == sample.id).delete(synchronize_session=False)
+    db.delete(sample)
+    return deleted_study
+
+
+@router.post("/bulk-delete", summary="Seçili Numune / Çalışma Kayıtlarını Toplu Sil (SYSADMIN)")
+def bulk_delete_samples(
+    payload: BulkDeleteIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_delete"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Numune ve çalışma kaydı silme yetkisi yalnızca Sistem Yöneticisi (SYSADMIN) hesabına tanımlıdır.",
+        )
+    unique_ids: List[int] = []
+    seen = set()
+    for raw_id in payload.sample_ids:
+        sid = int(raw_id)
+        if sid not in seen:
+            seen.add(sid)
+            unique_ids.append(sid)
+
+    deleted_ids: List[int] = []
+    deleted_codes: List[str] = []
+    deleted_studies_count = 0
+    skipped: List[Dict[str, Any]] = []
+
+    for sid in unique_ids:
+        sample = db.query(SampleRecord).filter(SampleRecord.id == sid).first()
+        if not sample:
+            skipped.append({"id": sid, "study_code": None, "reason": "Kayıt bulunamadı."})
+            continue
+        if sample.parent_sample_id or requested_tests.children_for(db, sample):
+            skipped.append({
+                "id": sid,
+                "study_code": sample.study_code,
+                "reason": "Birden fazla test içeren kayıtlar toplu silinemez.",
+            })
+            continue
+        code = sample.study_code
+        if _delete_sample_record(db, sample, payload.cascade_study):
+            deleted_studies_count += 1
+        deleted_ids.append(sid)
+        deleted_codes.append(code)
+
+    if deleted_ids:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                user_email=current_user.email,
+                entity_name="SampleRecord",
+                entity_id=deleted_ids[0],
+                action="BULK_DELETE_SAMPLES",
+                old_values={
+                    "deleted_ids": deleted_ids,
+                    "deleted_codes": deleted_codes,
+                    "deleted_studies_count": deleted_studies_count,
+                    "skipped_count": len(skipped),
+                },
+                reason=f"{current_user.username}: {len(deleted_ids)} numune kaydı toplu silindi ({', '.join(deleted_codes[:5])}{'…' if len(deleted_codes) > 5 else ''}).",
+            )
+        )
+        db.commit()
+    return {
+        "status": "success",
+        "deleted_ids": deleted_ids,
+        "deleted_codes": deleted_codes,
+        "deleted_count": len(deleted_ids),
+        "deleted_studies_count": deleted_studies_count,
+        "skipped": skipped,
+    }
+
+
+@router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil (SYSADMIN)")
 def delete_sample(
     sample_id: int,
     cascade_study: bool = Query(True, description="True ise bağlı GLP çalışmasını, planını, ham verilerini ve belgelerini de siler"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
-    from app.utils.security import is_yigit_kadir
-    from app.api.v1.endpoints.studies import purge_study_cascade
-
-    if not is_yigit_kadir(current_user):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_delete"]:
         raise HTTPException(
             status_code=403,
-            detail="Numune ve çalışma kaydı silme yetkisi yalnızca Sistem Proje Yöneticisi (Yiğit Kadir) hesabına tanımlıdır.",
+            detail="Numune ve çalışma kaydı silme yetkisi yalnızca Sistem Yöneticisi (SYSADMIN) hesabına tanımlıdır.",
         )
     sample = _get_or_404(db, sample_id)
     code = sample.study_code
     if sample.parent_sample_id or requested_tests.children_for(db, sample):
         raise HTTPException(409, "Birden fazla test içeren kayıtlar Numune Takip üzerinden silinemez.")
-    deleted_study = False
-    if cascade_study and code:
-        linked_study = ss.find_study(db, code)
-        if linked_study is not None:
-            purge_study_cascade(db, linked_study, delete_linked_sample=False)
-            deleted_study = True
-    db.delete(sample)
+    deleted_study = _delete_sample_record(db, sample, cascade_study)
     db.add(
         AuditLog(
             user_id=current_user.id,

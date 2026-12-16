@@ -450,27 +450,3 @@ html.dark .text-purple-800,
 html.dark .text-purple-700 {
   color: #D6BBFB !important;
 }
-
-/* Inline pill selects inside filter bars (override global bordered select styles) */
-html:not(.dark) select.nl-pill-select,
-html.dark select.nl-pill-select {
-  background-color: transparent !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  padding: 0 2px 0 0 !important;
-  margin: 0 !important;
-  height: 20px !important;
-  line-height: 20px !important;
-  vertical-align: middle !important;
-}
-html:not(.dark) select.nl-pill-select:focus,
-html.dark select.nl-pill-select:focus {
-  border-color: transparent !important;
-  box-shadow: none !important;
-  outline: none !important;
-}
-.nl-filter-pill:focus-within {
-  border-color: #9E77ED !important;
-  box-shadow: 0 0 0 3px rgba(158, 119, 237, 0.18) !important;
-}

@@ -885,6 +885,93 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(by_key["09"]["data"]["cargo_note"], "MNG-9988")
         self.assertEqual(by_key["09"]["data"]["edirne_receipt"]["date"], "2026-12-10")
 
+    def test_08_study_note_rbac_and_sysadmin_bulk_delete(self):
+        from app.models.audit_log import AuditLog
+        from app.models.sample import SampleShipment
+
+        # Create 3 samples as SALES
+        created_ids = []
+        for idx in range(3):
+            res = self.client.post(
+                "/api/v1/samples",
+                headers=_auth(self.sales),
+                json={
+                    "glp_type": "GLP",
+                    "quote_no": f"TEK-DEL-{idx}",
+                    "sales_manager": self.sales.full_name,
+                },
+            )
+            self.assertEqual(res.status_code, 201, res.text)
+            created_ids.append(res.json()["id"])
+
+        sid0, sid1, sid2 = created_ids
+
+        # Seed a legacy sample_note on sid0 to prove study_note stays completely separate
+        rec0 = self.db.get(SampleRecord, sid0)
+        rec0.sample_note = "TRM legacy note — must stay untouched"
+        self.db.commit()
+
+        # SALES can write & update study_note
+        upd = self.client.put(
+            f"/api/v1/samples/{sid0}",
+            headers=_auth(self.sales),
+            json={"study_note": "Müşteri haftaya ek numune gönderecek.\nÖdeme onaylandı."},
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertEqual(upd.json()["study_note"], "Müşteri haftaya ek numune gönderecek.\nÖdeme onaylandı.")
+        self.assertEqual(upd.json()["sample_note"], "TRM legacy note — must stay untouched")
+
+        # Non-sales (TRM) can read study_note via GET, but gets 403 trying to edit it
+        trm_read = self.client.get(f"/api/v1/samples/{sid0}", headers=_auth(self.trm))
+        self.assertEqual(trm_read.status_code, 200, trm_read.text)
+        self.assertEqual(trm_read.json()["study_note"], "Müşteri haftaya ek numune gönderecek.\nÖdeme onaylandı.")
+        trm_write = self.client.put(
+            f"/api/v1/samples/{sid0}",
+            headers=_auth(self.trm),
+            json={"study_note": "Yetkisiz değişiklik"},
+        )
+        self.assertEqual(trm_write.status_code, 403, trm_write.text)
+
+        # Permissions check: admin (SYSADMIN, not named yigit) has can_delete=True; sales & support have False
+        admin_list = self.client.get("/api/v1/samples", headers=_auth(self.admin)).json()
+        sales_list = self.client.get("/api/v1/samples", headers=_auth(self.sales)).json()
+        self.assertTrue(admin_list["permissions"]["can_delete"])
+        self.assertFalse(sales_list["permissions"]["can_delete"])
+
+        # Non-SYSADMIN gets 403 on single delete and bulk-delete
+        for actor in (self.sales, self.support, self.sd, self.trm):
+            r_single = self.client.delete(f"/api/v1/samples/{sid0}", headers=_auth(actor))
+            self.assertEqual(r_single.status_code, 403, f"Single delete allowed for {actor.username}")
+            r_bulk = self.client.post("/api/v1/samples/bulk-delete", headers=_auth(actor), json={"sample_ids": [sid1, sid2]})
+            self.assertEqual(r_bulk.status_code, 403, f"Bulk delete allowed for {actor.username}")
+
+        # Touch sales-ops on sid1 so a SampleShipment row exists and gets cleaned up too
+        self.client.get(f"/api/v1/samples/{sid1}/sales-ops", headers=_auth(self.admin))
+
+        # SYSADMIN (admin) can single-delete sid0
+        del0 = self.client.delete(f"/api/v1/samples/{sid0}", headers=_auth(self.admin))
+        self.assertEqual(del0.status_code, 200, del0.text)
+        self.assertIsNone(self.db.get(SampleRecord, sid0))
+
+        # SYSADMIN (admin) can bulk-delete sid1 & sid2 (and cleanly reports a nonexistent id in skipped)
+        bulk = self.client.post(
+            "/api/v1/samples/bulk-delete",
+            headers=_auth(self.admin),
+            json={"sample_ids": [sid1, sid2, 999999]},
+        )
+        self.assertEqual(bulk.status_code, 200, bulk.text)
+        body = bulk.json()
+        self.assertEqual(body["deleted_count"], 2)
+        self.assertEqual(set(body["deleted_ids"]), {sid1, sid2})
+        self.assertEqual(len(body["skipped"]), 1)
+        self.assertEqual(body["skipped"][0]["id"], 999999)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(SampleRecord, sid1))
+        self.assertIsNone(self.db.get(SampleRecord, sid2))
+        self.assertIsNone(self.db.get(SampleShipment, sid1))
+        audit = self.db.query(AuditLog).filter(AuditLog.action == "BULK_DELETE_SAMPLES").first()
+        self.assertIsNotNone(audit)
+
 
 if __name__ == "__main__":
     unittest.main()

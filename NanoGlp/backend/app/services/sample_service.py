@@ -52,7 +52,7 @@ STATUS_LABELS = {
 
 SALES_FIELDS = (
     "requested_analysis", "test_item_name", "billing_company", "sponsor_name", "contacts",
-    "quote_no", "sales_manager", "expected_arrival_date", "payment_status", "study_agreement_date",
+    "quote_no", "sales_manager", "study_note", "expected_arrival_date", "payment_status", "study_agreement_date",
 )
 TRM_FIELDS = (
     "sample_status", "test_item_code", "istanbul_arrival_date", "lab_arrival_date", "received_quantity",
@@ -64,7 +64,7 @@ TRM_FIELDS = (
 PLANNING_FIELDS = ("template_code", "study_director_name", "glp_type", "test_laboratory")
 REQUEST_SHARED_FIELDS = tuple(
     field for field in SALES_FIELDS + TRM_FIELDS if field not in {
-        "requested_analysis", "extraction_polar", "extraction_polar_solvent",
+        "requested_analysis", "study_note", "extraction_polar", "extraction_polar_solvent",
         "extraction_non_polar", "extraction_non_polar_solvent",
         "animal_consumable_status", "animal_procurement_date",
     }
@@ -113,7 +113,7 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "can_edit_draft_report_dates": can_edit_planning or (9 in steps),
         "can_plan": can_edit_planning,
         "can_create": can_edit_sales,
-        "can_delete": can_write and is_yigit_kadir(user),
+        "can_delete": can_write and ("SYSADMIN" in roles),
         "can_upload_documents": can_write and (is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"}))),
         "can_export_study_plan": access != "NONE",
         "workflow_steps": steps,
@@ -1595,6 +1595,7 @@ def serialize_sample(
         "contacts": contacts_out,
         "quote_no": s.quote_no,
         "sales_manager": s.sales_manager,
+        "study_note": s.study_note,
         "study_agreement_date": ag_dt.isoformat() if ag_dt else None,
         "contract_commitment_date": commit_dt.isoformat() if commit_dt else None,
         "contract_commitment_note": commit_note,

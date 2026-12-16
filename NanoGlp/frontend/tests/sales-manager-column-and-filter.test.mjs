@@ -19,7 +19,7 @@ const apiNames = [
   'downloadUnifiedDraftReportDocx', 'uploadStudyRawForm', 'getAcuteForm', 'saveAcuteDigital',
   'uploadAcuteSource', 'downloadAcuteSource', 'readAcutePage', 'getAcuteImage',
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
-  'assignSampleStudyCode', 'updateSampleRequestCode', 'deleteSample', 'resetAllOperationalData',
+  'assignSampleStudyCode', 'updateSampleRequestCode', 'deleteSample', 'bulkDeleteSamples', 'resetAllOperationalData',
   'sampleWorkflowAction', 'confirmRequestedTests', 'downloadSampleStudyPlan',
   'downloadSampleTrackingExcel', 'uploadSampleDocuments', 'uploadDraftSampleDocuments',
   'deleteDraftSampleDocument', 'discardDraftSampleDocuments', 'downloadTiisTestSource',
@@ -219,41 +219,53 @@ test('SampleTracking renders Satış Sorumlusu column next to Çalışma Yöneti
   assert.ok(cyIdx >= 0, 'Çalışma Yöneticisi column must exist');
   assert.equal(headers[cyIdx + 1], 'Satış Sorumlusu');
 
-  // 2. Verify dropdown options merge İlknur Toklu + İlknur TOKLU into one option (2)
-  const select = view.root.find((n) => n.props?.['data-testid'] === 'sales-manager-filter');
-  const optionLabels = select.findAllByType('option').map((o) => text(o).trim());
+  // 2. Verify custom FilterDropdown options merge İlknur Toklu + İlknur TOKLU into one option (2)
+  await act(async () => {
+    view.root.findByProps({ 'data-testid': 'sales-manager-filter' }).props.onClick();
+  });
+  const salesMenu = view.root.findByProps({ 'data-testid': 'sales-manager-filter-menu' });
+  const optionLabels = salesMenu.findAll((n) => n.props?.role === 'option').map((o) => text(o).trim());
   assert.deepEqual(optionLabels, [
-    'Tümü (4)',
-    'BÜŞRA NUR AKSAN (1)',
-    'İlknur Toklu (2)',
-    'Atanmamış (1)',
+    'Tümü4',
+    'BÜŞRA NUR AKSAN1',
+    'İlknur Toklu2',
+    'Atanmamış1',
   ]);
 
-  // 3. Filter by İlknur Toklu -> shows 2 rows, updates KPI cards, subphase pill, and ÇY filter options in parity
+  // 3. Filter by İlknur Toklu -> shows 2 rows, updates KPI cards, Pending Actions overdue draft, and ÇY filter options in parity
   await act(async () => {
-    select.props.onChange({ target: { value: 'ilknur toklu' } });
+    view.root.findByProps({ 'data-testid': 'sales-manager-filter-option-ilknur toklu' }).props.onClick();
   });
 
   const rowsAfterIlknur = view.root.findAll((n) => n.props?.['data-testid'] === 'row-sales-manager');
   assert.equal(rowsAfterIlknur.length, 2);
   assert.deepEqual(rowsAfterIlknur.map((td) => text(td).trim()).sort(), ['İlknur TOKLU', 'İlknur Toklu']);
 
-  const overdueDraftPill = view.root.find((n) => n.props?.['data-testid'] === 'subphase-pill-OVERDUE_DRAFT');
-  assert.match(text(overdueDraftPill), /\(1\)/);
+  const overdueDraftAction = view.root.find((n) => n.props?.['data-testid'] === 'pending-action-OVERDUE_DRAFT');
+  assert.match(text(overdueDraftAction), /1$/);
 
-  const sdSelect = view.root.find((n) => n.props?.['data-testid'] === 'study-director-filter');
-  const sdOptionsAfterIlknur = sdSelect.findAllByType('option').map((o) => text(o).trim());
-  assert.ok(sdOptionsAfterIlknur.some((lbl) => lbl.includes('Ezgi Nur AKIN (1)')));
-  assert.ok(!sdOptionsAfterIlknur.some((lbl) => lbl.includes('Burcu DİGER KULAKSIZ')));
-
-  // 4. Filter by Unassigned -> shows only row 4 ("Atanmamış"), overdue draft drops to (0)
   await act(async () => {
-    select.props.onChange({ target: { value: UNASSIGNED_SALES_KEY } });
+    view.root.findByProps({ 'data-testid': 'study-director-filter' }).props.onClick();
+  });
+  const sdMenu = view.root.findByProps({ 'data-testid': 'study-director-filter-menu' });
+  const sdOptionsAfterIlknur = sdMenu.findAll((n) => n.props?.role === 'option').map((o) => text(o).trim());
+  assert.ok(sdOptionsAfterIlknur.some((lbl) => lbl.includes('Ezgi Nur AKIN') && lbl.endsWith('1')));
+  assert.ok(!sdOptionsAfterIlknur.some((lbl) => lbl.includes('Burcu DİGER KULAKSIZ')));
+  await act(async () => {
+    view.root.findByProps({ 'data-testid': 'study-director-filter' }).props.onClick();
+  });
+
+  // 4. Filter by Unassigned -> shows only row 4 ("Atanmamış"), overdue draft drops to 0
+  await act(async () => {
+    view.root.findByProps({ 'data-testid': 'sales-manager-filter' }).props.onClick();
+  });
+  await act(async () => {
+    view.root.findByProps({ 'data-testid': `sales-manager-filter-option-${UNASSIGNED_SALES_KEY}` }).props.onClick();
   });
   const rowsUnassigned = view.root.findAll((n) => n.props?.['data-testid'] === 'row-sales-manager');
   assert.equal(rowsUnassigned.length, 1);
   assert.equal(text(rowsUnassigned[0]).trim(), 'Atanmamış');
-  assert.match(text(view.root.find((n) => n.props?.['data-testid'] === 'subphase-pill-OVERDUE_DRAFT')), /\(0\)/);
+  assert.match(text(view.root.find((n) => n.props?.['data-testid'] === 'pending-action-OVERDUE_DRAFT')), /0$/);
 
   // 5. Clear filter -> restores all 4 rows
   const clearBtn = view.root.find((n) => n.props?.['data-testid'] === 'clear-active-filters');
@@ -318,23 +330,32 @@ test('Pending Actions card filters exact matching records and Study Director fil
   });
 
   try {
-    // Turkish İ/I normalization merges Burcu DİGER KULAKSIZ + Burcu DIGER KULAKSIZ into 1 option with count (2)
-    const sdSelect = view.root.findByProps({ 'data-testid': 'study-director-filter' });
-    const sdOptions = sdSelect.findAllByType('option').map((o) => text(o).trim());
+    // Turkish İ/I normalization merges Burcu DİGER KULAKSIZ + Burcu DIGER KULAKSIZ into 1 option with count 2
+    await act(async () => {
+      view.root.findByProps({ 'data-testid': 'study-director-filter' }).props.onClick();
+    });
+    const sdMenu = view.root.findByProps({ 'data-testid': 'study-director-filter-menu' });
+    const sdOptions = sdMenu.findAll((n) => n.props?.role === 'option').map((o) => text(o).trim());
     assert.deepEqual(sdOptions, [
-      'Tümü (3)',
-      'Burcu DİGER KULAKSIZ (2)',
-      'Ezgi Nur AKIN (1)',
+      'Tümü3',
+      'Burcu DİGER KULAKSIZ2',
+      'Ezgi Nur AKIN1',
     ]);
+    await act(async () => {
+      view.root.findByProps({ 'data-testid': 'study-director-filter' }).props.onClick();
+    });
 
-    // Pending Actions card displays exact counts for all 4 operational bottlenecks
+    // Pending Actions card displays exact counts for all 5 operational bottlenecks (no "(≤7g)" suffix!)
     const codeBtn = view.root.findByProps({ 'data-testid': 'pending-action-STUDY_CODE_PENDING' });
     const shipBtn = view.root.findByProps({ 'data-testid': 'pending-action-SHIPMENT_APPROVAL' });
     const invBtn = view.root.findByProps({ 'data-testid': 'pending-action-INVOICE_REMINDER' });
+    const overdueBtn = view.root.findByProps({ 'data-testid': 'pending-action-OVERDUE_DRAFT' });
     const payBtn = view.root.findByProps({ 'data-testid': 'pending-action-FINAL_PAYMENT_HOLD' });
     assert.match(text(codeBtn), /1$/);
     assert.match(text(shipBtn), /1$/);
-    assert.match(text(invBtn), /1$/);
+    assert.match(text(invBtn), /Fatura hatırlatması1$/);
+    assert.doesNotMatch(text(invBtn), /≤7g/);
+    assert.match(text(overdueBtn), /0$/);
     assert.match(text(payBtn), /1$/);
 
     // Clicking "Sevkiyat onayı bekleyen" filters to exact 1 row (GLP2026-022)
@@ -348,6 +369,82 @@ test('Pending Actions card filters exact matching records and Study Director fil
     const visibleAfterPay = view.root.findAllByType('tr').slice(1);
     assert.equal(visibleAfterPay.length, 1);
     assert.match(text(visibleAfterPay[0]), /GLP2026-023/);
+  } finally {
+    view.unmount();
+  }
+});
+
+test('Study Note is editable for sales and read-only otherwise; bulk delete is scoped to can_delete (SYSADMIN)', async () => {
+  const savedUpdates = [];
+  const bulkCalls = [];
+  const sampleRow = makeSample({
+    id: 31,
+    study_code: 'GLP2026-031',
+    request_code: 'GLP2026-031',
+    official_study_code: 'GLP2026-031',
+    study_note: 'İlk satış notu',
+  });
+  const sampleRow2 = makeSample({
+    id: 32,
+    study_code: 'GLP2026-032',
+    request_code: 'GLP2026-032',
+    official_study_code: 'GLP2026-032',
+    study_note: null,
+  });
+
+  globalThis.salesFilterFixture = {
+    request: async (name, args) => {
+      if (name === 'getSamples') {
+        return {
+          data: {
+            items: [sampleRow, sampleRow2],
+            summary: { total: 2, expected: 0, planned: 0, ongoing: 2, completed: 0, overdue: 0, by_study_director: [] },
+            permissions: { can_view_sales: true, can_edit_sales: true, can_delete: true, can_view_trm: true, can_view_planning: true },
+            sales_managers: ['İlknur Toklu'],
+            study_directors: ['Ezgi Nur AKIN'],
+          },
+        };
+      }
+      if (name === 'getSample') {
+        return { data: args[0] === 31 ? { ...sampleRow } : { ...sampleRow2 } };
+      }
+      if (name === 'updateSample') {
+        savedUpdates.push(args);
+        sampleRow.study_note = args[1].study_note;
+        return { data: { ...sampleRow } };
+      }
+      if (name === 'bulkDeleteSamples') {
+        bulkCalls.push(args);
+        return { data: { deleted_ids: args[0], deleted_count: args[0].length, deleted_studies_count: 0, skipped: [] } };
+      }
+      return { data: { documents: [] } };
+    },
+  };
+
+  let view;
+  await act(async () => {
+    view = create(React.createElement(SampleTracking));
+  });
+
+  try {
+    // 1. Bulk select all via header checkbox -> opens bulk delete bar and calls bulkDeleteSamples on confirm
+    const selectAll = view.root.findByProps({ 'data-testid': 'select-all-samples-checkbox' });
+    await act(async () => selectAll.props.onChange());
+    assert.match(text(view.root.findByProps({ 'data-testid': 'bulk-delete-bar' })), /2 kayıt seçildi/);
+    await act(async () => view.root.findByProps({ 'data-testid': 'bulk-delete-btn' }).props.onClick());
+    await act(async () => view.root.findByProps({ 'data-testid': 'confirm-bulk-delete-btn' }).props.onClick());
+    assert.equal(bulkCalls.length, 1);
+    assert.deepEqual([...bulkCalls[0][0]].sort((a, b) => a - b), [31, 32]);
+
+    // 2. Open drawer for row 31 -> edit & save Study Note right under Belgeden Okunan Testler
+    const row31 = view.root.findAllByType('tr').slice(1).find((r) => text(r).includes('GLP2026-031'));
+    await act(async () => row31.props.onClick());
+    const noteInput = view.root.findByProps({ 'data-testid': 'study-note-input' });
+    assert.equal(noteInput.props.value, 'İlk satış notu');
+    await act(async () => noteInput.props.onChange({ target: { value: 'Güncel satış notu' } }));
+    await act(async () => view.root.findByProps({ 'data-testid': 'study-note-save-btn' }).props.onClick());
+    assert.equal(savedUpdates.length, 1);
+    assert.deepEqual(savedUpdates[0], [31, { study_note: 'Güncel satış notu' }]);
   } finally {
     view.unmount();
   }

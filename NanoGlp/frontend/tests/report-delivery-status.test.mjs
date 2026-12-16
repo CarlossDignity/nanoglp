@@ -161,7 +161,8 @@ test('SampleTracking shows delivered draft 04.12.2026 in Müşteri incelemesinde
   await act(async () => { view = create(React.createElement(SampleTracking)); });
   try {
     const pageText = text(view.root);
-    assert.match(pageText, /Taslak Raporu Geciken\(1\)/);
+    assert.match(text(view.root.findByProps({ 'data-testid': 'pending-action-OVERDUE_DRAFT' })), /Taslak raporu geciken1/);
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'subphase-pill-OVERDUE_DRAFT' }).length, 0);
     assert.equal(view.root.findAllByProps({ 'data-testid': 'subphase-pill-CUSTOMER_REVIEW' }).length, 0);
 
     const ongoingBtn = view.root.findAllByType('button').find((b) => text(b).startsWith('Devam eden'));
@@ -420,40 +421,36 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
   let view;
   await act(async () => { view = create(React.createElement(SampleTracking)); });
   try {
-    const overduePill = () => view.root.findByProps({ 'data-testid': 'subphase-pill-OVERDUE_DRAFT' });
+    const overduePill = () => view.root.findByProps({ 'data-testid': 'pending-action-OVERDUE_DRAFT' });
     const bodyRows = () => view.root.findAllByType('tr').slice(1);
     const findBtn = (label) => view.root.findAllByType('button').find((b) => text(b).startsWith(label));
 
-    // 1. Default: pill shows (2), clicking opens BOTH PLANNED studies (080 & NGLP-008) — NOT secretly forced to ONGOING!
-    assert.match(text(overduePill()), /\(2\)/);
+    // 1. Default: Bekleyen Aksiyonlar shows 2, clicking opens BOTH PLANNED studies (080 & NGLP-008) — NOT secretly forced to ONGOING!
+    assert.match(text(overduePill()), /2$/);
     await act(async () => { overduePill().props.onClick(); });
     const codesAll = bodyRows().map((r) => text(r));
     assert.equal(codesAll.length, 2);
     assert.ok(codesAll.some((t) => t.includes('GLP2026-080')));
     assert.ok(codesAll.some((t) => t.includes('NGLP-2026-008')));
 
-    // 2. GLP filter -> pill shows (1), table shows ONLY GLP2026-080
+    // 2. GLP filter -> count shows 1, table shows ONLY GLP2026-080
     await act(async () => { findBtn('GLP').props.onClick(); });
-    assert.match(text(overduePill()), /\(1\)/);
+    assert.match(text(overduePill()), /1$/);
     assert.equal(bodyRows().length, 1);
     assert.match(text(bodyRows()[0]), /GLP2026-080/);
 
-    // 3. Non-GLP filter -> pill shows (1), table shows ONLY NGLP-2026-008
+    // 3. Non-GLP filter -> count shows 1, table shows ONLY NGLP-2026-008
     await act(async () => { findBtn('Non-GLP').props.onClick(); });
-    assert.match(text(overduePill()), /\(1\)/);
+    assert.match(text(overduePill()), /1$/);
     assert.equal(bodyRows().length, 1);
     assert.match(text(bodyRows()[0]), /NGLP-2026-008/);
 
-    // 4. Reset GLP to Tümü, switch status to Devam eden -> pill updates to (0)
+    // 4. Reset GLP to Tümü and search "080" -> count updates to 1 and clicking opens exact 1 row
     await act(async () => { findBtn('Tümü').props.onClick(); });
-    await act(async () => { findBtn('Devam eden').props.onClick(); });
-    assert.match(text(overduePill()), /\(0\)/);
-
-    // 5. Search "080" on Tüm Durumlar -> pill updates to (1)
     await act(async () => { findBtn('Tüm Durumlar').props.onClick(); });
     const searchInput = view.root.findByProps({ type: 'search' });
     await act(async () => { searchInput.props.onChange({ target: { value: '080' } }); });
-    assert.match(text(overduePill()), /\(1\)/);
+    assert.match(text(overduePill()), /1$/);
     await act(async () => { searchInput.props.onChange({ target: { value: '' } }); });
 
     // 6. Inspect 067 drawer -> draft 10.11.2026 + Müşteri incelemesinde + Final ödeme bekliyor + raw note preserved
@@ -569,16 +566,16 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
   await act(async () => { view = create(React.createElement(SampleTracking)); });
   try {
     const bodyRows = () => view.root.findAllByType('tr').slice(1);
-    // Select Ezgi Study Director filter -> shows Ezgi's 3 studies (2 ongoing + 1 completed) and updates KPI cards in exact parity!
-    const sdSelect = view.root.findByProps({ 'data-testid': 'study-director-filter' });
-    await act(async () => { sdSelect.props.onChange({ target: { value: 'ezgi nur akin' } }); });
+    // Select Ezgi Study Director via custom FilterDropdown -> shows Ezgi's 3 studies (2 ongoing + 1 completed) and updates KPI cards in exact parity!
+    await act(async () => { view.root.findByProps({ 'data-testid': 'study-director-filter' }).props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'study-director-filter-option-ezgi nur akin' }).props.onClick(); });
     assert.equal(bodyRows().length, 3);
     // KPI card "Devam Eden Çalışma" matches Ezgi's 2 ongoing rows; "Planlanan Çalışma" shows 0 under Ezgi filter!
     assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-ongoing' })), /2/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-planned' })), /0/);
 
-    // Reset Ezgi filter and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + no - Bekliyor on done Step 7
-    await act(async () => { sdSelect.props.onChange({ target: { value: 'ALL' } }); });
+    // Reset Ezgi filter via inline clear button and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + no - Bekliyor on done Step 7
+    await act(async () => { view.root.findByProps({ 'data-testid': 'clear-study-director-filter' }).props.onClick({ stopPropagation() {} }); });
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-041')).props.onClick(); });
     assert.match(text(view.root), /Excel U kaydı/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-contract-passed-payment-badge' })), /Sözleşme tarihi geçti \(Ödeme bekleniyor\)/);
