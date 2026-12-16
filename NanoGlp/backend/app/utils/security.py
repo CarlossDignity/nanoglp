@@ -184,7 +184,11 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.is_active:
         raise credentials_exception
-    return enrich_user_with_permissions(user, db)
+    enriched = enrich_user_with_permissions(user, db)
+    from app.services.audit_trail import set_audit_actor
+
+    set_audit_actor(enriched)
+    return enriched
 
 
 def require_management_read(current_user: User = Depends(get_current_user)) -> User:

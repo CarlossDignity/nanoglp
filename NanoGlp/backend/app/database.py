@@ -32,6 +32,9 @@ Base = declarative_base()
 
 def get_db():
     """FastAPI dependency for database session management."""
+    from app.services.audit_trail import register_audit_listeners
+
+    register_audit_listeners()
     db = SessionLocal()
     try:
         yield db

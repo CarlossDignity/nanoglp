@@ -183,9 +183,21 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    from app.services.audit_trail import (
+        init_request_audit_context,
+        register_audit_listeners,
+        reset_request_audit_context,
+    )
+
+    register_audit_listeners()
+
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next):
-        response = await call_next(request)
+        audit_token = init_request_audit_context()
+        try:
+            response = await call_next(request)
+        finally:
+            reset_request_audit_context(audit_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"

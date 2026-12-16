@@ -1,9 +1,13 @@
-"""System-wide GLP Audit Trail classification, metadata backfill, and capture helpers."""
+"""System-wide GLP Audit Trail: actor context, hybrid ORM capture, secret redaction & backfill."""
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
+from datetime import date, datetime
+import enum
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import event, inspect as sa_inspect
 from sqlalchemy.orm import Session
 
 from app.models.audit_log import AuditLog
@@ -15,6 +19,127 @@ from app.models.user import User
 
 CODE_PATTERN = re.compile(r"\b((?:GLP|NGLP|TLP)\d{4}-[A-Za-z0-9_-]+)\b")
 
+SENSITIVE_FIELDS: frozenset[str] = frozenset(
+    {
+        "hashed_password",
+        "password",
+        "password_hash",
+        "smtp_password",
+        "token",
+        "access_token",
+        "refresh_token",
+        "secret",
+        "api_key",
+        "reset_token",
+    }
+)
+
+EXCLUDED_TABLES: frozenset[str] = frozenset(
+    {
+        "audit_logs",
+        "user_access_logs",
+        "user_activity_sessions",
+        "user_activity_opens",
+        "notifications",
+        "raw_data_compliance_alerts",
+        "role_policy_updates",
+    }
+)
+
+USER_NOISE_COLUMNS: frozenset[str] = frozenset(
+    {
+        "last_login_at",
+        "failed_login_attempts",
+        "locked_until",
+        "updated_at",
+    }
+)
+
+TECHNICAL_SKIP_COLUMNS: frozenset[str] = frozenset({"updated_at", "created_at", "revision"})
+
+# Mutable per-request box inside ContextVar so async middleware + sync threadpool
+# dependencies/handlers in FastAPI share the exact same per-request actor container.
+_audit_box_var: ContextVar[Optional[Dict[str, Any]]] = ContextVar("nanoglp_audit_box", default=None)
+_listeners_registered = False
+
+
+def init_request_audit_context() -> Token:
+    return _audit_box_var.set({"actor": None})
+
+
+def reset_request_audit_context(token: Token) -> None:
+    _audit_box_var.reset(token)
+
+
+def _snapshot_actor(user: Optional[User]) -> Optional[Dict[str, Any]]:
+    if user is None:
+        return None
+    return {
+        "user_id": getattr(user, "id", None),
+        "username": getattr(user, "username", None),
+        "full_name": getattr(user, "full_name", None),
+        "email": getattr(user, "email", None),
+    }
+
+
+def set_audit_actor(user: Optional[User]) -> None:
+    snap = _snapshot_actor(user)
+    box = _audit_box_var.get()
+    if box is not None:
+        box["actor"] = snap
+    else:
+        _audit_box_var.set({"actor": snap})
+
+
+def clear_audit_actor() -> None:
+    box = _audit_box_var.get()
+    if box is not None:
+        box["actor"] = None
+    _audit_box_var.set(None)
+
+
+def get_audit_actor() -> Optional[Dict[str, Any]]:
+    box = _audit_box_var.get()
+    return box.get("actor") if isinstance(box, dict) else None
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    k = str(key or "").strip().lower()
+    if k in SENSITIVE_FIELDS:
+        return True
+    return any(tok in k for tok in ("password", "secret", "api_key", "access_token", "refresh_token", "reset_token"))
+
+
+def _json_safe(val: Any) -> Any:
+    if val is None or isinstance(val, (bool, int, float, str)):
+        return val
+    if isinstance(val, enum.Enum):
+        return val.value
+    if isinstance(val, (datetime, date)):
+        return val.isoformat()
+    if isinstance(val, dict):
+        return {str(k): _json_safe(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple, set)):
+        return [_json_safe(v) for v in val]
+    return str(val)
+
+
+def sanitize_audit_payload(value: Any) -> Any:
+    """Recursively redact sensitive keys and coerce values to JSON-safe primitives."""
+    if isinstance(value, dict):
+        out: Dict[str, Any] = {}
+        for k, v in value.items():
+            key_str = str(k)
+            if _is_sensitive_key(key_str):
+                if v not in (None, ""):
+                    out["password_changed" if "password" in key_str.lower() else f"{key_str}_redacted"] = True
+                continue
+            out[key_str] = sanitize_audit_payload(v)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [sanitize_audit_payload(v) for v in value]
+    return _json_safe(value)
+
 
 def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
     """Return normalized (category, module) for any AuditLog action + entity_name."""
@@ -22,7 +147,6 @@ def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
     ent = (entity_name or "").strip()
     ent_low = ent.lower()
 
-    # Category resolution
     if any(tok in act for tok in ("LOGIN", "LOGOUT", "PASSWORD", "AUTH", "SSO")):
         category = "AUTH"
     elif "EXPORT" in act or "DOWNLOAD" in act:
@@ -44,7 +168,6 @@ def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
     else:
         category = "SYSTEM"
 
-    # Module resolution
     if category == "AUTH" or ent_low in ("auth",):
         module = "AUTH"
     elif "sales_ops" in ent_low or "shipment" in ent_low or act.startswith("SALES_OPS"):
@@ -64,7 +187,7 @@ def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
         module = "PLANNING"
     elif ent_low in ("study", "studyapprovalstep", "studyapprovalversion") or "STUDY" in act:
         module = "STUDIES"
-    elif ent_low in ("user", "rolepermission", "role_permissions") or any(
+    elif ent_low in ("user", "userrolemembership", "rolepermission", "role_permissions") or any(
         tok in act for tok in ("USER", "ROLE", "PERMISSION")
     ):
         module = "USERS_ROLES"
@@ -75,6 +198,7 @@ def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
         "longequipmentcapacity",
         "systemcalibration",
         "testrestriction",
+        "rawdatanotificationconfig",
         "notificationsettings",
     ) or any(tok in act for tok in ("EQUIPMENT", "ROOM", "CALIBRATION", "RESTRICTION", "CAPACITY", "SETTING")):
         module = "SETTINGS"
@@ -129,6 +253,413 @@ def _codes_for_study(study: Optional[Study]) -> Tuple[Optional[str], Optional[st
     return primary, req
 
 
+def _resolve_entity_id(obj: Any) -> int:
+    for attr in ("id", "sample_id", "study_id", "user_id"):
+        val = getattr(obj, attr, None)
+        if isinstance(val, int):
+            return val
+    return 0
+
+
+def extract_study_codes(
+    session: Session,
+    entity_name: str,
+    entity_id: int,
+    obj: Any = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Best-effort resolution of (study_code, request_code) for an entity or audit row."""
+    sc: Optional[str] = None
+    rc: Optional[str] = None
+    ent = (entity_name or "").lower()
+
+    if obj is not None:
+        if isinstance(obj, SampleRecord):
+            sc, rc = _codes_for_sample(obj)
+        elif isinstance(obj, Study):
+            sc, rc = _codes_for_study(obj)
+        elif isinstance(obj, Document):
+            if obj.primary_study_code:
+                sc = obj.primary_study_code
+            if not sc and obj.dossier_key and obj.dossier_key != "DOSSIER-DEFAULT":
+                sc = obj.dossier_key
+        else:
+            sid = getattr(obj, "sample_id", None)
+            stid = getattr(obj, "study_id", None)
+            if isinstance(sid, int):
+                sc, rc = _codes_for_sample(session.get(SampleRecord, sid))
+            elif isinstance(stid, int):
+                sc, rc = _codes_for_study(session.get(Study, stid))
+            elif isinstance(getattr(obj, "study_code", None), str):
+                sc = obj.study_code
+
+    if (not sc or not rc) and entity_id:
+        if ent in (
+            "samplerecord",
+            "sample_records",
+            "sample_sales_ops_rev01",
+            "sampleshipment",
+            "samplefm092",
+            "samplefm092digital",
+            "acutestudyform",
+            "sensitizationstudyform",
+        ):
+            s_sc, s_rc = _codes_for_sample(session.get(SampleRecord, entity_id))
+            sc = sc or s_sc
+            rc = rc or s_rc
+        elif ent in ("study", "studies"):
+            st_sc, st_rc = _codes_for_study(session.get(Study, entity_id))
+            sc = sc or st_sc
+            rc = rc or st_rc
+        elif ent in ("document", "documents"):
+            doc = session.get(Document, entity_id)
+            if doc is not None:
+                if doc.primary_study_code:
+                    sc = sc or doc.primary_study_code
+                if not sc and doc.dossier_key and doc.dossier_key != "DOSSIER-DEFAULT":
+                    sc = doc.dossier_key
+
+    if extra:
+        p_sc, p_rc = _extract_codes_from_dict(extra)
+        sc = sc or p_sc
+        rc = rc or p_rc
+
+    if sc and sc.upper().startswith("TLP") and not rc:
+        rc = sc
+    return sc, rc
+
+
+def record_audit_event(
+    db: Session,
+    *,
+    user: Optional[User],
+    entity_name: str,
+    entity_id: int,
+    action: str,
+    old_values: Any = None,
+    new_values: Any = None,
+    reason: str = "",
+    study_code: Optional[str] = None,
+    request_code: Optional[str] = None,
+    category: Optional[str] = None,
+    module: Optional[str] = None,
+) -> AuditLog:
+    """Create and stage a sanitized, enriched AuditLog row on the active session."""
+    cat_auto, mod_auto = classify_audit_action(action, entity_name)
+    actor = _snapshot_actor(user) or get_audit_actor()
+    row = AuditLog(
+        user_id=actor["user_id"] if actor else None,
+        user_email=actor["email"] if actor else None,
+        actor_username=actor["username"] if actor else None,
+        actor_name=actor["full_name"] if actor else None,
+        entity_name=entity_name,
+        entity_id=int(entity_id or 0),
+        action=action,
+        study_code=study_code,
+        request_code=request_code,
+        category=category or cat_auto,
+        module=module or mod_auto,
+        old_values=sanitize_audit_payload(old_values) if old_values is not None else None,
+        new_values=sanitize_audit_payload(new_values) if new_values is not None else None,
+        reason=reason or None,
+    )
+    db.add(row)
+    return row
+
+
+def _enrich_explicit_audit_row(session: Session, row: AuditLog, actor: Optional[Dict[str, Any]]) -> None:
+    if row.user_id and (not row.actor_username or not row.actor_name or not row.user_email):
+        if actor and actor.get("user_id") == row.user_id:
+            row.actor_username = row.actor_username or actor.get("username")
+            row.actor_name = row.actor_name or actor.get("full_name")
+            row.user_email = row.user_email or actor.get("email")
+        else:
+            u = session.get(User, row.user_id)
+            if u is not None:
+                row.actor_username = row.actor_username or u.username
+                row.actor_name = row.actor_name or u.full_name
+                row.user_email = row.user_email or u.email
+    elif not row.user_id and actor and (row.action or "").upper() not in ("LOGIN_FAILED",):
+        row.user_id = actor.get("user_id")
+        row.actor_username = row.actor_username or actor.get("username")
+        row.actor_name = row.actor_name or actor.get("full_name")
+        row.user_email = row.user_email or actor.get("email")
+
+    cat, mod = classify_audit_action(row.action, row.entity_name)
+    if not row.category:
+        row.category = cat
+    if not row.module:
+        row.module = mod
+
+    if row.old_values is not None:
+        row.old_values = sanitize_audit_payload(row.old_values)
+    if row.new_values is not None:
+        row.new_values = sanitize_audit_payload(row.new_values)
+
+    if not row.study_code or not row.request_code:
+        sc, rc = extract_study_codes(
+            session,
+            row.entity_name,
+            row.entity_id,
+            extra=row.new_values if isinstance(row.new_values, dict) else None,
+        )
+        if not sc and isinstance(row.old_values, dict):
+            sc, rc2 = _extract_codes_from_dict(row.old_values)
+            rc = rc or rc2
+        if not sc:
+            sc = _extract_code_from_reason(row.reason)
+        if sc and not row.study_code:
+            row.study_code = sc
+        if rc and not row.request_code:
+            row.request_code = rc
+        elif row.study_code and row.study_code.upper().startswith("TLP") and not row.request_code:
+            row.request_code = row.study_code
+
+
+def _snapshot_columns(obj: Any) -> Dict[str, Any]:
+    mapper = sa_inspect(obj.__class__)
+    out: Dict[str, Any] = {}
+    for col in mapper.columns:
+        key = col.key
+        if key in TECHNICAL_SKIP_COLUMNS:
+            continue
+        val = getattr(obj, key, None)
+        if val is None or val == "" or val == []:
+            continue
+        if _is_sensitive_key(key):
+            out["password_changed" if "password" in key.lower() else f"{key}_set"] = True
+        else:
+            out[key] = _json_safe(val)
+    return out
+
+
+def _diff_dirty_object(obj: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    state = sa_inspect(obj)
+    is_user = obj.__class__.__name__ == "User"
+    old_map: Dict[str, Any] = {}
+    new_map: Dict[str, Any] = {}
+    for attr in state.mapper.column_attrs:
+        key = attr.key
+        if key in TECHNICAL_SKIP_COLUMNS:
+            continue
+        if is_user and key in USER_NOISE_COLUMNS:
+            continue
+        hist = state.attrs[key].history
+        if not hist.has_changes():
+            continue
+        old_val = hist.deleted[0] if hist.deleted else None
+        new_val = hist.added[0] if hist.added else getattr(obj, key, None)
+        if _json_safe(old_val) == _json_safe(new_val):
+            continue
+        if _is_sensitive_key(key):
+            flag_key = "password_changed" if "password" in key.lower() else f"{key}_changed"
+            new_map[flag_key] = True
+            continue
+        old_map[key] = _json_safe(old_val)
+        new_map[key] = _json_safe(new_val)
+    return old_map, new_map
+
+
+def _mark_explicit(session: Session, row: AuditLog) -> None:
+    explicit = session.info.setdefault("_explicit_audited", set())
+    ent_low = (row.entity_name or "").lower()
+    explicit.add((ent_low, row.entity_id))
+    # Rev.01 / shipment mutations also sync SampleRecord columns in the same transaction
+    if ent_low in ("sample_sales_ops_rev01", "sampleshipment"):
+        explicit.add(("samplerecord", row.entity_id))
+        explicit.add(("sampleshipment", row.entity_id))
+    if ent_low == "samplerecord":
+        explicit.add(("sampleshipment", row.entity_id))
+        if isinstance(row.old_values, dict):
+            for sid in row.old_values.get("deleted_ids") or []:
+                if isinstance(sid, int):
+                    explicit.add(("samplerecord", sid))
+                    explicit.add(("sampleshipment", sid))
+
+
+def _before_flush(session: Session, flush_context: Any, instances: Any) -> None:
+    if session.info.get("_emitting_audit"):
+        return
+
+    actor = get_audit_actor()
+    buffered: List[Dict[str, Any]] = session.info.setdefault("_buffered_orm_events", [])
+
+    # 1. Enrich every explicit AuditLog added in this flush & record for deduplication
+    for obj in list(session.new):
+        if isinstance(obj, AuditLog):
+            _enrich_explicit_audit_row(session, obj, actor)
+            _mark_explicit(session, obj)
+
+    # Automatic ORM safety net runs only when an authenticated actor is active
+    # (prevents polluting audit_logs during unauthenticated DB bootstrap/seeding).
+    if actor is None:
+        return
+
+    for obj in list(session.new):
+        if isinstance(obj, AuditLog):
+            continue
+        table_name = getattr(obj, "__tablename__", "")
+        if not table_name or table_name in EXCLUDED_TABLES:
+            continue
+        snap = _snapshot_columns(obj)
+        sc, rc = extract_study_codes(session, obj.__class__.__name__, _resolve_entity_id(obj), obj=obj, extra=snap)
+        buffered.append(
+            {
+                "obj": obj,
+                "entity_name": obj.__class__.__name__,
+                "entity_id": _resolve_entity_id(obj),
+                "action": "ORM_CREATE",
+                "old_values": None,
+                "new_values": snap or None,
+                "study_code": sc,
+                "request_code": rc,
+                "actor": actor,
+            }
+        )
+
+    for obj in list(session.dirty):
+        if isinstance(obj, AuditLog) or obj in session.deleted:
+            continue
+        table_name = getattr(obj, "__tablename__", "")
+        if not table_name or table_name in EXCLUDED_TABLES:
+            continue
+        old_map, new_map = _diff_dirty_object(obj)
+        if not old_map and not new_map:
+            continue
+        eid = _resolve_entity_id(obj)
+        sc, rc = extract_study_codes(session, obj.__class__.__name__, eid, obj=obj, extra=new_map)
+        buffered.append(
+            {
+                "obj": obj,
+                "entity_name": obj.__class__.__name__,
+                "entity_id": eid,
+                "action": "ORM_UPDATE",
+                "old_values": old_map or None,
+                "new_values": new_map or None,
+                "study_code": sc,
+                "request_code": rc,
+                "actor": actor,
+            }
+        )
+
+    for obj in list(session.deleted):
+        if isinstance(obj, AuditLog):
+            continue
+        table_name = getattr(obj, "__tablename__", "")
+        if not table_name or table_name in EXCLUDED_TABLES:
+            continue
+        eid = _resolve_entity_id(obj)
+        snap = _snapshot_columns(obj)
+        sc, rc = extract_study_codes(session, obj.__class__.__name__, eid, obj=obj, extra=snap)
+        buffered.append(
+            {
+                "obj": None,
+                "entity_name": obj.__class__.__name__,
+                "entity_id": eid,
+                "action": "ORM_DELETE",
+                "old_values": snap or None,
+                "new_values": None,
+                "study_code": sc,
+                "request_code": rc,
+                "actor": actor,
+            }
+        )
+
+
+def _after_flush(session: Session, flush_context: Any) -> None:
+    if session.info.get("_emitting_audit"):
+        return
+    for ev in session.info.get("_buffered_orm_events") or []:
+        if ev.get("entity_id") == 0 and ev.get("obj") is not None:
+            ev["entity_id"] = _resolve_entity_id(ev["obj"])
+        if not ev.get("study_code") and ev.get("obj") is not None:
+            sc, rc = extract_study_codes(session, ev["entity_name"], ev["entity_id"], obj=ev["obj"])
+            ev["study_code"] = ev.get("study_code") or sc
+            ev["request_code"] = ev.get("request_code") or rc
+
+
+def _before_commit(session: Session) -> None:
+    if session.info.get("_emitting_audit") or session.info.get("_in_before_commit"):
+        return
+    session.info["_in_before_commit"] = True
+    try:
+        # Flush pending ORM changes first so before_flush/after_flush populate
+        # autoincrement IDs and record any explicit AuditLog rows in this transaction.
+        if session.new or session.dirty or session.deleted:
+            session.flush()
+
+        buffered: List[Dict[str, Any]] = session.info.pop("_buffered_orm_events", [])
+        explicit: set = session.info.get("_explicit_audited", set())
+        if not buffered:
+            return
+
+        to_add: List[AuditLog] = []
+        seen_orm: set = set()
+        for ev in buffered:
+            ent_name = ev["entity_name"]
+            eid = int(ev.get("entity_id") or 0)
+            key_pair = (ent_name.lower(), eid)
+            if key_pair in explicit:
+                continue
+            dedup_key = (ent_name.lower(), eid, ev["action"])
+            if dedup_key in seen_orm:
+                continue
+            seen_orm.add(dedup_key)
+
+            actor = ev.get("actor") or get_audit_actor()
+            cat, mod = classify_audit_action(ev["action"], ent_name)
+            actor_label = (actor or {}).get("full_name") or (actor or {}).get("username") or "Sistem"
+            verb = {"ORM_CREATE": "oluşturdu", "ORM_UPDATE": "güncelledi", "ORM_DELETE": "sildi"}.get(ev["action"], "değiştirdi")
+            to_add.append(
+                AuditLog(
+                    user_id=(actor or {}).get("user_id"),
+                    user_email=(actor or {}).get("email"),
+                    actor_username=(actor or {}).get("username"),
+                    actor_name=(actor or {}).get("full_name"),
+                    entity_name=ent_name,
+                    entity_id=eid,
+                    action=ev["action"],
+                    study_code=ev.get("study_code"),
+                    request_code=ev.get("request_code"),
+                    category=cat,
+                    module=mod,
+                    old_values=sanitize_audit_payload(ev["old_values"]) if ev.get("old_values") is not None else None,
+                    new_values=sanitize_audit_payload(ev["new_values"]) if ev.get("new_values") is not None else None,
+                    reason=f"{actor_label}: {ent_name} #{eid} kaydını {verb}.",
+                )
+            )
+
+        if to_add:
+            session.info["_emitting_audit"] = True
+            try:
+                session.add_all(to_add)
+                session.flush()
+            finally:
+                session.info["_emitting_audit"] = False
+    finally:
+        session.info["_in_before_commit"] = False
+
+
+def _clear_session_audit_buffers(session: Session) -> None:
+    session.info.pop("_buffered_orm_events", None)
+    session.info.pop("_explicit_audited", None)
+    session.info.pop("_emitting_audit", None)
+    session.info.pop("_in_before_commit", None)
+
+
+def register_audit_listeners() -> None:
+    """Attach idempotent SQLAlchemy session listeners for hybrid audit capture."""
+    global _listeners_registered
+    if _listeners_registered:
+        return
+    event.listen(Session, "before_flush", _before_flush)
+    event.listen(Session, "after_flush", _after_flush)
+    event.listen(Session, "before_commit", _before_commit)
+    event.listen(Session, "after_commit", _clear_session_audit_buffers)
+    event.listen(Session, "after_rollback", _clear_session_audit_buffers)
+    _listeners_registered = True
+
+
 def backfill_audit_log_metadata(db: Session) -> int:
     """One-time idempotent metadata backfill for the 6 new nullable AuditLog columns.
 
@@ -175,7 +706,16 @@ def backfill_audit_log_metadata(db: Session) -> int:
             sc: Optional[str] = row.study_code
             rc: Optional[str] = row.request_code
             ent = (row.entity_name or "").lower()
-            if ent in ("samplerecord", "sample_records", "sample_sales_ops_rev01", "sampleshipment", "samplefm092", "samplefm092digital", "acutestudyform", "sensitizationstudyform"):
+            if ent in (
+                "samplerecord",
+                "sample_records",
+                "sample_sales_ops_rev01",
+                "sampleshipment",
+                "samplefm092",
+                "samplefm092digital",
+                "acutestudyform",
+                "sensitizationstudyform",
+            ):
                 s_sc, s_rc = _codes_for_sample(samples_by_id.get(row.entity_id))
                 sc = sc or s_sc
                 rc = rc or s_rc
@@ -186,15 +726,13 @@ def backfill_audit_log_metadata(db: Session) -> int:
             elif ent in ("document", "documents"):
                 doc = docs_by_id.get(row.entity_id)
                 if doc is not None:
-                    if doc.study_id and doc.study_id in studies_by_id:
-                        st_sc, st_rc = _codes_for_study(studies_by_id[doc.study_id])
-                        sc = sc or st_sc
-                        rc = rc or st_rc
+                    if doc.primary_study_code:
+                        sc = sc or doc.primary_study_code
                     if doc.dossier_key and doc.dossier_key in samples_by_code:
                         s_sc, s_rc = _codes_for_sample(samples_by_code[doc.dossier_key])
                         sc = sc or s_sc
                         rc = rc or s_rc
-                    elif doc.dossier_key:
+                    elif doc.dossier_key and doc.dossier_key != "DOSSIER-DEFAULT":
                         sc = sc or doc.dossier_key
 
             for payload in (row.new_values, row.old_values):

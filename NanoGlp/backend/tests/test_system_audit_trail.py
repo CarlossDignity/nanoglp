@@ -103,20 +103,28 @@ class SystemAuditTrailTests(unittest.TestCase):
         self.db.flush()
 
         fixed_ts = datetime(2026, 11, 10, 9, 15, 0)
-        legacy = AuditLog(
-            user_id=self.sales.id,
-            user_email=None,
-            entity_name="SampleRecord",
-            entity_id=rec.id,
-            action="UPDATE_SAMPLE",
-            old_values={"sponsor_name": "Eski Sponsor"},
-            new_values={"changed": ["sponsor_name"], "sponsor_name": "Legacy Sponsor"},
-            reason="ilknur.sales: 'TLP2026-077' numune kaydı güncellendi.",
-            timestamp=fixed_ts,
+        # Insert pre-deploy legacy row via raw SQL so ORM before_flush enrichment does not pre-fill it
+        import json
+        from sqlalchemy import text as sa_text
+
+        self.db.execute(
+            sa_text(
+                "INSERT INTO audit_logs (user_id, user_email, entity_name, entity_id, action, old_values, new_values, reason, timestamp) "
+                "VALUES (:uid, NULL, :ent, :eid, :act, :oldv, :newv, :reason, :ts)"
+            ),
+            {
+                "uid": self.sales.id,
+                "ent": "SampleRecord",
+                "eid": rec.id,
+                "act": "UPDATE_SAMPLE",
+                "oldv": json.dumps({"sponsor_name": "Eski Sponsor"}),
+                "newv": json.dumps({"changed": ["sponsor_name"], "sponsor_name": "Legacy Sponsor"}),
+                "reason": "ilknur.sales: 'TLP2026-077' numune kaydı güncellendi.",
+                "ts": fixed_ts.isoformat(sep=" "),
+            },
         )
-        self.db.add(legacy)
         self.db.commit()
-        legacy_id = legacy.id
+        legacy_id = self.db.query(AuditLog.id).order_by(AuditLog.id.desc()).first()[0]
 
         updated_first = backfill_audit_log_metadata(self.db)
         self.db.commit()
@@ -164,6 +172,131 @@ class SystemAuditTrailTests(unittest.TestCase):
         self.assertIsNone(preserved.user_id)
         self.assertEqual(preserved.actor_username, "temp.deleted")
         self.assertEqual(preserved.actor_name, "Geçici Personel")
+
+    def test_02_hybrid_orm_capture_dedup_and_secret_redaction(self):
+        from app.models.equipment import Equipment
+        from app.models.notifications import RawDataNotificationConfig
+        from app.models.user_access_log import UserAccessLog
+        from app.services.audit_trail import (
+            clear_audit_actor,
+            register_audit_listeners,
+            set_audit_actor,
+        )
+
+        register_audit_listeners()
+        set_audit_actor(self.sysadmin)
+        try:
+            # 1. ORM INSERT / UPDATE / DELETE on Equipment without explicit AuditLog
+            eq = Equipment(name="Audit Autoclave", code="EQ-AUD-01", category="OTOKLAV")
+            self.db.add(eq)
+            self.db.commit()
+            eq_id = eq.id
+
+            eq.name = "Audit Autoclave v2"
+            self.db.commit()
+
+            self.db.delete(eq)
+            self.db.commit()
+
+            eq_logs = (
+                self.db.query(AuditLog)
+                .filter(AuditLog.entity_name == "Equipment", AuditLog.entity_id == eq_id)
+                .order_by(AuditLog.id.asc())
+                .all()
+            )
+            self.assertEqual([l.action for l in eq_logs], ["ORM_CREATE", "ORM_UPDATE", "ORM_DELETE"])
+            self.assertEqual(eq_logs[0].actor_username, "yigit")
+            self.assertEqual(eq_logs[0].category, "CREATE")
+            self.assertEqual(eq_logs[0].module, "SETTINGS")
+            self.assertEqual(eq_logs[1].old_values.get("name"), "Audit Autoclave")
+            self.assertEqual(eq_logs[1].new_values.get("name"), "Audit Autoclave v2")
+            self.assertEqual(eq_logs[2].old_values.get("name"), "Audit Autoclave v2")
+
+            # 2. Secret redaction on User.hashed_password & RawDataNotificationConfig.smtp_password
+            self.sales.hashed_password = get_password_hash("SuperSecretNewPass123!")
+            self.db.commit()
+            user_logs = (
+                self.db.query(AuditLog)
+                .filter(AuditLog.entity_name == "User", AuditLog.entity_id == self.sales.id)
+                .order_by(AuditLog.id.desc())
+                .all()
+            )
+            self.assertGreaterEqual(len(user_logs), 1)
+            latest_u = user_logs[0]
+            self.assertNotIn("hashed_password", latest_u.old_values or {})
+            self.assertNotIn("hashed_password", latest_u.new_values or {})
+            self.assertTrue((latest_u.new_values or {}).get("password_changed"))
+            self.assertNotIn("SuperSecretNewPass123!", str(latest_u.new_values))
+
+            ns = RawDataNotificationConfig(smtp_host="smtp.test", smtp_password="TopSecretSmtpValue")
+            self.db.add(ns)
+            self.db.commit()
+            ns_log = (
+                self.db.query(AuditLog)
+                .filter(AuditLog.entity_name == "RawDataNotificationConfig", AuditLog.entity_id == ns.id)
+                .first()
+            )
+            self.assertIsNotNone(ns_log)
+            self.assertNotIn("TopSecretSmtpValue", str(ns_log.new_values))
+
+            # 3. Noisy tables & auth-heartbeat User columns must NOT emit ORM audit rows
+            before_noise = self.db.query(AuditLog).count()
+            self.db.add(
+                UserAccessLog(
+                    user_id=self.sales.id,
+                    username=self.sales.username,
+                    full_name=self.sales.full_name,
+                    event_type="LOGIN",
+                )
+            )
+            self.sales.failed_login_attempts = 1
+            self.db.commit()
+            self.assertEqual(self.db.query(AuditLog).count(), before_noise)
+
+            # 4. Explicit AuditLog alongside SampleRecord change in same transaction -> enriched & NO duplicate ORM_UPDATE
+            rec = SampleRecord(
+                study_code="TLP2026-088",
+                intake_request_code="TLP2026-088",
+                official_study_code="GLP2026-088",
+                needs_official_code=True,
+                glp_type="GLP",
+                sponsor_name="İlk Sponsor",
+                workflow={},
+            )
+            self.db.add(rec)
+            self.db.commit()
+            before_update = (
+                self.db.query(AuditLog)
+                .filter(AuditLog.entity_name == "SampleRecord", AuditLog.entity_id == rec.id)
+                .count()
+            )
+
+            rec.sponsor_name = "Yeni Sponsor"
+            self.db.add(
+                AuditLog(
+                    user_id=self.sales.id,
+                    entity_name="SampleRecord",
+                    entity_id=rec.id,
+                    action="UPDATE_SAMPLE",
+                    old_values={"sponsor_name": "İlk Sponsor"},
+                    new_values={"changed": ["sponsor_name"], "sponsor_name": "Yeni Sponsor"},
+                    reason="Explicit update",
+                )
+            )
+            self.db.commit()
+            after_logs = (
+                self.db.query(AuditLog)
+                .filter(AuditLog.entity_name == "SampleRecord", AuditLog.entity_id == rec.id)
+                .order_by(AuditLog.id.asc())
+                .all()
+            )
+            self.assertEqual(len(after_logs), before_update + 1)
+            self.assertEqual(after_logs[-1].action, "UPDATE_SAMPLE")
+            self.assertEqual(after_logs[-1].actor_username, "ilknur.sales")
+            self.assertEqual(after_logs[-1].study_code, "GLP2026-088")
+            self.assertEqual(after_logs[-1].request_code, "TLP2026-088")
+        finally:
+            clear_audit_actor()
 
 
 if __name__ == "__main__":
