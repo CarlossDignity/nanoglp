@@ -554,6 +554,300 @@ class SystemAuditTrailTests(unittest.TestCase):
         self.assertTrue(any(u["username"] == "ilknur.sales" for u in fbody["users"]))
         self.assertTrue(any(s["code"] == "GLP2026-TRL1" for s in fbody["studies"]))
 
+    def test_05_review_findings_regressions(self):
+        import json
+        import pymupdf
+        from datetime import date as dt_date
+        from sqlalchemy import text as sa_text
+        from app.models.document import Document
+        from app.models.raw_data_verification import RawManualEntry, RawScanBatch
+        from app.models.study import Study
+        from app.services.audit_presenter import present_audit_logs
+        from app.services.audit_trail import backfill_audit_log_metadata, classify_audit_action
+
+        # 1. Critical 1: Cross-entity entity_id collision must NOT stamp SampleRecord's study_code onto User/Equipment
+        col_sample = SampleRecord(
+            study_code="GLP2026-COL1",
+            official_study_code="GLP2026-COL1",
+            glp_type="GLP",
+            sponsor_name="Collision Sponsor",
+            workflow={},
+        )
+        self.db.add(col_sample)
+        self.db.flush()
+        same_id = col_sample.id
+
+        self.db.execute(
+            sa_text(
+                "INSERT INTO audit_logs (user_id, entity_name, entity_id, action, timestamp) "
+                "VALUES (:uid, 'SampleRecord', :eid, 'UPDATE_SAMPLE', '2026-12-16 10:00:00'), "
+                "(:uid, 'User', :eid, 'CREATE_USER', '2026-12-16 10:01:00')"
+            ),
+            {"uid": self.sysadmin.id, "eid": same_id},
+        )
+        self.db.commit()
+        col_rows = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.entity_id == same_id, AuditLog.study_code.is_(None))
+            .order_by(AuditLog.id.asc())
+            .all()
+        )
+        presented = present_audit_logs(self.db, col_rows)
+        by_ent = {p["entity_name"]: p for p in presented}
+        self.assertEqual(by_ent["SampleRecord"]["study_code"], "GLP2026-COL1")
+        self.assertIsNone(by_ent["User"]["study_code"])
+
+        # 2. Critical 2 + Important 4: RAW-FM084:<study_id>, RawManualEntry & APPROVAL categories + Turkish labels
+        study = Study(
+            study_code="GLP2026-RAW1",
+            official_study_code="GLP2026-RAW1",
+            title="İrritasyon Testi",
+            test_item_name="Test Cihazı",
+            sponsor_name="Raw Sponsor",
+            study_director_id=self.sd.id,
+        )
+        self.db.add(study)
+        self.db.flush()
+
+        upload_root = Path(os.environ["UPLOAD_DIR"])
+        upload_root.mkdir(parents=True, exist_ok=True)
+        with pymupdf.open() as pdf_doc:
+            p = pdf_doc.new_page()
+            p.insert_text((50, 72), "FM084 test")
+            pdf_bytes = pdf_doc.tobytes()
+
+        fm_file = upload_root / "fm084_test.pdf"
+        fm_file.write_bytes(pdf_bytes)
+        fm_doc = Document(
+            original_filename="fm084_test.pdf",
+            stored_filename="fm084_test.pdf",
+            content_type="application/pdf",
+            size_bytes=len(pdf_bytes),
+            sha256="a" * 64,
+            dossier_key=f"RAW-FM084:{study.id}",
+            primary_study_code=None,
+            status="PARSED",
+        )
+        self.db.add(fm_doc)
+        self.db.flush()
+
+        raw_entry = RawManualEntry(
+            study_id=study.id,
+            form_code="FM.084",
+            page_key="p1",
+            row_key="animal-1",
+            field_key="weight",
+            current_value="250",
+            facility_recorded_date=dt_date(2026, 12, 16),
+            entered_by_id=self.sd.id,
+            entered_by_name=self.sd.full_name,
+            entered_by_role="STUDY_DIRECTOR",
+        )
+        self.db.add(raw_entry)
+        self.db.flush()
+
+        batch_file = upload_root / "scan_batch_test.pdf"
+        batch_file.write_bytes(pdf_bytes)
+        scan_batch = RawScanBatch(
+            study_id=study.id,
+            form_code="FM.084",
+            filename="scan_batch_test.pdf",
+            file_path=str(batch_file),
+            sha256="b" * 64,
+            page_count=1,
+            uploaded_by_id=self.sd.id,
+            uploaded_by_name=self.sd.full_name,
+        )
+        self.db.add(scan_batch)
+        self.db.flush()
+
+        # Explicit raw/fm084 logs without study_code must auto-resolve to GLP2026-RAW1
+        raw_log = AuditLog(
+            user_id=self.sd.id,
+            entity_name="RawManualEntry",
+            entity_id=raw_entry.id,
+            action="CREATE_RAW_MANUAL_ENTRY",
+            new_values={"study_id": study.id, "form_code": "FM.084"},
+        )
+        fm_log = AuditLog(
+            user_id=self.sd.id,
+            entity_name="Document",
+            entity_id=fm_doc.id,
+            action="FM084_UPLOAD",
+            new_values={"filename": "fm084_test.pdf"},
+        )
+        rel_log = AuditLog(
+            user_id=self.sd.id,
+            entity_name="RawReportApproval",
+            entity_id=1,
+            action="RELEASE_FINAL_REPORT",
+            new_values={"study_id": study.id},
+        )
+        self.db.add_all([raw_log, fm_log, rel_log])
+        # Simulate pre-v2 corrupted RAW-FM084:<id> row and misclassified SYSTEM row via raw SQL
+        self.db.execute(
+            sa_text(
+                "INSERT INTO audit_logs (user_id, entity_name, entity_id, action, study_code, category, module, new_values, timestamp) "
+                "VALUES (:uid, 'Document', :doc_id, 'FM084_UPLOAD', :bad_code, 'DOCUMENT', 'RAW_DATA', :nv, '2026-12-16 10:02:00'), "
+                "(:uid, 'RawReportApproval', 99, 'RELEASE_FINAL_REPORT', NULL, 'SYSTEM', 'RAW_DATA', :nv2, '2026-12-16 10:03:00')"
+            ),
+            {
+                "uid": self.sd.id,
+                "doc_id": fm_doc.id,
+                "bad_code": f"RAW-FM084:{study.id}",
+                "nv": json.dumps({"filename": "fm084_test.pdf"}),
+                "nv2": json.dumps({"study_id": study.id}),
+            },
+        )
+        self.db.commit()
+
+        self.assertEqual(raw_log.study_code, "GLP2026-RAW1")
+        self.assertEqual(fm_log.study_code, "GLP2026-RAW1")
+        self.assertEqual(rel_log.study_code, "GLP2026-RAW1")
+        self.assertEqual(rel_log.category, "APPROVAL")
+        for act in ("RELEASE_FINAL_REPORT", "ACUTE_VERIFIED", "ACUTE_RETURNED", "RAW_DATA_REVIEW_RETURN_TO_OPERATOR"):
+            self.assertEqual(classify_audit_action(act, "RawReportApproval")[0], "APPROVAL")
+
+        # Backfill v2 repairs legacy RAW-FM084:* and SYSTEM->APPROVAL
+        backfill_audit_log_metadata(self.db)
+        self.db.commit()
+        self.db.expire_all()
+        bad_left = self.db.query(AuditLog).filter(AuditLog.study_code.like("RAW-%")).count()
+        self.assertEqual(bad_left, 0)
+        repaired_rel = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.action == "RELEASE_FINAL_REPORT", AuditLog.entity_id == 99)
+            .first()
+        )
+        self.assertEqual(repaired_rel.study_code, "GLP2026-RAW1")
+        self.assertEqual(repaired_rel.category, "APPROVAL")
+
+        # Turkish action labels (no raw English fallback)
+        pres_rel = present_audit_logs(self.db, [rel_log])[0]
+        self.assertNotEqual(pres_rel["action_label"], "Release final report")
+
+        # 3. Important 1: Single-commit dedup for RolePermission create & UserRoleMembership delete
+        rc = self.client.post(
+            "/api/v1/users/roles",
+            headers=_auth(self.sysadmin),
+            json={"role_code": "AUDIT_TEST_ROLE", "role_label": "Audit Test Rolü", "allowed_menus": ["samples"]},
+        )
+        self.assertEqual(rc.status_code, 201, rc.text)
+        role_logs = self.db.query(AuditLog).filter(AuditLog.entity_name == "RolePermission").all()
+        self.assertEqual(len([r for r in role_logs if r.action == "ORM_CREATE"]), 0)
+        self.assertTrue(any(r.action == "CREATE_ROLE_PERMISSION" for r in role_logs))
+        pres_role = present_audit_logs(self.db, [r for r in role_logs if r.action == "CREATE_ROLE_PERMISSION"])[0]
+        self.assertNotEqual(pres_role["action_label"], "Create role permission")
+
+        # 4. Important 2: Previously unaudited export/PDF endpoints now log EXPORT
+        exp_plan = self.client.get(
+            "/api/v1/planning/export-excel",
+            params={"target_date": dt_date(2026, 12, 16).isoformat(), "view": "daily"},
+            headers=_auth(self.sysadmin),
+        )
+        self.assertEqual(exp_plan.status_code, 200, exp_plan.text)
+        self.assertTrue(
+            self.db.query(AuditLog)
+            .filter(AuditLog.action == "EXPORT_OPERATION_PLAN_EXCEL", AuditLog.category == "EXPORT")
+            .count()
+            >= 1
+        )
+
+        from unittest.mock import patch
+        from app.api.v1.endpoints import fm084 as fm084_ep
+
+        with patch.object(fm084_ep.settings, "UPLOAD_DIR", str(upload_root)):
+            fm_pdf = self.client.get(f"/api/v1/studies/{study.id}/fm084/{fm_doc.id}/pdf", headers=_auth(self.sysadmin))
+        self.assertEqual(fm_pdf.status_code, 200, fm_pdf.text)
+        self.assertTrue(
+            self.db.query(AuditLog)
+            .filter(
+                AuditLog.action == "EXPORT_DOCUMENT_DOWNLOAD",
+                AuditLog.category == "EXPORT",
+                AuditLog.study_code == "GLP2026-RAW1",
+            )
+            .count()
+            >= 1
+        )
+
+        scan_pdf = self.client.get(
+            f"/api/v1/studies/{study.id}/raw-verification/scan-batches/{scan_batch.id}/pdf",
+            headers=_auth(self.sysadmin),
+        )
+        self.assertEqual(scan_pdf.status_code, 200, scan_pdf.text)
+        self.assertTrue(
+            self.db.query(AuditLog)
+            .filter(
+                AuditLog.action == "EXPORT_DOCUMENT_DOWNLOAD",
+                AuditLog.entity_name == "RawScanBatch",
+                AuditLog.study_code == "GLP2026-RAW1",
+            )
+            .count()
+            >= 1
+        )
+
+        # 5. Important 3: Strict study_code / actor matching (no GLP2026-1 -> GLP2026-10 leak, no ali -> halil leak)
+        #    and confirmed child SampleRecord appears in /filters
+        self.db.add_all(
+            [
+                AuditLog(
+                    user_id=None,
+                    actor_username="ali",
+                    actor_name="Ali Yılmaz",
+                    entity_name="SampleRecord",
+                    entity_id=1001,
+                    action="UPDATE_SAMPLE",
+                    study_code="GLP2026-1",
+                    category="UPDATE",
+                    module="SAMPLES",
+                ),
+                AuditLog(
+                    user_id=None,
+                    actor_username="halil",
+                    actor_name="Halil Kaya",
+                    entity_name="SampleRecord",
+                    entity_id=1002,
+                    action="UPDATE_SAMPLE",
+                    study_code="GLP2026-10",
+                    category="UPDATE",
+                    module="SAMPLES",
+                ),
+            ]
+        )
+        parent_s = SampleRecord(
+            study_code="TLP2026-P1",
+            intake_request_code="TLP2026-P1",
+            glp_type="GLP",
+            sponsor_name="Multi Sponsor",
+            workflow={},
+        )
+        self.db.add(parent_s)
+        self.db.flush()
+        child_s = SampleRecord(
+            parent_sample_id=parent_s.id,
+            study_code="GLP2026-CHILD1",
+            official_study_code="GLP2026-CHILD1",
+            intake_request_code=None,
+            glp_type="GLP",
+            sponsor_name="Multi Sponsor",
+            workflow={},
+        )
+        self.db.add(child_s)
+        self.db.commit()
+
+        res_sc1 = self.client.get("/api/v1/audit-logs", params={"study_code": "GLP2026-1"}, headers=_auth(self.sysadmin))
+        self.assertEqual(res_sc1.status_code, 200)
+        codes_1 = {it["study_code"] for it in res_sc1.json()["items"]}
+        self.assertEqual(codes_1, {"GLP2026-1"})
+
+        res_ali = self.client.get("/api/v1/audit-logs", params={"actor": "ali"}, headers=_auth(self.sysadmin))
+        self.assertEqual(res_ali.status_code, 200)
+        actors_ali = {it["actor"]["username"] for it in res_ali.json()["items"]}
+        self.assertEqual(actors_ali, {"ali"})
+
+        flt2 = self.client.get("/api/v1/audit-logs/filters", headers=_auth(self.sysadmin)).json()
+        self.assertTrue(any(s["code"] == "GLP2026-CHILD1" for s in flt2["studies"]))
+
 
 if __name__ == "__main__":
     unittest.main()

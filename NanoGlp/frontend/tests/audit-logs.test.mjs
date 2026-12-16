@@ -368,3 +368,19 @@ test('SampleTracking drawer shows Denetim İzi shortcut ONLY for strict SYSADMIN
     await act(async () => treeNonStrict.unmount());
   }
 });
+
+test('AuditLogs resets study filter back to ALL when URL query ?study_code= is cleared via navigation', async () => {
+  const f = setupFixture('SYSADMIN', { search: '?study_code=GLP2026-059' });
+  const tree = await mount(React.createElement(AuditLogs));
+  try {
+    assert.equal(f.auditRequests.at(-1).study_code, 'GLP2026-059');
+    // Simulate navigating back to /audit-logs (clearing ?study_code=)
+    f.search = '';
+    await act(async () => {
+      tree.update(React.createElement(AuthProvider, null, React.createElement(AuditLogs)));
+    });
+    assert.equal(f.auditRequests.at(-1).study_code, undefined);
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});

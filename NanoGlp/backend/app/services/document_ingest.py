@@ -111,8 +111,7 @@ def ingest_document(
         doc.status = "FAILED"
         doc.error_message = exc.message
     db.add(doc)
-    db.commit()
-    db.refresh(doc)
+    db.flush()
     db.add(
         AuditLog(
             user_id=user.id,
@@ -129,6 +128,7 @@ def ingest_document(
         )
     )
     db.commit()
+    db.refresh(doc)
     return doc, error
 
 

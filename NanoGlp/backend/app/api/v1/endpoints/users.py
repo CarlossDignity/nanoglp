@@ -105,8 +105,7 @@ def create_role(
         is_system=False,
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    db.flush()
 
     db.add(
         AuditLog(
@@ -125,6 +124,7 @@ def create_role(
         )
     )
     db.commit()
+    db.refresh(row)
     return row
 
 

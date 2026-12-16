@@ -148,8 +148,7 @@ def upload_document(
         doc.error_message = exc.message
 
     db.add(doc)
-    db.commit()
-    db.refresh(doc)
+    db.flush()
 
     db.add(
         AuditLog(
@@ -173,6 +172,7 @@ def upload_document(
         )
     )
     db.commit()
+    db.refresh(doc)
 
     if error is not None:
         raise HTTPException(status_code=error.status_code, detail={"message": error.message, "document_id": doc.id})

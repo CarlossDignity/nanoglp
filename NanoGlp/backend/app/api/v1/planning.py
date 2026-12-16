@@ -971,12 +971,26 @@ def api_export_operation_plan(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
+    from app.services.audit_trail import record_audit_event
     from app.services.operation_plan_xlsx import export_operation_plan
 
     try:
         stream, filename = export_operation_plan(db, target_date, view, study_code)
     except OverflowError:
         raise HTTPException(status_code=422, detail="Seçilen tarih için dönem sınırı hesaplanamıyor.")
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="OperationPlanExport",
+        entity_id=0,
+        action="EXPORT_OPERATION_PLAN_EXCEL",
+        study_code=study_code or None,
+        category="EXPORT",
+        module="PLANNING",
+        new_values={"filename": filename, "view": view, "target_date": target_date.isoformat()},
+        reason=f"{current_user.full_name} ({current_user.username}): Operasyon planı Excel olarak indirildi ({filename}).",
+    )
+    db.commit()
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

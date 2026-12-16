@@ -463,13 +463,29 @@ def get_fm084_pdf(
     db: Session = Depends(get_db),
     user: User = Depends(require_management_read),
 ):
-    get_study(db, study_id)
+    study = get_study(db, study_id)
     source = db.query(Document).filter(Document.id == document_id).first()
     if not source or not str(source.dossier_key or "").endswith(f":{study_id}"):
         raise HTTPException(404, "Bu çalışmaya ait PDF kaynağı bulunamadı.")
     file_path = Path(settings.UPLOAD_DIR) / source.stored_filename
     if not file_path.exists():
         raise HTTPException(404, "PDF dosyası diskte bulunamadı.")
+    from app.services.audit_trail import record_audit_event
+
+    sc = getattr(study, "official_study_code", None) or study.study_code
+    record_audit_event(
+        db,
+        user=user,
+        entity_name="Document",
+        entity_id=source.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sc,
+        category="EXPORT",
+        module="RAW_DATA",
+        new_values={"filename": source.original_filename, "kind": "fm084_pdf", "study_id": study.id},
+        reason=f"{user.full_name} ({user.username}): '{sc}' FM.084 PDF kaynağı indirildi ({source.original_filename}).",
+    )
+    db.commit()
     return Response(
         file_path.read_bytes(),
         media_type="application/pdf",

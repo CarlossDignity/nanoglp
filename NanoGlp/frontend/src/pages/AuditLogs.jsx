@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -60,6 +60,7 @@ const CATEGORY_STYLES = {
   EXPORT: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800',
   APPROVAL: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800',
   AUTH: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  SYSTEM: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
 };
 
 const DATE_PRESETS = [
@@ -84,7 +85,12 @@ function AuditLogCard({ item, onPickStudy, onPickActor }) {
     item.request_code && item.study_code && item.request_code !== item.study_code
       ? item.request_code
       : null;
-  const showReason = Boolean(item.reason && item.reason.trim() && item.reason.trim() !== item.summary);
+  const trimmedReason = (item.reason || '').trim();
+  const isRedundantUpdateReason =
+    item.category === 'UPDATE' &&
+    changes.length > 0 &&
+    /numune kaydı güncellendi\.?$/i.test(trimmedReason);
+  const showReason = Boolean(trimmedReason && trimmedReason !== item.summary && !isRedundantUpdateReason);
 
   return (
     <article
@@ -297,15 +303,17 @@ export default function AuditLogs() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Keep studyCode synced if user navigates here from another drawer with a different ?study_code=
+  const urlStudyCode = (searchParams.get('study_code') || '').trim();
+  const lastSyncedUrlStudyRef = useRef(urlStudyCode);
+
+  // Sync studyCode with URL query changes (including browser Back/Forward clearing ?study_code=)
   useEffect(() => {
-    const fromUrl = (searchParams.get('study_code') || '').trim();
-    if (fromUrl && fromUrl !== studyCode) {
-      setStudyCode(fromUrl);
+    if (urlStudyCode !== lastSyncedUrlStudyRef.current) {
+      lastSyncedUrlStudyRef.current = urlStudyCode;
+      setStudyCode(urlStudyCode || 'ALL');
       setPage(1);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [urlStudyCode]);
 
   // Load filter dropdown metadata once for SYSADMIN
   useEffect(() => {
@@ -371,9 +379,11 @@ export default function AuditLogs() {
 
   const syncStudyUrl = useCallback(
     (nextCode) => {
+      const normalized = nextCode && nextCode !== 'ALL' ? nextCode : '';
+      lastSyncedUrlStudyRef.current = normalized;
       const next = new URLSearchParams(searchParams);
-      if (nextCode && nextCode !== 'ALL') {
-        next.set('study_code', nextCode);
+      if (normalized) {
+        next.set('study_code', normalized);
       } else {
         next.delete('study_code');
       }

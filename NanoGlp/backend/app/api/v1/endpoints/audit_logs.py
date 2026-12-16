@@ -122,25 +122,22 @@ def list_audit_logs(
         query = query.filter(AuditLog.user_id == user_id)
 
     if actor and actor.strip():
-        pat = f"%{_escape_like(actor.strip())}%"
+        low_actor = actor.strip().lower()
         query = query.filter(
             or_(
-                AuditLog.actor_username.ilike(pat, escape="\\"),
-                AuditLog.actor_name.ilike(pat, escape="\\"),
-                AuditLog.user_email.ilike(pat, escape="\\"),
+                func.lower(AuditLog.actor_username) == low_actor,
+                func.lower(AuditLog.actor_name) == low_actor,
+                func.lower(AuditLog.user_email) == low_actor,
             )
         )
 
     if study_code and study_code.strip():
         expanded = _expand_study_codes(db, study_code)
         lowered = [c.lower() for c in expanded]
-        pat = f"%{_escape_like(study_code.strip())}%"
         query = query.filter(
             or_(
                 func.lower(AuditLog.study_code).in_(lowered),
                 func.lower(AuditLog.request_code).in_(lowered),
-                AuditLog.study_code.ilike(pat, escape="\\"),
-                AuditLog.request_code.ilike(pat, escape="\\"),
             )
         )
 
@@ -232,11 +229,11 @@ def get_audit_log_filters(
                 }
             )
 
-    # Studies: active + historical (including deleted!) study/request codes
+    # Studies: active (parents + confirmed child studies) + historical (including deleted!)
     studies_by_code: Dict[str, Dict[str, Optional[str]]] = {}
-    for s in db.query(SampleRecord).filter(SampleRecord.parent_sample_id.is_(None)).all():
+    for s in db.query(SampleRecord).all():
         code = s.official_study_code or s.study_code
-        if not code:
+        if not code or code in studies_by_code:
             continue
         req = s.intake_request_code if s.intake_request_code != code else None
         label = f"{code} ({req})" if req else code
@@ -251,7 +248,7 @@ def get_audit_log_filters(
         .all()
     ):
         primary = (sc or rc or "").strip()
-        if not primary or primary in studies_by_code:
+        if not primary or primary.upper().startswith("RAW-") or primary in studies_by_code:
             continue
         # Skip pure TLP code if an active study already maps that request_code
         if any(v.get("request_code") == primary for v in studies_by_code.values()):

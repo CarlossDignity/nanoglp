@@ -1809,7 +1809,7 @@ def workflow_action(
             reason=f"{current_user.full_name} ({perms['role']}): '{sample.study_code}' — adım {step_no} '{step_def['title']}' → {action}.",
         )
     )
-    db.commit()
+    db.flush()
     out = sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=(step_no != 3))
     db.commit()
     return out

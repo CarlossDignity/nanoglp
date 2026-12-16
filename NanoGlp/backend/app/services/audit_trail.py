@@ -107,7 +107,10 @@ def _is_sensitive_key(key: Any) -> bool:
     k = str(key or "").strip().lower()
     if k in SENSITIVE_FIELDS:
         return True
-    return any(tok in k for tok in ("password", "secret", "api_key", "access_token", "refresh_token", "reset_token"))
+    return any(
+        tok in k
+        for tok in ("password", "secret", "api_key", "access_token", "refresh_token", "reset_token", "_token", "jwt", "private_key")
+    )
 
 
 def _json_safe(val: Any) -> Any:
@@ -155,7 +158,10 @@ def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
         category = "CANCEL"
     elif "DELETE" in act or "PURGE" in act or "RESET" in act or "REMOVE" in act:
         category = "DELETE"
-    elif any(tok in act for tok in ("APPROV", "SIGN", "VERIFY", "REJECT", "CONFIRM")):
+    elif any(
+        tok in act
+        for tok in ("APPROV", "SIGN", "VERIFY", "VERIFIED", "REJECT", "CONFIRM", "RETURNED", "RETURN_TO_OPERATOR", "RELEASE_FINAL_REPORT")
+    ):
         category = "APPROVAL"
     elif any(tok in act for tok in ("UPLOAD", "DOCUMENT", "REPARSE", "OCR", "SOURCE", "SCAN")):
         category = "DOCUMENT"
@@ -208,6 +214,105 @@ def classify_audit_action(action: str, entity_name: str) -> Tuple[str, str]:
     return category, module
 
 
+RAW_DOSSIER_RE = re.compile(r"^RAW-[A-Z0-9_-]+:(\d+)$", re.IGNORECASE)
+
+
+def _study_scoped_entity_models() -> Dict[str, Any]:
+    from app.models.conflict import Conflict
+    from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityReferenceFormRecord
+    from app.models.raw_data_verification import (
+        RawDraftApproval,
+        RawFieldVerification,
+        RawManualEntry,
+        RawReportApproval,
+        RawScanBatch,
+        RawSharedSourceLink,
+    )
+    from app.models.study_approval import StudyApprovalStep
+    from app.models.study_step import StudyStep
+
+    return {
+        "rawmanualentry": RawManualEntry,
+        "raw_manual_entries": RawManualEntry,
+        "rawscanbatch": RawScanBatch,
+        "raw_scan_batches": RawScanBatch,
+        "rawfieldverification": RawFieldVerification,
+        "raw_field_verifications": RawFieldVerification,
+        "rawsharedsourcelink": RawSharedSourceLink,
+        "raw_shared_source_links": RawSharedSourceLink,
+        "rawdraftapproval": RawDraftApproval,
+        "raw_draft_approvals": RawDraftApproval,
+        "rawreportapproval": RawReportApproval,
+        "raw_report_approvals": RawReportApproval,
+        "studystep": StudyStep,
+        "study_steps": StudyStep,
+        "conflict": Conflict,
+        "conflicts": Conflict,
+        "studyapprovalstep": StudyApprovalStep,
+        "study_approval_steps": StudyApprovalStep,
+        "cytotoxicityplaterecord": CytotoxicityPlateRecord,
+        "cytotoxicity_plate_records": CytotoxicityPlateRecord,
+        "cytotoxicityreferenceformrecord": CytotoxicityReferenceFormRecord,
+        "cytotoxicity_reference_form_records": CytotoxicityReferenceFormRecord,
+    }
+
+
+def _resolve_raw_dossier_study_id(dossier_key: Optional[str]) -> Optional[int]:
+    if not dossier_key:
+        return None
+    m = RAW_DOSSIER_RE.match(dossier_key.strip())
+    return int(m.group(1)) if m else None
+
+
+def _codes_for_study_with_session(
+    session: Session,
+    study: Optional[Study],
+    samples_by_code: Optional[Dict[str, SampleRecord]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    sc, rc = _codes_for_study(study)
+    if sc and not rc:
+        sample = None
+        if samples_by_code is not None:
+            sample = samples_by_code.get(sc)
+        else:
+            sample = (
+                session.query(SampleRecord)
+                .filter((SampleRecord.official_study_code == sc) | (SampleRecord.study_code == sc))
+                .first()
+            )
+        if sample is not None:
+            s_sc, s_rc = _codes_for_sample(sample)
+            sc = s_sc or sc
+            rc = rc or s_rc
+    return sc, rc
+
+
+def _resolve_document_study_codes(
+    session: Session,
+    doc: Optional[Document],
+    studies_by_id: Optional[Dict[int, Study]] = None,
+    samples_by_code: Optional[Dict[str, SampleRecord]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    if doc is None:
+        return None, None
+    sc: Optional[str] = None
+    rc: Optional[str] = None
+    if doc.primary_study_code and not _resolve_raw_dossier_study_id(doc.primary_study_code):
+        sc = doc.primary_study_code.strip()
+    if not sc and doc.dossier_key and doc.dossier_key != "DOSSIER-DEFAULT":
+        raw_sid = _resolve_raw_dossier_study_id(doc.dossier_key)
+        if raw_sid is not None:
+            st = studies_by_id.get(raw_sid) if studies_by_id is not None else session.get(Study, raw_sid)
+            sc, rc = _codes_for_study_with_session(session, st, samples_by_code=samples_by_code)
+        else:
+            sc = doc.dossier_key.strip()
+    if sc and samples_by_code is not None and sc in samples_by_code:
+        s_sc, s_rc = _codes_for_sample(samples_by_code[sc])
+        sc = s_sc or sc
+        rc = rc or s_rc
+    return sc, rc
+
+
 def _extract_codes_from_dict(payload: Any) -> Tuple[Optional[str], Optional[str]]:
     if not isinstance(payload, dict):
         return None, None
@@ -215,7 +320,7 @@ def _extract_codes_from_dict(payload: Any) -> Tuple[Optional[str], Optional[str]
     request_code = None
     for key in ("official_study_code", "study_code"):
         val = payload.get(key)
-        if isinstance(val, str) and val.strip():
+        if isinstance(val, str) and val.strip() and not _resolve_raw_dossier_study_id(val):
             study_code = val.strip()
             break
     val_req = payload.get("request_code") or payload.get("intake_request_code")
@@ -277,19 +382,16 @@ def extract_study_codes(
         if isinstance(obj, SampleRecord):
             sc, rc = _codes_for_sample(obj)
         elif isinstance(obj, Study):
-            sc, rc = _codes_for_study(obj)
+            sc, rc = _codes_for_study_with_session(session, obj)
         elif isinstance(obj, Document):
-            if obj.primary_study_code:
-                sc = obj.primary_study_code
-            if not sc and obj.dossier_key and obj.dossier_key != "DOSSIER-DEFAULT":
-                sc = obj.dossier_key
+            sc, rc = _resolve_document_study_codes(session, obj)
         else:
             sid = getattr(obj, "sample_id", None)
             stid = getattr(obj, "study_id", None)
             if isinstance(sid, int):
                 sc, rc = _codes_for_sample(session.get(SampleRecord, sid))
             elif isinstance(stid, int):
-                sc, rc = _codes_for_study(session.get(Study, stid))
+                sc, rc = _codes_for_study_with_session(session, session.get(Study, stid))
             elif isinstance(getattr(obj, "study_code", None), str):
                 sc = obj.study_code
 
@@ -308,21 +410,39 @@ def extract_study_codes(
             sc = sc or s_sc
             rc = rc or s_rc
         elif ent in ("study", "studies"):
-            st_sc, st_rc = _codes_for_study(session.get(Study, entity_id))
+            st_sc, st_rc = _codes_for_study_with_session(session, session.get(Study, entity_id))
             sc = sc or st_sc
             rc = rc or st_rc
         elif ent in ("document", "documents"):
-            doc = session.get(Document, entity_id)
-            if doc is not None:
-                if doc.primary_study_code:
-                    sc = sc or doc.primary_study_code
-                if not sc and doc.dossier_key and doc.dossier_key != "DOSSIER-DEFAULT":
-                    sc = doc.dossier_key
+            d_sc, d_rc = _resolve_document_study_codes(session, session.get(Document, entity_id))
+            sc = sc or d_sc
+            rc = rc or d_rc
+        else:
+            model_cls = _study_scoped_entity_models().get(ent)
+            if model_cls is not None:
+                rec_obj = session.get(model_cls, entity_id)
+                stid = getattr(rec_obj, "study_id", None) if rec_obj is not None else None
+                if isinstance(stid, int):
+                    st_sc, st_rc = _codes_for_study_with_session(session, session.get(Study, stid))
+                    sc = sc or st_sc
+                    rc = rc or st_rc
 
     if extra:
         p_sc, p_rc = _extract_codes_from_dict(extra)
         sc = sc or p_sc
         rc = rc or p_rc
+        if (not sc or not rc) and isinstance(extra, dict):
+            extra_stid = extra.get("study_id")
+            if isinstance(extra_stid, int):
+                st_sc, st_rc = _codes_for_study_with_session(session, session.get(Study, extra_stid))
+                sc = sc or st_sc
+                rc = rc or st_rc
+            elif isinstance(extra.get("dossier_key"), str):
+                raw_sid = _resolve_raw_dossier_study_id(extra.get("dossier_key"))
+                if raw_sid is not None:
+                    st_sc, st_rc = _codes_for_study_with_session(session, session.get(Study, raw_sid))
+                    sc = sc or st_sc
+                    rc = rc or st_rc
 
     if sc and sc.upper().startswith("TLP") and not rc:
         rc = sc
@@ -406,6 +526,10 @@ def _enrich_explicit_audit_row(session: Session, row: AuditLog, actor: Optional[
         if not sc and isinstance(row.old_values, dict):
             sc, rc2 = _extract_codes_from_dict(row.old_values)
             rc = rc or rc2
+            if not sc and isinstance(row.old_values.get("study_id"), int):
+                st_sc, st_rc = _codes_for_study_with_session(session, session.get(Study, row.old_values["study_id"]))
+                sc = sc or st_sc
+                rc = rc or st_rc
         if not sc:
             sc = _extract_code_from_reason(row.reason)
         if sc and not row.study_code:
@@ -463,6 +587,7 @@ def _diff_dirty_object(obj: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 def _mark_explicit(session: Session, row: AuditLog) -> None:
     explicit = session.info.setdefault("_explicit_audited", set())
     ent_low = (row.entity_name or "").lower()
+    act_up = (row.action or "").strip().upper()
     explicit.add((ent_low, row.entity_id))
     # Rev.01 / shipment mutations also sync SampleRecord columns in the same transaction
     if ent_low in ("sample_sales_ops_rev01", "sampleshipment"):
@@ -475,6 +600,15 @@ def _mark_explicit(session: Session, row: AuditLog) -> None:
                 if isinstance(sid, int):
                     explicit.add(("samplerecord", sid))
                     explicit.add(("sampleshipment", sid))
+        if isinstance(row.new_values, dict):
+            for sid in row.new_values.get("created_sample_ids") or []:
+                if isinstance(sid, int):
+                    explicit.add(("samplerecord", sid))
+                    explicit.add(("sampleshipment", sid))
+    if act_up in ("DELETE_SAMPLE", "BULK_DELETE_SAMPLES", "DELETE_STUDY_ADMIN"):
+        session.info["_suppress_cascade_study_deletes"] = True
+    if act_up in ("CREATE_USER", "UPDATE_USER", "DELETE_USER"):
+        session.info["_suppress_user_role_membership"] = True
 
 
 def _before_flush(session: Session, flush_context: Any, instances: Any) -> None:
@@ -593,15 +727,23 @@ def _before_commit(session: Session) -> None:
         if not buffered:
             return
 
+        suppress_cascade = bool(session.info.get("_suppress_cascade_study_deletes"))
+        suppress_memberships = bool(session.info.get("_suppress_user_role_membership"))
+
         to_add: List[AuditLog] = []
         seen_orm: set = set()
         for ev in buffered:
             ent_name = ev["entity_name"]
+            ent_low = ent_name.lower()
             eid = int(ev.get("entity_id") or 0)
-            key_pair = (ent_name.lower(), eid)
+            key_pair = (ent_low, eid)
             if key_pair in explicit:
                 continue
-            dedup_key = (ent_name.lower(), eid, ev["action"])
+            if suppress_cascade and ev["action"] == "ORM_DELETE" and ent_low in ("study", "studystep", "conflict"):
+                continue
+            if suppress_memberships and ent_low == "userrolemembership":
+                continue
+            dedup_key = (ent_low, eid, ev["action"])
             if dedup_key in seen_orm:
                 continue
             seen_orm.add(dedup_key)
@@ -645,6 +787,8 @@ def _clear_session_audit_buffers(session: Session) -> None:
     session.info.pop("_explicit_audited", None)
     session.info.pop("_emitting_audit", None)
     session.info.pop("_in_before_commit", None)
+    session.info.pop("_suppress_cascade_study_deletes", None)
+    session.info.pop("_suppress_user_role_membership", None)
 
 
 def register_audit_listeners() -> None:
@@ -661,12 +805,18 @@ def register_audit_listeners() -> None:
 
 
 def backfill_audit_log_metadata(db: Session) -> int:
-    """One-time idempotent metadata backfill for the 6 new nullable AuditLog columns.
+    """Idempotent metadata backfill (v1 + v2) for the 6 nullable AuditLog columns.
 
+    v1: fills initial actor/study/category/module metadata on legacy rows.
+    v2: resolves RAW-*:<study_id> dossier sentinels, raw-data/study-scoped entities,
+        and SYSTEM -> APPROVAL category reclassifications.
     Never mutates old_values, new_values, reason, timestamp, or any operational table.
     """
-    revision = "audit-logs-metadata-backfill-v1"
-    if db.get(RolePolicyUpdate, revision):
+    rev_v1 = "audit-logs-metadata-backfill-v1"
+    rev_v2 = "audit-logs-metadata-backfill-v2"
+    has_v1 = db.get(RolePolicyUpdate, rev_v1) is not None
+    has_v2 = db.get(RolePolicyUpdate, rev_v2) is not None
+    if has_v1 and has_v2:
         return 0
 
     users_by_id: Dict[int, User] = {u.id: u for u in db.query(User).all()}
@@ -678,6 +828,7 @@ def backfill_audit_log_metadata(db: Session) -> int:
         for code in (s.study_code, s.official_study_code, s.intake_request_code):
             if code:
                 samples_by_code[code] = s
+    study_scoped_models = _study_scoped_entity_models()
 
     updated = 0
     for row in db.query(AuditLog).yield_per(200):
@@ -695,17 +846,28 @@ def backfill_audit_log_metadata(db: Session) -> int:
                 changed = True
 
         cat, mod = classify_audit_action(row.action, row.entity_name)
-        if not row.category:
+        if not row.category or (row.category == "SYSTEM" and cat != "SYSTEM"):
             row.category = cat
             changed = True
         if not row.module:
             row.module = mod
             changed = True
 
-        if not row.study_code or not row.request_code:
-            sc: Optional[str] = row.study_code
+        has_raw_sentinel = bool(row.study_code and _resolve_raw_dossier_study_id(row.study_code) is not None)
+        if not row.study_code or not row.request_code or has_raw_sentinel:
+            sc: Optional[str] = None if has_raw_sentinel else row.study_code
             rc: Optional[str] = row.request_code
             ent = (row.entity_name or "").lower()
+
+            if has_raw_sentinel and row.study_code:
+                raw_sid = _resolve_raw_dossier_study_id(row.study_code)
+                if raw_sid is not None and raw_sid in studies_by_id:
+                    st_sc, st_rc = _codes_for_study_with_session(
+                        db, studies_by_id[raw_sid], samples_by_code=samples_by_code
+                    )
+                    sc = sc or st_sc
+                    rc = rc or st_rc
+
             if ent in (
                 "samplerecord",
                 "sample_records",
@@ -720,25 +882,51 @@ def backfill_audit_log_metadata(db: Session) -> int:
                 sc = sc or s_sc
                 rc = rc or s_rc
             elif ent in ("study", "studies"):
-                st_sc, st_rc = _codes_for_study(studies_by_id.get(row.entity_id))
+                st_sc, st_rc = _codes_for_study_with_session(
+                    db, studies_by_id.get(row.entity_id), samples_by_code=samples_by_code
+                )
                 sc = sc or st_sc
                 rc = rc or st_rc
             elif ent in ("document", "documents"):
-                doc = docs_by_id.get(row.entity_id)
-                if doc is not None:
-                    if doc.primary_study_code:
-                        sc = sc or doc.primary_study_code
-                    if doc.dossier_key and doc.dossier_key in samples_by_code:
-                        s_sc, s_rc = _codes_for_sample(samples_by_code[doc.dossier_key])
-                        sc = sc or s_sc
-                        rc = rc or s_rc
-                    elif doc.dossier_key and doc.dossier_key != "DOSSIER-DEFAULT":
-                        sc = sc or doc.dossier_key
+                d_sc, d_rc = _resolve_document_study_codes(
+                    db,
+                    docs_by_id.get(row.entity_id),
+                    studies_by_id=studies_by_id,
+                    samples_by_code=samples_by_code,
+                )
+                sc = sc or d_sc
+                rc = rc or d_rc
+            elif ent in study_scoped_models and row.entity_id:
+                rec_obj = db.get(study_scoped_models[ent], row.entity_id)
+                stid = getattr(rec_obj, "study_id", None) if rec_obj is not None else None
+                if isinstance(stid, int) and stid in studies_by_id:
+                    st_sc, st_rc = _codes_for_study_with_session(
+                        db, studies_by_id[stid], samples_by_code=samples_by_code
+                    )
+                    sc = sc or st_sc
+                    rc = rc or st_rc
 
             for payload in (row.new_values, row.old_values):
                 p_sc, p_rc = _extract_codes_from_dict(payload)
                 sc = sc or p_sc
                 rc = rc or p_rc
+                if isinstance(payload, dict) and (not sc or not rc):
+                    extra_stid = payload.get("study_id")
+                    if isinstance(extra_stid, int) and extra_stid in studies_by_id:
+                        st_sc, st_rc = _codes_for_study_with_session(
+                            db, studies_by_id[extra_stid], samples_by_code=samples_by_code
+                        )
+                        sc = sc or st_sc
+                        rc = rc or st_rc
+                    elif isinstance(payload.get("dossier_key"), str):
+                        raw_sid = _resolve_raw_dossier_study_id(payload.get("dossier_key"))
+                        if raw_sid is not None and raw_sid in studies_by_id:
+                            st_sc, st_rc = _codes_for_study_with_session(
+                                db, studies_by_id[raw_sid], samples_by_code=samples_by_code
+                            )
+                            sc = sc or st_sc
+                            rc = rc or st_rc
+
             if not sc:
                 sc = _extract_code_from_reason(row.reason)
             if sc and sc in samples_by_code:
@@ -748,8 +936,12 @@ def backfill_audit_log_metadata(db: Session) -> int:
             if sc and sc.upper().startswith("TLP") and not rc:
                 rc = sc
 
-            if sc and not row.study_code:
-                row.study_code = sc
+            if sc and (not row.study_code or has_raw_sentinel):
+                if row.study_code != sc:
+                    row.study_code = sc
+                    changed = True
+            elif has_raw_sentinel and not sc:
+                row.study_code = None
                 changed = True
             if rc and not row.request_code:
                 row.request_code = rc
@@ -758,5 +950,8 @@ def backfill_audit_log_metadata(db: Session) -> int:
         if changed:
             updated += 1
 
-    db.add(RolePolicyUpdate(name=revision))
+    if not has_v1:
+        db.add(RolePolicyUpdate(name=rev_v1))
+    if not has_v2:
+        db.add(RolePolicyUpdate(name=rev_v2))
     return updated

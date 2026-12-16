@@ -426,6 +426,22 @@ def api_get_scan_batch_pdf(
     path = Path(batch.file_path)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="PDF dosyası diskte bulunamadı.")
+    from app.services.audit_trail import record_audit_event
+
+    sc = getattr(study, "official_study_code", None) or study.study_code
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="RawScanBatch",
+        entity_id=batch.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sc,
+        category="EXPORT",
+        module="RAW_DATA",
+        new_values={"filename": batch.filename, "form_code": batch.form_code, "kind": "raw_scan_batch_pdf", "study_id": study.id},
+        reason=f"{current_user.full_name} ({current_user.username}): '{sc}' ham veri tarama PDF'i indirildi ({batch.filename}).",
+    )
+    db.commit()
     return Response(
         content=path.read_bytes(),
         media_type="application/pdf",

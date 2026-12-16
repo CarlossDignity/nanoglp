@@ -73,29 +73,60 @@ ACTION_LABELS: Dict[str, str] = {
     "SALES_OPS_STEP_09": "Adım 09 (Kargo & Edirne Teslim) güncellendi",
     "SALES_OPS_STEP_10": "Adım 10 (Fatura & Kapanış) güncellendi",
     "UPLOAD_DOCUMENT": "Belge yüklendi",
+    "DOCUMENT_UPLOAD_AI_PARSE": "Belge yüklendi ve OCR ile okundu",
     "DELETE_DOCUMENT": "Belge silindi",
     "REPARSE_DOCUMENT": "Belge OCR ile yeniden okundu",
+    "DOCUMENT_REPARSE_VISION": "Belge Vision OCR ile yeniden okundu",
+    "DOCUMENT_REPARSE_ALL_VISION": "Tüm belgeler Vision OCR ile yeniden okundu",
+    "EXPORT_OPERATION_PLAN_EXCEL": "Operasyon planı Excel olarak indirildi",
     "CREATE_STUDY": "GLP çalışması oluşturuldu",
     "DELETE_STUDY": "GLP çalışması silindi",
+    "DELETE_STUDY_ADMIN": "GLP çalışması yönetici tarafından silindi",
     "COMPLETE_STUDY": "GLP çalışması tamamlandı",
     "APPROVE_STUDY_PLAN": "Çalışma planı onaylandı",
     "SCHEDULE_STUDY": "Çalışma takvimi oluşturuldu",
+    "SCHEDULE_ANALYSIS": "Çalışma takvimi planlandı",
     "UPDATE_STEP_STATUS": "Görev durumu güncellendi",
     "RESOLVE_CONFLICT": "Çakışma çözüldü",
+    "CREATE_RAW_MANUAL_ENTRY": "Dijital ham veri kaydı oluşturuldu",
+    "CORRECT_RAW_MANUAL_ENTRY": "Dijital ham veri kaydı düzeltildi",
+    "AMEND_RAW_ENTRY_DATE_EVIDENCE": "Ham veri tarih/kanıt bilgisi güncellendi",
+    "UPLOAD_RAW_SCAN_BATCH": "Ham veri tarama PDF'i yüklendi",
+    "RETRY_RAW_SCAN_OCR": "Ham veri taraması OCR ile yeniden okundu",
+    "RAW_DATA_REVIEW_APPROVE": "Ham veri doğrulaması onaylandı",
+    "RAW_DATA_REVIEW_REJECT": "Ham veri doğrulaması reddedildi",
+    "RAW_DATA_REVIEW_RETURN_TO_OPERATOR": "Ham veri operatöre iade edildi",
+    "LINK_SHARED_RAW_SOURCE": "Ortak ham veri kaynağı bağlandı",
+    "RECORD_CUSTOMER_DRAFT_APPROVAL": "Müşteri taslak rapor onayı kaydedildi",
+    "RELEASE_FINAL_REPORT": "Final raporu onaylandı / yayımlandı",
+    "FM084_UPLOAD": "FM.084 taraması yüklendi",
+    "FM084_REVIEW_SAVE": "FM.084 incelemesi kaydedildi",
+    "ACUTE_VERIFIED": "Akut toksisite ham verisi doğrulandı",
+    "ACUTE_RETURNED": "Akut toksisite ham verisi iade edildi",
+    "SENSITIZATION_VERIFIED": "Sensitizasyon ham verisi doğrulandı",
+    "SENSITIZATION_RETURNED": "Sensitizasyon ham verisi iade edildi",
+    "ONE_TIME_EXCEL_IMPORT": "Excel toplu veri aktarımı yapıldı",
     "CREATE_USER": "Yeni kullanıcı oluşturuldu",
     "UPDATE_USER": "Kullanıcı bilgileri güncellendi",
     "DELETE_USER": "Kullanıcı silindi",
     "CREATE_PERSONNEL": "Yeni personel eklendi",
     "UPDATE_PERSONNEL_CONTACT": "Personel iletişim bilgisi güncellendi",
     "CREATE_ROLE": "Yeni rol oluşturuldu",
+    "CREATE_ROLE_PERMISSION": "Yeni rol ve ekran yetkileri oluşturuldu",
     "UPDATE_ROLE": "Rol yetkileri güncellendi",
+    "UPDATE_ROLE_PERMISSION": "Rol yetkileri güncellendi",
     "DELETE_ROLE": "Rol silindi",
+    "DELETE_ROLE_PERMISSION": "Rol silindi",
     "CREATE_EQUIPMENT": "Yeni cihaz eklendi",
     "CREATE_ROOM": "Yeni oda/alan eklendi",
     "UPDATE_CALIBRATION": "Sistem kalibrasyonu güncellendi",
+    "UPDATE_SYSTEM_CALIBRATION": "Sistem kalibrasyonu güncellendi",
     "CREATE_RESTRICTION": "Test kısıtlaması eklendi",
+    "CREATE_TEST_RESTRICTION": "Test kısıtlaması eklendi",
     "UPDATE_RESTRICTION": "Test kısıtlaması güncellendi",
+    "UPDATE_TEST_RESTRICTION": "Test kısıtlaması güncellendi",
     "DELETE_RESTRICTION": "Test kısıtlaması silindi",
+    "DELETE_TEST_RESTRICTION": "Test kısıtlaması silindi",
     "LOGIN": "Sisteme giriş yapıldı",
     "LOGIN_FAILED": "Başarısız giriş denemesi",
     "CHANGE_PASSWORD": "Şifre değiştirildi",
@@ -354,6 +385,8 @@ def _action_label(action: str, entity_name: str) -> str:
         return f"Satış & Operasyon Adım {step_no} güncellendi"
     if act.startswith("SALES_OPS_"):
         return f"Satış & Operasyon işlemi ({act.replace('SALES_OPS_', '').replace('_', ' ').title()})"
+    if act.startswith("RAW_DATA_REVIEW_"):
+        return "Ham veri doğrulama kararı kaydedildi"
     return act.replace("_", " ").capitalize() or "Sistem işlemi"
 
 
@@ -426,12 +459,16 @@ def present_audit_logs(db: Session, rows: List[AuditLog]) -> List[Dict[str, Any]
 
         study_code = row.study_code
         request_code = row.request_code
+        ent_low = (row.entity_name or "").lower()
         if not study_code:
-            if row.entity_id in samples_by_id:
+            if (
+                ent_low in ("samplerecord", "sample_records", "sample_sales_ops_rev01", "sampleshipment")
+                and row.entity_id in samples_by_id
+            ):
                 s = samples_by_id[row.entity_id]
                 study_code = s.official_study_code or s.study_code
                 request_code = request_code or s.intake_request_code
-            elif row.entity_id in studies_by_id:
+            elif ent_low in ("study", "studies") and row.entity_id in studies_by_id:
                 st = studies_by_id[row.entity_id]
                 study_code = getattr(st, "official_study_code", None) or st.study_code
 
