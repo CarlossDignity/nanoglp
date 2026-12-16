@@ -158,7 +158,7 @@ class UserAccessTests(unittest.TestCase):
             self.db.flush()
         self.db.commit()
         for u in self.db.query(User).filter(User.username.like("access_%")):
-            expected = 200 if u.role.value in ("SYSADMIN", "ADMIN") else 403
+            expected = 200 if u.role.value == "SYSADMIN" else 403
             self.assertEqual(
                 self.client.get(
                     "/api/v1/access-logs", headers=self.headers(u)

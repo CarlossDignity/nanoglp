@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.user_access_log import UserAccessLog
 from app.models.user import User
-from app.utils.security import require_sysadmin
+from app.utils.security import require_strict_sysadmin
 from app.utils.facility_time import FACILITY_TZ
 from app.services.user_activity import activity_presence
 
@@ -23,7 +23,7 @@ def list_access_logs(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_sysadmin),
+    current_user: User = Depends(require_strict_sysadmin),
 ):
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, "Başlangıç tarihi bitiş tarihinden sonra olamaz.")
@@ -96,6 +96,6 @@ def list_activity_presence(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_sysadmin),
+    current_user: User = Depends(require_strict_sysadmin),
 ):
     return activity_presence(db, user_search=user, page=page, page_size=page_size)

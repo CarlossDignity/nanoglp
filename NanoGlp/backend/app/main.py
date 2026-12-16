@@ -79,6 +79,15 @@ def _initialize_database() -> None:
                 "CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_intake_request_code "
                 "ON sample_records (intake_request_code)"
             )
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_timestamp ON audit_logs (timestamp)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_study_code ON audit_logs (study_code)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_request_code ON audit_logs (request_code)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_user_id ON audit_logs (user_id)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_category ON audit_logs (category)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_module ON audit_logs (module)",
+            ):
+                connection.exec_driver_sql(idx_sql)
             if migrate_request_codes:
                 connection.exec_driver_sql(
                     "UPDATE sample_records SET needs_official_code = 1 "
@@ -99,12 +108,14 @@ def _initialize_database() -> None:
             clear_temporary_emine_eda_overrides,
         )
         from app.services.sample_access import upgrade_plan_signature_progress
+        from app.services.audit_trail import backfill_audit_log_metadata
 
         with Session(bind=connection) as db:
             apply_planning_role_update(db)
             apply_sales_ops_role_update(db)
             clear_temporary_emine_eda_overrides(db)
             upgrade_plan_signature_progress(db)
+            backfill_audit_log_metadata(db)
             db.commit()
 
     if not production and not existing_tables:

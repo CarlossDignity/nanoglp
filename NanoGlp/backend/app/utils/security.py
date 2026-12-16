@@ -272,3 +272,13 @@ def require_sysadmin(current_user: User = Depends(get_current_user)) -> User:
             detail="Rol ve ekran yetki matrisi yönetimi yalnızca Sistem Yöneticisi (SYSADMIN) yetkisindedir.",
         )
     return current_user
+
+
+def require_strict_sysadmin(current_user: User = Depends(get_current_user)) -> User:
+    """Yalnızca katı SYSADMIN (Sistem Proje Yöneticisi) erişebilir; ADMIN dahil diğer tüm roller reddedilir."""
+    if not has_role(current_user, "SYSADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bu ekrana ve kayıtlara yalnızca Sistem Yöneticisi (SYSADMIN) erişebilir.",
+        )
+    return current_user

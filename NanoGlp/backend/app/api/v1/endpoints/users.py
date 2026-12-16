@@ -443,7 +443,16 @@ def delete_user(
 
     deleted_username = user.username
     deleted_fullname = user.full_name
-    db.query(AuditLog).filter(AuditLog.user_id == user_id).update({AuditLog.user_id: None}, synchronize_session=False)
+    deleted_email = user.email
+    for arow in db.query(AuditLog).filter(AuditLog.user_id == user_id).all():
+        if not arow.actor_username:
+            arow.actor_username = deleted_username
+        if not arow.actor_name:
+            arow.actor_name = deleted_fullname
+        if not arow.user_email and deleted_email:
+            arow.user_email = deleted_email
+        arow.user_id = None
+    db.flush()
     user.assigned_steps = []
     db.delete(user)
     db.add(
