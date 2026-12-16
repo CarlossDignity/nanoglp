@@ -1,0 +1,472 @@
+"""Human-readable Turkish presenter and diff extractor for GLP AuditLog entries."""
+from __future__ import annotations
+
+from datetime import timezone
+import re
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy.orm import Session
+
+from app.models.audit_log import AuditLog
+from app.models.sample import SampleRecord
+from app.models.study import Study
+from app.models.user import User
+from app.services.audit_trail import classify_audit_action
+from app.services.sales_ops_workflow import _diff_rev01_states
+
+ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+ISO_DT_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?")
+
+CATEGORY_LABELS: Dict[str, str] = {
+    "CREATE": "Oluşturma",
+    "UPDATE": "Güncelleme",
+    "DELETE": "Silme",
+    "CANCEL": "İptal",
+    "WORKFLOW": "İş Akışı",
+    "DOCUMENT": "Belge / OCR",
+    "APPROVAL": "Onay",
+    "EXPORT": "Dışa Aktarma",
+    "AUTH": "Oturum",
+    "SYSTEM": "Sistem",
+}
+
+MODULE_LABELS: Dict[str, str] = {
+    "SAMPLES": "Numune Takip",
+    "SALES_OPS": "Satış & Operasyon",
+    "STUDIES": "GLP Çalışmaları",
+    "PLANNING": "Planlama",
+    "RAW_DATA": "Ham Veri",
+    "DOCUMENTS": "Belgeler",
+    "USERS_ROLES": "Kullanıcı & Roller",
+    "SETTINGS": "Sistem Ayarları",
+    "AUTH": "Oturum",
+    "SYSTEM": "Sistem",
+}
+
+ACTION_LABELS: Dict[str, str] = {
+    "CREATE_SAMPLE": "Yeni numune / talep kaydı oluşturuldu",
+    "UPDATE_SAMPLE": "Numune kaydı güncellendi",
+    "DELETE_SAMPLE": "Numune kaydı silindi",
+    "BULK_DELETE_SAMPLES": "Toplu numune silme işlemi yapıldı",
+    "UPDATE_REQUEST_CODE": "Talep kodu güncellendi",
+    "ASSIGN_STUDY_CODE": "Resmî çalışma kodu atandı",
+    "CONFIRM_REQUESTED_TESTS": "Talep edilen testler onaylandı",
+    "SAMPLE_WORKFLOW_STEP": "Çalışma iş akışı adımı güncellendi",
+    "TIIS_TEST_MARK_REVIEW": "TIIS test kutucuğu teyit edildi",
+    "EXPORT_SAMPLES_EXCEL": "Tüm çalışmalar Excel olarak indirildi",
+    "EXPORT_STUDY_PLAN_DOCX": "Study Plan (.docx) dışa aktarıldı",
+    "STUDY_DRAFT_REPORT_EXPORT": "Taslak rapor (.docx) dışa aktarıldı",
+    "UNIFIED_DRAFT_REPORT_EXPORT": "Birleşik taslak rapor (.docx) dışa aktarıldı",
+    "FM084_DRAFT_EXPORT": "FM.084 taslak raporu (.docx) dışa aktarıldı",
+    "EXPORT_DOCUMENT_DOWNLOAD": "Belge görüntülendi / indirildi",
+    "SALES_OPS_GENERATE_FM060": "FM.060 Sponsor Sözleşmesi (.docx) oluşturuldu",
+    "SALES_OPS_CANCEL": "Çalışma sevkiyat öncesi iptal edildi",
+    "SALES_OPS_FILE_UPLOAD": "İş akışı belgesi yüklendi",
+    "SALES_OPS_STEP_01": "Adım 01 (Teklif & Onay Beyanı) güncellendi",
+    "SALES_OPS_STEP_02": "Adım 02 (TIIS & Bilgi Doğrulama) güncellendi",
+    "SALES_OPS_STEP_03": "Adım 03 (TBY İncelemesi) güncellendi",
+    "SALES_OPS_STEP_04": "Adım 04 (İstanbul Numune Teslimi) güncellendi",
+    "SALES_OPS_STEP_05": "Adım 05 (GLP Laboratuvar Müdürü Takvimi) güncellendi",
+    "SALES_OPS_STEP_06": "Adım 06 (Sponsor Sözleşmesi) güncellendi",
+    "SALES_OPS_STEP_07": "Adım 07 (İmzalı Sözleşme) güncellendi",
+    "SALES_OPS_STEP_08": "Adım 08 (Çift Sevkiyat Onayı) güncellendi",
+    "SALES_OPS_STEP_09": "Adım 09 (Kargo & Edirne Teslim) güncellendi",
+    "SALES_OPS_STEP_10": "Adım 10 (Fatura & Kapanış) güncellendi",
+    "UPLOAD_DOCUMENT": "Belge yüklendi",
+    "DELETE_DOCUMENT": "Belge silindi",
+    "REPARSE_DOCUMENT": "Belge OCR ile yeniden okundu",
+    "CREATE_STUDY": "GLP çalışması oluşturuldu",
+    "DELETE_STUDY": "GLP çalışması silindi",
+    "COMPLETE_STUDY": "GLP çalışması tamamlandı",
+    "APPROVE_STUDY_PLAN": "Çalışma planı onaylandı",
+    "SCHEDULE_STUDY": "Çalışma takvimi oluşturuldu",
+    "UPDATE_STEP_STATUS": "Görev durumu güncellendi",
+    "RESOLVE_CONFLICT": "Çakışma çözüldü",
+    "CREATE_USER": "Yeni kullanıcı oluşturuldu",
+    "UPDATE_USER": "Kullanıcı bilgileri güncellendi",
+    "DELETE_USER": "Kullanıcı silindi",
+    "CREATE_PERSONNEL": "Yeni personel eklendi",
+    "UPDATE_PERSONNEL_CONTACT": "Personel iletişim bilgisi güncellendi",
+    "CREATE_ROLE": "Yeni rol oluşturuldu",
+    "UPDATE_ROLE": "Rol yetkileri güncellendi",
+    "DELETE_ROLE": "Rol silindi",
+    "CREATE_EQUIPMENT": "Yeni cihaz eklendi",
+    "CREATE_ROOM": "Yeni oda/alan eklendi",
+    "UPDATE_CALIBRATION": "Sistem kalibrasyonu güncellendi",
+    "CREATE_RESTRICTION": "Test kısıtlaması eklendi",
+    "UPDATE_RESTRICTION": "Test kısıtlaması güncellendi",
+    "DELETE_RESTRICTION": "Test kısıtlaması silindi",
+    "LOGIN": "Sisteme giriş yapıldı",
+    "LOGIN_FAILED": "Başarısız giriş denemesi",
+    "CHANGE_PASSWORD": "Şifre değiştirildi",
+    "ORM_CREATE": "Kayıt oluşturuldu",
+    "ORM_UPDATE": "Kayıt güncellendi",
+    "ORM_DELETE": "Kayıt silindi",
+}
+
+FIELD_LABELS: Dict[str, str] = {
+    "study_code": "Çalışma Kodu",
+    "official_study_code": "Resmî Çalışma Kodu",
+    "request_code": "Talep Kodu",
+    "intake_request_code": "Talep Kodu",
+    "glp_type": "Çalışma Türü",
+    "quote_no": "Teklif No",
+    "quote_date": "Teklif Tarihi",
+    "sales_manager": "Satış Sorumlusu",
+    "study_note": "Çalışma Notu",
+    "sponsor_name": "Sponsor Adı",
+    "billing_company": "Fatura Edilecek Firma",
+    "test_item_name": "Test Maddesi Adı",
+    "test_item_code": "Numune Kodu (TI)",
+    "requested_analysis": "Talep Edilen Analizler",
+    "contacts": "İlgili Kişiler",
+    "study_director_name": "Çalışma Yöneticisi",
+    "template_code": "Test Şablonu",
+    "test_laboratory": "Test Laboratuvarı",
+    "stored_status": "Durum",
+    "status": "Durum",
+    "sample_status": "Numune Durumu",
+    "sample_note": "Numune / Kaynak Notu",
+    "expected_arrival_date": "Planlanan Geliş Tarihi",
+    "istanbul_arrival_date": "İstanbul Geliş Tarihi",
+    "lab_arrival_date": "Laboratuvar Geliş Tarihi",
+    "received_quantity": "Teslim Alınan Miktar",
+    "lot_no": "Lot / Seri No",
+    "manufacture_date": "Üretim Tarihi",
+    "expiry_date": "Son Kullanma Tarihi",
+    "storage_condition": "Saklama Koşulu",
+    "extraction_polar": "Polar Ekstraksiyon",
+    "extraction_polar_solvent": "Polar Çözücü",
+    "extraction_non_polar": "Apolar Ekstraksiyon",
+    "extraction_non_polar_solvent": "Apolar Çözücü",
+    "animal_consumable_status": "Hayvan / Sarf Durumu",
+    "animal_procurement_date": "Hayvan Tedarik Tarihi",
+    "study_agreement_date": "Sözleşme Tarihi",
+    "planned_start": "Planlanan Başlangıç",
+    "planned_end": "Planlanan Bitiş",
+    "experiment_start_date": "Deney Başlangıcı",
+    "experiment_end_date": "Deney Bitişi",
+    "draft_report_date": "Taslak Rapor Tarihi",
+    "draft_report_entry_date": "Girilen Taslak Rapor Tarihi",
+    "draft_report_entry_type": "Taslak Rapor Tarih Türü",
+    "final_report_date": "Final Rapor Tarihi",
+    "payment_status": "Ödeme Durumu",
+    "final_payment_hold": "Final Ödeme Bekletme",
+    "final_payment_hold_note": "Ödeme Bekletme Notu",
+    "sales_delivery_confirmation": "Teslimat Teyidi",
+    "filename": "Dosya Adı",
+    "row_count": "Satır Sayısı",
+    "kind": "Belge Türü",
+    "source": "Kaynak",
+    "form": "Form",
+    "username": "Kullanıcı Adı",
+    "full_name": "Ad Soyad",
+    "email": "E-posta",
+    "phone": "Telefon",
+    "role": "Rol",
+    "roles": "Roller",
+    "is_active": "Aktif Durum",
+    "screen_permissions": "Ekran Yetkileri",
+    "allowed_menus": "Menü Yetkileri",
+    "password_changed": "Şifre",
+    "name": "Ad",
+    "code": "Kod",
+    "category": "Kategori",
+    "room_type": "Oda Türü",
+    "deleted_linked_study": "Bağlı Çalışma Silindi",
+    "cancelled": "İptal Durumu",
+    "cancel_reason": "İptal Gerekçesi",
+    "step": "Adım",
+    "action": "İşlem",
+    "approver": "Onaylayan",
+}
+
+STATUS_VALUE_LABELS: Dict[str, str] = {
+    "EXPECTED": "Beklenen",
+    "PLANNED": "Planlanan",
+    "ONGOING": "Devam eden",
+    "COMPLETED": "Biten",
+    "CANCELLED": "İptal",
+    "DRAFT": "Taslak",
+    "APPROVED": "Onaylı",
+    "IN_PROGRESS": "Yürütülüyor",
+    "PENDING": "Bekliyor",
+    "VERIFIED": "Doğrulandı",
+    "REJECTED": "Reddedildi",
+    "RETURN": "İade",
+    "PLANNED_TARGET": "Planlanan Hedef",
+    "ACTUAL_SENT": "Gerçekleşen Gönderim",
+}
+
+REV01_STEP_PREFIX_LABELS: Dict[str, str] = {
+    "01": "Adım 01",
+    "02": "Adım 02",
+    "03": "Adım 03",
+    "04": "Adım 04",
+    "05": "Adım 05",
+    "06": "Adım 06",
+    "07": "Adım 07",
+    "08": "Adım 08",
+    "09": "Adım 09",
+    "10": "Adım 10",
+}
+
+REV01_FILE_KIND_LABELS: Dict[str, str] = {
+    "quote_pdf": "Teklif PDF’i",
+    "customer_approval": "Müşteri Onay Beyanı",
+    "sample_photos": "Numune Fotoğrafları",
+    "generated_agreement": "Oluşturulan FM.060 Sözleşmesi",
+    "signed_agreement": "İmzalı Sponsor Sözleşmesi",
+    "shipment_photo": "Kargo Fotoğrafı",
+    "invoice_file": "Fatura Belgesi",
+}
+
+HIDDEN_DIFF_KEYS = frozenset(
+    {
+        "changed",
+        "study_changed",
+        "propagated_to",
+        "deleted_ids",
+        "deleted_codes",
+        "deleted_studies_count",
+        "skipped_count",
+        "study_id",
+        "document_id",
+        "index",
+    }
+)
+
+
+def _humanize_field(key: str) -> str:
+    if key in FIELD_LABELS:
+        return FIELD_LABELS[key]
+    if key.startswith("file."):
+        fk = key[5:]
+        return f"Belge ({REV01_FILE_KIND_LABELS.get(fk, fk)})"
+    if key.startswith("step_") and "." in key:
+        prefix, sub = key.split(".", 1)
+        step_no = prefix[5:]
+        step_lbl = REV01_STEP_PREFIX_LABELS.get(step_no, f"Adım {step_no}")
+        if sub == "done":
+            return f"{step_lbl} Durumu"
+        if sub == "approval_receiving":
+            return f"{step_lbl} (Numune Kabul Onayı)"
+        if sub == "approval_tby":
+            return f"{step_lbl} (TBY Onayı)"
+        if sub == "edirne_receipt_date":
+            return f"{step_lbl} (Edirne Teslim Tarihi)"
+        if sub == "arrived_istanbul":
+            return f"{step_lbl} (İstanbul Numune Gelişi)"
+        if sub == "cargo_note":
+            return f"{step_lbl} (Kargo Notu)"
+        if sub == "invoice_no":
+            return f"{step_lbl} (Fatura No)"
+        if sub == "analysis_start":
+            return f"{step_lbl} (Analiz Başlangıcı)"
+        if sub == "analysis_end":
+            return f"{step_lbl} (Analiz Bitişi)"
+        sub_lbl = FIELD_LABELS.get(sub, sub.replace("_", " ").title())
+        return f"{step_lbl} · {sub_lbl}"
+    return key.replace("_", " ").strip().capitalize()
+
+
+def _format_value(val: Any, key: str = "") -> str:
+    if key == "password_changed" and val is True:
+        return "Değiştirildi (gizli)"
+    if val is None or val == "" or val == []:
+        return "Boş"
+    if isinstance(val, bool):
+        if key.endswith(".done"):
+            return "Tamamlandı" if val else "Bekliyor"
+        return "Evet" if val else "Hayır"
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return "Boş"
+        if s.upper() in STATUS_VALUE_LABELS and (
+            "status" in key.lower() or "decision" in key.lower() or "type" in key.lower()
+        ):
+            return STATUS_VALUE_LABELS[s.upper()]
+        m_d = ISO_DATE_RE.match(s)
+        if m_d:
+            return f"{m_d.group(3)}.{m_d.group(2)}.{m_d.group(1)}"
+        m_dt = ISO_DT_RE.match(s)
+        if m_dt:
+            return f"{m_dt.group(3)}.{m_dt.group(2)}.{m_dt.group(1)} {m_dt.group(4)}:{m_dt.group(5)}"
+        return s
+    if isinstance(val, list):
+        parts: List[str] = []
+        for item in val:
+            if isinstance(item, dict):
+                name = item.get("name") or item.get("full_name") or item.get("label") or ""
+                email = item.get("email") or ""
+                if name and email:
+                    parts.append(f"{name} <{email}>")
+                elif name or email:
+                    parts.append(str(name or email))
+                else:
+                    parts.append(str(item))
+            else:
+                parts.append(str(item))
+        return ", ".join(parts) if parts else "Boş"
+    if isinstance(val, dict):
+        return ", ".join(f"{_humanize_field(str(k))}: {_format_value(v, str(k))}" for k, v in val.items())
+    return str(val)
+
+
+def _extract_changes(row: AuditLog) -> List[Dict[str, str]]:
+    old_v = row.old_values
+    new_v = row.new_values
+
+    # Backward-compatible diff extraction for legacy full-JSON sample_sales_ops_rev01 rows
+    if (row.entity_name or "").lower() == "sample_sales_ops_rev01" and (
+        (isinstance(old_v, dict) and "steps" in old_v) or (isinstance(new_v, dict) and "steps" in new_v)
+    ):
+        old_v, new_v = _diff_rev01_states(old_v, new_v)
+
+    old_dict = old_v if isinstance(old_v, dict) else {}
+    new_dict = new_v if isinstance(new_v, dict) else {}
+
+    all_keys = [k for k in sorted(set(old_dict) | set(new_dict)) if k not in HIDDEN_DIFF_KEYS]
+    changes: List[Dict[str, str]] = []
+    for k in all_keys:
+        ov = old_dict.get(k)
+        nv = new_dict.get(k)
+        if ov == nv and k in old_dict and k in new_dict:
+            continue
+        changes.append(
+            {
+                "field": k,
+                "label": _humanize_field(k),
+                "old": _format_value(ov, k) if k in old_dict else "Boş",
+                "new": _format_value(nv, k) if k in new_dict else "Boş",
+            }
+        )
+    return changes
+
+
+def _action_label(action: str, entity_name: str) -> str:
+    act = (action or "").strip().upper()
+    if act in ACTION_LABELS:
+        return ACTION_LABELS[act]
+    if act.startswith("SALES_OPS_STEP_"):
+        step_no = act.replace("SALES_OPS_STEP_", "")
+        return f"Satış & Operasyon Adım {step_no} güncellendi"
+    if act.startswith("SALES_OPS_"):
+        return f"Satış & Operasyon işlemi ({act.replace('SALES_OPS_', '').replace('_', ' ').title()})"
+    return act.replace("_", " ").capitalize() or "Sistem işlemi"
+
+
+def _build_summary(
+    actor_name: str,
+    study_code: Optional[str],
+    action_label: str,
+    category: str,
+    changes: List[Dict[str, str]],
+    reason: Optional[str],
+) -> str:
+    target = f"{study_code} kaydında " if study_code else ""
+    if category == "UPDATE" and changes:
+        labels = [c["label"] for c in changes[:3]]
+        extra = f" (+{len(changes) - 3} alan)" if len(changes) > 3 else ""
+        return f"{actor_name}, {target}{', '.join(labels)}{extra} bilgisini güncelledi."
+    if reason and reason.strip():
+        return reason.strip()
+    if study_code:
+        return f"{actor_name} · {study_code}: {action_label}"
+    return f"{actor_name}: {action_label}"
+
+
+def present_audit_logs(db: Session, rows: List[AuditLog]) -> List[Dict[str, Any]]:
+    """Batch-resolve actors and codes (zero N+1) and format AuditLog rows for SYSADMIN UI."""
+    if not rows:
+        return []
+
+    user_ids = {r.user_id for r in rows if r.user_id and (not r.actor_name or not r.actor_username)}
+    users_by_id = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(user_ids)).all()}
+        if user_ids
+        else {}
+    )
+
+    sample_ids = {
+        r.entity_id
+        for r in rows
+        if not r.study_code
+        and r.entity_id
+        and (r.entity_name or "").lower() in ("samplerecord", "sample_records", "sample_sales_ops_rev01", "sampleshipment")
+    }
+    samples_by_id = (
+        {s.id: s for s in db.query(SampleRecord).filter(SampleRecord.id.in_(sample_ids)).all()}
+        if sample_ids
+        else {}
+    )
+
+    study_ids = {
+        r.entity_id
+        for r in rows
+        if not r.study_code and r.entity_id and (r.entity_name or "").lower() in ("study", "studies")
+    }
+    studies_by_id = (
+        {st.id: st for st in db.query(Study).filter(Study.id.in_(study_ids)).all()}
+        if study_ids
+        else {}
+    )
+
+    items: List[Dict[str, Any]] = []
+    for row in rows:
+        u = users_by_id.get(row.user_id) if row.user_id else None
+        actor_username = row.actor_username or (u.username if u else None)
+        actor_full = row.actor_name or (u.full_name if u else None) or actor_username or row.user_email or "Sistem"
+        actor_email = row.user_email or (u.email if u else None)
+
+        cat, mod = classify_audit_action(row.action, row.entity_name)
+        category = row.category or cat
+        module = row.module or mod
+
+        study_code = row.study_code
+        request_code = row.request_code
+        if not study_code:
+            if row.entity_id in samples_by_id:
+                s = samples_by_id[row.entity_id]
+                study_code = s.official_study_code or s.study_code
+                request_code = request_code or s.intake_request_code
+            elif row.entity_id in studies_by_id:
+                st = studies_by_id[row.entity_id]
+                study_code = getattr(st, "official_study_code", None) or st.study_code
+
+        changes = _extract_changes(row)
+        act_lbl = _action_label(row.action, row.entity_name)
+        summary = _build_summary(actor_full, study_code or request_code, act_lbl, category, changes, row.reason)
+
+        ts = row.timestamp
+        ts_iso = ts.replace(tzinfo=timezone.utc).isoformat() if ts is not None else None
+
+        items.append(
+            {
+                "id": row.id,
+                "timestamp": ts_iso,
+                "actor": {
+                    "id": row.user_id,
+                    "username": actor_username,
+                    "full_name": actor_full,
+                    "email": actor_email,
+                },
+                "study_code": study_code,
+                "request_code": request_code,
+                "module": module,
+                "module_label": MODULE_LABELS.get(module, module),
+                "category": category,
+                "category_label": CATEGORY_LABELS.get(category, category),
+                "action": row.action,
+                "action_label": act_lbl,
+                "summary": summary,
+                "reason": row.reason,
+                "changes": changes,
+                "entity_name": row.entity_name,
+                "entity_id": row.entity_id,
+                "raw_old_values": row.old_values,
+                "raw_new_values": row.new_values,
+            }
+        )
+    return items

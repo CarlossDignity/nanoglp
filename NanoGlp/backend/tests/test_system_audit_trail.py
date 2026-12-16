@@ -436,6 +436,124 @@ class SystemAuditTrailTests(unittest.TestCase):
             self.db.query(AuditLog).filter(AuditLog.action == "CREATE_ROOM", AuditLog.entity_id == rm_res.json()["id"]).first()
         )
 
+    def test_04_audit_logs_api_strict_rbac_filters_and_turkish_presenter(self):
+        # 1. Unauthenticated -> 401; non-SYSADMIN (including ADMIN!) -> 403 on both endpoints
+        self.assertEqual(self.client.get("/api/v1/audit-logs").status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/audit-logs/filters").status_code, 401)
+        for non_sys in (self.admin_role, self.sales, self.support, self.sd, self.qa, self.trm, self.tfm, self.umut):
+            self.assertEqual(
+                self.client.get("/api/v1/audit-logs", headers=_auth(non_sys)).status_code,
+                403,
+                f"/audit-logs must deny {non_sys.role}",
+            )
+            self.assertEqual(
+                self.client.get("/api/v1/audit-logs/filters", headers=_auth(non_sys)).status_code,
+                403,
+                f"/audit-logs/filters must deny {non_sys.role}",
+            )
+
+        # 2. Generate rich real lifecycle: create (TLP) -> edit -> rename to GLP -> export -> delete
+        cr = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "GLP", "quote_no": "TEK-API-1", "sales_manager": "İlknur Toklu"},
+        )
+        self.assertEqual(cr.status_code, 201, cr.text)
+        sid = cr.json()["id"]
+        req_code = cr.json()["request_code"]
+
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=_auth(self.sales),
+                json={"study_note": "Özel müşteri notu", "expected_arrival_date": "2026-12-20"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}/study-code",
+                headers=_auth(self.umut),
+                json={"study_code": "GLP2026-TRL1"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(self.client.get("/api/v1/samples/export-study-status", headers=_auth(self.sales)).status_code, 200)
+
+        # Seed a legacy full-JSON sample_sales_ops_rev01 row + a LOGIN auth row
+        self.db.add(
+            AuditLog(
+                user_id=self.sales.id,
+                entity_name="sample_sales_ops_rev01",
+                entity_id=sid,
+                action="SALES_OPS_STEP_01",
+                study_code="GLP2026-TRL1",
+                request_code=req_code,
+                old_values={"steps": {"01": {"done": False, "quote_no": "OLD-Q"}}},
+                new_values={"steps": {"01": {"done": True, "quote_no": "NEW-Q"}}},
+                reason="Legacy full blob step 01",
+            )
+        )
+        self.db.add(
+            AuditLog(
+                user_id=self.sales.id,
+                entity_name="Auth",
+                entity_id=self.sales.id,
+                action="LOGIN",
+                reason="Oturum açıldı",
+            )
+        )
+        self.db.commit()
+
+        # Delete record so we verify study_code filter survives deletion
+        self.assertEqual(self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin)).status_code, 200)
+
+        # 3. SYSADMIN queries by official code GLP2026-TRL1 -> gets TLP create + edit + rename + legacy rev01 + delete!
+        res = self.client.get("/api/v1/audit-logs", params={"study_code": "GLP2026-TRL1"}, headers=_auth(self.sysadmin))
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["timezone"], "Europe/Istanbul")
+        actions = [item["action"] for item in body["items"]]
+        self.assertIn("CREATE_SAMPLE", actions)
+        self.assertIn("UPDATE_SAMPLE", actions)
+        self.assertIn("ASSIGN_STUDY_CODE", actions)
+        self.assertIn("SALES_OPS_STEP_01", actions)
+        self.assertIn("DELETE_SAMPLE", actions)
+        self.assertNotIn("LOGIN", actions)
+
+        # Check Turkish presenter output on UPDATE_SAMPLE & legacy rev01 blob
+        upd_item = next(it for it in body["items"] if it["action"] == "UPDATE_SAMPLE")
+        changes_by_field = {c["field"]: c for c in upd_item["changes"]}
+        self.assertIn("study_note", changes_by_field)
+        self.assertEqual(changes_by_field["study_note"]["label"], "Çalışma Notu")
+        self.assertEqual(changes_by_field["study_note"]["old"], "Boş")
+        self.assertEqual(changes_by_field["study_note"]["new"], "Özel müşteri notu")
+        self.assertEqual(changes_by_field["expected_arrival_date"]["new"], "20.12.2026")
+
+        leg_item = next(it for it in body["items"] if it["action"] == "SALES_OPS_STEP_01")
+        self.assertTrue(any(c["old"] == "OLD-Q" and c["new"] == "NEW-Q" for c in leg_item["changes"]))
+
+        # 4. Filter by user_id, category=EXPORT, include_auth=true, and /filters endpoint
+        res_exp = self.client.get("/api/v1/audit-logs", params={"category": "EXPORT"}, headers=_auth(self.sysadmin))
+        self.assertEqual(res_exp.status_code, 200)
+        self.assertTrue(any(it["action"] == "EXPORT_SAMPLES_EXCEL" for it in res_exp.json()["items"]))
+
+        res_no_auth = self.client.get("/api/v1/audit-logs", params={"user_id": self.sales.id}, headers=_auth(self.sysadmin))
+        self.assertFalse(any(it["category"] == "AUTH" for it in res_no_auth.json()["items"]))
+
+        res_with_auth = self.client.get(
+            "/api/v1/audit-logs",
+            params={"user_id": self.sales.id, "include_auth": "true"},
+            headers=_auth(self.sysadmin),
+        )
+        self.assertTrue(any(it["action"] == "LOGIN" for it in res_with_auth.json()["items"]))
+
+        flt = self.client.get("/api/v1/audit-logs/filters", headers=_auth(self.sysadmin))
+        self.assertEqual(flt.status_code, 200, flt.text)
+        fbody = flt.json()
+        self.assertTrue(any(u["username"] == "ilknur.sales" for u in fbody["users"]))
+        self.assertTrue(any(s["code"] == "GLP2026-TRL1" for s in fbody["studies"]))
+
 
 if __name__ == "__main__":
     unittest.main()
