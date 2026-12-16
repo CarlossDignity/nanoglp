@@ -625,45 +625,70 @@ export default function SalesOpsWorkflow({
 
                       {step.can_act && (
                         <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            className={btnCls}
-                            onClick={() =>
-                              runAction(
-                                's01-draft',
-                                () => client.submitSalesOpsStep(sample.id, '01', {
-                                  revision: state.revision,
-                                  ...s01Form,
-                                  quote_date: s01Form.quote_date || null,
-                                  complete: false,
-                                }),
-                                '01. adım taslak olarak kaydedildi.',
-                              )
-                            }
-                          >
-                            Bilgileri Kaydet
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="sales-ops-complete-01"
-                            disabled={isBusy}
-                            className={primaryCls}
-                            onClick={() =>
-                              runAction(
-                                's01-done',
-                                () => client.submitSalesOpsStep(sample.id, '01', {
-                                  revision: state.revision,
-                                  ...s01Form,
-                                  quote_date: s01Form.quote_date || null,
-                                  complete: true,
-                                }),
-                                '01. adım tamamlandı; 02. adım (TIIS/CoA/MSDS OCR) açıldı.',
-                              )
-                            }
-                          >
-                            01. Adımı Tamamla →
-                          </button>
+                          {!step.done ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                className={btnCls}
+                                onClick={() =>
+                                  runAction(
+                                    's01-draft',
+                                    () => client.submitSalesOpsStep(sample.id, '01', {
+                                      revision: state.revision,
+                                      ...s01Form,
+                                      quote_date: s01Form.quote_date || null,
+                                      complete: false,
+                                    }),
+                                    '01. adım taslak olarak kaydedildi.',
+                                  )
+                                }
+                              >
+                                Taslak Kaydet
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="sales-ops-complete-01"
+                                disabled={isBusy}
+                                className={primaryCls}
+                                onClick={() =>
+                                  runAction(
+                                    's01-done',
+                                    () => client.submitSalesOpsStep(sample.id, '01', {
+                                      revision: state.revision,
+                                      ...s01Form,
+                                      quote_date: s01Form.quote_date || null,
+                                      complete: true,
+                                    }),
+                                    '01. adım tamamlandı; 02. adım (TIIS/CoA/MSDS OCR) açıldı.',
+                                  )
+                                }
+                              >
+                                Kaydet ve 01. Adımı Tamamla →
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid="sales-ops-complete-01"
+                              disabled={isBusy}
+                              className={primaryCls}
+                              onClick={() =>
+                                runAction(
+                                  's01-update',
+                                  () => client.submitSalesOpsStep(sample.id, '01', {
+                                    revision: state.revision,
+                                    ...s01Form,
+                                    quote_date: s01Form.quote_date || null,
+                                    complete: false,
+                                  }),
+                                  '01. adım bilgileri güncellendi.',
+                                )
+                              }
+                            >
+                              Değişiklikleri Kaydet
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -862,45 +887,69 @@ export default function SalesOpsWorkflow({
                             onChange={(e) => setS02Form({ ...s02Form, supporting_note: e.target.value })}
                           />
                           <div className="flex flex-wrap gap-2">
-                            {showTiisFields && (
+                            {!step.done ? (
+                              <>
+                                {showTiisFields && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    className={btnCls}
+                                    onClick={() =>
+                                      runAction(
+                                        's02-draft',
+                                        () => client.submitSalesOpsStep(sample.id, '02', {
+                                          revision: state.revision,
+                                          ...s02Form,
+                                          complete: false,
+                                        }),
+                                        '02. adım taslak olarak kaydedildi.',
+                                      )
+                                    }
+                                  >
+                                    Taslak Kaydet
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  data-testid="sales-ops-complete-02"
+                                  disabled={isBusy || !(state.ocr_documents?.length > 0)}
+                                  className={primaryCls}
+                                  onClick={() =>
+                                    runAction(
+                                      's02-done',
+                                      () => client.submitSalesOpsStep(sample.id, '02', {
+                                        revision: state.revision,
+                                        ...s02Form,
+                                        complete: true,
+                                      }),
+                                      '02. adım tamamlandı; 03. adım (GLP TBY incelemesi) açıldı.',
+                                    )
+                                  }
+                                >
+                                  Kaydet ve TBY İncelemesine Gönder →
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
+                                data-testid="sales-ops-complete-02"
                                 disabled={isBusy}
-                                className={btnCls}
+                                className={primaryCls}
                                 onClick={() =>
                                   runAction(
-                                    's02-draft',
+                                    's02-update',
                                     () => client.submitSalesOpsStep(sample.id, '02', {
                                       revision: state.revision,
                                       ...s02Form,
                                       complete: false,
                                     }),
-                                    '02. adım bilgileri kaydedildi.',
+                                    '02. adım bilgileri güncellendi.',
                                   )
                                 }
                               >
-                                Bilgileri Kaydet
+                                Değişiklikleri Kaydet
                               </button>
                             )}
-                            <button
-                              type="button"
-                              data-testid="sales-ops-complete-02"
-                              disabled={isBusy || !(state.ocr_documents?.length > 0)}
-                              className={primaryCls}
-                              onClick={() =>
-                                runAction(
-                                  's02-done',
-                                  () => client.submitSalesOpsStep(sample.id, '02', {
-                                    revision: state.revision,
-                                    ...s02Form,
-                                    complete: true,
-                                  }),
-                                  '02. adım tamamlandı; 03. adım (GLP TBY incelemesi) açıldı.',
-                                )
-                              }
-                            >
-                              02. Adımı Tamamla ve TBY İncelemesine Gönder →
-                            </button>
                           </div>
                         </div>
                       )}
