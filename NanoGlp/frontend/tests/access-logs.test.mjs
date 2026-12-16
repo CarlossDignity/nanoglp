@@ -36,10 +36,15 @@ test('expired token local cleanup never sends LOGOUT',async()=>{
  const v=await mount(React.createElement(Probe));try{assert.equal(f.logoutCalls,0);assert.equal(localStorage.getItem('token'),null);}finally{await act(async()=>v.unmount());}
 });
 for(const role of ['SYSADMIN','ADMIN','TFM','QA','STUDY_DIRECTOR','EXECUTIVE','CUSTOM']){
- test(`${role}: menu, route and screen require actual sysadmin role`,async()=>{
-  const f=setup(role);const allowed=['SYSADMIN','ADMIN'].includes(role);
-  const v=await mount(React.createElement(React.Fragment,null,React.createElement(Sidebar),React.createElement(Guard,{sysadminOnly:true},React.createElement('p',null,'Protected content')),React.createElement(AccessLogs)));
-  try{assert.equal(v.root.findAllByType('a').some(a=>a.props.href==='/access-logs'),allowed);assert.equal(txt(v.root).includes('Protected content'),allowed);assert.equal(f.requests.length,allowed?1:0);}finally{await act(async()=>v.unmount());}
+ test(`${role}: menu, route and screen require strict SYSADMIN role`,async()=>{
+  const f=setup(role);const allowed=role==='SYSADMIN';
+  const v=await mount(React.createElement(React.Fragment,null,React.createElement(Sidebar),React.createElement(Guard,{strictSysadminOnly:true},React.createElement('p',null,'Protected content')),React.createElement(AccessLogs)));
+  try{
+   assert.equal(v.root.findAllByType('a').some(a=>a.props.href==='/access-logs'),allowed);
+   assert.equal(v.root.findAllByType('a').some(a=>a.props.href==='/audit-logs'),allowed);
+   assert.equal(txt(v.root).includes('Protected content'),allowed);
+   assert.equal(f.requests.length,allowed?1:0);
+  }finally{await act(async()=>v.unmount());}
  });
 }
 test('Istanbul timestamps and local date/user/event filters with pagination',async()=>{

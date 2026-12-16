@@ -273,6 +273,7 @@ export function AuthProvider({ children }) {
 
     const isExecutive = hasRole('EXECUTIVE');
     const isSysAdmin = hasRole(...USER_ADMIN_ROLES);
+    const isStrictSysAdmin = hasRole('SYSADMIN');
     const isTechnician = (roles.length === 1 && hasRole('TECHNICIAN', 'TECH', 'VET', 'ANALYST'))
       || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
@@ -306,6 +307,7 @@ export function AuthProvider({ children }) {
       globalIsReadOnly,
       isExecutive,
       isSysAdmin,
+      isStrictSysAdmin,
       isTechnician,
       canWriteManagement,
       canViewManagement,

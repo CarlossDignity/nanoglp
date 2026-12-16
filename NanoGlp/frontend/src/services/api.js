@@ -47,6 +47,8 @@ export const heartbeatActivityApi = (sessionId) => api.post(
 );
 export const getAccessPresence = (params) => api.get('/access-logs/presence', { params });
 export const getAccessLogs = (params) => api.get('/access-logs', { params });
+export const getAuditLogs = (params) => api.get('/audit-logs', { params });
+export const getAuditLogFilters = () => api.get('/audit-logs/filters');
 export const getMe = () => api.get('/auth/me');
 export const changePasswordApi = (currentPassword, newPassword) =>
   api.post('/auth/change-password', {

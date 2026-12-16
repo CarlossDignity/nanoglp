@@ -15,7 +15,7 @@ const MENU_KEY_TO_PATH = {
   settings: '/settings',
 };
 
-export default function ProtectedRoute({ allowedRoles, menuKey, sysadminOnly = false, children }) {
+export default function ProtectedRoute({ allowedRoles, menuKey, sysadminOnly = false, strictSysadminOnly = false, children }) {
   const { isAuthenticated, authChecking, role, hasRole, allowedMenus, defaultHomeRoute } = useAuth();
   const location = useLocation();
 
@@ -33,6 +33,10 @@ export default function ProtectedRoute({ allowedRoles, menuKey, sysadminOnly = f
   }
 
   const firstAllowedPath = defaultHomeRoute || MENU_KEY_TO_PATH[allowedMenus?.[0]] || (role === 'TECHNICIAN' ? '/my-tasks' : '/samples');
+
+  if (strictSysadminOnly && !hasRole('SYSADMIN')) {
+    return <Navigate to={firstAllowedPath} replace />;
+  }
 
   if (sysadminOnly && !hasRole('SYSADMIN', 'ADMIN')) {
     return <Navigate to={firstAllowedPath} replace />;

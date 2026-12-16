@@ -4,7 +4,7 @@ import AcuteStudyForms from '../components/AcuteStudyForms';
 import FilterDropdown from '../components/FilterDropdown';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Briefcase, Calendar, Check, Eye, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
+import { ArrowUpDown, Briefcase, Calendar, Check, Eye, FileDown, History, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -686,9 +686,10 @@ export default function SampleTracking() {
   const { user, allowedMenus, isReadOnly } = useAuth();
   const { t } = usePreferences();
   const canOpenPlanning = allowedMenus.includes('planning');
+  const isStrictSysAdmin = Boolean(user && getUserRoles(user).includes('SYSADMIN'));
   const isYigit =
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
-    getUserRoles(user).includes('SYSADMIN');
+    isStrictSysAdmin;
   const [deletingRow, setDeletingRow] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -2393,6 +2394,20 @@ export default function SampleTracking() {
                 )}
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {isStrictSysAdmin && drawerId !== 'new' && detail && (
+                  <button
+                    type="button"
+                    data-testid="drawer-audit-trail-btn"
+                    onClick={() => {
+                      const code = detail.official_study_code || detail.request_code || detail.study_code || '';
+                      navigate(code ? `/audit-logs?study_code=${encodeURIComponent(code)}` : '/audit-logs');
+                    }}
+                    className="inline-flex items-center gap-1 border border-purple-200 bg-purple-50 hover:bg-purple-100 rounded px-2 py-1 text-[11px] font-semibold text-purple-700"
+                    title="Bu çalışmanın tüm denetim izi geçmişini gör"
+                  >
+                    <History className="w-3 h-3" /> Denetim İzi
+                  </button>
+                )}
                 {canDelete && drawerId !== 'new' && detail && !detail.test_records?.length && (
                   <button
                     type="button"
