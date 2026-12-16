@@ -267,9 +267,29 @@ def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]
         .all()
     )
     doc_tests, doc_mappings = tcm.extract_authoritative_dossier_tests(live_docs)
+    prev_af = sample.document_autofill if isinstance(sample.document_autofill, dict) else {}
+    prev_auto_req = prev_af.get("autofilled_requested_analysis")
+    was_auto_req = bool(
+        prev_auto_req
+        and sample.requested_analysis
+        and " ".join(str(sample.requested_analysis).lower().split()) == " ".join(str(prev_auto_req).lower().split())
+    )
+    next_auto_req = prev_auto_req
+    if was_auto_req:
+        checked_labels = [
+            row.get("display_label") or row.get("name")
+            for row in doc_tests
+            if row.get("mark_status") != "UNCLEAR" and (row.get("display_label") or row.get("name"))
+        ]
+        if checked_labels:
+            next_auto_req = "; ".join(checked_labels)
+            sample.requested_analysis = next_auto_req
+        else:
+            next_auto_req = None
+            sample.requested_analysis = None
     res = tcm.resolve_sample_template_match(
         sample_study_code=sample.study_code,
-        sample_requested_analysis=sample.requested_analysis,
+        sample_requested_analysis=None if was_auto_req else sample.requested_analysis,
         sample_template_code=sample.template_code if locked else None,
         document_tests=doc_tests,
         study_code_mappings=doc_mappings,
@@ -282,6 +302,7 @@ def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]
         updated_af = dict(sample.document_autofill)
         updated_af["requested_tests"] = doc_tests
         updated_af["template_resolution"] = res
+        updated_af["autofilled_requested_analysis"] = next_auto_req
         updated_af["source_documents"] = [
             {
                 "id": d.id,

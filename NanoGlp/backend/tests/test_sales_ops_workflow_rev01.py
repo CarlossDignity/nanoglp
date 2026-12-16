@@ -187,10 +187,7 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
                 headers=_auth(self.sales),
                 json={
                     "glp_type": "GLP",
-                    "sponsor_name": "Kuzey Medikal A.Ş.",
                     "billing_company": "Kuzey Medikal Finans Ltd.",
-                    "requested_analysis": "Akut Sistemik Toksisite Testi — ISO 10993-11",
-                    "test_item_name": "Steril Kateter Pro",
                     "quote_no": "T26-DEMO-77",
                     "quote_date": "2026-12-10",
                     "draft_token": token,
@@ -199,12 +196,20 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
             self.assertEqual(created.status_code, 201, created.text)
             sid = created.json()["id"]
 
-        # Step 01 should be auto-completed with quote_pdf + customer_approval (no sample photos at quote stage!)
+        # Step 01 auto-completes with ONLY glp_type + quote_pdf + customer_approval (TIIS fields filled in Step 02!)
         st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sales)).json()
         by_key = {s["key"]: s for s in st["steps"]}
+        self.assertEqual([s["key"] for s in st["steps"]], ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"])
         self.assertTrue(by_key["01"]["done"])
         self.assertEqual(st["current_step"], "02")
         self.assertTrue(by_key["03"]["locked"])
+        # 08A was removed -> 404
+        gone_08a = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/08A",
+            headers=_auth(self.support),
+            json={"revision": st["revision"], "cancelled": False},
+        )
+        self.assertEqual(gone_08a.status_code, 404, gone_08a.text)
         # Uploading sample_photos on Step 01 is rejected (404) because sample photos belong to Step 04 post-Istanbul arrival
         bad_photo_01 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/01/files/sample_photos",
@@ -222,11 +227,14 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         )
         self.assertEqual(jump03.status_code, 409, jump03.text)
 
-        # Step 02: Upload TIIS/CoA PDF WITH OCR -> fills empty fields automatically!
+        # Step 02: Upload TIIS/CoA PDF WITH OCR -> fills Sponsor, Test Item, Requested Analysis, Contacts & TRM fields automatically!
         fake_tiis = {
             "extraction_method": "VISION_OCR_MOCK",
             "doc_category": "TIIS_FORM",
             "doc_category_label": "Numune Bilgi Formu (TIIS)",
+            "sponsor_name": "Kuzey Medikal A.Ş.",
+            "test_item_name": "Steril Kateter Pro",
+            "sponsor_contact": "Dr. Deniz Kaya <deniz@kuzeymed.com.tr>",
             "lot_batch_no": "LOT-2026-PRO",
             "manufacture_date": "01.10.2026",
             "expiry_date": "01.10.2029",
@@ -243,13 +251,22 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
             )
         self.assertEqual(up02.status_code, 200, up02.text)
         self.assertEqual(up02.json()["sample"]["lot_no"], "LOT-2026-PRO")
+        self.assertEqual(up02.json()["sample"]["sponsor_name"], "Kuzey Medikal A.Ş.")
+        self.assertEqual(up02.json()["sample"]["test_item_name"], "Steril Kateter Pro")
+        self.assertIn("Akut Sistemik Toksisite", up02.json()["sample"]["requested_analysis"])
+        self.assertEqual(up02.json()["sample"]["contacts"], [{"name": "Dr. Deniz Kaya", "email": "deniz@kuzeymed.com.tr"}])
 
-        # Complete Step 02
+        # Complete Step 02 (and verify Sales can refine TIIS fields in Step 02)
         st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sales)).json()
         s02 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/02",
             headers=_auth(self.sales),
-            json={"revision": st["revision"], "supporting_note": "TIIS + MSDS yüklendi", "complete": True},
+            json={
+                "revision": st["revision"],
+                "requested_analysis": "Akut Sistemik Toksisite Testi — ISO 10993-11",
+                "supporting_note": "TIIS + MSDS yüklendi",
+                "complete": True,
+            },
         )
         self.assertEqual(s02.status_code, 200, s02.text)
         rev = s02.json()["revision"]
@@ -415,7 +432,7 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         for forbidden in ("T26004641IT", "04.03.2026", "{{QUOTE_NO}}", "{{QUOTE_DATE}}"):
             self.assertNotIn(forbidden, full_txt)
 
-        # Step 07: Upload wet-signed Sponsor Agreement
+        # Step 07: Upload wet-signed Sponsor Agreement -> unlocks Step 08 (Dual Shipment Approval)!
         up07 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/07/files/signed_agreement",
             headers=_auth(self.support),
@@ -425,42 +442,39 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(up07.status_code, 200, up07.text)
         rev = up07.json()["revision"]
 
-        # Step 08: Upload cargo photo
-        up08 = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/08/files/shipment_photo",
+        # Cargo photo BEFORE Step 08 Dual Shipment Approval MUST be rejected (409)!
+        premature_cargo = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo",
             headers=_auth(self.support),
             data={"revision": str(rev)},
-            files={"file": ("Kargo.png", io.BytesIO(VALID_PNG), "image/png")},
+            files={"file": ("Kargo_Erken.png", io.BytesIO(VALID_PNG), "image/png")},
         )
-        self.assertEqual(up08.status_code, 200, up08.text)
-        rev = up08.json()["revision"]
+        self.assertEqual(premature_cargo.status_code, 409, premature_cargo.text)
 
-        # Step 08A: Not cancelled (Hayır) -> unlocks Step 09!
-        s08a = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/08A",
-            headers=_auth(self.support),
-            json={"revision": rev, "cancelled": False},
-        )
-        self.assertEqual(s08a.status_code, 200, s08a.text)
-        rev = s08a.json()["revision"]
-
-        # Step 09: Dual-role user approves `receiving` -> tries to also approve `tby` -> MUST fail 409!
-        s09_1 = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/09",
+        # Step 08: Dual-role user approves `receiving` -> tries to also approve `tby` -> MUST fail 409!
+        s08_1 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/08",
             headers=_auth(self.dual_09),
             json={"revision": rev, "approval_slot": "receiving"},
         )
-        self.assertEqual(s09_1.status_code, 200, s09_1.text)
-        rev = s09_1.json()["revision"]
+        self.assertEqual(s08_1.status_code, 200, s08_1.text)
+        rev = s08_1.json()["revision"]
 
         self_dual = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            f"/api/v1/samples/{sid}/sales-ops/step/08",
             headers=_auth(self.dual_09),
             json={"revision": rev, "approval_slot": "tby"},
         )
         self.assertEqual(self_dual.status_code, 409, self_dual.text)
 
-        # Step 10 still locked with only 1 of 2 approvals!
+        # Cargo photo (Step 09) and Invoice (Step 10) still locked with only 1 of 2 approvals!
+        premature09 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Kargo_Yarim.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(premature09.status_code, 409, premature09.text)
         premature10 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
             headers=_auth(self.support),
@@ -469,16 +483,26 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         )
         self.assertEqual(premature10.status_code, 409, premature10.text)
 
-        # Distinct TBY user signs `tby` -> Step 09 completes -> unlocks Step 10!
-        s09_2 = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/09",
+        # Distinct TBY user signs `tby` -> Step 08 completes -> unlocks Step 09 (Cargo Photo + Edirne Receipt)!
+        s08_2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/08",
             headers=_auth(self.tby),
             json={"revision": rev, "approval_slot": "tby"},
         )
-        self.assertEqual(s09_2.status_code, 200, s09_2.text)
-        rev = s09_2.json()["revision"]
+        self.assertEqual(s08_2.status_code, 200, s08_2.text)
+        rev = s08_2.json()["revision"]
 
-        # Optional Edirne receipt by TRM
+        # Step 09: Upload cargo photo AFTER Dual Shipment Approval -> 200!
+        up09 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Kargo.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(up09.status_code, 200, up09.text)
+        rev = up09.json()["revision"]
+
+        # Optional Edirne receipt by TRM in Step 09
         ed = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/09",
             headers=_auth(self.trm),
@@ -487,7 +511,7 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(ed.status_code, 200, ed.text)
         rev = ed.json()["revision"]
 
-        # Step 10: Free early upload of invoice + final payment status update -> COMPLETED!
+        # Step 10: Free early upload of invoice + final payment status update -> COMPLETED (10/10)!
         up10 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
             headers=_auth(self.support),
@@ -504,7 +528,8 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         )
         self.assertEqual(done10.status_code, 200, done10.text)
         self.assertEqual(done10.json()["overall_status"], "COMPLETED")
-        self.assertEqual(done10.json()["completed_steps"], 11)
+        self.assertEqual(done10.json()["completed_steps"], 10)
+        self.assertEqual(done10.json()["total_steps"], 10)
 
     def test_03_cancellation_blocks_downstream_and_planning_and_complete_study_syncs_end_date(self):
         # 1. Early cancel -> blocks Steps 09/10 and /planning/preview-schedule (409)
@@ -722,31 +747,34 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(r06.status_code, 200, r06.text)
         rev = r06.json()["revision"]
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07/files/signed_agreement", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("sig.pdf", io.BytesIO(_make_pdf("S")), "application/pdf")}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08/files/shipment_photo", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("kargo.png", io.BytesIO(VALID_PNG), "image/png")}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": False}).json()["revision"]
 
-        # I5: Step 09 RETURN before completion marks Step 08 returned with reason
-        ret09 = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "Kargo etiketi okunmuyor"})
-        self.assertEqual(ret09.status_code, 200, ret09.text)
-        s08_ret = next(x for x in ret09.json()["steps"] if x["key"] == "08")
-        self.assertEqual(s08_ret["status"], "returned")
-        self.assertEqual(s08_ret["data"]["returned_from_09"]["reason"], "Kargo etiketi okunmuyor")
-        rev = ret09.json()["revision"]
+        # I5: Step 08 RETURN before completion marks Step 07 returned with reason
+        ret08 = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "İmzalı sözleşme sayfası eksik"})
+        self.assertEqual(ret08.status_code, 200, ret08.text)
+        s07_ret = next(x for x in ret08.json()["steps"] if x["key"] == "07")
+        self.assertEqual(s07_ret["status"], "returned")
+        self.assertEqual(s07_ret["data"]["returned_from_08"]["reason"], "İmzalı sözleşme sayfası eksik")
+        rev = ret08.json()["revision"]
 
-        # Re-complete 08 -> 08A -> both 09 approvals
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.support), json={"revision": rev, "cargo_note": "Etiket yenilendi"}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": False}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "approval_slot": "receiving"}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.tby), json={"revision": rev, "approval_slot": "tby"}).json()["revision"]
+        # Re-complete 07 -> both 08 approvals -> 09 cargo photo
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07", headers=_auth(self.support), json={"revision": rev}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.trm), json={"revision": rev, "approval_slot": "receiving"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.tby), json={"revision": rev, "approval_slot": "tby"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09/files/shipment_photo", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("kargo.png", io.BytesIO(VALID_PNG), "image/png")}).json()["revision"]
 
-        # C1: After Step 09 completes, 08A cancel, 09 RETURN, 01 edit, 06 regenerate, and 07 re-upload MUST ALL FAIL 409!
-        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": True, "cancel_reason": "Geç iptal"}).status_code, 409)
+        # C1: After Step 08 completes, cancel, 08 RETURN, 01 edit, 06 regenerate, and 07 re-upload MUST ALL FAIL 409!
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/cancel", headers=_auth(self.sales), json={"revision": rev, "cancel_reason": "Onay sonrası iptal"}).status_code, 409)
         self.assertFalse(self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.sales)).json()["can_early_cancel"])
-        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "Onay sonrası iade"}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "Onay sonrası iade"}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/01", headers=_auth(self.sales), json={"revision": rev, "sponsor_name": "Değişmiş"}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/06/generate-agreement", headers=_auth(self.support), json={"revision": rev, "fields": defs}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07/files/signed_agreement", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("hack.pdf", io.BytesIO(_make_pdf("H")), "application/pdf")}).status_code, 409)
+
+        # Edirne physical receipt in Step 09 remains allowed even after Step 10 early invoice upload!
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/10/files/invoice_file", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("fatura.pdf", io.BytesIO(_make_pdf("INV")), "application/pdf")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/10", headers=_auth(self.support), json={"revision": rev, "payment_status": "Ödeme yapıldı."}).json()["revision"]
+        ed_late = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "approval_slot": "edirne_receipt", "edirne_receipt_date": facility_today().isoformat()})
+        self.assertEqual(ed_late.status_code, 200, ed_late.text)
 
     def test_06_sales_role_can_early_cancel_while_unrelated_roles_remain_forbidden(self):
         created = self.client.post(
@@ -792,6 +820,65 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(body["sample_snapshot"]["stored_status"], "CANCELLED")
         self.assertEqual(body["cancelled"]["actor_username"], self.sales.username)
         self.assertFalse(body["can_early_cancel"])
+
+    def test_07_pre_v2_rev01_record_migrates_08_09_safely_without_data_loss(self):
+        from app.models.sample import SampleShipment
+
+        rec = SampleRecord(
+            study_code="TLP2026-MIG1",
+            intake_request_code="TLP2026-MIG1",
+            glp_type="GLP",
+            sponsor_name="Geçiş Firma",
+            requested_analysis="Akut Sistemik Toksisite",
+            stored_status="PLANNED",
+            workflow={},
+        )
+        self.db.add(rec)
+        self.db.flush()
+        # Simulate pre-v2 stored rev01 JSON where 08=cargo, 08A=cancel gate, 09=dual approval + edirne_receipt
+        ship = SampleShipment(
+            sample_id=rec.id,
+            data={
+                "rev01": {
+                    "version": "rev01",
+                    "initialized": True,
+                    "steps": {
+                        "01": {"done": True},
+                        "02": {"done": True},
+                        "03": {"done": True},
+                        "04": {"done": True, "arrived_istanbul": True},
+                        "05": {"done": True},
+                        "06": {"done": True},
+                        "07": {"done": True},
+                        "08": {"done": True, "cargo_note": "MNG-9988"},
+                        "08A": {"done": True, "cancelled": False},
+                        "09": {
+                            "done": True,
+                            "approvals": {"receiving": {"actor_id": self.trm.id}, "tby": {"actor_id": self.tby.id}},
+                            "edirne_receipt": {"date": "2026-12-10", "actor_name": "Koray"},
+                        },
+                        "10": {"done": False},
+                    },
+                    "files": {},
+                    "cancelled": None,
+                }
+            },
+        )
+        self.db.add(ship)
+        self.db.commit()
+
+        res = self.client.get(f"/api/v1/samples/{rec.id}/sales-ops", headers=_auth(self.support))
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        by_key = {s["key"]: s for s in body["steps"]}
+        self.assertNotIn("08A", by_key)
+        self.assertEqual(body["total_steps"], 10)
+        self.assertTrue(by_key["08"]["done"])
+        self.assertIn("receiving", by_key["08"]["data"]["approvals"])
+        self.assertIn("tby", by_key["08"]["data"]["approvals"])
+        self.assertTrue(by_key["09"]["done"])
+        self.assertEqual(by_key["09"]["data"]["cargo_note"], "MNG-9988")
+        self.assertEqual(by_key["09"]["data"]["edirne_receipt"]["date"], "2026-12-10")
 
 
 if __name__ == "__main__":

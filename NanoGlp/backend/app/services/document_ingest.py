@@ -200,10 +200,99 @@ def apply_document_autofill(
             else:
                 differences.append({"field": s_attr, "label": label, "current": current, "document_value": value, "source_filename": source})
 
+    # Autofill requested_analysis from TIIS checked tests (or test_type/guideline fallback) when empty
+    # Track OCR-autofilled value so superseding/deleting TIIS never leaves stale OCR text masquerading as a manual entry.
+    prev_af = sample.document_autofill if isinstance(sample.document_autofill, dict) else {}
+    prev_autofilled_req = prev_af.get("autofilled_requested_analysis")
+    was_ocr_req = bool(
+        prev_autofilled_req
+        and not is_empty(sample.requested_analysis)
+        and _same(sample.requested_analysis, prev_autofilled_req)
+    )
+    pre_autofill_requested_analysis = None if was_ocr_req else sample.requested_analysis
+    new_autofilled_req: Optional[str] = prev_autofilled_req if was_ocr_req else None
+    checked_labels = [
+        row.get("display_label") or row.get("name")
+        for row in auth_tests
+        if row.get("mark_status") != "UNCLEAR" and (row.get("display_label") or row.get("name"))
+    ]
+    req_analysis_source = None
+    if checked_labels:
+        req_analysis = "; ".join(checked_labels)
+        req_analysis_source = next((row.get("source_filename") for row in auth_tests if row.get("source_filename")), None)
+    else:
+        tt_entry = merged.get("test_type") if isinstance(merged.get("test_type"), dict) else {}
+        gl_entry = merged.get("guideline") if isinstance(merged.get("guideline"), dict) else {}
+        tt_val = tt_entry.get("value") if not is_empty(tt_entry.get("value")) else None
+        gl_val = gl_entry.get("value") if not is_empty(gl_entry.get("value")) else None
+        if tt_val and gl_val and str(gl_val).lower() not in str(tt_val).lower():
+            req_analysis = f"{tt_val} — {gl_val}"
+        else:
+            req_analysis = tt_val or gl_val
+        req_analysis_source = tt_entry.get("source_filename") or gl_entry.get("source_filename")
+    if not is_empty(req_analysis):
+        req_clean = str(req_analysis).strip()
+        found["requested_analysis"] = {
+            "value": req_clean,
+            "label": "Talep Edilen Analizler",
+            "source_filename": req_analysis_source,
+        }
+        cur_req = sample.requested_analysis
+        if "requested_analysis" in writable_fields and (is_empty(cur_req) or was_ocr_req):
+            if not _same(cur_req, req_clean):
+                sample.requested_analysis = req_clean
+                changed_attrs.append("requested_analysis")
+                applied.append({
+                    "field": "requested_analysis",
+                    "label": "Talep Edilen Analizler",
+                    "value": req_clean,
+                    "source_filename": req_analysis_source,
+                })
+            new_autofilled_req = req_clean
+        elif not is_empty(cur_req) and not _same(cur_req, req_clean):
+            if overwrite and "requested_analysis" in writable_fields:
+                sample.requested_analysis = req_clean
+                changed_attrs.append("requested_analysis")
+                applied.append({
+                    "field": "requested_analysis",
+                    "label": "Talep Edilen Analizler",
+                    "value": req_clean,
+                    "source_filename": req_analysis_source,
+                    "overwritten": cur_req,
+                })
+                new_autofilled_req = req_clean
+
+    # Autofill contacts from TIIS sponsor_contact when sample.contacts has no entries yet
+    contact_entry = merged.get("sponsor_contact") if isinstance(merged.get("sponsor_contact"), dict) else {}
+    parsed_contacts = _parse_contact_entry(contact_entry.get("value"))
+    if parsed_contacts:
+        contact_source = contact_entry.get("source_filename")
+        contact_label = ", ".join(
+            " / ".join(p for p in (c.get("name"), c.get("email")) if p) for c in parsed_contacts
+        )
+        found["contacts"] = {
+            "value": contact_label,
+            "label": "İlgili Kişiler",
+            "source_filename": contact_source,
+        }
+        has_existing_contact = isinstance(sample.contacts, list) and any(
+            isinstance(c, dict) and ((c.get("name") or "").strip() or (c.get("email") or "").strip())
+            for c in sample.contacts
+        )
+        if "contacts" in writable_fields and not has_existing_contact:
+            sample.contacts = parsed_contacts
+            changed_attrs.append("contacts")
+            applied.append({
+                "field": "contacts",
+                "label": "İlgili Kişiler",
+                "value": contact_label,
+                "source_filename": contact_source,
+            })
+
     plan_locked = tcm.is_study_plan_locked(db, sample, study)
     template_resolution = tcm.resolve_sample_template_match(
         sample_study_code=sample.study_code,
-        sample_requested_analysis=sample.requested_analysis,
+        sample_requested_analysis=pre_autofill_requested_analysis,
         sample_template_code=sample.template_code,
         document_tests=auth_tests,
         study_code_mappings=doc_mappings,
@@ -229,6 +318,7 @@ def apply_document_autofill(
         "fields": found,
         "requested_tests": auth_tests,
         "template_resolution": template_resolution,
+        "autofilled_requested_analysis": new_autofilled_req,
     }
 
     if study is not None:

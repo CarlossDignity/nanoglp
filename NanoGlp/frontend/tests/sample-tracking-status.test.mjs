@@ -611,18 +611,19 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
     assert.equal(draftUploads.length, 2);
     assert.deepEqual(draftUploads[1][2], { runOcr: false, docRole: 'customer_approval' });
 
-    // User fills fields manually (no OCR prefill in Step 01)
+    // User fills quote-stage fields only (TIIS fields moved to Step 02 post-OCR)
     const labelInput = (labelText) => {
-      const label = view.root.findAllByType('label').find((l) => text(l).includes(labelText));
-      assert.ok(label, `Expected label containing ${labelText}`);
+      const label = view.root.findAllByType('label').find((l) => text(l).includes(labelText) && l.findAllByType('input').length > 0);
+      assert.ok(label, `Expected label with input containing ${labelText}`);
       return label.findByType('input');
     };
-    await act(async () => labelInput('Talep edilen analiz').props.onChange({ target: { value: 'Akut Sistemik Toksisite — ISO 10993-11' } }));
-    await act(async () => labelInput('Test maddesinin adı').props.onChange({ target: { value: 'Steril Hidrojel' } }));
-    await act(async () => labelInput('Sponsor').props.onChange({ target: { value: 'Acme Biyomedikal A.Ş.' } }));
+    assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Talep edilen analiz')), false);
+    assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Test maddesinin adı')), false);
+    assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Sponsor')), false);
     await act(async () => labelInput('Fatura edilecek firma').props.onChange({ target: { value: 'Acme Finans A.Ş.' } }));
     await act(async () => labelInput('Teklif no').props.onChange({ target: { value: 'T26-9910' } }));
     await act(async () => labelInput('Teklif tarihi').props.onChange({ target: { value: '2026-12-10' } }));
+    await act(async () => labelInput('Satış Sorumlusu').props.onChange({ target: { value: 'İlknur Toklu' } }));
 
     const saveBtn = view.root.findAllByType('button').find((b) => text(b) === 'Kaydet');
     assert.ok(saveBtn);
@@ -630,12 +631,10 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
 
     assert.equal(createdPayloads.length, 1);
     assert.equal(createdPayloads[0].draft_token, '0123456789abcdef0123456789abcdef');
-    assert.equal(createdPayloads[0].sponsor_name, 'Acme Biyomedikal A.Ş.');
     assert.equal(createdPayloads[0].billing_company, 'Acme Finans A.Ş.');
-    assert.equal(createdPayloads[0].test_item_name, 'Steril Hidrojel');
-    assert.equal(createdPayloads[0].requested_analysis, 'Akut Sistemik Toksisite — ISO 10993-11');
     assert.equal(createdPayloads[0].quote_no, 'T26-9910');
     assert.equal(createdPayloads[0].quote_date, '2026-12-10');
+    assert.equal(createdPayloads[0].sales_manager, 'İlknur Toklu');
   } finally {
     view.unmount();
   }

@@ -1885,7 +1885,7 @@ export default function SampleTracking() {
                     <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
                     <td className="px-3 py-2.5 align-top">
                       <p className="text-slate-900">{r.test_item_name || '—'}</p>
-                      <p className="text-slate-500 mt-0.5">{r.sponsor_name || '—'}</p>
+                      <p className="text-slate-500 mt-0.5">{r.sponsor_name || r.billing_company || (r.quote_no ? `Teklif: ${r.quote_no}` : '—')}</p>
                     </td>
                     <td className="px-3 py-2.5 align-top whitespace-nowrap">
                       <span className="font-mono text-slate-800">{r.test_item_code || '—'}</span>
@@ -2434,18 +2434,6 @@ export default function SampleTracking() {
                           {t('Talep kodu kayıt açıldığında otomatik oluşturulur (örn. TLP2026-001).', 'The request code is generated when the record is created (e.g. TLP2026-001).')}
                         </p>
                       </FormField>
-                      <FormField label="Talep edilen analiz" wide>
-                        <input className={inputCls} value={form.requested_analysis || ''} onChange={(e) => setForm({ ...form, requested_analysis: e.target.value })} />
-                      </FormField>
-                      <FormField label="Test maddesinin adı">
-                        <input className={inputCls} value={form.test_item_name || ''} onChange={(e) => setForm({ ...form, test_item_name: e.target.value })} />
-                      </FormField>
-                      <FormField label="Sponsor">
-                        <input className={inputCls} value={form.sponsor_name || ''} onChange={(e) => setForm({ ...form, sponsor_name: e.target.value })} />
-                      </FormField>
-                      <FormField label="Fatura edilecek firma">
-                        <input className={inputCls} value={form.billing_company || ''} onChange={(e) => setForm({ ...form, billing_company: e.target.value })} />
-                      </FormField>
                       <FormField label="Teklif no">
                         <input className={`${inputCls} font-mono`} value={form.quote_no || ''} onChange={(e) => setForm({ ...form, quote_no: e.target.value })} />
                       </FormField>
@@ -2467,50 +2455,9 @@ export default function SampleTracking() {
                           </datalist>
                         )}
                       </FormField>
-                      <div className="col-span-2">
-                        <span className="block text-[11px] text-slate-500 mb-1">İlgili kişiler (isim ve e-posta)</span>
-                        <div className="space-y-1.5">
-                          {(form.contacts || []).map((c, idx) => (
-                            <div key={idx} className="flex items-center gap-1.5">
-                              <input
-                                className={inputCls}
-                                placeholder="Ad Soyad"
-                                value={c.name || ''}
-                                onChange={(e) => {
-                                  const next = [...form.contacts];
-                                  next[idx] = { ...next[idx], name: e.target.value };
-                                  setForm({ ...form, contacts: next });
-                                }}
-                              />
-                              <input
-                                className={inputCls}
-                                placeholder="e-posta"
-                                value={c.email || ''}
-                                onChange={(e) => {
-                                  const next = [...form.contacts];
-                                  next[idx] = { ...next[idx], email: e.target.value };
-                                  setForm({ ...form, contacts: next });
-                                }}
-                              />
-                              <button
-                                type="button"
-                                className="text-slate-400 hover:text-red-700 p-1"
-                                onClick={() => setForm({ ...form, contacts: form.contacts.filter((_, i) => i !== idx) })}
-                                aria-label="Kişiyi kaldır"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          className="mt-1.5 text-xs text-blue-700 hover:underline"
-                          onClick={() => setForm({ ...form, contacts: [...(form.contacts || []), { name: '', email: '' }] })}
-                        >
-                          + Kişi ekle
-                        </button>
-                      </div>
+                      <FormField label="Fatura edilecek firma">
+                        <input className={inputCls} value={form.billing_company || ''} onChange={(e) => setForm({ ...form, billing_company: e.target.value })} />
+                      </FormField>
                     </div>
                   </Section>
                   )}

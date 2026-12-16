@@ -73,7 +73,7 @@ const { SampleTracking } = await import(pathToFileURL(entry));
 const text = (node) => node.children.map((c) => (typeof c === 'string' ? c : text(c))).join('');
 
 function makeRev01State({ currentStep = '02', canAct02 = true, canAct03 = false, invoiceReminder = null } = {}) {
-  const stepOrder = ['01', '02', '03', '04', '05', '06', '07', '08', '08A', '09', '10'];
+  const stepOrder = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
   const idx = stepOrder.indexOf(currentStep);
   return {
     revision: 3,
@@ -81,7 +81,7 @@ function makeRev01State({ currentStep = '02', canAct02 = true, canAct03 = false,
     overall_status: `STEP_${currentStep}`,
     current_step: currentStep,
     completed_steps: idx,
-    total_steps: 11,
+    total_steps: 10,
     cancelled: null,
     can_early_cancel: canAct02,
     permissions: {
@@ -374,9 +374,82 @@ test('Step 01 upload slots show explicit Preview buttons and open modal PDF ifra
     const closeBtn = modal.findByProps({ 'data-testid': 'sales-ops-preview-close' });
     await act(async () => closeBtn.props.onClick());
     assert.equal(view.root.findAllByProps({ 'data-testid': 'sales-ops-file-preview-modal' }).length, 0);
+
+    // Step 01 must NOT ask for TIIS-OCR fields (Sponsor / Test Maddesi / Talep Edilen Analizler / İlgili Kişiler)
+    const step01Text = text(view.root.findByProps({ 'data-testid': 'sales-ops-step-01' }));
+    assert.equal(step01Text.includes('Test Maddesi Adı'), false);
+    assert.equal(step01Text.includes('Sponsor Adı'), false);
+    assert.equal(step01Text.includes('Talep Edilen Analizler'), false);
+    assert.equal(step01Text.includes('İlgili Kişiler'), false);
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'sales-ops-step-08A' }).length, 0);
   } finally {
     view.unmount();
     URL.createObjectURL = origCreateObj;
     URL.revokeObjectURL = origRevokeObj;
+  }
+});
+
+test('Step 02 reveals TIIS OCR fields after document upload and submits edits cleanly', async () => {
+  const sample = {
+    id: 81,
+    study_code: 'TLP2026-081',
+    request_code: 'TLP2026-081',
+    study_code_pending: true,
+    glp_type: 'GLP',
+    status: 'EXPECTED',
+    dates: {},
+    progress: 0,
+    workflow: [],
+    contacts: [],
+    related: [],
+    sample_permissions: { can_edit_request_code: false, can_assign_study_code: false },
+  };
+  const submitted = [];
+  const revState = makeRev01State({ currentStep: '02', canAct02: true });
+  revState.ocr_documents = [{ id: 12, filename: 'TIIS_081.pdf', category_label: 'TIIS', status: 'PARSED' }];
+  revState.sample_snapshot = {
+    glp_type: 'GLP',
+    sponsor_name: 'OCR Sponsor',
+    test_item_name: 'OCR Kateter',
+    requested_analysis: 'Akut Sistemik Toksisite — ISO 10993-11',
+    billing_company: 'Teklif Fatura A.Ş.',
+    contacts: [{ name: 'Ali Veli', email: 'ali@ocr.com' }],
+  };
+
+  globalThis.rev01Fixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async (name, args) => {
+      if (name === 'getSamples') return { data: { items: [sample], permissions: { can_view_sales: true, can_view_trm: true, can_view_planning: true } } };
+      if (name === 'getSample') return { data: sample };
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleSalesOps') return { data: revState };
+      if (name === 'submitSalesOpsStep') {
+        submitted.push(args);
+        return { data: makeRev01State({ currentStep: '03', canAct02: false, canAct03: true }) };
+      }
+      return { data: {} };
+    },
+  };
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const row = view.root.findAllByType('tr').find((tr) => tr.props.onClick);
+    await act(async () => row.props.onClick());
+
+    const tiisBox = view.root.findByProps({ 'data-testid': 'sales-ops-step-02-tiis-fields' });
+    assert.ok(text(tiisBox).includes('Test Maddesi Adı'));
+    assert.ok(text(tiisBox).includes('Sponsor Adı *'));
+    assert.ok(text(tiisBox).includes('Talep Edilen Analizler *'));
+
+    const complete02 = view.root.findByProps({ 'data-testid': 'sales-ops-complete-02' });
+    await act(async () => complete02.props.onClick());
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0][1], '02');
+    assert.equal(submitted[0][2].sponsor_name, 'OCR Sponsor');
+    assert.equal(submitted[0][2].test_item_name, 'OCR Kateter');
+    assert.equal(submitted[0][2].requested_analysis, 'Akut Sistemik Toksisite — ISO 10993-11');
+    assert.equal(submitted[0][2].complete, true);
+  } finally {
+    view.unmount();
   }
 });

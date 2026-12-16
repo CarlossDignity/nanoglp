@@ -1660,6 +1660,7 @@ def upload_sample_documents(
     ship_row = db.get(SampleShipment, sample.id)
     rev01 = (ship_row.data or {}).get("rev01") if (ship_row and isinstance(ship_row.data, dict)) else None
     if isinstance(rev01, dict):
+        rev01 = sales_ops._normalize_rev01_v2(copy.deepcopy(rev01))
         if rev01.get("cancelled"):
             raise HTTPException(409, "İptal edilmiş çalışmaya belge yüklenemez.")
         prereq = sales_ops._step_prerequisite_error(rev01, "02")

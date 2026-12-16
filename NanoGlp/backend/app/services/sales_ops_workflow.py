@@ -31,20 +31,21 @@ from app.services.templates import TEMPLATES, get_template, resolve_template_cod
 from app.utils.facility_time import facility_today
 from app.utils.file_security import validate_and_sanitize_upload
 
-STEP_ORDER: Tuple[str, ...] = ("01", "02", "03", "04", "05", "06", "07", "08", "08A", "09", "10")
+STEP_ORDER: Tuple[str, ...] = ("01", "02", "03", "04", "05", "06", "07", "08", "09", "10")
+STEP_SCHEMA_VERSION = "rev01_v2"
 
 STEP_META: Dict[str, Dict[str, str]] = {
     "01": {
         "no": "01",
         "role_label": "Satış Sorumlusu",
         "title": "Teklif ve Müşteri Onay Beyanı",
-        "desc": "Teklif PDF'i, müşteri onay beyanı (sözleşme/mail görüntüsü), sponsor/fatura bilgileri, GLP/Non-GLP türü ve analizler (OCR çalıştırılmadan) kaydedilir.",
+        "desc": "GLP/Non-GLP türü, teklif bilgileri, satış sorumlusu, teklif PDF'i ve müşteri onay beyanı kaydedilir.",
     },
     "02": {
         "no": "02",
         "role_label": "Satış Sorumlusu",
         "title": "TIIS, CoA, MSDS/SDS ve Destekleyici Belgeler (OCR)",
-        "desc": "Test Maddesi Bilgi Formu (TIIS), CoA, MSDS/SDS ve benzeri destekleyici belgeler yüklenir; OCR boş alanları otomatik doldurur.",
+        "desc": "TIIS, CoA, MSDS/SDS belgeleri OCR ile okunur; test maddesi, sponsor, analizler ve ilgili kişiler kontrol edilip kaydedilir.",
     },
     "03": {
         "no": "03",
@@ -78,21 +79,15 @@ STEP_META: Dict[str, Dict[str, str]] = {
     },
     "08": {
         "no": "08",
-        "role_label": "Satış Destek Personeli",
-        "title": "Kargo Fotoğrafı Yükleme",
-        "desc": "Sevkiyat kargo fotoğrafı portala yüklenir.",
-    },
-    "08A": {
-        "no": "08A",
-        "role_label": "Satış Destek Personeli",
-        "title": "Sevkiyat Öncesi Çalışma İptal Kontrolü",
-        "desc": "Çalışma iptal edildiyse gerekçe zorunludur; tarih ve personel otomatik kaydedilir, sevkiyat ve analiz kilitlenir.",
+        "role_label": "GLP Numune Kabul Sorumlusu + GLP Test Birim Yöneticisi",
+        "title": "Çift Sevkiyat Onayı",
+        "desc": "Kargolama öncesinde GLP Numune Kabul Sorumlusu ve GLP Test Birim Yöneticisi ayrı kişiler olarak sevkiyat onayı verir.",
     },
     "09": {
         "no": "09",
-        "role_label": "GLP Numune Kabul Sorumlusu + GLP Test Birim Yöneticisi",
-        "title": "Çift Sevkiyat Onayı",
-        "desc": "GLP Numune Kabul Sorumlusu ve GLP Test Birim Yöneticisi ayrı kişiler olarak ayrı ayrı sevkiyat onayı verir.",
+        "role_label": "Satış Destek Personeli",
+        "title": "Kargo Fotoğrafı ve Edirne Teslim Kaydı",
+        "desc": "Sevkiyat onayı sonrası kargo fotoğrafı yüklenir; ardından Numune Kabul Edirne fiziksel teslim tarihini girer.",
     },
     "10": {
         "no": "10",
@@ -107,7 +102,7 @@ FILE_STEP_AND_ROLES: Dict[str, Tuple[str, str]] = {
     "customer_approval": ("01", "sales"),
     "sample_photos": ("04", "sales_support"),
     "signed_agreement": ("07", "sales_support"),
-    "shipment_photo": ("08", "sales_support"),
+    "shipment_photo": ("09", "sales_support"),
     "invoice_file": ("10", "sales_support"),
 }
 
@@ -216,20 +211,24 @@ def _assert_role(flags: Dict[str, bool], key: str, role_label: str) -> None:
 def _default_rev01(sample: SampleRecord) -> Dict[str, Any]:
     return {
         "version": "rev01",
+        "step_schema": STEP_SCHEMA_VERSION,
         "initialized": True,
         "steps": {
             "01": {
                 "glp_type": sample.glp_type or "GLP",
-                "sponsor_name": sample.sponsor_name or "",
                 "billing_company": sample.billing_company or "",
-                "requested_analysis": sample.requested_analysis or "",
-                "test_item_name": sample.test_item_name or "",
                 "quote_no": sample.quote_no or "",
                 "quote_date": None,
                 "sales_manager": sample.sales_manager or "",
                 "done": False,
             },
-            "02": {"done": False, "ocr_document_ids": []},
+            "02": {
+                "done": False,
+                "ocr_document_ids": [],
+                "sponsor_name": sample.sponsor_name or "",
+                "requested_analysis": sample.requested_analysis or "",
+                "test_item_name": sample.test_item_name or "",
+            },
             "03": {"done": False, "history": []},
             "04": {
                 "done": False,
@@ -246,14 +245,56 @@ def _default_rev01(sample: SampleRecord) -> Dict[str, Any]:
             },
             "06": {"done": False},
             "07": {"done": False},
-            "08": {"done": False},
-            "08A": {"done": False, "cancelled": None},
-            "09": {"done": False, "approvals": {}, "history": []},
+            "08": {"done": False, "approvals": {}, "history": []},
+            "09": {"done": False},
             "10": {"done": False},
         },
         "files": {},
         "cancelled": None,
     }
+
+
+def _normalize_rev01_v2(rev: Dict[str, Any]) -> Dict[str, Any]:
+    """Migrate pre-v2 Rev.01 records (08=cargo, 08A=cancel, 09=dual approval) safely in-place."""
+    steps = rev.setdefault("steps", {})
+    if rev.get("step_schema") != STEP_SCHEMA_VERSION:
+        old_08 = dict(steps.get("08") or {})
+        old_09 = dict(steps.get("09") or {})
+        old_08_looks_cargo = ("approvals" not in old_08) and (
+            "cargo_note" in old_08 or "returned_from_09" in old_08 or "approvals" in old_09 or "08A" in steps
+        )
+        if old_08_looks_cargo:
+            new_08: Dict[str, Any] = {
+                "done": bool(old_09.get("done")),
+                "approvals": dict(old_09.get("approvals") or {}),
+                "history": list(old_09.get("history") or []),
+            }
+            if old_09.get("completed"):
+                new_08["completed"] = old_09["completed"]
+            if old_09.get("last_return"):
+                new_08["last_return"] = old_09["last_return"]
+
+            new_09: Dict[str, Any] = {"done": bool(old_08.get("done"))}
+            if old_08.get("cargo_note") is not None:
+                new_09["cargo_note"] = old_08["cargo_note"]
+            if old_08.get("completed"):
+                new_09["completed"] = old_08["completed"]
+            if old_09.get("edirne_receipt"):
+                new_09["edirne_receipt"] = old_09["edirne_receipt"]
+
+            steps["08"] = new_08
+            steps["09"] = new_09
+            if old_08.get("returned_from_09") and not new_08["done"]:
+                steps.setdefault("07", {})["returned_from_08"] = old_08["returned_from_09"]
+        steps.pop("08A", None)
+        rev["step_schema"] = STEP_SCHEMA_VERSION
+
+    for k in STEP_ORDER:
+        steps.setdefault(k, {})
+    steps["08"].setdefault("approvals", {})
+    steps["08"].setdefault("history", [])
+    rev.setdefault("files", {})
+    return rev
 
 
 def is_legacy_record(sample: SampleRecord, row: Optional[SampleShipment]) -> bool:
@@ -279,11 +320,7 @@ def _get_or_init_rev01(sample: SampleRecord, data: Dict[str, Any], *, legacy: bo
         if legacy:
             rev["legacy_origin"] = True
         data["rev01"] = rev
-    steps = rev.setdefault("steps", {})
-    for k in STEP_ORDER:
-        steps.setdefault(k, {})
-    rev.setdefault("files", {})
-    return rev
+    return _normalize_rev01_v2(rev)
 
 
 def initialize_for_new_sample(
@@ -340,16 +377,21 @@ def _missing_step_01(sample: SampleRecord, rev: Dict[str, Any]) -> List[str]:
     missing = []
     if not (s01.get("glp_type") or sample.glp_type):
         missing.append("GLP / Non-GLP türü")
-    if not str(s01.get("sponsor_name") or sample.sponsor_name or "").strip():
-        missing.append("Sponsor adı")
-    if not str(s01.get("billing_company") or sample.billing_company or "").strip():
-        missing.append("Fatura edilecek firma")
-    if not str(s01.get("requested_analysis") or sample.requested_analysis or "").strip():
-        missing.append("Talep edilen analiz(ler)")
     if not files.get("quote_pdf"):
         missing.append("Teklif PDF'i")
     if not files.get("customer_approval"):
         missing.append("Müşteri onay beyanı (sözleşme / mail görüntüsü)")
+    return missing
+
+
+def _missing_step_02(sample: SampleRecord, ocr_docs: List[Dict[str, Any]]) -> List[str]:
+    missing = []
+    if not ocr_docs:
+        missing.append("En az bir TIIS / CoA / MSDS belgesi (OCR)")
+    if not str(sample.sponsor_name or "").strip():
+        missing.append("Sponsor adı")
+    if not str(sample.requested_analysis or "").strip():
+        missing.append("Talep edilen analiz(ler)")
     return missing
 
 
@@ -361,11 +403,11 @@ def _step_done(rev: Dict[str, Any], step_key: str) -> bool:
 def _step_post_lock_error(rev: Dict[str, Any], target_step: str) -> Optional[str]:
     """Enforce post-approval / downstream immutability so signed or progressed steps cannot be silently altered."""
     steps = rev.get("steps") or {}
-    s09 = steps.get("09") or {}
-    has_09_activity = bool(s09.get("done")) or bool(s09.get("approvals"))
-    if has_09_activity and target_step in ("01", "02", "03", "04", "05", "06", "07", "08", "08A"):
-        return "09. adımda sevkiyat onayı verildikten sonra önceki adımlar değiştirilemez veya iptal edilemez."
-    if target_step in ("01", "02", "03", "04", "05", "06", "07", "08", "08A"):
+    s08 = steps.get("08") or {}
+    has_08_activity = bool(s08.get("done")) or bool(s08.get("approvals"))
+    if has_08_activity and target_step in ("01", "02", "03", "04", "05", "06", "07"):
+        return "08. adımda sevkiyat onayı verildikten sonra önceki adımlar değiştirilemez veya iptal edilemez."
+    if target_step in ("01", "02", "03", "04", "05", "06", "07", "08", "09"):
         idx = STEP_ORDER.index(target_step)
         for later in STEP_ORDER[idx + 1:]:
             if _step_done(rev, later):
@@ -457,7 +499,7 @@ def public_state(
         flags = dict.fromkeys(flags, False)
     legacy = is_legacy_record(sample, row)
     data = copy.deepcopy(row.data) if (row and isinstance(row.data, dict)) else {}
-    rev = data.get("rev01") if isinstance(data.get("rev01"), dict) else _default_rev01(sample)
+    rev = _normalize_rev01_v2(data.get("rev01")) if isinstance(data.get("rev01"), dict) else _default_rev01(sample)
     docs = dossier_docs if dossier_docs is not None else (
         db.query(Document).filter(Document.dossier_key == sample.study_code).order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
     )
@@ -475,9 +517,8 @@ def public_state(
         "05": "lab_manager",
         "06": "sales_support",
         "07": "sales_support",
-        "08": "sales_support",
-        "08A": "sales_support",
-        "09": "dual_09",
+        "08": "dual_08",
+        "09": "sales_support",
         "10": "sales_support",
     }
 
@@ -498,10 +539,10 @@ def public_state(
         if done:
             status_code = "done"
         elif cancelled:
-            status_code = "cancelled" if (key == "08A" or cancelled.get("at_step") == key) else "locked"
+            status_code = "cancelled" if cancelled.get("at_step") == key else "locked"
         elif key == "02" and st.get("returned_from_03"):
             status_code = "returned"
-        elif key == "08" and st.get("returned_from_09"):
+        elif key == "07" and st.get("returned_from_08"):
             status_code = "returned"
         elif key == "04" and st.get("arrived_istanbul") is False and st.get("updated"):
             status_code = "waiting_istanbul"
@@ -516,7 +557,7 @@ def public_state(
             current_step = key
 
         role_key = step_role_map[key]
-        if role_key == "dual_09":
+        if role_key == "dual_08":
             approvals = st.get("approvals") or {}
             already_signed = any(entry.get("actor_id") == user.id for entry in approvals.values() if isinstance(entry, dict))
             can_sign_receiving = (not locked) and (not done) and flags["receiving"] and ("receiving" not in approvals) and (not already_signed)
@@ -526,24 +567,26 @@ def public_state(
                 "can_sign_receiving": can_sign_receiving,
                 "can_sign_tby": can_sign_tby,
                 "can_return": (not locked) and (not done) and (flags["receiving"] or flags["tby"]),
-                "can_record_edirne_receipt": done and (not cancelled) and flags["receiving"],
             }
         else:
             can_act = (not locked) and (not post_lock_reason) and bool(flags.get(role_key))
             extra_perms = {}
             if key == "04":
-                has_09_act = _step_done(rev, "09") or bool(((rev.get("steps") or {}).get("09") or {}).get("approvals"))
+                has_08_act = _step_done(rev, "08") or bool(((rev.get("steps") or {}).get("08") or {}).get("approvals"))
                 extra_perms["can_upload_sample_photos"] = (
                     (not cancelled)
-                    and (not has_09_act)
+                    and (not has_08_act)
                     and bool(st.get("arrived_istanbul"))
                     and bool(flags["sales_support"])
                 )
+            elif key == "09":
+                extra_perms["can_record_edirne_receipt"] = _step_done(rev, "08") and (not cancelled) and bool(flags["receiving"])
 
         if key == "01":
             st["missing_items"] = _missing_step_01(sample, rev)
         if key == "02":
             st["ocr_document_count"] = len(ocr_docs)
+            st["missing_items"] = _missing_step_02(sample, ocr_docs)
         if key == "06":
             st["fm060_defaults"] = fm060.build_fm060_defaults(sample, rev)
         if key == "10":
@@ -583,10 +626,10 @@ def public_state(
     else:
         overall_status = f"STEP_{current_step or '01'}"
 
-    has_09_activity = _step_done(rev, "09") or bool(((rev.get("steps") or {}).get("09") or {}).get("approvals"))
+    has_08_activity = _step_done(rev, "08") or bool(((rev.get("steps") or {}).get("08") or {}).get("approvals"))
     can_early_cancel = (
         (not cancelled)
-        and (not has_09_activity)
+        and (not has_08_activity)
         and (not is_child)
         and bool(flags["sales"] or flags["sales_support"] or flags["admin"])
     )
@@ -677,7 +720,7 @@ def _invalidate_downstream(rev: Dict[str, Any], from_step: str) -> None:
         st = rev["steps"].get(k)
         if isinstance(st, dict):
             st["done"] = False
-            if k == "09":
+            if k == "08":
                 st["approvals"] = {}
 
 
@@ -708,9 +751,11 @@ def execute_step(
     prereq_err = _step_prerequisite_error(rev, step_key, legacy=legacy)
     if prereq_err:
         raise HTTPException(409, prereq_err)
-    post_err = _step_post_lock_error(rev, step_key)
-    if post_err:
-        raise HTTPException(409, post_err)
+    is_edirne_receipt = step_key == "09" and payload.approval_slot == "edirne_receipt"
+    if not is_edirne_receipt:
+        post_err = _step_post_lock_error(rev, step_key)
+        if post_err:
+            raise HTTPException(409, post_err)
 
     steps = rev["steps"]
     audit_reason = ""
@@ -758,6 +803,27 @@ def execute_step(
     elif step_key == "02":
         _assert_role(flags, "sales", "Satış Sorumlusu")
         s02 = steps["02"]
+        s02_synced: set[str] = set()
+        for f_name in ("sponsor_name", "billing_company", "requested_analysis", "test_item_name"):
+            val = getattr(payload, f_name)
+            if val is not None:
+                clean = val.strip()
+                s02[f_name] = clean
+                setattr(sample, f_name, clean or None)
+                s02_synced.add(f_name)
+        if payload.requested_analysis is not None and not sample.confirmed_test and ss.find_study(db, sample.study_code) is None:
+            sample.template_code = ss.infer_template_code(sample.requested_analysis)
+        if payload.contacts is not None:
+            cleaned_contacts = [
+                {"name": str(c.get("name") or "").strip(), "email": str(c.get("email") or "").strip()}
+                for c in payload.contacts
+                if isinstance(c, dict) and (str(c.get("name") or "").strip() or str(c.get("email") or "").strip())
+            ]
+            s02["contacts"] = cleaned_contacts
+            sample.contacts = cleaned_contacts
+            s02_synced.add("contacts")
+        if s02_synced:
+            ss.sync_requested_test_shared_fields(db, sample, s02_synced)
         if payload.supporting_note is not None:
             s02["supporting_note"] = payload.supporting_note.strip()
         dossier_docs = db.query(Document).filter(Document.dossier_key == sample.study_code).all()
@@ -765,8 +831,9 @@ def execute_step(
         s02["ocr_document_ids"] = [d["id"] for d in ocr_docs]
         s02["updated"] = _stamp(user)
         if payload.complete is not False:
-            if not ocr_docs:
-                raise HTTPException(422, "02. adımı tamamlamak için en az bir TIIS, CoA, MSDS/SDS veya destekleyici belge yükleyin (OCR).")
+            missing02 = _missing_step_02(sample, ocr_docs)
+            if missing02:
+                raise HTTPException(422, f"02. adımı tamamlamak için eksikler: {', '.join(missing02)}.")
             s02["done"] = True
             s02["returned_from_03"] = None
             s02["completed"] = _stamp(user)
@@ -774,6 +841,8 @@ def execute_step(
             if steps["03"].get("decision") == "REJECT":
                 steps["03"]["decision"] = None
             audit_reason = f"Adım 02 tamamlandı ({len(ocr_docs)} belge TBY incelemesine gönderildi)."
+        else:
+            audit_reason = f"Adım 02 bilgileri güncellendi ({sample.sponsor_name or sample.display_study_code})."
 
     elif step_key == "03":
         _assert_role(flags, "tby", "GLP Test Birim Yöneticisi")
@@ -893,70 +962,57 @@ def execute_step(
         if not (rev.get("files") or {}).get("signed_agreement"):
             raise HTTPException(422, "07. adımı tamamlamak için imzalı sponsor sözleşmesini yükleyin.")
         steps["07"]["done"] = True
+        steps["07"]["returned_from_08"] = None
         steps["07"]["completed"] = _stamp(user)
-        audit_reason = "Adım 07 tamamlandı (İmzalı sponsor sözleşmesi yüklendi)."
+        audit_reason = "Adım 07 tamamlandı (İmzalı sponsor sözleşmesi onaylandı)."
 
     elif step_key == "08":
-        _assert_role(flags, "sales_support", "Satış Destek Personeli")
-        if not (rev.get("files") or {}).get("shipment_photo"):
-            raise HTTPException(422, "08. adımı tamamlamak için kargo fotoğrafını yükleyin.")
-        if payload.cargo_note is not None:
-            steps["08"]["cargo_note"] = payload.cargo_note.strip()
-        steps["08"]["done"] = True
-        steps["08"]["returned_from_09"] = None
-        steps["08"]["completed"] = _stamp(user)
-        audit_reason = "Adım 08 tamamlandı (Kargo fotoğrafı yüklendi)."
-
-    elif step_key == "08A":
-        _assert_role(flags, "sales_support", "Satış Destek Personeli")
-        if payload.cancelled is None:
-            raise HTTPException(422, "Çalışma iptal durumunu (Evet / Hayır) seçin.")
-        s08a = steps["08A"]
-        if payload.cancelled:
-            reason = (payload.cancel_reason or payload.reason or "").strip()
-            if len(reason) < 3:
-                raise HTTPException(422, "Çalışmayı iptal etmek için en az 3 karakterlik iptal sebebi zorunludur.")
-            cancel_stamp = _stamp(user, reason=reason, at_step="08A")
-            s08a["cancelled"] = True
-            s08a["cancel_reason"] = reason
-            s08a["done"] = True
-            s08a["completed"] = cancel_stamp
-            rev["cancelled"] = cancel_stamp
-            sample.stored_status = "CANCELLED"
-            _invalidate_downstream(rev, "09")
-            audit_reason = f"Adım 08A: Çalışma iptal edildi — {reason}"
-        else:
-            s08a["cancelled"] = False
-            s08a["cancel_reason"] = None
-            s08a["done"] = True
-            s08a["completed"] = _stamp(user)
-            audit_reason = "Adım 08A: İptal yok, çift sevkiyat onayına (09) geçildi."
-
-    elif step_key == "09":
-        s09 = steps["09"]
+        s08 = steps["08"]
         slot = payload.approval_slot
         if payload.decision == "RETURN":
             if not (flags["receiving"] or flags["tby"]):
                 raise HTTPException(403, "Sevkiyat dosyasını iade etmek için GLP Numune Kabul Sorumlusu veya GLP Test Birim Yöneticisi yetkisi gerekir.")
-            if s09.get("done"):
-                raise HTTPException(409, "09. adım her iki yetkili tarafından onaylanıp tamamlandığı için artık iade edilemez.")
+            if s08.get("done"):
+                raise HTTPException(409, "08. adım her iki yetkili tarafından onaylanıp tamamlandığı için artık iade edilemez.")
             reason = (payload.reason or "").strip()
             if len(reason) < 3:
                 raise HTTPException(422, "Düzeltmeye iade için en az 3 karakterlik gerekçe girin.")
             ret = _stamp(user, decision="RETURN", reason=reason)
-            s09["approvals"] = {}
-            s09["done"] = False
-            s09["last_return"] = ret
-            s09.setdefault("history", []).append(ret)
-            steps["08"]["done"] = False
-            steps["08"]["returned_from_09"] = ret
-            steps["08A"]["done"] = False
-            steps["08A"]["cancelled"] = None
-            audit_reason = f"Adım 09 düzeltmeye iade edildi: {reason}"
-        elif slot == "edirne_receipt":
+            s08["approvals"] = {}
+            s08["done"] = False
+            s08["last_return"] = ret
+            s08.setdefault("history", []).append(ret)
+            steps["07"]["done"] = False
+            steps["07"]["returned_from_08"] = ret
+            audit_reason = f"Adım 08 düzeltmeye iade edildi (07. adıma döndü): {reason}"
+        else:
+            if slot not in ("receiving", "tby"):
+                raise HTTPException(422, "Onay rolü 'receiving' (Numune Kabul) veya 'tby' (Test Birim Yöneticisi) olmalıdır.")
+            if slot == "receiving":
+                _assert_role(flags, "receiving", "GLP Numune Kabul Sorumlusu")
+            else:
+                _assert_role(flags, "tby", "GLP Test Birim Yöneticisi")
+            approvals = s08.setdefault("approvals", {})
+            if slot in approvals:
+                raise HTTPException(409, "Bu sevkiyat onay alanı zaten onaylanmış.")
+            if any(isinstance(entry, dict) and entry.get("actor_id") == user.id for entry in approvals.values()):
+                raise HTTPException(409, "Her sevkiyat onayı ayrı bir yetkili tarafından verilmelidir (aynı kişi iki onayı birden veremez).")
+            entry = _stamp(user, slot=slot, note=(payload.reason or "").strip())
+            approvals[slot] = entry
+            s08.setdefault("history", []).append(entry)
+            if "receiving" in approvals and "tby" in approvals:
+                s08["done"] = True
+                s08["completed"] = _stamp(user)
+                audit_reason = f"Adım 08 tamamlandı ({slot} onayıyla her iki sevkiyat onayı alındı; kargo adımına geçildi)."
+            else:
+                audit_reason = f"Adım 08 kısmi onay alındı ({slot}); diğer sorumlu bekleniyor."
+
+    elif step_key == "09":
+        s09 = steps["09"]
+        if payload.approval_slot == "edirne_receipt":
             _assert_role(flags, "receiving", "GLP Numune Kabul Sorumlusu")
-            if not s09.get("done"):
-                raise HTTPException(409, "Edirne teslim kaydı için önce her iki sevkiyat onayı tamamlanmalıdır.")
+            if not _step_done(rev, "08"):
+                raise HTTPException(409, "Edirne teslim kaydı için önce 08. adımda her iki sevkiyat onayı tamamlanmalıdır.")
             r_date = payload.edirne_receipt_date or facility_today()
             if r_date > facility_today():
                 raise HTTPException(422, "Edirne teslim tarihi gelecekte olamaz.")
@@ -967,26 +1023,14 @@ def execute_step(
                 sample.stored_status = "PLANNED"
             audit_reason = f"Adım 09: Numune Edirne'de teslim alındı ({r_date.isoformat()})."
         else:
-            if slot not in ("receiving", "tby"):
-                raise HTTPException(422, "Onay rolü 'receiving' (Numune Kabul) veya 'tby' (Test Birim Yöneticisi) olmalıdır.")
-            if slot == "receiving":
-                _assert_role(flags, "receiving", "GLP Numune Kabul Sorumlusu")
-            else:
-                _assert_role(flags, "tby", "GLP Test Birim Yöneticisi")
-            approvals = s09.setdefault("approvals", {})
-            if slot in approvals:
-                raise HTTPException(409, "Bu sevkiyat onay alanı zaten onaylanmış.")
-            if any(isinstance(entry, dict) and entry.get("actor_id") == user.id for entry in approvals.values()):
-                raise HTTPException(409, "Her sevkiyat onayı ayrı bir yetkili tarafından verilmelidir (aynı kişi iki onayı birden veremez).")
-            entry = _stamp(user, slot=slot, note=(payload.reason or "").strip())
-            approvals[slot] = entry
-            s09.setdefault("history", []).append(entry)
-            if "receiving" in approvals and "tby" in approvals:
-                s09["done"] = True
-                s09["completed"] = _stamp(user)
-                audit_reason = f"Adım 09 tamamlandı ({slot} onayıyla her iki sevkiyat onayı alındı)."
-            else:
-                audit_reason = f"Adım 09 kısmi onay alındı ({slot}); diğer sorumlu bekleniyor."
+            _assert_role(flags, "sales_support", "Satış Destek Personeli")
+            if not (rev.get("files") or {}).get("shipment_photo"):
+                raise HTTPException(422, "09. adımı tamamlamak için kargo fotoğrafını yükleyin.")
+            if payload.cargo_note is not None:
+                s09["cargo_note"] = payload.cargo_note.strip()
+            s09["done"] = True
+            s09["completed"] = _stamp(user)
+            audit_reason = "Adım 09 tamamlandı (Kargo fotoğrafı ve notu kaydedildi)."
 
     elif step_key == "10":
         _assert_role(flags, "sales_support", "Satış Destek Personeli")
@@ -1050,9 +1094,9 @@ def upload_step_file(
                 409,
                 "Numune İstanbul'a ulaşmadan numune fotoğrafı yüklenemez; önce 04. adımda 'Numune İstanbul'a geldi mi?' seçeneğini 'Evet' olarak kaydedin.",
             )
-        has_09_act = _step_done(rev, "09") or bool(((rev.get("steps") or {}).get("09") or {}).get("approvals"))
-        if has_09_act:
-            raise HTTPException(409, "09. adımda sevkiyat onayı verildikten sonra numune fotoğrafı eklenemez.")
+        has_08_act = _step_done(rev, "08") or bool(((rev.get("steps") or {}).get("08") or {}).get("approvals"))
+        if has_08_act:
+            raise HTTPException(409, "08. adımda sevkiyat onayı verildikten sonra numune fotoğrafı eklenemez.")
     else:
         post_err = _step_post_lock_error(rev, step_key)
         if post_err:
@@ -1079,14 +1123,14 @@ def upload_step_file(
     else:
         files[kind] = entry
 
-    # Auto-complete single-file upload steps (07 signed_agreement, 08 shipment_photo)
+    # Auto-complete single-file upload steps (07 signed_agreement, 09 shipment_photo)
     if step_key == "07" and kind == "signed_agreement":
         rev["steps"]["07"]["done"] = True
+        rev["steps"]["07"]["returned_from_08"] = None
         rev["steps"]["07"]["completed"] = _stamp(user)
-    elif step_key == "08" and kind == "shipment_photo":
-        rev["steps"]["08"]["done"] = True
-        rev["steps"]["08"]["returned_from_09"] = None
-        rev["steps"]["08"]["completed"] = _stamp(user)
+    elif step_key == "09" and kind == "shipment_photo":
+        rev["steps"]["09"]["done"] = True
+        rev["steps"]["09"]["completed"] = _stamp(user)
 
     try:
         dest_path.write_bytes(content)
@@ -1184,22 +1228,17 @@ def early_cancel(
 
     if rev.get("cancelled"):
         raise HTTPException(409, "Çalışma zaten iptal edilmiş.")
-    if _step_done(rev, "09") or bool(((rev.get("steps") or {}).get("09") or {}).get("approvals")):
-        raise HTTPException(409, "Sevkiyat onayı başlamış veya tamamlanmış çalışma bu adımdan iptal edilemez.")
+    if _step_done(rev, "08") or bool(((rev.get("steps") or {}).get("08") or {}).get("approvals")):
+        raise HTTPException(409, "08. adımda sevkiyat onayı başlamış veya tamamlanmış çalışma iptal edilemez.")
 
     reason = payload.cancel_reason.strip()
     if len(reason) < 3:
         raise HTTPException(422, "İptal sebebi en az 3 karakter olmalıdır.")
-    # Determine current active step for audit clarity
-    active_step = next((k for k in STEP_ORDER if not _step_done(rev, k)), "08A")
+    active_step = next((k for k in STEP_ORDER if not _step_done(rev, k)), "08")
     cancel_stamp = _stamp(user, reason=reason, at_step=active_step)
     rev["cancelled"] = cancel_stamp
-    rev["steps"]["08A"]["cancelled"] = True
-    rev["steps"]["08A"]["cancel_reason"] = reason
-    rev["steps"]["08A"]["done"] = True
-    rev["steps"]["08A"]["completed"] = cancel_stamp
     sample.stored_status = "CANCELLED"
-    _invalidate_downstream(rev, "09")
+    _invalidate_downstream(rev, "08")
 
     row = _commit(db, sample, row, data, old_data, user, "SALES_OPS_CANCEL", f"Çalışma iptal edildi (Adım {active_step}): {reason}")
     return public_state(db, sample, row, user, sample_permissions)
@@ -1247,5 +1286,5 @@ def is_sample_cancelled_for_planning(db: Session, sample: Optional[SampleRecord]
     rev = (row.data or {}).get("rev01") if (row and isinstance(row.data, dict)) else None
     if isinstance(rev, dict) and rev.get("cancelled"):
         reason = rev["cancelled"].get("reason") or ""
-        return f"Çalışma 08A adımında iptal edildi ({reason}); sevkiyat ve analiz başlatılamaz."
+        return f"Çalışma iptal edildi ({reason}); sevkiyat ve analiz başlatılamaz."
     return None

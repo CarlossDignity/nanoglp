@@ -84,37 +84,48 @@ export default function SalesOpsWorkflow({
 
   // Per-step local draft states
   const [s01Form, setS01Form] = useState({});
-  const [s02Note, setS02Note] = useState('');
+  const [s02Form, setS02Form] = useState({
+    test_item_name: '',
+    sponsor_name: '',
+    billing_company: '',
+    requested_analysis: '',
+    contacts: [],
+    supporting_note: '',
+  });
   const [s03Form, setS03Form] = useState({ area_calculation: '', required_quantity: '', reason: '' });
   const [s04Form, setS04Form] = useState({ payment_status: '', payment_amount: '', payment_currency: 'EUR', arrived_istanbul: null, istanbul_arrival_date: '' });
   const [s05Form, setS05Form] = useState({ analysis_start_date: '', analysis_end_date: '' });
   const [s06Form, setS06Form] = useState({});
-  const [s08Note, setS08Note] = useState('');
-  const [s08aForm, setS08aForm] = useState({ cancelled: null, cancel_reason: '' });
-  const [s09Form, setS09Form] = useState({ reason: '', edirne_receipt_date: '' });
+  const [s08Form, setS08Form] = useState({ reason: '' });
+  const [s09Form, setS09Form] = useState({ cargo_note: '', edirne_receipt_date: '' });
   const [s10Form, setS10Form] = useState({ payment_status: '', invoice_no: '', final_payment_amount: '' });
 
   const hydrateForms = (next) => {
     const byKey = Object.fromEntries((next?.steps || []).map((st) => [st.key, st]));
+    const snap = next?.sample_snapshot || {};
     const d01 = byKey['01']?.data || {};
     setS01Form({
-      glp_type: d01.glp_type || next?.sample_snapshot?.glp_type || 'GLP',
-      sponsor_name: d01.sponsor_name ?? next?.sample_snapshot?.sponsor_name ?? '',
-      billing_company: d01.billing_company ?? next?.sample_snapshot?.billing_company ?? '',
-      requested_analysis: d01.requested_analysis ?? next?.sample_snapshot?.requested_analysis ?? '',
-      test_item_name: d01.test_item_name ?? next?.sample_snapshot?.test_item_name ?? '',
-      quote_no: d01.quote_no ?? next?.sample_snapshot?.quote_no ?? '',
+      glp_type: d01.glp_type || snap.glp_type || 'GLP',
+      billing_company: snap.billing_company ?? d01.billing_company ?? '',
+      quote_no: d01.quote_no ?? snap.quote_no ?? '',
       quote_date: d01.quote_date || '',
-      sales_manager: d01.sales_manager ?? next?.sample_snapshot?.sales_manager ?? sample?.sales_manager ?? '',
-      contacts: Array.isArray(d01.contacts)
-        ? d01.contacts
-        : Array.isArray(next?.sample_snapshot?.contacts)
-        ? next.sample_snapshot.contacts
+      sales_manager: d01.sales_manager ?? snap.sales_manager ?? sample?.sales_manager ?? '',
+    });
+    const d02 = byKey['02']?.data || {};
+    setS02Form({
+      test_item_name: snap.test_item_name ?? d02.test_item_name ?? '',
+      sponsor_name: snap.sponsor_name ?? d02.sponsor_name ?? '',
+      billing_company: snap.billing_company ?? d02.billing_company ?? '',
+      requested_analysis: snap.requested_analysis ?? d02.requested_analysis ?? '',
+      contacts: Array.isArray(snap.contacts)
+        ? snap.contacts
+        : Array.isArray(d02.contacts)
+        ? d02.contacts
         : Array.isArray(sample?.contacts)
         ? sample.contacts
         : [],
+      supporting_note: d02.supporting_note || '',
     });
-    setS02Note(byKey['02']?.data?.supporting_note || '');
     const d03 = byKey['03']?.data || {};
     setS03Form({
       area_calculation: d03.area_calculation || '',
@@ -123,29 +134,28 @@ export default function SalesOpsWorkflow({
     });
     const d04 = byKey['04']?.data || {};
     setS04Form({
-      payment_status: d04.payment_status || next?.sample_snapshot?.payment_status || '',
+      payment_status: d04.payment_status || snap.payment_status || '',
       payment_amount: d04.payment_amount || '',
       payment_currency: d04.payment_currency || 'EUR',
       arrived_istanbul: d04.arrived_istanbul ?? null,
-      istanbul_arrival_date: d04.istanbul_arrival_date || next?.sample_snapshot?.istanbul_arrival_date || '',
+      istanbul_arrival_date: d04.istanbul_arrival_date || snap.istanbul_arrival_date || '',
     });
     const d05 = byKey['05']?.data || {};
     setS05Form({
-      analysis_start_date: d05.analysis_start_date || next?.sample_snapshot?.planned_start || '',
-      analysis_end_date: d05.analysis_end_date || next?.sample_snapshot?.planned_end || '',
+      analysis_start_date: d05.analysis_start_date || snap.planned_start || '',
+      analysis_end_date: d05.analysis_end_date || snap.planned_end || '',
     });
     const d06 = byKey['06']?.data || {};
     setS06Form(d06.fm060_defaults || {});
-    setS08Note(byKey['08']?.data?.cargo_note || '');
-    const d08a = byKey['08A']?.data || {};
-    setS08aForm({
-      cancelled: d08a.cancelled ?? null,
-      cancel_reason: d08a.cancel_reason || '',
+    setS08Form({ reason: '' });
+    const d09 = byKey['09']?.data || {};
+    setS09Form({
+      cargo_note: d09.cargo_note || '',
+      edirne_receipt_date: snap.lab_arrival_date || '',
     });
-    setS09Form({ reason: '', edirne_receipt_date: next?.sample_snapshot?.lab_arrival_date || '' });
     const d10 = byKey['10']?.data || {};
     setS10Form({
-      payment_status: d10.payment_status || next?.sample_snapshot?.payment_status || '',
+      payment_status: d10.payment_status || snap.payment_status || '',
       invoice_no: d10.invoice_no || '',
       final_payment_amount: d10.final_payment_amount || '',
     });
@@ -461,7 +471,7 @@ export default function SalesOpsWorkflow({
 
       {state.cancelled && (
         <div className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 space-y-1">
-          <p className="font-semibold">Çalışma iptal edildi (Adım {state.cancelled.at_step || '08A'}) — Sevkiyat ve analiz başlatılmaz.</p>
+          <p className="font-semibold">Çalışma iptal edildi (Adım {state.cancelled.at_step || '08'}) — Sevkiyat ve analiz başlatılmaz.</p>
           <p><span className="font-medium">İptal sebebi:</span> {state.cancelled.reason}</p>
           <p className="text-[11px] text-red-700">İşlemi yapan: {fmtAudit(state.cancelled)}</p>
         </div>
@@ -521,7 +531,7 @@ export default function SalesOpsWorkflow({
                       </span>
                       {step.status === 'returned' && (
                         <span className="rounded border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-900">
-                          {step.key === '08' ? '09. Adımdan İade Edildi' : '03. Adımdan İade Edildi'}
+                          {step.key === '07' ? '08. Adımdan İade Edildi' : '03. Adımdan İade Edildi'}
                         </span>
                       )}
                       {step.status === 'waiting_istanbul' && (
@@ -573,26 +583,6 @@ export default function SalesOpsWorkflow({
                           </select>
                         </label>
                         <label className="block">
-                          <span className="block text-[11px] text-slate-500 mb-0.5">Test Maddesi Adı</span>
-                          <input className={inputCls} disabled={!step.can_act} value={s01Form.test_item_name || ''}
-                            onChange={(e) => setS01Form({ ...s01Form, test_item_name: e.target.value })} />
-                        </label>
-                        <label className="block">
-                          <span className="block text-[11px] text-slate-500 mb-0.5">Sponsor Adı *</span>
-                          <input className={inputCls} disabled={!step.can_act} value={s01Form.sponsor_name || ''}
-                            onChange={(e) => setS01Form({ ...s01Form, sponsor_name: e.target.value })} />
-                        </label>
-                        <label className="block">
-                          <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma *</span>
-                          <input className={inputCls} disabled={!step.can_act} value={s01Form.billing_company || ''}
-                            onChange={(e) => setS01Form({ ...s01Form, billing_company: e.target.value })} />
-                        </label>
-                        <label className="block sm:col-span-2">
-                          <span className="block text-[11px] text-slate-500 mb-0.5">Talep Edilen Analizler *</span>
-                          <input className={inputCls} disabled={!step.can_act} value={s01Form.requested_analysis || ''}
-                            onChange={(e) => setS01Form({ ...s01Form, requested_analysis: e.target.value })} />
-                        </label>
-                        <label className="block">
                           <span className="block text-[11px] text-slate-500 mb-0.5">Teklif No</span>
                           <input className={`${inputCls} font-mono`} disabled={!step.can_act} value={s01Form.quote_no || ''}
                             onChange={(e) => setS01Form({ ...s01Form, quote_no: e.target.value })} />
@@ -602,7 +592,7 @@ export default function SalesOpsWorkflow({
                           <input type="date" className={inputCls} disabled={!step.can_act} value={s01Form.quote_date || ''}
                             onChange={(e) => setS01Form({ ...s01Form, quote_date: e.target.value })} />
                         </label>
-                        <label className="block sm:col-span-2">
+                        <label className="block">
                           <span className="block text-[11px] text-slate-500 mb-0.5">Satış Sorumlusu</span>
                           <input
                             className={inputCls}
@@ -620,59 +610,11 @@ export default function SalesOpsWorkflow({
                             </datalist>
                           )}
                         </label>
-                        <div className="sm:col-span-2 space-y-1.5">
-                          <span className="block text-[11px] text-slate-500">İlgili Kişiler (isim ve e-posta)</span>
-                          {(s01Form.contacts || []).length === 0 && !step.can_act ? (
-                            <p className="text-[11px] text-slate-400">—</p>
-                          ) : (
-                            <div className="space-y-1.5">
-                              {(s01Form.contacts || []).map((c, idx) => (
-                                <div key={idx} className="flex items-center gap-1.5">
-                                  <input
-                                    className={inputCls}
-                                    disabled={!step.can_act}
-                                    placeholder="Ad Soyad"
-                                    value={c.name || ''}
-                                    onChange={(e) => {
-                                      const next = [...(s01Form.contacts || [])];
-                                      next[idx] = { ...next[idx], name: e.target.value };
-                                      setS01Form({ ...s01Form, contacts: next });
-                                    }}
-                                  />
-                                  <input
-                                    className={inputCls}
-                                    disabled={!step.can_act}
-                                    placeholder="e-posta"
-                                    value={c.email || ''}
-                                    onChange={(e) => {
-                                      const next = [...(s01Form.contacts || [])];
-                                      next[idx] = { ...next[idx], email: e.target.value };
-                                      setS01Form({ ...s01Form, contacts: next });
-                                    }}
-                                  />
-                                  {step.can_act && (
-                                    <button
-                                      type="button"
-                                      className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-500 hover:border-red-300 hover:text-red-700"
-                                      onClick={() => setS01Form({ ...s01Form, contacts: (s01Form.contacts || []).filter((_, i) => i !== idx) })}
-                                    >
-                                      ×
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {step.can_act && (
-                            <button
-                              type="button"
-                              className="text-[11px] font-medium text-blue-700 hover:underline"
-                              onClick={() => setS01Form({ ...s01Form, contacts: [...(s01Form.contacts || []), { name: '', email: '' }] })}
-                            >
-                              + İlgili kişi ekle
-                            </button>
-                          )}
-                        </div>
+                        <label className="block sm:col-span-2">
+                          <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma</span>
+                          <input className={inputCls} disabled={!step.can_act} value={s01Form.billing_company || ''}
+                            onChange={(e) => setS01Form({ ...s01Form, billing_company: e.target.value })} />
+                        </label>
                       </div>
 
                       <div className="space-y-2">
@@ -733,8 +675,17 @@ export default function SalesOpsWorkflow({
                     </div>
                   )}
 
-                  {/* ==================== STEP 02 (OCR HERE) ==================== */}
-                  {step.key === '02' && !step.locked && (
+                  {/* ==================== STEP 02 (OCR + POST-OCR TIIS FIELDS) ==================== */}
+                  {step.key === '02' && !step.locked && (() => {
+                    const showTiisFields =
+                      (state.ocr_documents?.length > 0) ||
+                      Boolean(
+                        s02Form.test_item_name ||
+                        s02Form.sponsor_name ||
+                        s02Form.requested_analysis ||
+                        (s02Form.contacts && s02Form.contacts.length > 0)
+                      );
+                    return (
                     <div className="space-y-3">
                       {step.data?.returned_from_03 && (
                         <div className="rounded border border-orange-300 bg-orange-50 px-3 py-2 text-orange-950 space-y-0.5">
@@ -748,9 +699,6 @@ export default function SalesOpsWorkflow({
                         <div className="rounded-lg border border-dashed border-blue-300 bg-blue-50/40 p-3 flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-900">TIIS, CoA, MSDS/SDS ve Destekleyici Belgeleri Yükle (OCR)</p>
-                            <p className="text-[11px] text-slate-600 mt-0.5">
-                              Yüklenen belgeler OCR ile okunur; boşta kalan alanlar (lot, SKT, saklama, sponsor/yetkili, analizler) otomatik doldurulur.
-                            </p>
                           </div>
                           <label className={`${primaryCls} cursor-pointer shrink-0`}>
                             {ocrBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
@@ -798,7 +746,7 @@ export default function SalesOpsWorkflow({
                           ))}
                         </ul>
                       ) : (
-                        <p className="text-[11px] text-slate-500">Henüz 02. adım OCR/destekleyici belgesi yüklenmedi.</p>
+                        <p className="text-[11px] text-slate-500">Henüz 02. adım belgesi yüklenmedi.</p>
                       )}
 
                       {ocrResult?.applied?.length > 0 && (
@@ -810,19 +758,105 @@ export default function SalesOpsWorkflow({
                       {ocrResult?.differences?.length > 0 && (
                         <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-950 space-y-1.5">
                           <p className="font-semibold">Mevcut kayıtla belgedeki değerler arasında fark tespit edildi:</p>
-                          <ul className="space-y-0.5">
+                          <ul className="space-y-1">
                             {ocrResult.differences.map((d) => (
-                              <li key={d.field}>
-                                <strong>{d.label}:</strong> mevcut <code>{d.current || '—'}</code> ↔ belge <strong>{d.document_value}</strong>
+                              <li key={d.field} className="flex flex-wrap items-center gap-2">
+                                <span>
+                                  <strong>{d.label}:</strong> mevcut <code>{d.current || '—'}</code> ↔ belge <strong>{d.document_value}</strong>
+                                </span>
+                                {canApplyDiff && (typeof canApplyDiff === 'function' ? canApplyDiff(d.field) : true) && onApplyDiff && (
+                                  <button type="button" disabled={isBusy} className="text-blue-700 font-medium hover:underline" onClick={async () => { await onApplyDiff(d); await loadState(); }}>
+                                    Belgedeki değeri uygula
+                                  </button>
+                                )}
                               </li>
                             ))}
                           </ul>
-                          {canApplyDiff && onApplyDiff && (
-                            <button type="button" disabled={isBusy} className={btnCls} onClick={onApplyDiff}>
-                              Belgelerdeki değerleri uygula
-                            </button>
-                          )}
                         </div>
+                      )}
+
+                      {showTiisFields && (
+                        <div data-testid="sales-ops-step-02-tiis-fields" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded border border-slate-200 bg-white p-3">
+                          <label className="block">
+                            <span className="block text-[11px] text-slate-500 mb-0.5">Test Maddesi Adı</span>
+                            <input className={inputCls} disabled={!step.can_act} value={s02Form.test_item_name || ''}
+                              onChange={(e) => setS02Form({ ...s02Form, test_item_name: e.target.value })} />
+                          </label>
+                          <label className="block">
+                            <span className="block text-[11px] text-slate-500 mb-0.5">Sponsor Adı *</span>
+                            <input className={inputCls} disabled={!step.can_act} value={s02Form.sponsor_name || ''}
+                              onChange={(e) => setS02Form({ ...s02Form, sponsor_name: e.target.value })} />
+                          </label>
+                          <label className="block sm:col-span-2">
+                            <span className="block text-[11px] text-slate-500 mb-0.5">Talep Edilen Analizler *</span>
+                            <input className={inputCls} disabled={!step.can_act} value={s02Form.requested_analysis || ''}
+                              onChange={(e) => setS02Form({ ...s02Form, requested_analysis: e.target.value })} />
+                          </label>
+                          <label className="block sm:col-span-2">
+                            <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma</span>
+                            <input className={inputCls} disabled={!step.can_act} value={s02Form.billing_company || ''}
+                              onChange={(e) => setS02Form({ ...s02Form, billing_company: e.target.value })} />
+                          </label>
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <span className="block text-[11px] text-slate-500">İlgili Kişiler (isim ve e-posta)</span>
+                            {(s02Form.contacts || []).length === 0 && !step.can_act ? (
+                              <p className="text-[11px] text-slate-400">—</p>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {(s02Form.contacts || []).map((c, idx) => (
+                                  <div key={idx} className="flex items-center gap-1.5">
+                                    <input
+                                      className={inputCls}
+                                      disabled={!step.can_act}
+                                      placeholder="Ad Soyad"
+                                      value={c.name || ''}
+                                      onChange={(e) => {
+                                        const next = [...(s02Form.contacts || [])];
+                                        next[idx] = { ...next[idx], name: e.target.value };
+                                        setS02Form({ ...s02Form, contacts: next });
+                                      }}
+                                    />
+                                    <input
+                                      className={inputCls}
+                                      disabled={!step.can_act}
+                                      placeholder="e-posta"
+                                      value={c.email || ''}
+                                      onChange={(e) => {
+                                        const next = [...(s02Form.contacts || [])];
+                                        next[idx] = { ...next[idx], email: e.target.value };
+                                        setS02Form({ ...s02Form, contacts: next });
+                                      }}
+                                    />
+                                    {step.can_act && (
+                                      <button
+                                        type="button"
+                                        className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-500 hover:border-red-300 hover:text-red-700"
+                                        onClick={() => setS02Form({ ...s02Form, contacts: (s02Form.contacts || []).filter((_, i) => i !== idx) })}
+                                      >
+                                        ×
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {step.can_act && (
+                              <button
+                                type="button"
+                                className="text-[11px] font-medium text-blue-700 hover:underline"
+                                onClick={() => setS02Form({ ...s02Form, contacts: [...(s02Form.contacts || []), { name: '', email: '' }] })}
+                              >
+                                + İlgili kişi ekle
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {!step.done && step.data?.missing_items?.length > 0 && (
+                        <p className="text-[11px] text-amber-800">
+                          02. adımı tamamlamak için eksikler: {step.data.missing_items.join(', ')}.
+                        </p>
                       )}
 
                       {step.can_act && (
@@ -830,32 +864,55 @@ export default function SalesOpsWorkflow({
                           <input
                             className={inputCls}
                             placeholder="Destekleyici belge notu (opsiyonel)"
-                            value={s02Note}
-                            onChange={(e) => setS02Note(e.target.value)}
+                            value={s02Form.supporting_note || ''}
+                            onChange={(e) => setS02Form({ ...s02Form, supporting_note: e.target.value })}
                           />
-                          <button
-                            type="button"
-                            data-testid="sales-ops-complete-02"
-                            disabled={isBusy || !(state.ocr_documents?.length > 0)}
-                            className={primaryCls}
-                            onClick={() =>
-                              runAction(
-                                's02-done',
-                                () => client.submitSalesOpsStep(sample.id, '02', {
-                                  revision: state.revision,
-                                  supporting_note: s02Note,
-                                  complete: true,
-                                }),
-                                '02. adım tamamlandı; 03. adım (GLP TBY incelemesi) açıldı.',
-                              )
-                            }
-                          >
-                            02. Adımı Tamamla ve TBY İncelemesine Gönder →
-                          </button>
+                          <div className="flex flex-wrap gap-2">
+                            {showTiisFields && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                className={btnCls}
+                                onClick={() =>
+                                  runAction(
+                                    's02-draft',
+                                    () => client.submitSalesOpsStep(sample.id, '02', {
+                                      revision: state.revision,
+                                      ...s02Form,
+                                      complete: false,
+                                    }),
+                                    '02. adım bilgileri kaydedildi.',
+                                  )
+                                }
+                              >
+                                Bilgileri Kaydet
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="sales-ops-complete-02"
+                              disabled={isBusy || !(state.ocr_documents?.length > 0)}
+                              className={primaryCls}
+                              onClick={() =>
+                                runAction(
+                                  's02-done',
+                                  () => client.submitSalesOpsStep(sample.id, '02', {
+                                    revision: state.revision,
+                                    ...s02Form,
+                                    complete: true,
+                                  }),
+                                  '02. adım tamamlandı; 03. adım (GLP TBY incelemesi) açıldı.',
+                                )
+                              }
+                            >
+                              02. Adımı Tamamla ve TBY İncelemesine Gönder →
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* ==================== STEP 03 (GLP TBY) ==================== */}
                   {step.key === '03' && !step.locked && (
@@ -1200,91 +1257,39 @@ export default function SalesOpsWorkflow({
 
                   {/* ==================== STEP 07 (SIGNED AGREEMENT) ==================== */}
                   {step.key === '07' && !step.locked && (
-                    <div className="space-y-2">
-                      {renderUploadSlot('07', 'signed_agreement', 'İmzalı Sponsor Sözleşmesi (PDF / Görüntü) *', step.can_act)}
-                    </div>
-                  )}
-
-                  {/* ==================== STEP 08 (CARGO PHOTO) ==================== */}
-                  {step.key === '08' && !step.locked && (
                     <div className="space-y-2.5">
-                      {step.data?.returned_from_09 && (
+                      {step.data?.returned_from_08 && (
                         <div
-                          data-testid="sales-ops-step-08-returned-banner"
+                          data-testid="sales-ops-step-07-returned-banner"
                           className="rounded border border-orange-300 bg-orange-50 px-3 py-2 text-[11px] text-orange-950 space-y-0.5"
                         >
-                          <p className="font-semibold">09. adımdan (Sevkiyat Onayı) düzeltmeye iade edildi:</p>
-                          <p>{step.data.returned_from_09.reason}</p>
-                          <p className="text-orange-700">{fmtAudit(step.data.returned_from_09)}</p>
+                          <p className="font-semibold">08. adımdan (Çift Sevkiyat Onayı) düzeltmeye iade edildi:</p>
+                          <p>{step.data.returned_from_08.reason}</p>
+                          <p className="text-orange-700">{fmtAudit(step.data.returned_from_08)}</p>
                         </div>
                       )}
-                      {renderUploadSlot('08', 'shipment_photo', 'Kargo Fotoğrafı *', step.can_act)}
-                      {step.can_act && files.shipment_photo && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input className={`${inputCls} flex-1`} placeholder="Kargo takip / paket notu (opsiyonel)"
-                            value={s08Note} onChange={(e) => setS08Note(e.target.value)} />
-                          <button type="button" disabled={isBusy} className={step.data?.returned_from_09 ? primaryCls : btnCls}
-                            onClick={() => runAction('s08-note', () => client.submitSalesOpsStep(sample.id, '08', { revision: state.revision, cargo_note: s08Note }), '08. adım güncellendi.')}>
-                            {step.data?.returned_from_09 ? 'Düzeltildi — 08. Adımı Yeniden Tamamla →' : 'Notu Kaydet'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* ==================== STEP 08A (PRE-SHIPMENT CANCEL GATE) ==================== */}
-                  {step.key === '08A' && !step.locked && (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center gap-4">
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input type="radio" name={`cancel08a-${sample.id}`} disabled={!step.can_act}
-                            checked={s08aForm.cancelled === false}
-                            onChange={() => setS08aForm({ ...s08aForm, cancelled: false })} />
-                          <span className="font-medium text-emerald-800">Hayır — Sevkiyat Onayına (09) Devam Et</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input type="radio" name={`cancel08a-${sample.id}`} disabled={!step.can_act}
-                            checked={s08aForm.cancelled === true}
-                            onChange={() => setS08aForm({ ...s08aForm, cancelled: true })} />
-                          <span className="font-medium text-red-800">Evet — Çalışmayı İptal Et</span>
-                        </label>
-                      </div>
-                      {s08aForm.cancelled === true && (
-                        <textarea
-                          rows={2}
-                          className={inputCls}
-                          disabled={!step.can_act}
-                          placeholder="İptal sebebini yazın (zorunlu)…"
-                          value={s08aForm.cancel_reason}
-                          onChange={(e) => setS08aForm({ ...s08aForm, cancel_reason: e.target.value })}
-                        />
-                      )}
-                      {step.can_act && (
+                      {renderUploadSlot('07', 'signed_agreement', 'İmzalı Sponsor Sözleşmesi (PDF / Görüntü) *', step.can_act)}
+                      {step.can_act && files.signed_agreement && step.data?.returned_from_08 && (
                         <button
                           type="button"
-                          data-testid="sales-ops-submit-08A"
-                          disabled={isBusy || s08aForm.cancelled === null || (s08aForm.cancelled === true && s08aForm.cancel_reason.trim().length < 3)}
-                          className={s08aForm.cancelled ? 'rounded bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-40' : primaryCls}
+                          disabled={isBusy}
+                          className={primaryCls}
                           onClick={() =>
                             runAction(
-                              's08a-save',
-                              () => client.submitSalesOpsStep(sample.id, '08A', {
-                                revision: state.revision,
-                                cancelled: s08aForm.cancelled,
-                                cancel_reason: s08aForm.cancelled ? s08aForm.cancel_reason.trim() : null,
-                              }),
-                              s08aForm.cancelled ? 'Çalışma 08A adımında iptal edildi.' : '08A tamamlandı; 09. adım (Çift Sevkiyat Onayı) açıldı.',
+                              's07-resubmit',
+                              () => client.submitSalesOpsStep(sample.id, '07', { revision: state.revision }),
+                              '07. adım güncellendi; 08. adım (Çift Sevkiyat Onayı) tekrar açıldı.',
                             )
                           }
                         >
-                          {s08aForm.cancelled ? 'İptali Kaydet ve Süreci Sonlandır' : 'Devam Et → 09. Adımı Aç'}
+                          Düzeltildi — 07. Adımı Yeniden Tamamla →
                         </button>
                       )}
                     </div>
                   )}
 
-                  {/* ==================== STEP 09 (DUAL SHIPMENT APPROVAL) ==================== */}
-                  {step.key === '09' && !step.locked && (
+                  {/* ==================== STEP 08 (DUAL SHIPMENT APPROVAL) ==================== */}
+                  {step.key === '08' && !step.locked && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {[
@@ -1303,16 +1308,16 @@ export default function SalesOpsWorkflow({
                               {canSign && (
                                 <button
                                   type="button"
-                                  data-testid={`sales-ops-approve-09-${slot}`}
+                                  data-testid={`sales-ops-approve-08-${slot}`}
                                   disabled={isBusy}
                                   className={greenCls}
                                   onClick={() =>
                                     runAction(
-                                      `s09-${slot}`,
-                                      () => client.submitSalesOpsStep(sample.id, '09', {
+                                      `s08-${slot}`,
+                                      () => client.submitSalesOpsStep(sample.id, '08', {
                                         revision: state.revision,
                                         approval_slot: slot,
-                                        reason: s09Form.reason,
+                                        reason: s08Form.reason,
                                       }),
                                       `${lbl} sevkiyat onayı kaydedildi.`,
                                     )
@@ -1330,23 +1335,23 @@ export default function SalesOpsWorkflow({
                         <div className="flex flex-wrap items-center gap-2">
                           <input
                             className={`${inputCls} flex-1`}
-                            placeholder="Onay notu veya 08. adıma iade gerekçesi…"
-                            value={s09Form.reason}
-                            onChange={(e) => setS09Form({ ...s09Form, reason: e.target.value })}
+                            placeholder="Onay notu veya 07. adıma iade gerekçesi…"
+                            value={s08Form.reason}
+                            onChange={(e) => setS08Form({ ...s08Form, reason: e.target.value })}
                           />
                           <button
                             type="button"
-                            disabled={isBusy || s09Form.reason.trim().length < 3}
+                            disabled={isBusy || s08Form.reason.trim().length < 3}
                             className={dangerCls}
                             onClick={() =>
                               runAction(
-                                's09-return',
-                                () => client.submitSalesOpsStep(sample.id, '09', {
+                                's08-return',
+                                () => client.submitSalesOpsStep(sample.id, '08', {
                                   revision: state.revision,
                                   decision: 'RETURN',
-                                  reason: s09Form.reason,
+                                  reason: s08Form.reason,
                                 }),
-                                'Sevkiyat dosyası 08. adıma iade edildi.',
+                                'Sevkiyat dosyası 07. adıma iade edildi.',
                               )
                             }
                           >
@@ -1354,36 +1359,51 @@ export default function SalesOpsWorkflow({
                           </button>
                         </div>
                       )}
+                    </div>
+                  )}
 
-                      {step.done && (
-                        <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 space-y-1.5">
-                          <p className="text-[11px] font-semibold text-slate-700">Edirne Fiziksel Teslim Kaydı (GLP Numune Kabul)</p>
-                          {step.data?.edirne_receipt ? (
-                            <p className="text-[11px] text-emerald-800">Teslim alındı · {fmtAudit(step.data.edirne_receipt)}</p>
-                          ) : step.can_record_edirne_receipt ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input type="date" className={`${inputCls} max-w-[180px]`} value={s09Form.edirne_receipt_date}
-                                onChange={(e) => setS09Form({ ...s09Form, edirne_receipt_date: e.target.value })} />
-                              <button type="button" disabled={isBusy} className={btnCls}
-                                onClick={() =>
-                                  runAction(
-                                    's09-edirne',
-                                    () => client.submitSalesOpsStep(sample.id, '09', {
-                                      revision: state.revision,
-                                      approval_slot: 'edirne_receipt',
-                                      edirne_receipt_date: s09Form.edirne_receipt_date || null,
-                                    }),
-                                    'Edirne fiziksel teslim tarihi kaydedildi.',
-                                  )
-                                }>
-                                Edirne’de Teslim Aldım
-                              </button>
-                            </div>
-                          ) : (
-                            <p className="text-[11px] text-slate-500">Henüz Edirne teslim kaydı girilmedi.</p>
-                          )}
+                  {/* ==================== STEP 09 (CARGO PHOTO & EDIRNE RECEIPT) ==================== */}
+                  {step.key === '09' && !step.locked && (
+                    <div className="space-y-3">
+                      {renderUploadSlot('09', 'shipment_photo', 'Kargo Fotoğrafı *', step.can_act)}
+                      {step.can_act && files.shipment_photo && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input className={`${inputCls} flex-1`} placeholder="Kargo takip / paket notu (opsiyonel)"
+                            value={s09Form.cargo_note} onChange={(e) => setS09Form({ ...s09Form, cargo_note: e.target.value })} />
+                          <button type="button" disabled={isBusy} className={btnCls}
+                            onClick={() => runAction('s09-note', () => client.submitSalesOpsStep(sample.id, '09', { revision: state.revision, cargo_note: s09Form.cargo_note }), '09. adım kargo notu kaydedildi.')}>
+                            Notu Kaydet
+                          </button>
                         </div>
                       )}
+
+                      <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 space-y-1.5">
+                        <p className="text-[11px] font-semibold text-slate-700">Edirne Fiziksel Teslim Kaydı (GLP Numune Kabul)</p>
+                        {step.data?.edirne_receipt ? (
+                          <p className="text-[11px] text-emerald-800">Teslim alındı · {fmtAudit(step.data.edirne_receipt)}</p>
+                        ) : step.can_record_edirne_receipt ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input type="date" className={`${inputCls} max-w-[180px]`} value={s09Form.edirne_receipt_date}
+                              onChange={(e) => setS09Form({ ...s09Form, edirne_receipt_date: e.target.value })} />
+                            <button type="button" disabled={isBusy} className={btnCls}
+                              onClick={() =>
+                                runAction(
+                                  's09-edirne',
+                                  () => client.submitSalesOpsStep(sample.id, '09', {
+                                    revision: state.revision,
+                                    approval_slot: 'edirne_receipt',
+                                    edirne_receipt_date: s09Form.edirne_receipt_date || null,
+                                  }),
+                                  'Edirne fiziksel teslim tarihi kaydedildi.',
+                                )
+                              }>
+                              Edirne’de Teslim Aldım
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-500">Henüz Edirne teslim kaydı girilmedi.</p>
+                        )}
+                      </div>
                     </div>
                   )}
 
