@@ -408,7 +408,7 @@ test('SampleTracking empty state displays zero counts and allocates the request 
   }
 });
 
-test('the tracking list filters and sorts by the request opening date', async () => {
+test('the tracking list sorts by the request opening date without opening date range inputs', async () => {
   const rows = [
     { id: 1, request_code: 'REQ-OLD', created_on: '2026-12-09' },
     { id: 2, request_code: 'REQ-NEW', created_on: '2026-12-14' },
@@ -422,6 +422,7 @@ test('the tracking list filters and sorts by the request opening date', async ()
   await act(async () => { view = create(React.createElement(SampleTracking)); });
   try {
     const visibleRows = () => view.root.findAllByType('tr').filter((row) => row.props.onClick).map(text);
+    assert.equal(view.root.findAllByProps({ type: 'date' }).length, 0);
     const sort = view.root.findAllByType('select').find((input) => input.props.children
       .some((child) => child.props.value === 'newest'));
     await act(async () => sort.props.onChange({ target: { value: 'newest' } }));
@@ -429,10 +430,6 @@ test('the tracking list filters and sorts by the request opening date', async ()
     assert.match(visibleRows()[2], /REQ-UNDATED/);
     await act(async () => sort.props.onChange({ target: { value: 'oldest' } }));
     assert.match(visibleRows()[0], /REQ-OLD.*09\.12\.2026/);
-    const from = view.root.findAllByProps({ type: 'date' })[0];
-    await act(async () => from.props.onChange({ target: { value: '2026-12-12' } }));
-    assert.equal(visibleRows().length, 1);
-    assert.match(visibleRows()[0], /REQ-NEW/);
   } finally {
     view.unmount();
   }

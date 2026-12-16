@@ -573,8 +573,6 @@ export default function SampleTracking() {
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState({});
   const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' });
-  const [openedFrom, setOpenedFrom] = useState('');
-  const [openedTo, setOpenedTo] = useState('');
   const [openedSort, setOpenedSort] = useState('');
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
@@ -617,13 +615,7 @@ export default function SampleTracking() {
 
   /* ---------------- Liste hesapları ---------------- */
   const allItems = data?.items;
-  const items = useMemo(() => {
-    const rows = allItems || [];
-    if (!openedFrom && !openedTo) return rows;
-    return rows.filter((row) => row.created_on
-      && (!openedFrom || row.created_on >= openedFrom)
-      && (!openedTo || row.created_on <= openedTo));
-  }, [allItems, openedFrom, openedTo]);
+  const items = useMemo(() => allItems || [], [allItems]);
   const summary = data?.summary;
 
   const matchesSubPhase = (i, subPhase) => {
@@ -1496,22 +1488,6 @@ export default function SampleTracking() {
           placeholder="GLP no, test adı, numune veya sponsor ara…"
           className="w-72 border border-slate-300 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
         />
-        <select
-          aria-label={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
-          data-testid="sales-manager-filter"
-          value={filter.sales}
-          onChange={(e) => setFilter({ ...filter, sales: e.target.value })}
-          className="border border-slate-300 bg-white rounded px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-600"
-        >
-          {[
-            { key: 'ALL', label: t('Tüm Satış Sorumluları', 'All Sales Managers'), count: salesUniverse.length },
-            ...salesManagerOptions,
-          ].map((opt) => (
-            <option key={opt.key} value={opt.key}>
-              {opt.label} ({opt.count})
-            </option>
-          ))}
-        </select>
         <div className="inline-flex items-center border border-slate-200 bg-white rounded p-0.5 text-xs">
           {[
             { key: 'ALL', label: 'Tümü', n: typeUniverse.length },
@@ -1637,16 +1613,6 @@ export default function SampleTracking() {
 
       <div className="mb-3 flex flex-wrap items-end gap-3 text-xs">
         <label className="space-y-1">
-          <span>{t('Açılış tarihi başlangıç', 'Opened from')}</span>
-          <input type="date" className={inputCls} value={openedFrom} max={openedTo || undefined}
-            onChange={(event) => setOpenedFrom(event.target.value)} />
-        </label>
-        <label className="space-y-1">
-          <span>{t('Açılış tarihi bitiş', 'Opened through')}</span>
-          <input type="date" className={inputCls} value={openedTo} min={openedFrom || undefined}
-            onChange={(event) => setOpenedTo(event.target.value)} />
-        </label>
-        <label className="space-y-1">
           <span>{t('Sıralama', 'Sort by')}</span>
           <select className={inputCls} value={openedSort} onChange={(event) => setOpenedSort(event.target.value)}>
             <option value="">{t('Varsayılan sıra', 'Default order')}</option>
@@ -1654,9 +1620,25 @@ export default function SampleTracking() {
             <option value="oldest">{t('Açılış tarihi · Eskiden yeniye', 'Opened · Oldest first')}</option>
           </select>
         </label>
-        {(openedFrom || openedTo) && <LinkBtn onClick={() => { setOpenedFrom(''); setOpenedTo(''); }}>
-          {t('Tarih filtresini temizle', 'Clear date filter')}
-        </LinkBtn>}
+        <label className="space-y-1">
+          <span>{t('Satış Sorumlusu', 'Sales Manager')}</span>
+          <select
+            aria-label={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
+            data-testid="sales-manager-filter"
+            className={inputCls}
+            value={filter.sales}
+            onChange={(e) => setFilter({ ...filter, sales: e.target.value })}
+          >
+            {[
+              { key: 'ALL', label: t('Tüm Satış Sorumluları', 'All Sales Managers'), count: salesUniverse.length },
+              ...salesManagerOptions,
+            ].map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label} ({opt.count})
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {/* Tablo */}
