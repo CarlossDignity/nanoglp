@@ -590,18 +590,26 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
     const newBtn = view.root.findAllByType('button').find((b) => text(b).includes('Yeni Kayıt'));
     await act(async () => newBtn.props.onClick());
 
-    // Non-OCR quote/approval/photo uploader must be visible inside Yeni Kayıt before saving
+    // Non-OCR quote and customer approval must be two separate upload buttons inside Yeni Kayıt
     assert.ok(text(view.root).includes('Teklif PDF’i ve Müşteri Onay Beyanını Yükleyin'));
-    assert.ok(text(view.root).includes('OCR çalıştırılmaz'));
-    const fileInput = view.root.findAllByType('input').find((inp) => inp.props.type === 'file');
-    assert.ok(fileInput, 'Expected file input inside Yeni Kayıt drawer');
+    const quoteInput = view.root.findByProps({ 'data-testid': 'draft-upload-quote_pdf' });
+    const approvalInput = view.root.findByProps({ 'data-testid': 'draft-upload-customer_approval' });
+    assert.ok(quoteInput, 'Expected separate quote_pdf file input inside Yeni Kayıt drawer');
+    assert.ok(approvalInput, 'Expected separate customer_approval file input inside Yeni Kayıt drawer');
 
-    // Selecting a PDF stages it with runOcr: false & docRole: 'quote_pdf' (no OCR autofill)
+    // Selecting quote PDF stages with runOcr: false & docRole: 'quote_pdf'
     await act(async () => {
-      await fileInput.props.onChange({ target: { files: [{ name: 'Teklif_2026.pdf' }], value: '' } });
+      await quoteInput.props.onChange({ target: { files: [{ name: 'Teklif_2026.pdf' }], value: '' } });
     });
     assert.equal(draftUploads.length, 1);
     assert.deepEqual(draftUploads[0][2], { runOcr: false, docRole: 'quote_pdf' });
+
+    // Selecting customer approval stages separately with runOcr: false & docRole: 'customer_approval'
+    await act(async () => {
+      await approvalInput.props.onChange({ target: { files: [{ name: 'Onay_Mail.png' }], value: '' } });
+    });
+    assert.equal(draftUploads.length, 2);
+    assert.deepEqual(draftUploads[1][2], { runOcr: false, docRole: 'customer_approval' });
 
     // User fills fields manually (no OCR prefill in Step 01)
     const labelInput = (labelText) => {

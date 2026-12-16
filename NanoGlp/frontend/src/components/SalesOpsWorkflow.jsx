@@ -413,9 +413,6 @@ export default function SalesOpsWorkflow({
               </>
             )}
           </div>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            Bir önceki adım tamamlanmadan sonraki adıma geçilemez. Her adım yalnız yetkili rol (veya Sistem Yöneticisi) tarafından yürütülür.
-          </p>
         </div>
 
         {state.can_early_cancel && (
@@ -546,9 +543,6 @@ export default function SalesOpsWorkflow({
                         </span>
                       )}
                     </div>
-                    {step.locked && step.lock_reason && (
-                      <p className="text-[11px] text-slate-500 mt-0.5">{step.lock_reason}</p>
-                    )}
                     {step.done && step.data?.completed && (
                       <p className="text-[11px] text-emerald-800 mt-0.5">Tamamlandı · {fmtAudit(step.data.completed)}</p>
                     )}
@@ -559,8 +553,6 @@ export default function SalesOpsWorkflow({
 
               {isOpen && (
                 <div className="border-t border-slate-200/80 px-3.5 py-3 space-y-3 text-xs">
-                  <p className="text-[11px] text-slate-500">{step.desc}</p>
-
                   {step.locked && (
                     <div className="rounded border border-slate-200 bg-slate-100/80 px-3 py-2 text-[11px] text-slate-600 flex items-center gap-2">
                       <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -684,7 +676,7 @@ export default function SalesOpsWorkflow({
                       </div>
 
                       <div className="space-y-2">
-                        <p className="text-[11px] font-semibold text-slate-600">Teklif ve Müşteri Onay Beyanı (OCR çalıştırılmaz, belge olarak saklanır)</p>
+                        <p className="text-[11px] font-semibold text-slate-600">Teklif ve Müşteri Onay Beyanı</p>
                         {renderUploadSlot('01', 'quote_pdf', 'Teklif PDF’i *', step.can_act)}
                         {renderUploadSlot('01', 'customer_approval', 'Müşteri Onay Beyanı (Sözleşme / Mail Görüntüsü) *', step.can_act)}
                       </div>

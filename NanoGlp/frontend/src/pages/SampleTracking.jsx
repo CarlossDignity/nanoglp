@@ -169,10 +169,6 @@ function RequestCodeEditor({ sample, t, onSaved }) {
           {t('Talep kodunu kaydet', 'Save request code')}
         </button>
       </form>
-      <p className="mt-2 text-xs text-slate-500">
-        {t('Yalnızca listede görüntüleme ve filtreleme içindir; resmî çalışma kodunu ve belge çıktılarını değiştirmez.',
-          'Used only for list display and filtering; does not change the official study code or document outputs.')}
-      </p>
       {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
     </Section>
   );
@@ -245,13 +241,120 @@ function DocUpload({
 }) {
   const { t } = usePreferences();
   const inputRef = useRef(null);
+  const quoteInputRef = useRef(null);
+  const approvalInputRef = useRef(null);
   const [drag, setDrag] = useState(false);
-  const pick = (list) => {
+  const pick = (list, roleOverride = null) => {
     const files = Array.from(list || []);
-    if (files.length) onFiles(files);
+    if (files.length) onFiles(files, roleOverride);
   };
+
+  if (draftMode) {
+    const allDocs = draftResult?.documents || [];
+    const draftSlots = [
+      {
+        role: 'quote_pdf',
+        label: t('Teklif Formu / PDF’i', 'Quotation Form / PDF'),
+        ref: quoteInputRef,
+      },
+      {
+        role: 'customer_approval',
+        label: t('Müşteri Onay Beyanı (Sözleşme / Mail Görüntüsü)', 'Customer Approval (Contract / Email Screenshot)'),
+        ref: approvalInputRef,
+      },
+    ];
+    return (
+      <div className="mb-4 space-y-2" data-testid="new-record-quote-upload">
+        <p className="text-xs font-medium text-slate-900">
+          {t('Teklif PDF’i ve Müşteri Onay Beyanını Yükleyin', 'Upload Quotation PDF and Customer Approval')}
+        </p>
+        {draftSlots.map((slot) => {
+          const slotDocs = allDocs.filter((d) => d.doc_role === slot.role || (!d.doc_role && slot.role === 'quote_pdf'));
+          const latestOk = [...slotDocs].reverse().find((d) => d.ok);
+          const hasPreview = Boolean(latestOk && onPreviewDraftFile && draftPreviews?.[latestOk.file_id]);
+          return (
+            <div
+              key={slot.role}
+              data-testid={`draft-slot-${slot.role}`}
+              className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2.5 space-y-1.5"
+            >
+              <input
+                ref={slot.ref}
+                type="file"
+                multiple
+                data-testid={`draft-upload-${slot.role}`}
+                aria-label={slot.label}
+                accept=".pdf,.png,.jpg,.jpeg,.xlsx,.txt,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  pick(e.target.files, slot.role);
+                  e.target.value = '';
+                }}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-xs font-medium text-slate-800">{slot.label}</div>
+                  {slotDocs.length === 0 ? (
+                    <span className="block text-[11px] text-slate-400">{t('Yüklenmedi', 'Not uploaded')}</span>
+                  ) : (
+                    <div className="space-y-1">
+                      {slotDocs.map((d) => (
+                        <div key={`${d.filename}-${d.file_id}`} className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${d.ok ? 'bg-emerald-500' : 'bg-red-500'}`} />
+                          <span className="font-mono text-slate-900 break-all">{d.filename}</span>
+                          {!d.ok && d.error && <span className="text-red-700">{d.error}</span>}
+                          {onRemoveDraftFile && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onRemoveDraftFile(d.file_id)}
+                              className="text-[11px] text-slate-500 hover:text-red-700 disabled:opacity-40"
+                            >
+                              {t('Kaldır', 'Remove')}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid={latestOk ? `draft-doc-preview-${latestOk.file_id}` : `draft-slot-preview-${slot.role}`}
+                    disabled={busy || !hasPreview}
+                    title={hasPreview ? `${slot.label} önizle` : 'Önizlemek için önce dosya yükleyin'}
+                    onClick={() => latestOk && onPreviewDraftFile && onPreviewDraftFile(latestOk.file_id, slot.label)}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                      hasPreview
+                        ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                        : 'border-slate-200 bg-white text-slate-500'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{t('Önizle', 'Preview')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`draft-select-btn-${slot.role}`}
+                    disabled={busy}
+                    onClick={() => slot.ref.current?.click()}
+                    className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 rounded px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap"
+                  >
+                    {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5 text-slate-500" />}
+                    <span>{latestOk ? t('Yeni Sürüm', 'Replace') : t('Dosya Seç', 'Choose File')}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
-    <div className={compact || draftMode ? 'mb-4' : 'px-6 py-4 border-b border-slate-200 bg-slate-50/60'} data-testid={draftMode ? 'new-record-quote-upload' : 'sample-doc-upload'}>
+    <div className={compact ? 'mb-4' : 'px-6 py-4 border-b border-slate-200 bg-slate-50/60'} data-testid="sample-doc-upload">
       <input
         ref={inputRef}
         type="file"
@@ -1132,7 +1235,8 @@ export default function SampleTracking() {
     return { nextForm, conflicts };
   };
 
-  const handleDraftDocFiles = async (files) => {
+  const handleDraftDocFiles = async (files, roleOverride = null) => {
+    const targetRole = roleOverride || draftDocRole;
     const bad = files.filter((f) => !DOC_ACCEPT.includes((f.name.split('.').pop() || '').toLowerCase()));
     if (bad.length) {
       setDrawerError(`Desteklenmeyen dosya türü: ${bad.map((b) => b.name).join(', ')} (PDF, PNG, JPG, XLSX, TXT, CSV).`);
@@ -1144,7 +1248,7 @@ export default function SampleTracking() {
       const prevIds = new Set((draftDocResult?.documents || []).map((d) => d.file_id));
       const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken, {
         runOcr: false,
-        docRole: draftDocRole,
+        docRole: targetRole,
       });
       const dataOut = res.data || {};
       setDraftDocToken(dataOut.draft_token || null);
@@ -2295,7 +2399,6 @@ export default function SampleTracking() {
                   {drawerId === 'new' && (
                   <Section
                     title={t('01) Yeni Talep — Teklif ve Müşteri Onayı', '01) New Request — Quotation and Customer Approval')}
-                    hint={t('Teklif PDF’i ve müşteri onay beyanı OCR çalıştırılmadan eklenir; numune fotoğrafları numune İstanbul’a ulaştıktan sonra 04. adımda yüklenir.', 'Quotation PDF and customer approval are stored without OCR; sample photos are uploaded in Step 04 after Istanbul arrival.')}
                     actions={
                       <LinkBtn strong onClick={saveEdit} disabled={saving || docBusy}>
                         {docBusy ? 'Dosyalar ekleniyor…' : saving ? 'Kaydediliyor…' : 'Kaydet'}
@@ -2549,9 +2652,6 @@ export default function SampleTracking() {
                           <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
                             {t('Laboratuvar Teknik Kabul, Planlama ve Raporlama', 'Laboratory Acceptance, Planning and Reporting')}
                           </h4>
-                          <span className="text-[11px] text-slate-500">
-                            {t('Adım 11–13 · Çalışma takvimi ve rapor üretimine doğrudan bağlı alanlar')}
-                          </span>
                         </div>
                         <ol className="space-y-2.5">
                           {/* 11) TRM Teknik Kabul, Ekstraksiyon & Hayvan/Sarf */}

@@ -181,9 +181,12 @@ test('right drawer orders Rev.01 workflow primary, legacy lab sections collapsib
     assert.ok(text(bottomBox).includes('Talep kodunu kaydet'));
     assert.ok(text(bottomBox).includes('Çalışma kodunu kaydet'));
 
-    // Locked step 03 displays locked status, lock reason, and NO editable inputs
+    // Locked step 03 hides cluttered lock text when collapsed, and shows lock banner with NO editable inputs when expanded
     const step03 = view.root.findByProps({ 'data-testid': 'sales-ops-step-03' });
     assert.equal(step03.props['data-step-status'], 'locked');
+    assert.equal(text(step03).includes('Önce 02. adım tamamlanmalıdır.'), false);
+    const step03Toggle = step03.findAllByType('button')[0];
+    await act(async () => step03Toggle.props.onClick());
     assert.ok(text(step03).includes('Önce 02. adım tamamlanmalıdır.'));
     assert.equal(step03.findAllByType('input').length, 0);
   } finally {
