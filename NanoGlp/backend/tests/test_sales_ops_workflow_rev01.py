@@ -741,10 +741,57 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
 
         # C1: After Step 09 completes, 08A cancel, 09 RETURN, 01 edit, 06 regenerate, and 07 re-upload MUST ALL FAIL 409!
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08A", headers=_auth(self.support), json={"revision": rev, "cancelled": True, "cancel_reason": "Geç iptal"}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/cancel", headers=_auth(self.sales), json={"revision": rev, "cancel_reason": "Onay sonrası iptal"}).status_code, 409)
+        self.assertFalse(self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.sales)).json()["can_early_cancel"])
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "decision": "RETURN", "reason": "Onay sonrası iade"}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/01", headers=_auth(self.sales), json={"revision": rev, "sponsor_name": "Değişmiş"}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/06/generate-agreement", headers=_auth(self.support), json={"revision": rev, "fields": defs}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07/files/signed_agreement", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("hack.pdf", io.BytesIO(_make_pdf("H")), "application/pdf")}).status_code, 409)
+
+    def test_06_sales_role_can_early_cancel_while_unrelated_roles_remain_forbidden(self):
+        created = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Satış İptal Firma",
+                "billing_company": "Satış İptal Firma",
+                "requested_analysis": "Akut Sistemik Toksisite — ISO 10993-11",
+                "test_item_name": "İptal Test Ürün",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        sid = created.json()["id"]
+
+        # SALES, SALES_SUPPORT, SYSADMIN see can_early_cancel=True
+        for allowed in (self.sales, self.support, self.admin):
+            st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(allowed)).json()
+            self.assertTrue(st["can_early_cancel"], f"{allowed.username} should see can_early_cancel=True")
+
+        # Unrelated roles see can_early_cancel=False and receive 403 on POST /sales-ops/cancel
+        for forbidden in (self.tby, self.lab_mgr, self.trm, self.sd, self.qa):
+            st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(forbidden)).json()
+            self.assertFalse(st["can_early_cancel"], f"{forbidden.username} must NOT see can_early_cancel=True")
+            res = self.client.post(
+                f"/api/v1/samples/{sid}/sales-ops/cancel",
+                headers=_auth(forbidden),
+                json={"revision": st["revision"], "cancel_reason": "Yetkisiz iptal denemesi"},
+            )
+            self.assertEqual(res.status_code, 403, f"{forbidden.username} must get 403 on cancel, got {res.status_code}: {res.text}")
+
+        # SALES successfully cancels the study with reason
+        st_sales = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sales)).json()
+        cancel_res = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/cancel",
+            headers=_auth(self.sales),
+            json={"revision": st_sales["revision"], "cancel_reason": "Müşteri teklifi iptal etti"},
+        )
+        self.assertEqual(cancel_res.status_code, 200, cancel_res.text)
+        body = cancel_res.json()
+        self.assertEqual(body["overall_status"], "CANCELLED")
+        self.assertEqual(body["sample_snapshot"]["stored_status"], "CANCELLED")
+        self.assertEqual(body["cancelled"]["actor_username"], self.sales.username)
+        self.assertFalse(body["can_early_cancel"])
 
 
 if __name__ == "__main__":

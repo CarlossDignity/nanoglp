@@ -588,7 +588,7 @@ def public_state(
         (not cancelled)
         and (not has_09_activity)
         and (not is_child)
-        and bool(flags["sales_support"] or flags["admin"])
+        and bool(flags["sales"] or flags["sales_support"] or flags["admin"])
     )
 
     return {
@@ -1170,7 +1170,11 @@ def early_cancel(
     if sample.parent_sample_id:
         raise HTTPException(409, "İptal işlemi ana numune kaydı üzerinden yapılır.")
     flags = role_flags(user, sample_permissions)
-    _assert_role(flags, "sales_support", "Satış Destek Personeli")
+    if not (flags["sales"] or flags["sales_support"] or flags["admin"]):
+        raise HTTPException(
+            403,
+            "Bu işlem için 'Satış Sorumlusu', 'Satış Destek Personeli' veya Sistem Yöneticisi yetkisi gereklidir.",
+        )
 
     row = db.get(SampleShipment, sample.id)
     _assert_revision(row, payload.revision)

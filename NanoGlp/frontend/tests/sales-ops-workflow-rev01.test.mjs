@@ -25,7 +25,7 @@ const apiNames = [
   'deleteDraftSampleDocument', 'discardDraftSampleDocuments', 'downloadTiisTestSource',
   'reviewTiisTestMark', 'getFm092', 'saveFm092Digital', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image',
   'getSampleSalesOps', 'submitSalesOpsStep', 'uploadSalesOpsFile',
-  'getSalesOpsFile', 'generateSalesOpsAgreement', 'cancelSalesOps',
+  'getSalesOpsFile', 'getShipmentCustomerDocument', 'generateSalesOpsAgreement', 'cancelSalesOps',
 ];
 
 await build({
@@ -302,5 +302,78 @@ test('Step 10 invoice reminder banner renders when within 7 days of analysis end
     assert.ok(text(banner).includes('Bitişe 4 gün — Fatura yüklenmeli'));
   } finally {
     view.unmount();
+  }
+});
+
+test('Step 01 upload slots show explicit Preview buttons and open modal PDF iframe viewer', async () => {
+  const sample = {
+    id: 80,
+    study_code: 'TLP2026-080',
+    request_code: 'TLP2026-080',
+    study_code_pending: true,
+    glp_type: 'GLP',
+    status: 'EXPECTED',
+    sponsor_name: 'Önizleme Medikal',
+    dates: {},
+    progress: 0,
+    workflow: [],
+    contacts: [],
+    related: [],
+    sample_permissions: { can_edit_request_code: false, can_assign_study_code: false },
+  };
+  const fetchedFiles = [];
+  const origCreateObj = URL.createObjectURL;
+  const origRevokeObj = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:mock-teklif-pdf';
+  URL.revokeObjectURL = () => {};
+
+  const revState = makeRev01State({ currentStep: '01', canAct02: false });
+  revState.steps[0].can_act = true;
+  revState.steps[0].done = false;
+  revState.steps[0].status = 'active';
+  revState.files = { quote_pdf: { filename: 'Teklif_2026_080.pdf', uploaded_at: '2026-12-10' } };
+
+  globalThis.rev01Fixture = {
+    auth: { allowedMenus: ['samples'] },
+    request: async (name, args) => {
+      if (name === 'getSamples') return { data: { items: [sample], permissions: { can_view_sales: true, can_view_trm: true, can_view_planning: true } } };
+      if (name === 'getSample') return { data: sample };
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleSalesOps') return { data: revState };
+      if (name === 'getSalesOpsFile') {
+        fetchedFiles.push(args);
+        return { data: new Blob(['%PDF-1.4'], { type: 'application/pdf' }) };
+      }
+      return { data: {} };
+    },
+  };
+  let view;
+  await act(async () => { view = create(React.createElement(SampleTracking)); });
+  try {
+    const row = view.root.findAllByType('tr').find((tr) => tr.props.onClick);
+    await act(async () => row.props.onClick());
+
+    const quotePreviewBtn = view.root.findByProps({ 'data-testid': 'sales-ops-preview-quote_pdf' });
+    const approvalPreviewBtn = view.root.findByProps({ 'data-testid': 'sales-ops-preview-customer_approval' });
+    assert.equal(quotePreviewBtn.props.disabled, false, 'Uploaded quote_pdf must enable Preview button');
+    assert.equal(approvalPreviewBtn.props.disabled, true, 'Missing customer_approval must disable Preview button');
+    assert.ok(text(quotePreviewBtn).includes('Önizle'));
+    assert.ok(text(approvalPreviewBtn).includes('Önizle'));
+
+    await act(async () => quotePreviewBtn.props.onClick());
+    assert.deepEqual(fetchedFiles, [[80, 'quote_pdf', 0]]);
+
+    const modal = view.root.findByProps({ 'data-testid': 'sales-ops-file-preview-modal' });
+    const iframe = modal.findByType('iframe');
+    assert.equal(iframe.props.src, 'blob:mock-teklif-pdf');
+    assert.ok(text(modal).includes('Teklif_2026_080.pdf'));
+
+    const closeBtn = modal.findByProps({ 'data-testid': 'sales-ops-preview-close' });
+    await act(async () => closeBtn.props.onClick());
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'sales-ops-file-preview-modal' }).length, 0);
+  } finally {
+    view.unmount();
+    URL.createObjectURL = origCreateObj;
+    URL.revokeObjectURL = origRevokeObj;
   }
 });

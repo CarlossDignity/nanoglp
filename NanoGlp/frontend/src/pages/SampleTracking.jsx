@@ -3,7 +3,7 @@ import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Calendar, Check, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, X } from 'lucide-react';
+import { Calendar, Check, Eye, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -240,6 +240,8 @@ function DocUpload({
   onApplyDraftConflict = null,
   draftDocRole = 'quote_pdf',
   onDraftDocRoleChange = null,
+  draftPreviews = {},
+  onPreviewDraftFile = null,
 }) {
   const { t } = usePreferences();
   const inputRef = useRef(null);
@@ -324,16 +326,30 @@ function DocUpload({
                 <span className="font-mono text-slate-900">{d.filename}</span>
                 {d.ok ? <span className="text-slate-500">{d.category_label || 'GLP belgesi'}</span> : <span className="text-red-700">{d.error}</span>}
               </div>
-              {onRemoveDraftFile && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onRemoveDraftFile(d.file_id)}
-                  className="text-[11px] text-slate-500 hover:text-red-700 disabled:opacity-40"
-                >
-                  {t('Kaldır', 'Remove')}
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {onPreviewDraftFile && draftPreviews?.[d.file_id] && (
+                  <button
+                    type="button"
+                    data-testid={`draft-doc-preview-${d.file_id}`}
+                    disabled={busy}
+                    onClick={() => onPreviewDraftFile(d.file_id, d.category_label || d.filename)}
+                    className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>{t('Önizle', 'Preview')}</span>
+                  </button>
+                )}
+                {onRemoveDraftFile && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onRemoveDraftFile(d.file_id)}
+                    className="text-[11px] text-slate-500 hover:text-red-700 disabled:opacity-40"
+                  >
+                    {t('Kaldır', 'Remove')}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
           {draftResult.extracted_fields?.length > 0 && (
@@ -592,6 +608,26 @@ export default function SampleTracking() {
   const [draftDocResult, setDraftDocResult] = useState(null);
   const [draftDocConflicts, setDraftDocConflicts] = useState([]);
   const [draftDocRole, setDraftDocRole] = useState('quote_pdf');
+  const [draftDocPreviews, setDraftDocPreviews] = useState({});
+  const [draftPreviewModal, setDraftPreviewModal] = useState(null);
+  const draftDocPreviewsRef = useRef({});
+  draftDocPreviewsRef.current = draftDocPreviews;
+
+  const clearDraftPreviews = useCallback(() => {
+    const cur = draftDocPreviewsRef.current || {};
+    Object.values(cur).forEach((entry) => {
+      if (entry?.url) URL.revokeObjectURL(entry.url);
+    });
+    setDraftDocPreviews({});
+    setDraftPreviewModal(null);
+  }, []);
+
+  useEffect(() => () => {
+    const cur = draftDocPreviewsRef.current || {};
+    Object.values(cur).forEach((entry) => {
+      if (entry?.url) URL.revokeObjectURL(entry.url);
+    });
+  }, []);
 
   const perms = data?.permissions || {};
 
@@ -827,6 +863,7 @@ export default function SampleTracking() {
     setDraftDocToken(null);
     setDraftDocResult(null);
     setDraftDocConflicts([]);
+    clearDraftPreviews();
   };
 
   const openDrawer = async (id) => {
@@ -1029,6 +1066,7 @@ export default function SampleTracking() {
         setDraftDocToken(null);
         setDraftDocResult(null);
         setDraftDocConflicts([]);
+        clearDraftPreviews();
         setDocResult(attachRes);
         setDocList(attachRes?.documents || []);
         const attachedCount = attachRes?.documents?.length || 0;
@@ -1103,6 +1141,7 @@ export default function SampleTracking() {
     setDocBusy(true);
     setDrawerError(null);
     try {
+      const prevIds = new Set((draftDocResult?.documents || []).map((d) => d.file_id));
       const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken, {
         runOcr: false,
         docRole: draftDocRole,
@@ -1111,6 +1150,28 @@ export default function SampleTracking() {
       setDraftDocToken(dataOut.draft_token || null);
       setDraftDocResult(dataOut);
       setDraftDocConflicts([]);
+      const addedDocs = (dataOut.documents || []).filter((d) => d.file_id && !prevIds.has(d.file_id));
+      if (addedDocs.length > 0 && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined') {
+        const nextEntries = {};
+        addedDocs.forEach((doc, idx) => {
+          const pickedFile = files[idx];
+          if (!(pickedFile instanceof Blob)) return;
+          try {
+            const ext = String(pickedFile.name || doc.filename || '').split('.').pop()?.toLowerCase() || '';
+            const mime = pickedFile.type || (ext === 'pdf' ? 'application/pdf' : ['png', 'jpg', 'jpeg', 'webp'].includes(ext) ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : '');
+            nextEntries[doc.file_id] = {
+              url: URL.createObjectURL(pickedFile),
+              filename: doc.filename || pickedFile.name,
+              type: mime,
+            };
+          } catch {
+            // ignore non-blob test doubles
+          }
+        });
+        if (Object.keys(nextEntries).length > 0) {
+          setDraftDocPreviews((prev) => ({ ...prev, ...nextEntries }));
+        }
+      }
       setNotice(
         `Yeni kayıt belgeleri eklendi (OCR çalıştırılmadı): ${dataOut.ok_count || 0} dosya hazır` +
           (dataOut.failed_count ? `, ${dataOut.failed_count} dosya eklenemedi.` : '. Kaydet’e bastığınızda 01. adıma bağlanır.')
@@ -1131,6 +1192,14 @@ export default function SampleTracking() {
       const dataOut = res.data || {};
       setDraftDocToken(dataOut.draft_token || null);
       setDraftDocResult(dataOut.documents?.length ? dataOut : null);
+      setDraftDocPreviews((prev) => {
+        const entry = prev[fileId];
+        if (entry?.url) URL.revokeObjectURL(entry.url);
+        const next = { ...prev };
+        delete next[fileId];
+        return next;
+      });
+      setDraftPreviewModal((cur) => (cur?.fileId === fileId ? null : cur));
       if (!dataOut.documents?.length) {
         setDraftDocConflicts([]);
       }
@@ -2244,6 +2313,11 @@ export default function SampleTracking() {
                         onApplyDraftConflict={applyDraftConflict}
                         draftDocRole={draftDocRole}
                         onDraftDocRoleChange={setDraftDocRole}
+                        draftPreviews={draftDocPreviews}
+                        onPreviewDraftFile={(fileId, label) => {
+                          const entry = draftDocPreviews[fileId];
+                          if (entry) setDraftPreviewModal({ ...entry, fileId, label });
+                        }}
                       />
                     )}
                     <div className="grid grid-cols-2 gap-3">
@@ -3254,6 +3328,73 @@ export default function SampleTracking() {
             </div>
           </aside>
         </>
+      )}
+
+      {draftPreviewModal && (
+        <div
+          data-testid="draft-file-preview-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          onClick={() => setDraftPreviewModal(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">{draftPreviewModal.label}</p>
+                <p className="text-[11px] font-mono text-slate-500 truncate">{draftPreviewModal.filename}</p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {(draftPreviewModal.type === 'application/pdf' || draftPreviewModal.type.startsWith('image/')) && (
+                  <a
+                    className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    href={draftPreviewModal.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Yeni Sekmede Aç
+                  </a>
+                )}
+                <a
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  href={draftPreviewModal.url}
+                  download={draftPreviewModal.filename}
+                >
+                  <FileDown className="w-3.5 h-3.5" /> İndir
+                </a>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  onClick={() => setDraftPreviewModal(null)}
+                >
+                  <X className="w-3.5 h-3.5" /> Kapat
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100/70 p-4">
+              {draftPreviewModal.type.startsWith('image/') ? (
+                <img
+                  src={draftPreviewModal.url}
+                  alt={draftPreviewModal.label}
+                  className="mx-auto max-h-[75vh] max-w-full object-contain rounded border border-slate-200 bg-white"
+                />
+              ) : draftPreviewModal.type === 'application/pdf' || /\.pdf$/i.test(draftPreviewModal.filename || '') ? (
+                <iframe
+                  src={draftPreviewModal.url}
+                  title={draftPreviewModal.filename}
+                  className="h-[75vh] w-full rounded border border-slate-200 bg-white"
+                />
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-white p-6 text-center space-y-2">
+                  <p className="text-xs text-slate-700">
+                    Bu dosya türü tarayıcı içinde doğrudan önizlenemiyor; indirerek görüntüleyebilirsiniz.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {deletingRow && (

@@ -5,11 +5,13 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Eye,
   FileDown,
   FileText,
   Loader2,
   Lock,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import * as api from '../services/api';
 
@@ -183,6 +185,15 @@ export default function SalesOpsWorkflow({
     if (preview?.url) URL.revokeObjectURL(preview.url);
   }, [preview]);
 
+  useEffect(() => {
+    if (!preview || typeof window === 'undefined') return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setPreview(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [preview]);
+
   const runAction = async (key, fn, okMsg = '') => {
     setBusyKey(key);
     setError('');
@@ -213,28 +224,50 @@ export default function SalesOpsWorkflow({
     }
   };
 
+  const _showBlobPreview = (blob, label, filename, downloadOnly = false) => {
+    const url = URL.createObjectURL(blob);
+    const ext = String(filename || '').split('.').pop()?.toLowerCase() || '';
+    const mime = blob.type || (ext === 'pdf' ? 'application/pdf' : ['png', 'jpg', 'jpeg', 'webp'].includes(ext) ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : '');
+    if (downloadOnly || mime.includes('wordprocessingml') || ext === 'docx' || ext === 'doc') {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || 'belge';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } else {
+      setPreview({ label, filename, type: mime, url });
+    }
+  };
+
   const openFilePreview = async (kind, label, filename, index = 0, downloadOnly = false) => {
     setBusyKey(`file-${kind}-${index}`);
     setError('');
     try {
       const { data: blob } = await client.getSalesOpsFile(sample.id, kind, index);
-      const url = URL.createObjectURL(blob);
-      if (downloadOnly || blob.type.includes('wordprocessingml') || filename?.endsWith('.docx')) {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename || `${kind}.docx`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-      } else {
-        if (preview?.url) URL.revokeObjectURL(preview.url);
-        setPreview({ label, filename, type: blob.type || '', url });
-      }
+      _showBlobPreview(blob, label, filename || `${kind}.bin`, downloadOnly);
     } catch (err) {
       const msg = typeof client.extractBlobError === 'function'
         ? await client.extractBlobError(err, t('Dosya açılamadı.'))
         : client.extractError(err, t('Dosya açılamadı.'));
+      setError(msg);
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const openOcrDocPreview = async (doc) => {
+    if (typeof client.getShipmentCustomerDocument !== 'function') return;
+    setBusyKey(`ocr-doc-${doc.id}`);
+    setError('');
+    try {
+      const { data: blob } = await client.getShipmentCustomerDocument(sample.id, doc.id);
+      _showBlobPreview(blob, doc.category_label || 'OCR Belgesi', doc.filename, false);
+    } catch (err) {
+      const msg = typeof client.extractBlobError === 'function'
+        ? await client.extractBlobError(err, t('Belge önizlenemedi.'))
+        : client.extractError(err, t('Belge önizlenemedi.'));
       setError(msg);
     } finally {
       setBusyKey('');
@@ -278,6 +311,10 @@ export default function SalesOpsWorkflow({
 
   const renderUploadSlot = (stepKey, kind, label, canUpload, multiple = false) => {
     const existing = kind === 'sample_photos' ? (files.sample_photos || []) : files[kind];
+    const hasFile = kind === 'sample_photos' ? existing.length > 0 : Boolean(existing);
+    const previewTarget = kind === 'sample_photos' ? existing[existing.length - 1] : existing;
+    const previewIndex = kind === 'sample_photos' ? Math.max(0, existing.length - 1) : 0;
+    const previewLabel = kind === 'sample_photos' ? `${label} #${previewIndex + 1}` : label;
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/60 px-3 py-2">
         <div className="min-w-0 space-y-1">
@@ -298,29 +335,46 @@ export default function SalesOpsWorkflow({
             )}
           </div>
         </div>
-        {canUpload && (
-          <label className={`${btnCls} cursor-pointer shrink-0`}>
-            <UploadCloud className="w-3.5 h-3.5 text-slate-500" />
-            <span>{existing && (!Array.isArray(existing) || existing.length > 0) ? (multiple ? 'Fotoğraf Ekle' : 'Yeni Sürüm') : 'Dosya Seç'}</span>
-            <input
-              type="file"
-              aria-label={label}
-              accept={ACCEPT_ALL}
-              disabled={isBusy}
-              className="sr-only"
-              onChange={(e) => {
-                const picked = e.target.files?.[0];
-                e.target.value = '';
-                if (!picked) return;
-                runAction(
-                  `up-${kind}`,
-                  () => client.uploadSalesOpsFile(sample.id, stepKey, kind, state.revision, picked),
-                  `${label} yüklendi.`,
-                );
-              }}
-            />
-          </label>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid={`sales-ops-preview-${kind}`}
+            disabled={isBusy || !hasFile}
+            title={hasFile ? `${label} önizle` : 'Önizlemek için önce dosya yükleyin'}
+            onClick={() => previewTarget && openFilePreview(kind, previewLabel, previewTarget.filename, previewIndex, false)}
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed ${
+              hasFile
+                ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                : 'border-slate-200 bg-white text-slate-500'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Önizle</span>
+          </button>
+          {canUpload && (
+            <label className={`${btnCls} cursor-pointer shrink-0`}>
+              <UploadCloud className="w-3.5 h-3.5 text-slate-500" />
+              <span>{hasFile ? (multiple ? 'Fotoğraf Ekle' : 'Yeni Sürüm') : 'Dosya Seç'}</span>
+              <input
+                type="file"
+                aria-label={label}
+                accept={ACCEPT_ALL}
+                disabled={isBusy}
+                className="sr-only"
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!picked) return;
+                  runAction(
+                    `up-${kind}`,
+                    () => client.uploadSalesOpsFile(sample.id, stepKey, kind, state.revision, picked),
+                    `${label} yüklendi.`,
+                  );
+                }}
+              />
+            </label>
+          )}
+        </div>
       </div>
     );
   };
@@ -729,11 +783,25 @@ export default function SalesOpsWorkflow({
                       )}
 
                       {state.ocr_documents?.length > 0 ? (
-                        <ul className="space-y-1 rounded border border-slate-200 bg-white p-2.5">
+                        <ul className="space-y-1.5 rounded border border-slate-200 bg-white p-2.5">
                           {state.ocr_documents.map((doc) => (
                             <li key={doc.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                              <span className="font-mono text-slate-800">{doc.filename}</span>
-                              <span className="text-slate-500">{doc.category_label || doc.status}</span>
+                              <div className="min-w-0 flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-slate-800 break-all">{doc.filename}</span>
+                                <span className="text-slate-500">{doc.category_label || doc.status}</span>
+                              </div>
+                              {typeof client.getShipmentCustomerDocument === 'function' && (
+                                <button
+                                  type="button"
+                                  data-testid={`sales-ops-ocr-preview-${doc.id}`}
+                                  disabled={isBusy}
+                                  onClick={() => openOcrDocPreview(doc)}
+                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 shrink-0"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Önizle</span>
+                                </button>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -1389,19 +1457,63 @@ export default function SalesOpsWorkflow({
       </ol>
 
       {preview && (
-        <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-800 break-all">{preview.label} · {preview.filename}</span>
-            <button type="button" className={btnCls} onClick={() => setPreview(null)}>Kapat</button>
-          </div>
-          {preview.type.startsWith('image/') && (
-            <img src={preview.url} alt={preview.label} className="mx-auto max-h-80 max-w-full object-contain rounded border border-slate-200 bg-white" />
-          )}
-          <div className="flex gap-2">
-            {preview.type === 'application/pdf' && (
-              <a className={btnCls} href={preview.url} target="_blank" rel="noopener noreferrer">PDF’yi Aç</a>
-            )}
-            <a className={btnCls} href={preview.url} download={preview.filename}>İndir</a>
+        <div
+          data-testid="sales-ops-file-preview-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          onClick={() => setPreview(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">{preview.label}</p>
+                <p className="text-[11px] font-mono text-slate-500 truncate">{preview.filename}</p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {(preview.type === 'application/pdf' || preview.type.startsWith('image/')) && (
+                  <a className={btnCls} href={preview.url} target="_blank" rel="noopener noreferrer">
+                    Yeni Sekmede Aç
+                  </a>
+                )}
+                <a className={btnCls} href={preview.url} download={preview.filename}>
+                  <FileDown className="w-3.5 h-3.5" /> İndir
+                </a>
+                <button
+                  type="button"
+                  data-testid="sales-ops-preview-close"
+                  className={btnCls}
+                  onClick={() => setPreview(null)}
+                >
+                  <X className="w-3.5 h-3.5" /> Kapat
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100/70 p-4">
+              {preview.type.startsWith('image/') ? (
+                <img
+                  src={preview.url}
+                  alt={preview.label}
+                  className="mx-auto max-h-[75vh] max-w-full object-contain rounded border border-slate-200 bg-white shadow-xs"
+                />
+              ) : preview.type === 'application/pdf' || /\.pdf$/i.test(preview.filename || '') ? (
+                <iframe
+                  src={preview.url}
+                  title={preview.filename || preview.label}
+                  className="h-[75vh] w-full rounded border border-slate-200 bg-white"
+                />
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-white p-6 text-center space-y-2">
+                  <p className="text-xs text-slate-700">
+                    Bu dosya türü tarayıcı içinde doğrudan önizlenemiyor; indirerek görüntüleyebilirsiniz.
+                  </p>
+                  <a className={primaryCls} href={preview.url} download={preview.filename}>
+                    <FileDown className="w-3.5 h-3.5" /> Dosyayı İndir
+                  </a>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
