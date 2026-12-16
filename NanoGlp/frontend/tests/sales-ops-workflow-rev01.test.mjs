@@ -375,10 +375,11 @@ test('Step 01 upload slots show explicit Preview buttons and open modal PDF ifra
     await act(async () => closeBtn.props.onClick());
     assert.equal(view.root.findAllByProps({ 'data-testid': 'sales-ops-file-preview-modal' }).length, 0);
 
-    // Step 01 must NOT ask for TIIS-OCR fields (Sponsor / Test Maddesi / Talep Edilen Analizler / İlgili Kişiler)
+    // Step 01 must NOT ask for TIIS/Step-02 fields (Sponsor / Test Maddesi / Talep Edilen Analizler / İlgili Kişiler / Fatura Edilecek Firma)
     const step01Text = text(view.root.findByProps({ 'data-testid': 'sales-ops-step-01' }));
     assert.equal(step01Text.includes('Test Maddesi Adı'), false);
     assert.equal(step01Text.includes('Sponsor Adı'), false);
+    assert.equal(step01Text.includes('Fatura Edilecek Firma'), false);
     assert.equal(step01Text.includes('Talep Edilen Analizler'), false);
     assert.equal(step01Text.includes('İlgili Kişiler'), false);
     assert.equal(view.root.findAllByProps({ 'data-testid': 'sales-ops-step-08A' }).length, 0);

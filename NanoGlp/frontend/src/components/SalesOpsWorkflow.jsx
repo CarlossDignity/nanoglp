@@ -106,7 +106,6 @@ export default function SalesOpsWorkflow({
     const d01 = byKey['01']?.data || {};
     setS01Form({
       glp_type: d01.glp_type || snap.glp_type || 'GLP',
-      billing_company: snap.billing_company ?? d01.billing_company ?? '',
       quote_no: d01.quote_no ?? snap.quote_no ?? '',
       quote_date: d01.quote_date || '',
       sales_manager: d01.sales_manager ?? snap.sales_manager ?? sample?.sales_manager ?? '',
@@ -610,11 +609,6 @@ export default function SalesOpsWorkflow({
                             </datalist>
                           )}
                         </label>
-                        <label className="block sm:col-span-2">
-                          <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma</span>
-                          <input className={inputCls} disabled={!step.can_act} value={s01Form.billing_company || ''}
-                            onChange={(e) => setS01Form({ ...s01Form, billing_company: e.target.value })} />
-                        </label>
                       </div>
 
                       <div className="space-y-2">
@@ -777,7 +771,7 @@ export default function SalesOpsWorkflow({
 
                       {showTiisFields && (
                         <div data-testid="sales-ops-step-02-tiis-fields" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded border border-slate-200 bg-white p-3">
-                          <label className="block">
+                          <label className="block sm:col-span-2">
                             <span className="block text-[11px] text-slate-500 mb-0.5">Test Maddesi Adı</span>
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.test_item_name || ''}
                               onChange={(e) => setS02Form({ ...s02Form, test_item_name: e.target.value })} />
@@ -787,15 +781,15 @@ export default function SalesOpsWorkflow({
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.sponsor_name || ''}
                               onChange={(e) => setS02Form({ ...s02Form, sponsor_name: e.target.value })} />
                           </label>
+                          <label className="block">
+                            <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma</span>
+                            <input className={inputCls} disabled={!step.can_act} value={s02Form.billing_company || ''}
+                              onChange={(e) => setS02Form({ ...s02Form, billing_company: e.target.value })} />
+                          </label>
                           <label className="block sm:col-span-2">
                             <span className="block text-[11px] text-slate-500 mb-0.5">Talep Edilen Analizler *</span>
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.requested_analysis || ''}
                               onChange={(e) => setS02Form({ ...s02Form, requested_analysis: e.target.value })} />
-                          </label>
-                          <label className="block sm:col-span-2">
-                            <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma</span>
-                            <input className={inputCls} disabled={!step.can_act} value={s02Form.billing_company || ''}
-                              onChange={(e) => setS02Form({ ...s02Form, billing_company: e.target.value })} />
                           </label>
                           <div className="sm:col-span-2 space-y-1.5">
                             <span className="block text-[11px] text-slate-500">İlgili Kişiler (isim ve e-posta)</span>

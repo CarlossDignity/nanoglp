@@ -620,7 +620,7 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
     assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Talep edilen analiz')), false);
     assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Test maddesinin adı')), false);
     assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Sponsor')), false);
-    await act(async () => labelInput('Fatura edilecek firma').props.onChange({ target: { value: 'Acme Finans A.Ş.' } }));
+    assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Fatura edilecek firma')), false);
     await act(async () => labelInput('Teklif no').props.onChange({ target: { value: 'T26-9910' } }));
     await act(async () => labelInput('Teklif tarihi').props.onChange({ target: { value: '2026-12-10' } }));
     await act(async () => labelInput('Satış Sorumlusu').props.onChange({ target: { value: 'İlknur Toklu' } }));
@@ -631,7 +631,6 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
 
     assert.equal(createdPayloads.length, 1);
     assert.equal(createdPayloads[0].draft_token, '0123456789abcdef0123456789abcdef');
-    assert.equal(createdPayloads[0].billing_company, 'Acme Finans A.Ş.');
     assert.equal(createdPayloads[0].quote_no, 'T26-9910');
     assert.equal(createdPayloads[0].quote_date, '2026-12-10');
     assert.equal(createdPayloads[0].sales_manager, 'İlknur Toklu');

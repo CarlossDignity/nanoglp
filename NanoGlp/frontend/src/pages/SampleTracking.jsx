@@ -2440,7 +2440,7 @@ export default function SampleTracking() {
                       <FormField label="Teklif tarihi (FM.060 için)">
                         <input type="date" className={inputCls} value={form.quote_date || ''} onChange={(e) => setForm({ ...form, quote_date: e.target.value })} />
                       </FormField>
-                      <FormField label="Satış Sorumlusu">
+                      <FormField label="Satış Sorumlusu" wide>
                         <input
                           className={inputCls}
                           list="new-sample-sales-managers"
@@ -2454,9 +2454,6 @@ export default function SampleTracking() {
                             ))}
                           </datalist>
                         )}
-                      </FormField>
-                      <FormField label="Fatura edilecek firma">
-                        <input className={inputCls} value={form.billing_company || ''} onChange={(e) => setForm({ ...form, billing_company: e.target.value })} />
                       </FormField>
                     </div>
                   </Section>
