@@ -569,18 +569,16 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
   await act(async () => { view = create(React.createElement(SampleTracking)); });
   try {
     const bodyRows = () => view.root.findAllByType('tr').slice(1);
-    // Click Ezgi manager filter -> shows ONLY 2 open studies (excludes COMPLETED sDoneClosed!)
-    const ezgiBtn = view.root.findByProps({ 'data-testid': 'manager-filter-Ezgi Nur AKIN' });
-    assert.match(text(ezgiBtn), /2$/);
-    await act(async () => { ezgiBtn.props.onClick(); });
-    assert.equal(bodyRows().length, 2);
-    assert.ok(!bodyRows().some((r) => text(r).includes('GLP2026-010')));
+    // Select Ezgi Study Director filter -> shows Ezgi's 3 studies (2 ongoing + 1 completed) and updates KPI cards in exact parity!
+    const sdSelect = view.root.findByProps({ 'data-testid': 'study-director-filter' });
+    await act(async () => { sdSelect.props.onChange({ target: { value: 'ezgi nur akin' } }); });
+    assert.equal(bodyRows().length, 3);
     // KPI card "Devam Eden Çalışma" matches Ezgi's 2 ongoing rows; "Planlanan Çalışma" shows 0 under Ezgi filter!
     assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-ongoing' })), /2/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-planned' })), /0/);
 
     // Reset Ezgi filter and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + no - Bekliyor on done Step 7
-    await act(async () => { ezgiBtn.props.onClick(); });
+    await act(async () => { sdSelect.props.onChange({ target: { value: 'ALL' } }); });
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-041')).props.onClick(); });
     assert.match(text(view.root), /Excel U kaydı/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-contract-passed-payment-badge' })), /Sözleşme tarihi geçti \(Ödeme bekleniyor\)/);

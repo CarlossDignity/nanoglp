@@ -223,13 +223,13 @@ test('SampleTracking renders Satış Sorumlusu column next to Çalışma Yöneti
   const select = view.root.find((n) => n.props?.['data-testid'] === 'sales-manager-filter');
   const optionLabels = select.findAllByType('option').map((o) => text(o).trim());
   assert.deepEqual(optionLabels, [
-    'Tüm Satış Sorumluları (4)',
+    'Tümü (4)',
     'BÜŞRA NUR AKSAN (1)',
     'İlknur Toklu (2)',
     'Atanmamış (1)',
   ]);
 
-  // 3. Filter by İlknur Toklu -> shows 2 rows, updates KPI cards, subphase pill, and ÇY counts in parity
+  // 3. Filter by İlknur Toklu -> shows 2 rows, updates KPI cards, subphase pill, and ÇY filter options in parity
   await act(async () => {
     select.props.onChange({ target: { value: 'ilknur toklu' } });
   });
@@ -241,11 +241,10 @@ test('SampleTracking renders Satış Sorumlusu column next to Çalışma Yöneti
   const overdueDraftPill = view.root.find((n) => n.props?.['data-testid'] === 'subphase-pill-OVERDUE_DRAFT');
   assert.match(text(overdueDraftPill), /\(1\)/);
 
-  const burcuMgr = view.root.find((n) => n.props?.['data-testid'] === 'manager-filter-Burcu DİGER KULAKSIZ');
-  assert.match(text(burcuMgr), /0$/);
-
-  const ezgiMgr = view.root.find((n) => n.props?.['data-testid'] === 'manager-filter-Ezgi Nur AKIN');
-  assert.match(text(ezgiMgr), /1$/);
+  const sdSelect = view.root.find((n) => n.props?.['data-testid'] === 'study-director-filter');
+  const sdOptionsAfterIlknur = sdSelect.findAllByType('option').map((o) => text(o).trim());
+  assert.ok(sdOptionsAfterIlknur.some((lbl) => lbl.includes('Ezgi Nur AKIN (1)')));
+  assert.ok(!sdOptionsAfterIlknur.some((lbl) => lbl.includes('Burcu DİGER KULAKSIZ')));
 
   // 4. Filter by Unassigned -> shows only row 4 ("Atanmamış"), overdue draft drops to (0)
   await act(async () => {
@@ -264,4 +263,92 @@ test('SampleTracking renders Satış Sorumlusu column next to Çalışma Yöneti
   assert.equal(view.root.findAll((n) => n.props?.['data-testid'] === 'row-sales-manager').length, 4);
 
   view.unmount();
+});
+
+test('Pending Actions card filters exact matching records and Study Director filter merges Turkish I/İ variants', async () => {
+  const rows = [
+    makeSample({
+      id: 21,
+      study_code: 'TLP2026-021',
+      request_code: 'TLP2026-021',
+      official_study_code: null,
+      study_code_pending: true,
+      study_director_name: 'Burcu DİGER KULAKSIZ',
+      sales_ops_summary: { awaiting_shipment_approval: false, invoice_reminder_due: false },
+    }),
+    makeSample({
+      id: 22,
+      study_code: 'GLP2026-022',
+      request_code: 'GLP2026-022',
+      official_study_code: 'GLP2026-022',
+      study_director_name: 'Burcu DIGER KULAKSIZ',
+      sales_ops_summary: { awaiting_shipment_approval: true, invoice_reminder_due: false },
+    }),
+    makeSample({
+      id: 23,
+      study_code: 'GLP2026-023',
+      request_code: 'GLP2026-023',
+      official_study_code: 'GLP2026-023',
+      study_director_name: 'Ezgi Nur AKIN',
+      sales_ops_summary: { awaiting_shipment_approval: false, invoice_reminder_due: true },
+      report_status: { final_payment_hold: true, is_draft_overdue: false },
+    }),
+  ];
+
+  globalThis.salesFilterFixture = {
+    request: async (name) => {
+      if (name === 'getSamples') {
+        return {
+          data: {
+            items: rows,
+            summary: { total: 3, expected: 0, planned: 0, ongoing: 3, completed: 0, overdue: 0, by_study_director: [] },
+            permissions: { can_view_sales: true, can_view_trm: true, can_view_planning: true },
+            sales_managers: ['İlknur Toklu'],
+            study_directors: ['Burcu DİGER KULAKSIZ', 'Ezgi Nur AKIN'],
+          },
+        };
+      }
+      return { data: {} };
+    },
+  };
+
+  let view;
+  await act(async () => {
+    view = create(React.createElement(SampleTracking));
+  });
+
+  try {
+    // Turkish İ/I normalization merges Burcu DİGER KULAKSIZ + Burcu DIGER KULAKSIZ into 1 option with count (2)
+    const sdSelect = view.root.findByProps({ 'data-testid': 'study-director-filter' });
+    const sdOptions = sdSelect.findAllByType('option').map((o) => text(o).trim());
+    assert.deepEqual(sdOptions, [
+      'Tümü (3)',
+      'Burcu DİGER KULAKSIZ (2)',
+      'Ezgi Nur AKIN (1)',
+    ]);
+
+    // Pending Actions card displays exact counts for all 4 operational bottlenecks
+    const codeBtn = view.root.findByProps({ 'data-testid': 'pending-action-STUDY_CODE_PENDING' });
+    const shipBtn = view.root.findByProps({ 'data-testid': 'pending-action-SHIPMENT_APPROVAL' });
+    const invBtn = view.root.findByProps({ 'data-testid': 'pending-action-INVOICE_REMINDER' });
+    const payBtn = view.root.findByProps({ 'data-testid': 'pending-action-FINAL_PAYMENT_HOLD' });
+    assert.match(text(codeBtn), /1$/);
+    assert.match(text(shipBtn), /1$/);
+    assert.match(text(invBtn), /1$/);
+    assert.match(text(payBtn), /1$/);
+
+    // Clicking "Sevkiyat onayı bekleyen" filters to exact 1 row (GLP2026-022)
+    await act(async () => shipBtn.props.onClick());
+    const visibleAfterShip = view.root.findAllByType('tr').slice(1);
+    assert.equal(visibleAfterShip.length, 1);
+    assert.match(text(visibleAfterShip[0]), /GLP2026-022/);
+
+    // Clicking "Final ödeme bekleyen" switches cleanly to exact 1 row (GLP2026-023)
+    await act(async () => payBtn.props.onClick());
+    const visibleAfterPay = view.root.findAllByType('tr').slice(1);
+    assert.equal(visibleAfterPay.length, 1);
+    assert.match(text(visibleAfterPay[0]), /GLP2026-023/);
+  } finally {
+    view.unmount();
+  }
 });

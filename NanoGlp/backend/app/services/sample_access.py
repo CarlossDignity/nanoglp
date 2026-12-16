@@ -1,9 +1,10 @@
 """Sample tracking actions, scoped to the actor and assigned study."""
 
-from app.models.sample import PLAN_SIGNERS, SampleRecord
+from app.models.sample import PLAN_SIGNERS, SampleRecord, SampleShipment
 from app.models.role_permission import RolePolicyUpdate
 from app.models.user import User, UserRole, has_role
 from app.services import sample_service as samples
+from app.services import sales_ops_workflow as sales_ops
 from app.services.protocol_registry import CYTOTOXICITY_CODE, build_readiness_payload
 from app.services.templates import TEMPLATES
 from app.services.study_approvals import get_plan_approval_tracking
@@ -108,12 +109,22 @@ def upgrade_plan_signature_progress(db):
     db.add(RolePolicyUpdate(name=revision))
 
 
+_UNSET = object()
+
+
 def serialize_for_user(db, sample, permissions, **kwargs):
     if kwargs.get("detailed", True):
         permissions = permissions_for_sample(db, sample, permissions)
     dossier_docs = kwargs.pop("dossier_docs", None)
     test_children = kwargs.pop("test_children", None)
+    shipment_row = kwargs.pop("shipment_row", _UNSET)
     result = samples.serialize_sample(db, sample, permissions, **kwargs)
+    if not sample.parent_sample_id:
+        if shipment_row is _UNSET:
+            shipment_row = db.get(SampleShipment, sample.id)
+        result["sales_ops_summary"] = sales_ops.list_summary_flags(
+            sample, shipment_row, today=kwargs.get("today"),
+        )
     study_id = (result.get("study") or {}).get("id")
     study = db.get(samples.Study, study_id) if study_id is not None else None
     rows, resolution = resolve_sample_document_state(db, sample, study=study, dossier_docs=dossier_docs)

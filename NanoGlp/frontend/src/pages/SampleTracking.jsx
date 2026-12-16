@@ -3,7 +3,7 @@ import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Calendar, Check, Eye, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, X } from 'lucide-react';
+import { ArrowUpDown, Briefcase, Calendar, Check, Eye, FileDown, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -33,7 +33,12 @@ import {
   isTodayDraftDate,
 } from '../utils/draftReportDate';
 import { getLifecycleBadge, hasProtocolCapability } from '../utils/protocolReadiness';
-import { buildSalesManagerOptions, normalizeSalesManagerKey } from '../utils/salesManagerFilter';
+import {
+  buildSalesManagerOptions,
+  buildStudyDirectorOptions,
+  normalizePersonKey,
+  normalizeSalesManagerKey,
+} from '../utils/salesManagerFilter';
 
 
 const fmtD = (iso) => {
@@ -691,7 +696,7 @@ export default function SampleTracking() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState({});
-  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' });
+  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL', pendingAction: 'ALL' });
   const [openedSort, setOpenedSort] = useState('');
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
@@ -795,16 +800,33 @@ export default function SampleTracking() {
 
   const isOpenRecord = (i) => i.status !== 'COMPLETED' && i.status !== 'CANCELLED';
 
+  const matchesPendingAction = (i, pendingAction) => {
+    if (pendingAction === 'STUDY_CODE_PENDING') {
+      return isOpenRecord(i) && Boolean(i.study_code_pending) && !i.request_only;
+    }
+    if (pendingAction === 'SHIPMENT_APPROVAL') {
+      return isOpenRecord(i) && Boolean(i.sales_ops_summary?.awaiting_shipment_approval);
+    }
+    if (pendingAction === 'INVOICE_REMINDER') {
+      return isOpenRecord(i) && Boolean(i.sales_ops_summary?.invoice_reminder_due);
+    }
+    if (pendingAction === 'FINAL_PAYMENT_HOLD') {
+      return isOpenRecord(i) && Boolean(i.report_status?.final_payment_hold);
+    }
+    return true;
+  };
+
   const applyFilter = useCallback(
-    (source, { glp = 'ALL', status = 'ALL', sd = 'ALL', sales = 'ALL', openOnly = false, overdue = false, subPhase = 'ALL', q = '' } = {}) =>
+    (source, { glp = 'ALL', status = 'ALL', sd = 'ALL', sales = 'ALL', openOnly = false, overdue = false, subPhase = 'ALL', pendingAction = 'ALL', q = '' } = {}) =>
       source
         .filter((i) => (glp === 'ALL' ? true : (i.glp_type || 'GLP') === glp))
         .filter((i) => (status === 'ALL' ? true : i.status === status))
         .filter((i) => (openOnly ? isOpenRecord(i) : true))
-        .filter((i) => (sd === 'ALL' ? true : (i.study_director_name || 'Atanmamış') === sd))
+        .filter((i) => (sd === 'ALL' ? true : normalizePersonKey(i.study_director_name) === sd))
         .filter((i) => (sales === 'ALL' ? true : normalizeSalesManagerKey(i.sales_manager) === sales))
         .filter((i) => (overdue ? i.is_overdue : true))
         .filter((i) => matchesSubPhase(i, subPhase))
+        .filter((i) => matchesPendingAction(i, pendingAction))
         .filter((i) => matchesSearch(i, q)),
     [matchesSearch]
   );
@@ -829,40 +851,44 @@ export default function SampleTracking() {
     [cardUniverse]
   );
 
-  // Manager open counts: match current glp + open status + sales + overdue + subPhase + q so clicking a manager yields exact open_count rows
-  const activeOpenStatus = filter.status !== 'ALL' && filter.status !== 'COMPLETED' && filter.status !== 'CANCELLED' ? filter.status : 'ALL';
-  const managerUniverse = useMemo(
+  // Pending actions (5th card): computed from current glp + sd + sales + q so clicking any row yields exact count
+  const pendingActionCounts = useMemo(
+    () => ({
+      STUDY_CODE_PENDING: cardUniverse.filter((i) => matchesPendingAction(i, 'STUDY_CODE_PENDING')).length,
+      SHIPMENT_APPROVAL: cardUniverse.filter((i) => matchesPendingAction(i, 'SHIPMENT_APPROVAL')).length,
+      INVOICE_REMINDER: cardUniverse.filter((i) => matchesPendingAction(i, 'INVOICE_REMINDER')).length,
+      FINAL_PAYMENT_HOLD: cardUniverse.filter((i) => matchesPendingAction(i, 'FINAL_PAYMENT_HOLD')).length,
+    }),
+    [cardUniverse]
+  );
+
+  const sdUniverse = useMemo(
     () =>
       applyFilter(items, {
         glp: filter.glp,
-        status: activeOpenStatus,
+        status: filter.status,
         sales: filter.sales,
-        openOnly: true,
+        openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
+        pendingAction: filter.pendingAction,
         q: filter.q,
       }),
-    [items, applyFilter, filter.glp, activeOpenStatus, filter.sales, filter.overdue, filter.subPhase, filter.q]
+    [items, applyFilter, filter.glp, filter.status, filter.sales, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
   );
-  const dynamicSdList = useMemo(() => {
-    const counts = new Map();
-    for (const i of managerUniverse) {
-      const name = (i.study_director_name || '').trim() || 'Atanmamış';
-      counts.set(name, (counts.get(name) || 0) + 1);
-    }
-    const baseNames = (summary?.by_study_director || []).map((s) => s.name);
-    const seen = new Set(baseNames);
-    const out = baseNames.map((name) => ({ name, open_count: counts.get(name) || 0 }));
-    for (const [name, c] of counts.entries()) {
-      if (!seen.has(name)) out.push({ name, open_count: c });
-    }
-    return out;
-  }, [managerUniverse, summary?.by_study_director]);
+  const studyDirectorOptions = useMemo(
+    () => buildStudyDirectorOptions(sdUniverse, items, t('Atanmamış', 'Unassigned'), filter.sd),
+    [sdUniverse, items, t, filter.sd]
+  );
+  const activeSdLabel = useMemo(() => {
+    if (filter.sd === 'ALL') return '';
+    return studyDirectorOptions.find((opt) => opt.key === filter.sd)?.label || filter.sd;
+  }, [filter.sd, studyDirectorOptions]);
 
-  // Sub-phase pills: match current glp + status + sd + sales + openOnly + q (not overdue / subPhase)
+  // Sub-phase pills: match current glp + status + sd + sales + openOnly + pendingAction + q (not overdue / subPhase)
   const baseFilteredItems = useMemo(
-    () => applyFilter(items, { glp: filter.glp, status: filter.status, sd: filter.sd, sales: filter.sales, openOnly: filter.openOnly, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sales, filter.openOnly, filter.q]
+    () => applyFilter(items, { glp: filter.glp, status: filter.status, sd: filter.sd, sales: filter.sales, openOnly: filter.openOnly, pendingAction: filter.pendingAction, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sales, filter.openOnly, filter.pendingAction, filter.q]
   );
 
   const subPhaseCounts = useMemo(
@@ -903,13 +929,14 @@ export default function SampleTracking() {
         openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
+        pendingAction: filter.pendingAction,
         q: filter.q,
       }),
-    [items, applyFilter, filter.status, filter.sd, filter.sales, filter.openOnly, filter.overdue, filter.subPhase, filter.q]
+    [items, applyFilter, filter.status, filter.sd, filter.sales, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
   );
   const glpFilteredItems = useMemo(
-    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, sales: filter.sales, overdue: filter.overdue, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.overdue, filter.q]
+    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, sales: filter.sales, overdue: filter.overdue, pendingAction: filter.pendingAction, q: filter.q }),
+    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.overdue, filter.pendingAction, filter.q]
   );
   const salesUniverse = useMemo(
     () =>
@@ -920,9 +947,10 @@ export default function SampleTracking() {
         openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
+        pendingAction: filter.pendingAction,
         q: filter.q,
       }),
-    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.openOnly, filter.overdue, filter.subPhase, filter.q]
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
   );
   const salesManagerOptions = useMemo(
     () => buildSalesManagerOptions(salesUniverse, items, t('Atanmamış', 'Unassigned'), filter.sales),
@@ -1510,7 +1538,12 @@ export default function SampleTracking() {
   const solidBtn =
     'inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 rounded px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap';
 
-  const sdList = dynamicSdList;
+  const PENDING_ACTION_ROWS = [
+    { key: 'STUDY_CODE_PENDING', label: t('Çalışma kodu bekleyen', 'Awaiting study code'), dot: 'bg-amber-400', count: pendingActionCounts.STUDY_CODE_PENDING },
+    { key: 'SHIPMENT_APPROVAL', label: t('Sevkiyat onayı bekleyen', 'Awaiting shipment approval'), dot: 'bg-indigo-500', count: pendingActionCounts.SHIPMENT_APPROVAL },
+    { key: 'INVOICE_REMINDER', label: t('Fatura hatırlatması (≤7g)', 'Invoice reminder (≤7d)'), dot: 'bg-red-500', count: pendingActionCounts.INVOICE_REMINDER },
+    { key: 'FINAL_PAYMENT_HOLD', label: t('Final ödeme bekleyen', 'Final awaiting payment'), dot: 'bg-orange-500', count: pendingActionCounts.FINAL_PAYMENT_HOLD },
+  ];
 
   return (
     <div className="space-y-5">
@@ -1600,12 +1633,13 @@ export default function SampleTracking() {
               data-testid={`kpi-card-${cardItem.key}`}
               onClick={() =>
                 cardItem.key === 'overdue'
-                  ? setFilter((f) => ({ ...f, status: 'ALL', openOnly: false, subPhase: 'ALL', overdue: !f.overdue }))
+                  ? setFilter((f) => ({ ...f, status: 'ALL', openOnly: false, subPhase: 'ALL', pendingAction: 'ALL', overdue: !f.overdue }))
                   : setFilter((f) => ({
                       ...f,
                       overdue: false,
                       openOnly: false,
                       subPhase: 'ALL',
+                      pendingAction: 'ALL',
                       status: f.status === cardItem.key.toUpperCase() && !f.openOnly ? 'ALL' : cardItem.key.toUpperCase(),
                     }))
               }
@@ -1621,47 +1655,70 @@ export default function SampleTracking() {
             </button>
           ))}
         </div>
-        <div className="border-t lg:border-t-0 lg:border-l border-slate-200 px-5 py-3.5 min-w-[270px]">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Çalışma Yöneticisi Bazında Açık Çalışmalar</p>
+        <div
+          data-testid="pending-actions-card"
+          className="border-t lg:border-t-0 lg:border-l border-slate-200 px-4 py-3.5 min-w-[270px]"
+        >
+          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 px-1.5">
+            {t('Bekleyen Aksiyonlar', 'Pending Actions')}
+          </p>
           <ul className="mt-1.5 space-y-0.5">
-            {sdList.map((s) => (
-              <li key={s.name}>
-                <button
-                  type="button"
-                  data-testid={`manager-filter-${s.name}`}
-                  onClick={() =>
-                    setFilter((f) => {
-                      const nextSd = f.sd === s.name && f.openOnly ? 'ALL' : s.name;
-                      if (nextSd === 'ALL') {
-                        return { ...f, sd: 'ALL', openOnly: false };
-                      }
-                      const keepStatus = f.status === 'COMPLETED' || f.status === 'CANCELLED' ? 'ALL' : f.status;
-                      return { ...f, sd: nextSd, openOnly: true, status: keepStatus };
-                    })
-                  }
-                  className={`w-full flex items-center justify-between gap-6 text-xs py-0.5 ${
-                    filter.sd === s.name ? 'text-blue-700 font-semibold' : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                >
-                  <span className={s.name === 'Atanmamış' ? 'text-slate-500 italic' : ''}>{s.name}</span>
-                  <span className="font-mono tabular-nums">{s.open_count}</span>
-                </button>
-              </li>
-            ))}
+            {PENDING_ACTION_ROWS.map((act) => {
+              const active = filter.pendingAction === act.key;
+              return (
+                <li key={act.key}>
+                  <button
+                    type="button"
+                    data-testid={`pending-action-${act.key}`}
+                    onClick={() =>
+                      setFilter((f) => ({
+                        ...f,
+                        status: 'ALL',
+                        openOnly: false,
+                        overdue: false,
+                        subPhase: 'ALL',
+                        pendingAction: active ? 'ALL' : act.key,
+                      }))
+                    }
+                    className={`w-full flex items-center justify-between gap-4 rounded-md px-1.5 py-1 text-xs transition ${
+                      active
+                        ? 'bg-blue-50 text-blue-800 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                      <Dot cls={act.dot} />
+                      <span className="truncate">{act.label}</span>
+                    </span>
+                    <span
+                      className={`font-mono tabular-nums rounded-full px-1.5 py-0.2 text-[11px] ${
+                        active
+                          ? 'bg-blue-600 text-white'
+                          : act.count > 0
+                          ? 'bg-slate-100 text-slate-800 font-semibold'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {act.count}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       </div>
 
-      {/* Filtre çubuğu */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      {/* Filtre ve kontrol çubuğu — Satır 1: Arama + GLP + ÇY + Satış + Sıralama */}
+      <div className="flex flex-wrap items-center gap-2">
         <input
           type="search"
           value={filter.q}
           onChange={(e) => setFilter({ ...filter, q: e.target.value })}
           placeholder="GLP no, test adı, numune veya sponsor ara…"
-          className="w-72 border border-slate-300 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
+          className="h-8 w-64 border border-slate-300 rounded-lg px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-600"
         />
-        <div className="inline-flex items-center border border-slate-200 bg-white rounded p-0.5 text-xs">
+        <div className="inline-flex h-8 items-center border border-slate-200 bg-white rounded-lg p-0.5 text-xs">
           {[
             { key: 'ALL', label: 'Tümü', n: typeUniverse.length },
             { key: 'GLP', label: 'GLP', n: countByGlp('GLP') },
@@ -1671,7 +1728,7 @@ export default function SampleTracking() {
               key={g.key}
               type="button"
               onClick={() => setFilter({ ...filter, glp: g.key })}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium ${
+              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-xs font-medium ${
                 filter.glp === g.key ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -1680,19 +1737,131 @@ export default function SampleTracking() {
             </button>
           ))}
         </div>
+
+        <div
+          className={`nl-filter-pill inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
+            filter.sd !== 'ALL'
+              ? 'border-purple-300 bg-purple-50 text-purple-900'
+              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+          }`}
+        >
+          <UserCheck className={`w-3.5 h-3.5 shrink-0 ${filter.sd !== 'ALL' ? 'text-purple-600' : 'text-slate-400'}`} />
+          <span className="text-[11px] font-medium text-slate-500 shrink-0">{t('ÇY:', 'SD:')}</span>
+          <select
+            aria-label={t('Çalışma Yöneticisi filtresi', 'Study Director filter')}
+            data-testid="study-director-filter"
+            className="nl-pill-select max-w-[165px] truncate text-xs font-medium text-slate-800 cursor-pointer"
+            value={filter.sd}
+            onChange={(e) => setFilter({ ...filter, sd: e.target.value, openOnly: false })}
+          >
+            {[
+              { key: 'ALL', label: t('Tümü', 'All'), count: sdUniverse.length },
+              ...studyDirectorOptions,
+            ].map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label} ({opt.count})
+              </option>
+            ))}
+          </select>
+          {filter.sd !== 'ALL' && (
+            <button
+              type="button"
+              data-testid="clear-study-director-filter"
+              aria-label={t('Çalışma Yöneticisi filtresini temizle', 'Clear Study Director filter')}
+              onClick={() => setFilter({ ...filter, sd: 'ALL', openOnly: false })}
+              className="text-purple-600 hover:text-purple-900 shrink-0"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        <div
+          className={`nl-filter-pill inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
+            filter.sales !== 'ALL'
+              ? 'border-purple-300 bg-purple-50 text-purple-900'
+              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+          }`}
+        >
+          <Briefcase className={`w-3.5 h-3.5 shrink-0 ${filter.sales !== 'ALL' ? 'text-purple-600' : 'text-slate-400'}`} />
+          <span className="text-[11px] font-medium text-slate-500 shrink-0">{t('Satış:', 'Sales:')}</span>
+          <select
+            aria-label={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
+            data-testid="sales-manager-filter"
+            className="nl-pill-select max-w-[165px] truncate text-xs font-medium text-slate-800 cursor-pointer"
+            value={filter.sales}
+            onChange={(e) => setFilter({ ...filter, sales: e.target.value })}
+          >
+            {[
+              { key: 'ALL', label: t('Tümü', 'All'), count: salesUniverse.length },
+              ...salesManagerOptions,
+            ].map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label} ({opt.count})
+              </option>
+            ))}
+          </select>
+          {filter.sales !== 'ALL' && (
+            <button
+              type="button"
+              data-testid="clear-sales-manager-filter"
+              aria-label={t('Satış Sorumlusu filtresini temizle', 'Clear Sales Manager filter')}
+              onClick={() => setFilter({ ...filter, sales: 'ALL' })}
+              className="text-purple-600 hover:text-purple-900 shrink-0"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        <div
+          className={`nl-filter-pill inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
+            openedSort
+              ? 'border-purple-300 bg-purple-50 text-purple-900'
+              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+          }`}
+        >
+          <ArrowUpDown className={`w-3.5 h-3.5 shrink-0 ${openedSort ? 'text-purple-600' : 'text-slate-400'}`} />
+          <span className="text-[11px] font-medium text-slate-500 shrink-0">{t('Sıra:', 'Sort:')}</span>
+          <select
+            aria-label={t('Sıralama', 'Sort by')}
+            data-testid="sort-order-filter"
+            className="nl-pill-select max-w-[165px] truncate text-xs font-medium text-slate-800 cursor-pointer"
+            value={openedSort}
+            onChange={(event) => setOpenedSort(event.target.value)}
+          >
+            <option value="">{t('Varsayılan', 'Default')}</option>
+            <option value="newest">{t('Açılış · Yeniden eskiye', 'Opened · Newest')}</option>
+            <option value="oldest">{t('Açılış · Eskiden yeniye', 'Opened · Oldest')}</option>
+          </select>
+          {openedSort && (
+            <button
+              type="button"
+              aria-label={t('Sıralamayı sıfırla', 'Reset sort')}
+              onClick={() => setOpenedSort('')}
+              className="text-purple-600 hover:text-purple-900 shrink-0"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Satır 2: Durum sekmeleri + alt aşama hapları */}
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div className="flex flex-wrap items-center gap-1">
           {[{ key: 'ALL', label: 'Tüm Durumlar', n: glpFilteredItems.length }, ...STATUS_ORDER.map((s) => ({ key: s, label: STATUS_META[s].label, n: countBy(s) }))].map((c) => (
             <button
               key={c.key}
               type="button"
-              onClick={() => setFilter({ ...filter, status: c.key, openOnly: false, subPhase: 'ALL' })}
+              onClick={() => setFilter({ ...filter, status: c.key, openOnly: false, subPhase: 'ALL', pendingAction: 'ALL' })}
               className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs ${
-                filter.status === c.key && !filter.openOnly && filter.subPhase === 'ALL' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                filter.status === c.key && !filter.openOnly && filter.subPhase === 'ALL' && filter.pendingAction === 'ALL' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               {c.key !== 'ALL' && <Dot cls={STATUS_META[c.key].dot} />}
               {c.label}
-              <span className={`font-mono tabular-nums ${filter.status === c.key && !filter.openOnly && filter.subPhase === 'ALL' ? 'text-slate-300' : 'text-slate-400'}`}>{c.n}</span>
+              <span className={`font-mono tabular-nums ${filter.status === c.key && !filter.openOnly && filter.subPhase === 'ALL' && filter.pendingAction === 'ALL' ? 'text-slate-300' : 'text-slate-400'}`}>{c.n}</span>
             </button>
           ))}
         </div>
@@ -1764,21 +1933,20 @@ export default function SampleTracking() {
           })}
         </div>
 
-        {(filter.sd !== 'ALL' || filter.sales !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL') && (
+        {(filter.sd !== 'ALL' || filter.sales !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL' || filter.pendingAction !== 'ALL') && (
           <button
             type="button"
             data-testid="clear-active-filters"
-            onClick={() => setFilter({ ...filter, sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL' })}
-            className="text-xs text-blue-700 hover:underline"
+            onClick={() => setFilter({ ...filter, sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL', pendingAction: 'ALL' })}
+            className="text-xs text-purple-700 hover:underline font-medium"
           >
             {[
-              filter.sd !== 'ALL'
-                ? t(`ÇY: ${filter.sd}${filter.openOnly ? ' (açık)' : ''}`, `SD: ${filter.sd}${filter.openOnly ? ' (open)' : ''}`)
-                : filter.openOnly
-                ? t('Açık çalışmalar', 'Open studies')
-                : '',
+              filter.sd !== 'ALL' ? t(`ÇY: ${activeSdLabel}`, `SD: ${activeSdLabel}`) : '',
               filter.sales !== 'ALL' ? t(`Satış: ${activeSalesLabel}`, `Sales: ${activeSalesLabel}`) : '',
               filter.overdue ? t('Gecikmiş', 'Overdue') : '',
+              filter.pendingAction !== 'ALL'
+                ? (PENDING_ACTION_ROWS.find((r) => r.key === filter.pendingAction)?.label || filter.pendingAction)
+                : '',
               filter.subPhase !== 'ALL' ? filter.subPhase : '',
             ]
               .filter(Boolean)
@@ -1786,36 +1954,6 @@ export default function SampleTracking() {
             {t(' — filtreyi temizle', ' — clear filter')}
           </button>
         )}
-      </div>
-
-      <div className="mb-3 flex flex-wrap items-end gap-3 text-xs">
-        <label className="space-y-1">
-          <span>{t('Sıralama', 'Sort by')}</span>
-          <select className={inputCls} value={openedSort} onChange={(event) => setOpenedSort(event.target.value)}>
-            <option value="">{t('Varsayılan sıra', 'Default order')}</option>
-            <option value="newest">{t('Açılış tarihi · Yeniden eskiye', 'Opened · Newest first')}</option>
-            <option value="oldest">{t('Açılış tarihi · Eskiden yeniye', 'Opened · Oldest first')}</option>
-          </select>
-        </label>
-        <label className="space-y-1">
-          <span>{t('Satış Sorumlusu', 'Sales Manager')}</span>
-          <select
-            aria-label={t('Satış Sorumlusu filtresi', 'Sales Manager filter')}
-            data-testid="sales-manager-filter"
-            className={inputCls}
-            value={filter.sales}
-            onChange={(e) => setFilter({ ...filter, sales: e.target.value })}
-          >
-            {[
-              { key: 'ALL', label: t('Tüm Satış Sorumluları', 'All Sales Managers'), count: salesUniverse.length },
-              ...salesManagerOptions,
-            ].map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label} ({opt.count})
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
 
       {/* Tablo */}

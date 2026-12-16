@@ -442,6 +442,11 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(up07.status_code, 200, up07.text)
         rev = up07.json()["revision"]
 
+        # List API must now expose awaiting_shipment_approval=True for Step 08 bottleneck card
+        listed_before_08 = self.client.get("/api/v1/samples", headers=_auth(self.support)).json()["items"]
+        row_before_08 = next(x for x in listed_before_08 if x["id"] == sid)
+        self.assertTrue(row_before_08["sales_ops_summary"]["awaiting_shipment_approval"])
+
         # Cargo photo BEFORE Step 08 Dual Shipment Approval MUST be rejected (409)!
         premature_cargo = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo",

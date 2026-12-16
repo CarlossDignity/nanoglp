@@ -462,6 +462,15 @@ def _tracking_items(db: Session, perms: Dict[str, Any], today: date, *, for_expo
         )
         for d in all_docs:
             docs_by_code.setdefault(d.dossier_key, []).append(d)
+    sample_ids = [s.id for s in samples]
+    shipments_by_sample = (
+        {
+            row.sample_id: row
+            for row in db.query(SampleShipment).filter(SampleShipment.sample_id.in_(sample_ids)).all()
+        }
+        if sample_ids
+        else {}
+    )
     return [
         sample_access.serialize_for_user(
             db,
@@ -473,6 +482,7 @@ def _tracking_items(db: Session, perms: Dict[str, Any], today: date, *, for_expo
             today=today,
             dossier_docs=docs_by_code.get(s.study_code, []),
             test_children=tests_by_parent.get(s.id, []),
+            shipment_row=shipments_by_sample.get(s.id),
         )
         for s in samples
     ]

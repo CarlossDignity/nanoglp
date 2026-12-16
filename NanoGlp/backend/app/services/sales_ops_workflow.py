@@ -1274,6 +1274,61 @@ def get_stored_file(
     return path, entry.get("filename") or path.name, media
 
 
+def list_summary_flags(
+    sample: SampleRecord,
+    row: Optional[SampleShipment],
+    *,
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Compute lightweight operational bottleneck flags for tracking list cards without extra DB queries."""
+    ref_today = today or facility_today()
+    data = copy.deepcopy(row.data) if (row and isinstance(row.data, dict)) else {}
+    rev = _normalize_rev01_v2(data.get("rev01")) if isinstance(data.get("rev01"), dict) else None
+    cancelled = bool(rev.get("cancelled")) if rev else ((sample.stored_status or "").upper() == "CANCELLED")
+    is_closed = (sample.stored_status or "").upper() in ("COMPLETED", "CANCELLED")
+    steps = (rev.get("steps") or {}) if rev else {}
+    s05 = steps.get("05") or {}
+    s07 = steps.get("07") or {}
+    s08 = steps.get("08") or {}
+    s10 = steps.get("10") or {}
+
+    awaiting_shipment_approval = bool(
+        (not cancelled)
+        and (not is_closed)
+        and rev is not None
+        and bool(s07.get("done"))
+        and (not bool(s08.get("done")))
+    )
+
+    legacy = is_legacy_record(sample, row)
+    pay_norm = ss.norm_key(sample.payment_status)
+    legacy_already_paid = legacy and pay_norm in ("odeme yapildi", "odendi", "paid")
+
+    end_str = (
+        s05.get("actual_completed_date")
+        or (sample.experiment_end_date.isoformat() if sample.experiment_end_date else None)
+        or s05.get("analysis_end_date")
+        or (sample.planned_end.isoformat() if sample.planned_end else None)
+    )
+    end_dt = ss.parse_date_any(end_str)
+    days_left = (end_dt - ref_today).days if end_dt else None
+    invoice_reminder_due = bool(
+        (not cancelled)
+        and (not is_closed)
+        and (not bool(s10.get("done")))
+        and (not legacy_already_paid)
+        and end_dt is not None
+        and days_left is not None
+        and days_left <= 7
+    )
+
+    return {
+        "awaiting_shipment_approval": awaiting_shipment_approval,
+        "invoice_reminder_due": invoice_reminder_due,
+        "days_until_analysis_end": days_left,
+    }
+
+
 def is_sample_cancelled_for_planning(db: Session, sample: Optional[SampleRecord]) -> Optional[str]:
     if sample is None:
         return None
