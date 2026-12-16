@@ -1697,37 +1697,41 @@ export default function SampleTracking() {
           ))}
         </div>
 
-        {/* FAZ 9.3: Sahada Deneyde · Rapor / QA Aşamasında · Müşteri İncelemesinde · Teyit Bekleyen · Taslak Raporu Geciken */}
+        {/* Alt aşamalar: Devam eden seçiliyse 4 alt aşama + genel Taslak Raporu Geciken */}
         <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-200 pl-3">
           {[
-            {
-              key: 'IN_EXPERIMENT',
-              label: t('Sahada Deneyde', 'In Experiment'),
-              count: subPhaseCounts.IN_EXPERIMENT,
-              activeCls: 'bg-emerald-600 text-white border-emerald-600',
-              idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
-            },
-            {
-              key: 'IN_REPORTING_QA',
-              label: t('Rapor / QA Aşamasında', 'In Reporting / QA'),
-              count: subPhaseCounts.IN_REPORTING_QA,
-              activeCls: 'bg-blue-600 text-white border-blue-600',
-              idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
-            },
-            {
-              key: 'CUSTOMER_REVIEW',
-              label: t('Müşteri İncelemesinde', 'In Customer Review'),
-              count: subPhaseCounts.CUSTOMER_REVIEW,
-              activeCls: 'bg-violet-600 text-white border-violet-600',
-              idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
-            },
-            {
-              key: 'CONFIRMATION_PENDING',
-              label: t('Teyit Bekleyen', 'Confirmation Pending'),
-              count: subPhaseCounts.CONFIRMATION_PENDING,
-              activeCls: 'bg-orange-600 text-white border-orange-600',
-              idleCls: 'border-orange-200 bg-orange-50/70 text-orange-800 hover:bg-orange-100',
-            },
+            ...(filter.status === 'ONGOING' || ['IN_EXPERIMENT', 'IN_REPORTING_QA', 'CUSTOMER_REVIEW', 'CONFIRMATION_PENDING'].includes(filter.subPhase)
+              ? [
+                  {
+                    key: 'IN_EXPERIMENT',
+                    label: t('Sahada Deneyde', 'In Experiment'),
+                    count: subPhaseCounts.IN_EXPERIMENT,
+                    activeCls: 'bg-emerald-600 text-white border-emerald-600',
+                    idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
+                  },
+                  {
+                    key: 'IN_REPORTING_QA',
+                    label: t('Rapor / QA Aşamasında', 'In Reporting / QA'),
+                    count: subPhaseCounts.IN_REPORTING_QA,
+                    activeCls: 'bg-blue-600 text-white border-blue-600',
+                    idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
+                  },
+                  {
+                    key: 'CUSTOMER_REVIEW',
+                    label: t('Müşteri İncelemesinde', 'In Customer Review'),
+                    count: subPhaseCounts.CUSTOMER_REVIEW,
+                    activeCls: 'bg-violet-600 text-white border-violet-600',
+                    idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
+                  },
+                  {
+                    key: 'CONFIRMATION_PENDING',
+                    label: t('Teyit Bekleyen', 'Confirmation Pending'),
+                    count: subPhaseCounts.CONFIRMATION_PENDING,
+                    activeCls: 'bg-orange-600 text-white border-orange-600',
+                    idleCls: 'border-orange-200 bg-orange-50/70 text-orange-800 hover:bg-orange-100',
+                  },
+                ]
+              : []),
             {
               key: 'OVERDUE_DRAFT',
               label: t('Taslak Raporu Geciken', 'Overdue Draft Report'),

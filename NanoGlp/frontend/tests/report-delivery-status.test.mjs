@@ -162,7 +162,12 @@ test('SampleTracking shows delivered draft 04.12.2026 in Müşteri incelemesinde
   try {
     const pageText = text(view.root);
     assert.match(pageText, /Taslak Raporu Geciken\(1\)/);
-    assert.match(pageText, /Müşteri İncelemesinde\(1\)/);
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'subphase-pill-CUSTOMER_REVIEW' }).length, 0);
+
+    const ongoingBtn = view.root.findAllByType('button').find((b) => text(b).startsWith('Devam eden'));
+    assert.ok(ongoingBtn);
+    await act(async () => { ongoingBtn.props.onClick(); });
+    assert.match(text(view.root.findByProps({ 'data-testid': 'subphase-pill-CUSTOMER_REVIEW' })), /Müşteri İncelemesinde\(1\)/);
 
     const row75 = view.root.findAllByType('tr').find((r) => text(r).includes('GLP2026-075'));
     assert.ok(row75);
