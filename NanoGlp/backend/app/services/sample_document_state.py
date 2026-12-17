@@ -79,25 +79,27 @@ def infer_sample_template_code(requested_analysis: Optional[str]) -> Optional[st
     return tcm.match_test_to_catalog(name=requested_analysis, strict_standard=False)["catalog_template_code"]
 
 
-_CONFLICT_FIELDS: Tuple[Tuple[str, str], ...] = (
-    ("test_item_name", "Test maddesinin adı"),
-    ("lot_no", "Lot / Seri no"),
-    ("sponsor_name", "Sponsor"),
-    ("billing_company", "Fatura firması"),
-    ("manufacture_date", "Üretim tarihi"),
-    ("expiry_date", "Son kullanma tarihi"),
-    ("storage_condition", "Saklama koşulu"),
-    ("extraction_polar_solvent", "Polar çözücü"),
-    ("extraction_non_polar_solvent", "Apolar çözücü"),
-    ("animal_species", "Hayvan türü"),
-    ("animal_count", "Hayvan sayısı"),
-    ("hadyek_no", "HADYEK protokol no"),
+_CONFLICT_FIELDS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("test_item_name", "Test maddesinin adı", ("test_item_name",)),
+    ("lot_no", "Lot / Seri no", ("lot_batch_no", "lot_no")),
+    ("sponsor_name", "Sponsor", ("sponsor_name",)),
+    ("billing_company", "Fatura firması", ("billing_company",)),
+    ("manufacture_date", "Üretim tarihi", ("manufacture_date",)),
+    ("expiry_date", "Son kullanma tarihi", ("expiry_date",)),
+    ("storage_condition", "Saklama koşulu", ("storage_conditions", "storage_condition")),
+    ("extraction_polar_solvent", "Polar çözücü", ("extraction_polar_solvent",)),
+    ("extraction_non_polar_solvent", "Apolar çözücü", ("extraction_non_polar_solvent",)),
+    ("animal_species", "Hayvan türü", ("animal_species_strain", "animal_species")),
+    ("animal_count", "Hayvan sayısı", ("animal_count",)),
+    ("hadyek_no", "HADYEK protokol no", ("hadyek_no",)),
 )
 
 
 _AUTHORITATIVE_BATCH_CATEGORIES = {"TIIS_FORM", "COA_CERTIFICATE"}
 _SDS_FILENAME_HINTS = ("sds", "msds", "gbf", "safety data", "guvenlik bilgi")
+_TIIS_COA_FILENAME_HINTS = ("tiis", "fm.075", "fm075", "fm.076", "fm076", "coa", "analiz sertifik", "certificate of analysis")
 _NAME_COMPAT_FIELDS = {"test_item_name", "sponsor_name", "billing_company"}
+_NEGATION_TOKENS = frozenset({"non", "no", "not", "without", "free", "olmayan", "icermeyen", "siz", "suz", "haric"})
 
 
 def _norm_conflict_value(val: Any) -> str:
@@ -107,12 +109,20 @@ def _norm_conflict_value(val: Any) -> str:
     return text
 
 
+def _has_word_hint(folded_name: str, hints: Tuple[str, ...]) -> bool:
+    import re
+    return any(re.search(rf"(?:^|[^a-z0-9]){re.escape(h)}(?:$|[^a-z0-9])", folded_name) for h in hints)
+
+
 def _is_sds_or_non_batch_doc(doc: Any, data: Dict[str, Any]) -> bool:
     cat = (data.get("doc_category") or getattr(doc, "doc_category", None) or "").strip().upper()
     if cat not in _AUTHORITATIVE_BATCH_CATEGORIES:
         return True
     fname = tcm.fold_tr(getattr(doc, "original_filename", None) or getattr(doc, "filename", None) or "")
-    if any(hint in fname for hint in _SDS_FILENAME_HINTS):
+    # Never override an explicitly titled TIIS/CoA file (e.g. "TIIS_with_MSDS.pdf")
+    if _has_word_hint(fname, _TIIS_COA_FILENAME_HINTS):
+        return False
+    if _has_word_hint(fname, _SDS_FILENAME_HINTS):
         return True
     return False
 
@@ -131,6 +141,12 @@ def _are_compatible_names(a: str, b: str) -> bool:
     if na == nb:
         return True
     short, long_s = (na, nb) if len(na) <= len(nb) else (nb, na)
+    # Guard against polarity/negation flips like "Alcohol 70% Gel" vs "Non-Alcohol 70% Gel"
+    short_tokens = set(short.split())
+    long_tokens = set(long_s.split())
+    extra_tokens = long_tokens - short_tokens
+    if extra_tokens & _NEGATION_TOKENS:
+        return False
     # Short brand/product name that is a prefix/containment of the full descriptive title
     if len(short) >= 8 and (long_s.startswith(short + " ") or f" {short} " in f" {long_s} "):
         return True
@@ -160,7 +176,7 @@ def detect_document_conflicts(
         else:
             docs = []
     conflicts: List[Dict[str, Any]] = []
-    for field_key, field_label in _CONFLICT_FIELDS:
+    for field_key, field_label, alias_keys in _CONFLICT_FIELDS:
         entries: List[Tuple[str, Dict[str, Any]]] = []
         for doc in docs:
             if getattr(doc, "status", None) == "FAILED":
@@ -170,13 +186,21 @@ def detect_document_conflicts(
                 continue
             if _is_sds_or_non_batch_doc(doc, data):
                 continue
-            raw_val = data.get(field_key)
+            raw_val = None
+            matched_alias = field_key
+            for ak in alias_keys:
+                cand = data.get(ak)
+                if _norm_conflict_value(cand):
+                    raw_val = cand
+                    matched_alias = ak
+                    break
             cleaned = _norm_conflict_value(raw_val)
             if not cleaned or cleaned in ("-", "—", "N/A", "TBD"):
                 continue
             norm = tcm.fold_tr(cleaned)
             source_pages = data.get("source_pages") if isinstance(data.get("source_pages"), dict) else {}
-            page_no = source_pages.get(field_key) or data.get("source_page")
+            field_pages = data.get("field_pages") if isinstance(data.get("field_pages"), dict) else {}
+            page_no = source_pages.get(matched_alias) or field_pages.get(matched_alias) or source_pages.get(field_key) or data.get("source_page")
             item = {
                 "value": cleaned,
                 "source_doc": getattr(doc, "original_filename", None) or getattr(doc, "filename", None) or f"Belge #{getattr(doc, 'id', '')}",

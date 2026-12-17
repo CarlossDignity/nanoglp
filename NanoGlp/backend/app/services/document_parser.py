@@ -1358,6 +1358,13 @@ _SDS_TEXT_MARKERS = (
     "malzeme guvenlik bilgi formu",
 )
 _SDS_FILENAME_MARKERS = ("sds", "msds", "gbf", "safety data", "guvenlik bilgi")
+_TIIS_TITLE_MARKERS = (
+    "test maddesi bilgi formu",
+    "test maddesi bilgi sayfasi",
+    "test item information sheet",
+)
+_TIIS_FILENAME_MARKERS = ("tiis", "fm.075", "fm075", "fm.076", "fm076")
+_COA_MARKERS = ("certificate of analysis", "analiz sertifikasi", "coa")
 
 
 def _fold_tr_simple(val: str) -> str:
@@ -1366,11 +1373,21 @@ def _fold_tr_simple(val: str) -> str:
     return "".join(ch for ch in s if not unicodedata.combining(ch))
 
 
+def _has_wb_marker(folded: str, markers: Tuple[str, ...]) -> bool:
+    return any(re.search(rf"(?:^|[^a-z0-9]){re.escape(m)}(?:$|[^a-z0-9])", folded) for m in markers)
+
+
 def _is_sds_msds_document(filename: str, text: str) -> bool:
     fn = _fold_tr_simple(filename)
-    if any(re.search(rf"(?:^|[^a-z0-9]){re.escape(m)}(?:$|[^a-z0-9])", fn) for m in _SDS_FILENAME_MARKERS):
+    # Never misclassify an explicitly titled TIIS or CoA document as SDS even if its filename
+    # or body attachment checklist mentions SDS / Güvenlik Bilgi Formu.
+    if _has_wb_marker(fn, _TIIS_FILENAME_MARKERS) or _has_wb_marker(fn, _COA_MARKERS):
+        return False
+    if _has_wb_marker(fn, _SDS_FILENAME_MARKERS):
         return True
-    head = _fold_tr_simple((text or "")[:3500])
+    head = _fold_tr_simple((text or "")[:800])
+    if any(m in head for m in _TIIS_TITLE_MARKERS) or any(m in head for m in ("certificate of analysis", "analiz sertifikasi")):
+        return False
     return any(m in head for m in _SDS_TEXT_MARKERS)
 
 
@@ -1383,6 +1400,13 @@ _PRICE_OFFER_STOP_MARKERS = (
     "indirimli genel toplam",
     "genel toplam",
     "ara toplam",
+    "grand total",
+    "sub total",
+    "subtotal",
+    "sub-total",
+    "net total",
+    "total amount",
+    "toplam tutar",
     "document no:",
     "dokuman no:",
     "offer / contract terms",
@@ -1391,8 +1415,14 @@ _PRICE_OFFER_STOP_MARKERS = (
     "glp accredited",
     "glp akredite",
 )
+_PRICE_OFFER_EXACT_STOP = frozenset({
+    "total", "toplam", "grand total", "subtotal", "sub total", "sub-total",
+    "net total", "genel toplam", "ara toplam", "kdv", "vat", "discount",
+    "indirim", "total price", "toplam fiyat", "toplam tutar", "kdv dahil",
+    "kdv haric", "discounted total", "indirimli toplam",
+})
 _PRICE_CURRENCY_RE = re.compile(r"(?:\b(?:EUR|USD|TRY|TL|GBP|CHF)\b|€|\$|₺|\d[\d.,]*\s*(?:EUR|USD|TRY|TL))", re.IGNORECASE)
-_PURE_NUM_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
+_PURE_NUM_RE = re.compile(r"^[+-]?(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*%?$")
 _METHOD_TOKEN_RE = re.compile(
     r"(?:(?:EN\s+)?ISO\s*\d[\w./-]*|OECD\s*(?:TG\s*)?\d[\w./-]*|USP\s*<?\d[\w./-]*>?|EP\s*\d[\w./-]*|ASTM\s*[A-Z]?\d[\w./-]*|TS\s*EN[\w\s./-]*|In-?House|Dahili\s+Metot)",
     re.IGNORECASE,
@@ -1427,6 +1457,8 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
     authorized person, phone, email, and requested analyses + analysis methods.
     Strictly omits all prices, quantities, and financial totals.
     """
+    from app.services import test_catalog_matcher as tcm
+
     clean_text = (text or "").replace("\xa0", " ").replace("\xad", "-").replace("\u2010", "-").replace("\u2011", "-")
     raw_lines = [ln.strip() for ln in clean_text.splitlines() if ln.strip() and not ln.strip().startswith("--- Sayfa ")]
     folded_lines = [_fold_tr_simple(ln) for ln in raw_lines]
@@ -1439,21 +1471,6 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             break
     lines = raw_lines[:cutoff]
     flines = folded_lines[:cutoff]
-
-    def _next_val(idx: int, inline_rest: str) -> Optional[str]:
-        rest = inline_rest.lstrip(" :").strip()
-        if rest:
-            return _clean_offer_val(rest)
-        if idx + 1 < len(lines):
-            nxt = lines[idx + 1]
-            if nxt.startswith(":"):
-                val = nxt[1:].strip()
-                if val:
-                    return _clean_offer_val(val)
-                if idx + 2 < len(lines):
-                    return _clean_offer_val(lines[idx + 2])
-            return _clean_offer_val(nxt)
-        return None
 
     def _is_known_label(fl: str) -> bool:
         prefixes = (
@@ -1471,6 +1488,32 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
         stripped = fl.strip(" :")
         return any(stripped == p or stripped.startswith(p + " ") or stripped.startswith(p + ":") or stripped.startswith(p + "/") for p in prefixes)
 
+    def _next_val_with_idx(idx: int, inline_rest: str) -> Tuple[Optional[str], int]:
+        rest = inline_rest.lstrip(" :").strip()
+        if rest:
+            cleaned = _clean_offer_val(rest)
+            if cleaned and not _is_known_label(_fold_tr_simple(cleaned)):
+                return cleaned, idx
+            return None, idx
+        if idx + 1 < len(lines):
+            nxt = lines[idx + 1]
+            if nxt.startswith(":"):
+                val = nxt[1:].strip()
+                if val:
+                    cleaned = _clean_offer_val(val)
+                    if cleaned and not _is_known_label(_fold_tr_simple(cleaned)):
+                        return cleaned, idx + 1
+                    return None, idx + 1
+                if idx + 2 < len(lines):
+                    cleaned = _clean_offer_val(lines[idx + 2])
+                    if cleaned and not _is_known_label(_fold_tr_simple(cleaned)):
+                        return cleaned, idx + 2
+                return None, idx + 1
+            cleaned = _clean_offer_val(nxt)
+            if cleaned and not _is_known_label(_fold_tr_simple(cleaned)):
+                return cleaned, idx + 1
+        return None, idx
+
     quote_no: Optional[str] = None
     quote_date: Optional[str] = None
     sales_manager: Optional[str] = None
@@ -1484,7 +1527,7 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
         # Offer No / Date / Rev.  OR  Teklif No / Tarih / Rev.
         if not quote_no and any(k in fl for k in ("offer no", "teklif no")):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            cand = _next_val(i, after_colon)
+            cand, _ = _next_val_with_idx(i, after_colon)
             if cand:
                 parts = [p.strip() for p in cand.split("/") if p.strip()]
                 if parts:
@@ -1495,17 +1538,18 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
 
         if not quote_date and any(k in fl for k in ("offer date", "teklif tarihi")):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            quote_date = _parse_offer_date_iso(_next_val(i, after_colon))
+            cand_dt, _ = _next_val_with_idx(i, after_colon)
+            quote_date = _parse_offer_date_iso(cand_dt)
             continue
 
         if not sales_manager and any(k in fl for k in ("bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan")):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            sales_manager = _next_val(i, after_colon)
+            sales_manager, _ = _next_val_with_idx(i, after_colon)
             continue
 
         if not sponsor_name and any(fl.startswith(k) for k in ("customer name", "musteri adi", "firma adi", "kurum adi")):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            sponsor_name = _next_val(i, after_colon)
+            sponsor_name, _ = _next_val_with_idx(i, after_colon)
             continue
 
         # Multi-line "Customer\nAddress\n: ..." OR single-line "Customer Address : ..." / "Müşteri Adresi : ..."
@@ -1514,36 +1558,36 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             or (fl == "address" and i > 0 and flines[i - 1] in ("customer", "musteri"))
         ):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            val = _next_val(i, after_colon)
+            val, consumed_idx = _next_val_with_idx(i, after_colon)
             if val:
                 addr_parts = [val]
-                # Collect any immediate wrapped continuation lines before the next label
-                step = 1 if after_colon else 2
-                while i + step < len(lines):
-                    nxt_raw = lines[i + step]
-                    nxt_f = flines[i + step]
+                # Collect any immediate wrapped continuation lines strictly AFTER consumed_idx
+                nxt_idx = consumed_idx + 1
+                while nxt_idx < len(lines):
+                    nxt_raw = lines[nxt_idx]
+                    nxt_f = flines[nxt_idx]
                     if nxt_raw.startswith(":") or _is_known_label(nxt_f):
                         break
                     addr_parts.append(nxt_raw)
-                    step += 1
+                    nxt_idx += 1
                 sponsor_address = " ".join(addr_parts).strip()
             continue
 
         if not customer_authorized and any(fl.startswith(k) for k in ("authorized", "yetkili", "ilgili kisi")):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            customer_authorized = _next_val(i, after_colon)
+            customer_authorized, _ = _next_val_with_idx(i, after_colon)
             continue
 
-        if not customer_phone and any(fl.startswith(k) for k in ("phone", "telefon", "tel:", "tel ")):
+        if not customer_phone and (fl.strip(" :") == "tel" or any(fl.startswith(k) for k in ("phone", "telefon", "tel:", "tel "))):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            cand_ph = _next_val(i, after_colon)
-            if cand_ph and not _is_known_label(_fold_tr_simple(cand_ph)):
+            cand_ph, _ = _next_val_with_idx(i, after_colon)
+            if cand_ph:
                 customer_phone = cand_ph
             continue
 
         if not customer_email and any(fl.startswith(k) for k in ("e-mail", "email", "e-posta", "eposta", "mail")):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            cand_em = _next_val(i, after_colon)
+            cand_em, _ = _next_val_with_idx(i, after_colon)
             if cand_em and "@" in cand_em:
                 customer_email = cand_em
             continue
@@ -1575,45 +1619,74 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
         table_tokens: List[str] = []
         for i in range(table_start, len(lines)):
             fl = flines[i]
-            if any(st in fl for st in _PRICE_OFFER_STOP_MARKERS):
+            fl_clean = fl.strip(" :-")
+            if fl_clean in _PRICE_OFFER_EXACT_STOP or any(st in fl for st in _PRICE_OFFER_STOP_MARKERS):
                 break
-            if fl.strip(" :") in header_tokens:
+            if re.match(r"^(?:kdv|vat|indirim|discount)\b", fl_clean):
+                break
+            if fl_clean in header_tokens:
                 continue
             if _is_known_label(fl):
                 continue
             table_tokens.append(lines[i])
 
-        # Group tokens into (analysis, method) pairs while ignoring quantity & price tokens
+        # Group tokens into (analysis, method) candidates while strictly ignoring prices,
+        # quantities, percentages, totals, and stray Sample Name values.
+        raw_candidates: List[Dict[str, Any]] = []
         idx = 0
         while idx < len(table_tokens):
             tok = table_tokens[idx]
-            if _PRICE_CURRENCY_RE.search(tok) or _PURE_NUM_RE.match(tok):
+            tok_f = _fold_tr_simple(tok).strip(" :-")
+            if (
+                tok_f in _PRICE_OFFER_EXACT_STOP
+                or _PRICE_CURRENCY_RE.search(tok)
+                or _PURE_NUM_RE.match(tok.strip())
+            ):
                 idx += 1
                 continue
-            # Check if token itself has both analysis and method separated by tab/double-space or parens
+            had_star = tok.lstrip().startswith("*")
             clean_name = tok.lstrip("*•- ").strip()
             if not clean_name:
                 idx += 1
                 continue
             # If this token looks like a pure method with no analysis yet, skip stray token
-            if _METHOD_TOKEN_RE.fullmatch(clean_name) and not analyses:
+            if _METHOD_TOKEN_RE.fullmatch(clean_name) and not raw_candidates:
                 idx += 1
                 continue
             method_val = ""
+            had_method = False
             if idx + 1 < len(table_tokens):
                 nxt = table_tokens[idx + 1].strip()
+                nxt_f = _fold_tr_simple(nxt).strip(" :-")
                 if (
-                    not _PRICE_CURRENCY_RE.search(nxt)
+                    nxt_f not in _PRICE_OFFER_EXACT_STOP
+                    and not _PRICE_CURRENCY_RE.search(nxt)
                     and not _PURE_NUM_RE.match(nxt)
-                    and (bool(_METHOD_TOKEN_RE.search(nxt)) or (tok.startswith("*") and not nxt.startswith("*")))
+                    and (bool(_METHOD_TOKEN_RE.search(nxt)) or (had_star and not nxt.startswith("*")))
                 ):
                     method_val = nxt.lstrip("*•- ").strip()
+                    had_method = True
                     idx += 2
                 else:
                     idx += 1
             else:
                 idx += 1
-            analyses.append({"analysis": clean_name, "method": method_val})
+            raw_candidates.append({
+                "analysis": clean_name,
+                "method": method_val,
+                "had_star": had_star,
+                "had_method": had_method,
+            })
+
+        has_paired = any(c["had_method"] for c in raw_candidates)
+        for cand in raw_candidates:
+            if has_paired and not cand["had_method"] and not cand["had_star"]:
+                # Likely a populated Sample Name column token (e.g. "Hydrogel X") before the real analysis;
+                # keep only if it actually matches a recognized test family in the catalog.
+                matched = tcm.match_test_to_catalog(cand["analysis"], strict_standard=False)
+                if not matched.get("recognized"):
+                    continue
+            analyses.append({"analysis": cand["analysis"], "method": cand["method"]})
 
     return {
         "quote_no": quote_no,
@@ -1698,9 +1771,10 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
     )
     method_used = "QUOTE_TEXT_PARSER"
     data = dict(text_parsed)
+    warnings = list(extracted.warnings)
 
-    # Scanned image quotation or sparse embedded text -> Vision LLM fallback when API key is configured
-    if populated_core < 2 and extracted.page_images_b64 and settings.OPENAI_API_KEY:
+    # Scanned image quotation, sparse text, or missing analysis rows -> Vision LLM fallback when configured
+    if (populated_core < 2 or not text_parsed.get("quote_analyses")) and extracted.page_images_b64 and settings.OPENAI_API_KEY:
         try:
             user_content: List[Dict[str, Any]] = [
                 {"type": "text", "text": f"Belge adı: {filename}\nMetin:\n{(extracted.text or '')[:6000]}"},
@@ -1739,15 +1813,14 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
                     if isinstance(item, dict) and str(item.get("analysis") or "").strip()
                 ]
             method_used = "QUOTE_VISION_OCR"
-        except Exception:
-            pass
+        except Exception as exc:
+            warnings.append(f"Teklif formu görsel OCR yedek okuması tamamlanamadı: {exc}")
 
     if data.get("quote_date"):
         data["quote_date"] = _parse_offer_date_iso(data["quote_date"]) or data["quote_date"]
 
     raw_analyses = data.get("quote_analyses") or []
     clean_analyses: List[Dict[str, str]] = []
-    req_tests: List[Dict[str, Any]] = []
     for item in raw_analyses:
         if not isinstance(item, dict):
             continue
@@ -1756,17 +1829,6 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
         if not aname:
             continue
         clean_analyses.append({"analysis": aname, "method": amethod})
-        enriched = tcm.enrich_requested_test(
-            {
-                "name": aname,
-                "standard": amethod or None,
-                "raw_label": f"{aname} · {amethod}" if amethod else aname,
-                "mark_status": "CHECKED",
-                "source_page": 1,
-            }
-        )
-        if enriched:
-            req_tests.append(enriched)
 
     contact_parts = [p for p in (data.get("customer_authorized"), data.get("customer_phone"), data.get("customer_email")) if p]
     sponsor_contact = " · ".join(contact_parts) if contact_parts else None
@@ -1794,11 +1856,11 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
         "customer_phone": data.get("customer_phone"),
         "customer_email": data.get("customer_email"),
         "quote_analyses": clean_analyses,
-        "requested_tests": req_tests,
+        "requested_tests": [],
         "primary_study_code": None,
         "study_codes": [],
         "populated_fields": populated_fields,
-        "warnings": list(extracted.warnings),
+        "warnings": warnings,
         "needs_review": not populated_fields,
     }
 
@@ -1807,12 +1869,16 @@ def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     extracted = extract_content(content, filename)
     _normalize_scanned_page_orientations(extracted)
     raw = _llm_call(_build_messages(extracted, filename))
-    is_sds = raw.get("doc_category") == "SDS_MSDS" or _is_sds_msds_document(filename, extracted.text or "")
-    is_tiis = (not is_sds) and (
-        raw.get("doc_category") == "TIIS_FORM"
-        or "Test Maddesi Bilgi Formu" in (extracted.text or "")
-        or "Test Maddesi Bilgi Sayfası" in (extracted.text or "")
+    text_str = extracted.text or ""
+    head_folded = _fold_tr_simple(text_str[:1200])
+    fn_folded = _fold_tr_simple(filename)
+    is_tiis_explicit = (
+        any(m in head_folded for m in _TIIS_TITLE_MARKERS)
+        or _has_wb_marker(fn_folded, _TIIS_FILENAME_MARKERS)
     )
+    is_sds_signal = _is_sds_msds_document(filename, text_str)
+    is_tiis = is_tiis_explicit or (raw.get("doc_category") == "TIIS_FORM" and not is_sds_signal)
+    is_sds = (not is_tiis) and (raw.get("doc_category") == "SDS_MSDS" or is_sds_signal)
     if is_sds:
         raw["doc_category"] = "SDS_MSDS"
         # SDS / MSDS documents describe product safety, NEVER a specific sample batch's mfg/expiry/lot!
@@ -2230,12 +2296,26 @@ def aggregate_dossier(
             default_study_code = sc
             break
 
+    _SDS_EXCLUDED_BATCH_FIELDS = frozenset({
+        "manufacture_date",
+        "expiry_date",
+        "lot_batch_no",
+        "animal_species_strain",
+        "animal_count",
+        "animal_birth_date",
+        "acclimatization_start_date",
+    })
     merged_fields: Dict[str, Any] = {}
     for field_key in MERGEABLE_FIELDS:
         candidates: List[Dict[str, Any]] = []
         for doc in valid_docs:
             ed = doc.extracted_data or {}
             cat = ed.get("doc_category") or getattr(doc, "doc_category", None) or "OTHER"
+            if field_key in _SDS_EXCLUDED_BATCH_FIELDS and (
+                cat in ("SDS_MSDS", "PRICE_OFFER")
+                or _is_sds_msds_document(getattr(doc, "original_filename", None) or "", "")
+            ):
+                continue
             fpages = ed.get("field_pages") if isinstance(ed.get("field_pages"), dict) else {}
             doc_page = fpages.get(field_key) or ed.get("source_page") or 1
             if field_key == "study_director":

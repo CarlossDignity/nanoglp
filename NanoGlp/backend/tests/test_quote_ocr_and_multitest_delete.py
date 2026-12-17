@@ -18,7 +18,7 @@ os.environ["SEED_DEMO_SAMPLES"] = "false"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import create_engine, event  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.database import Base, get_db  # noqa: E402
@@ -92,6 +92,13 @@ class QuoteOcrAndMultiTestDeleteTests(unittest.TestCase):
             os.environ["DATABASE_URL"],
             connect_args={"check_same_thread": False},
         )
+
+        @event.listens_for(cls.engine, "connect")
+        def _enable_sqlite_fk(dbapi_conn, _connection_record):
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.close()
+
         cls.Session = sessionmaker(autocommit=False, autoflush=False, bind=cls.engine)
         atexit.register(cls.engine.dispose)
 
@@ -429,6 +436,247 @@ class QuoteOcrAndMultiTestDeleteTests(unittest.TestCase):
         if REAL_SDS_PDF.is_file():
             extracted = dp.extract_content(REAL_SDS_PDF.read_bytes(), REAL_SDS_PDF.name)
             self.assertTrue(dp._is_sds_msds_document(REAL_SDS_PDF.name, extracted.text))
+
+        # 4. Critical #4: TIIS form mentioning "Güvenlik Bilgi Formu" / "Safety Data Sheet" in checklist
+        #    must NEVER be misclassified as SDS_MSDS!
+        tiis_with_checklist = (
+            "FM.076 Test Maddesi Bilgi Sayfası\n"
+            "Ekli Belgeler: [x] Analiz Sertifikası [x] Güvenlik Bilgi Formu (SDS / Safety Data Sheet)\n"
+            "Lot No: BATCH-99\n"
+        )
+        self.assertFalse(dp._is_sds_msds_document("FM.076_TIIS_Checklist.pdf", tiis_with_checklist))
+        self.assertFalse(dp._is_sds_msds_document("TIIS_with_MSDS.pdf", "Test Maddesi Bilgi Formu\nLot: 1"))
+
+        # 5. Important #4: Real OCR field names (lot_batch_no, storage_conditions) detect TIIS <-> CoA conflicts,
+        #    negation flips ("Alcohol 70% Gel" vs "Non-Alcohol 70% Gel") ARE flagged as conflicts,
+        #    and aggregate_dossier skips legacy OTHER SDS documents for manufacture_date!
+        tiis_ocr_keys = Document(
+            original_filename="FM.076_TIIS_Batch.pdf",
+            stored_filename="tiis_b.pdf",
+            content_type="application/pdf",
+            size_bytes=100,
+            sha256="4" * 64,
+            dossier_key="TLP2026-CONF1",
+            doc_category="TIIS_FORM",
+            status="PARSED",
+            extracted_data={
+                "doc_category": "TIIS_FORM",
+                "test_item_name": "Alcohol 70% Gel",
+                "lot_batch_no": "LOT-AAA",
+                "storage_conditions": "2-8 C",
+            },
+        )
+        coa_ocr_keys = Document(
+            original_filename="CoA_Batch.pdf",
+            stored_filename="coa_b.pdf",
+            content_type="application/pdf",
+            size_bytes=100,
+            sha256="5" * 64,
+            dossier_key="TLP2026-CONF1",
+            doc_category="COA_CERTIFICATE",
+            status="PARSED",
+            extracted_data={
+                "doc_category": "COA_CERTIFICATE",
+                "test_item_name": "Non-Alcohol 70% Gel",
+                "lot_batch_no": "LOT-BBB",
+                "storage_conditions": "Oda Sıcaklığı",
+            },
+        )
+        conflicts_ocr = detect_document_conflicts(self.db, sample, dossier_docs=[tiis_ocr_keys, coa_ocr_keys])
+        ocr_fields = {c["field"] for c in conflicts_ocr}
+        self.assertIn("lot_no", ocr_fields)
+        self.assertIn("storage_condition", ocr_fields)
+        self.assertIn("test_item_name", ocr_fields)
+
+        agg = dp.aggregate_dossier([sds_doc, tiis_ocr_keys])
+        self.assertIsNone(agg["merged_fields"].get("manufacture_date"))
+
+    def test_04_orphan_document_cleanup_bulk_child_before_parent_and_parent_sync(self):
+        """Review Critical #1, Critical #2 & Important #3 regressions under PRAGMA foreign_keys=ON."""
+        from app.config import settings as app_settings
+
+        Path(app_settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
+        r_create = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sysadmin),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Orphan Check Ltd",
+                "quote_analyses": [
+                    {"analysis": "Cytotoxicity Study", "method": "EN ISO 10993-5"},
+                    {"analysis": "Sensitization Test", "method": "EN ISO 10993-10"},
+                ],
+            },
+        )
+        self.assertEqual(r_create.status_code, 201, r_create.text)
+        parent = r_create.json()
+        p_id = parent["id"]
+        p_code = parent["study_code"]
+        c_ids = [t["id"] for t in parent["test_records"]]
+        self.assertEqual(len(c_ids), 2)
+
+        # Attach a Document directly to parent's TLP dossier (unplanned sample -> no Study)
+        orphan_file = Path(app_settings.UPLOAD_DIR) / "orphan_quote_check.pdf"
+        orphan_file.write_bytes(b"%PDF-1.4 dummy")
+        doc = Document(
+            original_filename="OrphanQuote.pdf",
+            stored_filename="orphan_quote_check.pdf",
+            content_type="application/pdf",
+            size_bytes=14,
+            sha256="9" * 64,
+            dossier_key=p_code,
+            primary_study_code=p_code,
+            doc_category="PRICE_OFFER",
+            status="PARSED",
+            extracted_data={"doc_category": "PRICE_OFFER", "quote_no": "Q-ORPHAN"},
+        )
+        self.db.add(doc)
+        self.db.commit()
+
+        # Single child delete syncs parent.requested_analysis cleanly
+        r_del_c0 = self.client.delete(
+            f"/api/v1/samples/{c_ids[0]}?cascade_study=true",
+            headers=_auth(self.sysadmin),
+        )
+        self.assertEqual(r_del_c0.status_code, 200, r_del_c0.text)
+        self.db.expire_all()
+        parent_after = self.db.get(SampleRecord, p_id)
+        self.assertNotIn("Cytotoxicity", parent_after.requested_analysis or "")
+        self.assertIn("Sensitization", parent_after.requested_analysis or "")
+
+        # Bulk delete with [remaining_child.id, parent.id] (child BEFORE parent!) under PRAGMA foreign_keys=ON
+        r_bulk = self.client.post(
+            "/api/v1/samples/bulk-delete",
+            headers=_auth(self.sysadmin),
+            json={"sample_ids": [c_ids[1], p_id], "cascade_study": True},
+        )
+        self.assertEqual(r_bulk.status_code, 200, r_bulk.text)
+        bbody = r_bulk.json()
+        self.assertEqual(bbody["deleted_ids"], [c_ids[1], p_id])
+        self.assertEqual(bbody["deleted_child_ids"], [])
+        # Zero orphaned Document rows or files remain for the deleted TLP code!
+        self.db.expire_all()
+        self.assertEqual(self.db.query(Document).filter(Document.dossier_key == p_code).count(), 0)
+        self.assertFalse(orphan_file.exists())
+
+        # Audit logs contain exactly ONE BULK_DELETE_SAMPLES row per deleted SampleRecord (no double-audit!)
+        bulk_logs = (
+            self.db.query(AuditLog)
+            .filter(AuditLog.action == "BULK_DELETE_SAMPLES", AuditLog.entity_id.in_([c_ids[1], p_id]))
+            .all()
+        )
+        self.assertEqual(len(bulk_logs), 2)
+
+        # Next created request reuses p_code with ZERO inherited documents
+        r_next = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sysadmin),
+            json={"glp_type": "GLP", "sponsor_name": "Fresh Next Co"},
+        )
+        self.assertEqual(r_next.status_code, 201, r_next.text)
+        self.assertEqual(r_next.json()["study_code"], p_code)
+        self.assertEqual(self.db.query(Document).filter(Document.dossier_key == p_code).count(), 0)
+
+    def test_05_quote_parser_hardening_and_en_iso_tiis_reconciliation(self):
+        """Review Critical #3, Important #1 & Important #2 regressions."""
+        from app.services import document_parser as dp
+        from app.services import sample_requested_tests as srt
+        from app.services import test_catalog_matcher as tcm
+
+        # 1. Grouped prices (1.200,00 / 3,400.00), colon-less Total/KDV, populated Sample Name,
+        #    standalone ":" on Customer Address, empty Yetkili before Telefon, and standalone Tel
+        tricky_quote = "\n".join([
+            "PRICE OFFER FORM",
+            "Offer No / Date / Rev. : T26099001EN / 16.12.2026 / 0",
+            "Bidder : İlknur TOKLU",
+            "CUSTOMER INFORMATION",
+            "Customer Name : ACME MEDTECH BV",
+            "Customer",
+            "Address",
+            ":",
+            "MAIN STREET 10",
+            "AMSTERDAM NL",
+            "Yetkili :",
+            "Tel",
+            ": +31 20 555 0101",
+            "E-Mail : qa@acmemedtech.eu",
+            "ANALYSIS AND PRICE INFORMATION",
+            "Sample Name",
+            "Requested Analysis",
+            "Analysis Method",
+            "Quantity",
+            "Discounted Total Price",
+            "Hydrogel X",
+            "Cytotoxicity Study",
+            "EN ISO 10993-5",
+            "1",
+            "1.200,00",
+            "3,400.00",
+            "Total",
+            "4.600,00",
+            "KDV",
+            "20%",
+        ])
+        parsed = dp._parse_price_offer_text(tricky_quote)
+        self.assertEqual(parsed["quote_no"], "T26099001EN")
+        self.assertEqual(parsed["sponsor_address"], "MAIN STREET 10 AMSTERDAM NL")
+        self.assertIsNone(parsed["customer_authorized"])
+        self.assertEqual(parsed["customer_phone"], "+31 20 555 0101")
+        self.assertEqual(parsed["customer_email"], "qa@acmemedtech.eu")
+        # ONLY the real analysis row — zero "Hydrogel X", zero "1.200,00", zero "Total", zero "KDV"!
+        self.assertEqual(
+            parsed["quote_analyses"],
+            [{"analysis": "Cytotoxicity Study", "method": "EN ISO 10993-5"}],
+        )
+
+        # 2. Important #1: Quote "EN ISO 10993-5" and TIIS "ISO 10993-5" share identical test_identity,
+        #    preventing duplicate child sub-rows when TIIS is uploaded after Quote creation!
+        q_row = tcm.enrich_requested_test({"name": "Cytotoxicity Study", "standard": "EN ISO 10993-5", "mark_status": "CHECKED"})
+        t_row = tcm.enrich_requested_test({"name": "In Vitro Sitotoksisite", "standard": "ISO 10993-5", "mark_status": "CHECKED"})
+        self.assertEqual(srt.test_identity(q_row), srt.test_identity(t_row))
+
+        # Verify end-to-end: Quote auto-creates 2 children ("EN ISO 10993-5", "EN ISO 10993-10"),
+        # then TIIS uploads the same 2 tests ("ISO 10993-5", "ISO 10993-10") -> NO confirmation needed / NO duplicates!
+        r_q = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Reconcile Med",
+                "quote_analyses": [
+                    {"analysis": "Cytotoxicity Study", "method": "EN ISO 10993-5"},
+                    {"analysis": "Sensitization Test", "method": "EN ISO 10993-10"},
+                ],
+            },
+        )
+        self.assertEqual(r_q.status_code, 201, r_q.text)
+        p_data = r_q.json()
+        self.assertEqual(len(p_data["test_records"]), 2)
+        self.db.add(
+            Document(
+                original_filename="FM.075_TIIS_Reconcile.pdf",
+                stored_filename="tiis_rec.pdf",
+                content_type="application/pdf",
+                size_bytes=50,
+                sha256="8" * 64,
+                dossier_key=p_data["study_code"],
+                doc_category="TIIS_FORM",
+                status="PARSED",
+                extracted_data={
+                    "doc_category": "TIIS_FORM",
+                    "requested_tests": [
+                        {"name": "İn Vitro Sitotoksisite", "standard": "ISO 10993-5", "mark_status": "CHECKED"},
+                        {"name": "Sensitizasyon Testi", "standard": "ISO 10993-10", "mark_status": "CHECKED"},
+                    ],
+                },
+            )
+        )
+        self.db.commit()
+        r_get = self.client.get(f"/api/v1/samples/{p_data['id']}", headers=_auth(self.sales))
+        self.assertEqual(r_get.status_code, 200, r_get.text)
+        body_get = r_get.json()
+        self.assertFalse(body_get.get("requested_tests_needs_confirmation"))
+        self.assertEqual(len(body_get["test_records"]), 2)
 
 
 if __name__ == "__main__":

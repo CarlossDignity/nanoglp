@@ -683,6 +683,7 @@ export default function SalesOpsWorkflow({
                       Boolean(
                         s02Form.test_item_name ||
                         s02Form.sponsor_name ||
+                        s02Form.sponsor_address ||
                         s02Form.requested_analysis ||
                         (s02Form.contacts && s02Form.contacts.length > 0)
                       );

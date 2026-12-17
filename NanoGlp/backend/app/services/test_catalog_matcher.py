@@ -444,6 +444,8 @@ def extract_authoritative_dossier_tests(
             if isinstance(m, dict) and m.get("study_code"):
                 mappings.append({**m, "source_filename": fname, "source_doc_id": doc_id})
 
+        if cat in ("PRICE_OFFER", "SDS_MSDS", "QUOTE_PDF", "CUSTOMER_APPROVAL"):
+            continue
         if cat != "TIIS_FORM" and other_tests is not None:
             continue
         enriched = []

@@ -1494,20 +1494,83 @@ class BulkDeleteIn(BaseModel):
     cascade_study: bool = True
 
 
-def _delete_sample_record(db: Session, sample: SampleRecord, cascade_study: bool) -> bool:
+def _unlink_orphan_uploads(stored_filenames: List[str]) -> None:
+    if not stored_filenames:
+        return
+    from pathlib import Path
+    from app.config import settings
+
+    upload_root = Path(settings.UPLOAD_DIR)
+    for fn in stored_filenames:
+        if not fn:
+            continue
+        try:
+            target = (upload_root / Path(fn).name).resolve()
+            if upload_root.resolve() in target.parents and target.is_file():
+                target.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _sync_parent_after_child_delete(db: Session, parent: Optional[SampleRecord]) -> None:
+    if parent is None:
+        return
+    remaining = requested_tests.children_for(db, parent)
+    if remaining:
+        joined = "; ".join(ch.requested_analysis for ch in remaining if ch.requested_analysis) or None
+        parent.requested_analysis = joined
+    else:
+        parent.requested_analysis = None
+        parent.template_code = None
+
+
+def _delete_sample_record(db: Session, sample: SampleRecord, cascade_study: bool) -> tuple[bool, List[str]]:
     from app.api.v1.endpoints.studies import purge_study_cascade
+    from app.models.document import Document
+    from app.models.raw_data_verification import RawSharedSourceLink
 
     deleted_study = False
+    orphan_files: List[str] = []
     code = sample.study_code
     if cascade_study and code:
         linked_study = ss.find_study(db, code)
         if linked_study is not None:
             purge_study_cascade(db, linked_study, delete_linked_sample=False)
             deleted_study = True
+            db.flush()
+
+    # Delete sample-owned dossier Document rows even when no Study exists yet (prevents
+    # orphaned documents from leaking onto a newly created request if TLP code is reused).
+    if code:
+        code_filters = [Document.dossier_key == code, Document.primary_study_code == code]
+        if sample.official_study_code and sample.official_study_code != code:
+            code_filters.append(Document.dossier_key == sample.official_study_code)
+            code_filters.append(Document.primary_study_code == sample.official_study_code)
+        owned_docs = db.query(Document).filter(or_(*code_filters)).all()
+        if owned_docs:
+            owned_ids = [d.id for d in owned_docs]
+            shared_ids = {
+                row[0]
+                for row in db.query(RawSharedSourceLink.source_document_id)
+                .filter(RawSharedSourceLink.source_document_id.in_(owned_ids))
+                .all()
+                if row[0] is not None
+            }
+            deletable_docs = [d for d in owned_docs if d.id not in shared_ids]
+            if deletable_docs:
+                del_ids = [d.id for d in deletable_docs]
+                stored_candidates = [d.stored_filename for d in deletable_docs if d.stored_filename]
+                db.query(Document).filter(Document.id.in_(del_ids)).delete(synchronize_session=False)
+                db.flush()
+                for sf in stored_candidates:
+                    still_ref = db.query(Document.id).filter(Document.stored_filename == sf).first()
+                    if still_ref is None:
+                        orphan_files.append(sf)
+
     for child_model in (SampleShipment, AcuteStudyForm, SensitizationStudyForm, SampleFM092, SampleFM092Digital):
         db.query(child_model).filter(child_model.sample_id == sample.id).delete(synchronize_session=False)
     db.delete(sample)
-    return deleted_study
+    return deleted_study, orphan_files
 
 
 @router.post("/bulk-delete", summary="Seçili Numune / Çalışma Kayıtlarını Toplu Sil (SYSADMIN)")
@@ -1537,6 +1600,8 @@ def bulk_delete_samples(
     deleted_studies_count = 0
     skipped: List[Dict[str, Any]] = []
     already_deleted: set[int] = set()
+    touched_parent_ids: set[int] = set()
+    orphan_files_to_unlink: List[str] = []
 
     for sid in unique_ids:
         if sid in already_deleted:
@@ -1558,6 +1623,8 @@ def bulk_delete_samples(
         this_child_ids: List[int] = []
         this_child_codes: List[str] = []
         for child in children:
+            if child.id in already_deleted:
+                continue
             c_code = child.official_study_code or child.study_code
             c_snap = {
                 "study_code": c_code,
@@ -1569,7 +1636,8 @@ def bulk_delete_samples(
                 "sales_manager": child.sales_manager,
                 "stored_status": child.stored_status,
             }
-            c_del_study = _delete_sample_record(db, child, payload.cascade_study)
+            c_del_study, c_orphans = _delete_sample_record(db, child, payload.cascade_study)
+            orphan_files_to_unlink.extend(c_orphans)
             if c_del_study:
                 deleted_studies_count += 1
             c_snap["deleted_linked_study"] = c_del_study
@@ -1578,6 +1646,9 @@ def bulk_delete_samples(
             deleted_child_ids.append(child.id)
             already_deleted.add(child.id)
             deleted_meta.append({"id": child.id, "study_code": c_code, "request_code": req_c, "snap": c_snap, "is_child": True})
+        if this_child_ids:
+            # Flush child deletions BEFORE deleting the parent so SQLite PRAGMA foreign_keys=ON is satisfied
+            db.flush()
 
         snap = {
             "study_code": code,
@@ -1593,14 +1664,26 @@ def bulk_delete_samples(
             snap["deleted_children_count"] = len(this_child_ids)
             snap["deleted_child_ids"] = this_child_ids
             snap["deleted_child_codes"] = this_child_codes
-        del_study = _delete_sample_record(db, sample, payload.cascade_study)
+        parent_id_before = sample.parent_sample_id
+        del_study, p_orphans = _delete_sample_record(db, sample, payload.cascade_study)
+        orphan_files_to_unlink.extend(p_orphans)
         if del_study:
             deleted_studies_count += 1
         snap["deleted_linked_study"] = del_study
         deleted_ids.append(sid)
         already_deleted.add(sid)
+        if parent_id_before:
+            touched_parent_ids.add(parent_id_before)
+        # Flush after each record so subsequent children_for() queries see prior deletions
+        db.flush()
         deleted_codes.append(code)
-        deleted_meta.append({"id": sid, "study_code": code, "request_code": req_c, "snap": snap, "is_child": bool(sample.parent_sample_id)})
+        deleted_meta.append({"id": sid, "study_code": code, "request_code": req_c, "snap": snap, "is_child": bool(parent_id_before)})
+
+    # Keep any surviving parent requests' requested_analysis in sync after partial child deletions
+    for pid in touched_parent_ids:
+        if pid not in already_deleted:
+            surviving_parent = db.get(SampleRecord, pid)
+            _sync_parent_after_child_delete(db, surviving_parent)
 
     if deleted_ids:
         all_suppressed_ids = deleted_ids + deleted_child_ids
@@ -1625,6 +1708,7 @@ def bulk_delete_samples(
                 reason=f"{current_user.full_name} ({current_user.username}): '{item['study_code']}' kaydı toplu silme ile silindi ({len(deleted_ids)} kayıt, {len(deleted_child_ids)} alt çalışma).",
             )
         db.commit()
+        _unlink_orphan_uploads(orphan_files_to_unlink)
     return {
         "status": "success",
         "deleted_ids": deleted_ids,
@@ -1652,17 +1736,19 @@ def delete_sample(
         )
     sample = _get_or_404(db, sample_id)
     code = sample.official_study_code or sample.study_code
-    parent_ref = db.get(SampleRecord, sample.parent_sample_id) if sample.parent_sample_id else None
+    parent_id_before = sample.parent_sample_id
+    parent_ref = db.get(SampleRecord, parent_id_before) if parent_id_before else None
     req_c = (
         (parent_ref.intake_request_code or parent_ref.study_code)
         if parent_ref is not None
         else (sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None))
     )
 
-    children = requested_tests.children_for(db, sample) if not sample.parent_sample_id else []
+    children = requested_tests.children_for(db, sample) if not parent_id_before else []
     deleted_child_ids: List[int] = []
     deleted_child_codes: List[str] = []
     deleted_studies_count = 0
+    orphan_files_to_unlink: List[str] = []
 
     for child in children:
         c_code = child.official_study_code or child.study_code
@@ -1676,7 +1762,8 @@ def delete_sample(
             "sales_manager": child.sales_manager,
             "stored_status": child.stored_status,
         }
-        c_del_study = _delete_sample_record(db, child, cascade_study)
+        c_del_study, c_orphans = _delete_sample_record(db, child, cascade_study)
+        orphan_files_to_unlink.extend(c_orphans)
         if c_del_study:
             deleted_studies_count += 1
         c_snap["deleted_linked_study"] = c_del_study
@@ -1696,10 +1783,14 @@ def delete_sample(
             reason=f"{current_user.full_name} ({current_user.username}): '{req_c}' ana talebiyle birlikte '{child.requested_analysis or c_code}' alt çalışması silindi.",
         )
 
+    if deleted_child_ids:
+        # Flush child rows BEFORE deleting the parent to satisfy SQLite PRAGMA foreign_keys=ON
+        db.flush()
+
     snap = {
         "study_code": code,
         "request_code": req_c,
-        "parent_sample_id": sample.parent_sample_id,
+        "parent_sample_id": parent_id_before,
         "requested_analysis": sample.requested_analysis,
         "sponsor_name": sample.sponsor_name,
         "test_item_name": sample.test_item_name,
@@ -1712,13 +1803,18 @@ def delete_sample(
         snap["deleted_child_codes"] = deleted_child_codes
         snap["deleted_ids"] = [sample.id, *deleted_child_ids]
 
-    deleted_study = _delete_sample_record(db, sample, cascade_study)
+    deleted_study, p_orphans = _delete_sample_record(db, sample, cascade_study)
+    orphan_files_to_unlink.extend(p_orphans)
     if deleted_study:
         deleted_studies_count += 1
     snap["deleted_linked_study"] = deleted_study
     snap["deleted_studies_count"] = deleted_studies_count
 
-    if sample.parent_sample_id:
+    if parent_id_before and parent_ref is not None:
+        db.flush()
+        _sync_parent_after_child_delete(db, parent_ref)
+
+    if parent_id_before:
         reason = f"{current_user.full_name} ({current_user.username}): '{req_c}' talebine bağlı '{sample.requested_analysis or code}' alt çalışması silindi."
     elif deleted_child_ids:
         reason = f"{current_user.full_name} ({current_user.username}): '{code}' talebi ve bağlı {len(deleted_child_ids)} alt çalışma silindi."
@@ -1739,10 +1835,11 @@ def delete_sample(
         reason=reason,
     )
     db.commit()
+    _unlink_orphan_uploads(orphan_files_to_unlink)
     return {
         "status": "success",
         "deleted_id": sample_id,
-        "parent_sample_id": sample.parent_sample_id,
+        "parent_sample_id": parent_id_before,
         "deleted_linked_study": deleted_study,
         "deleted_children_count": len(deleted_child_ids),
         "deleted_child_ids": deleted_child_ids,

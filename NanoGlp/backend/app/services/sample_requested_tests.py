@@ -14,8 +14,11 @@ from app.services.sample_document_state import assign_sample_template
 def test_identity(row):
     key = row.get("test_key") or "UNKNOWN"
     label = row.get("raw_label") if key == "UNKNOWN" else ""
+    raw_std = row.get("standard") or ""
+    canonical_stds = tcm.extract_standards(raw_std)
+    norm_std = canonical_stds[0] if len(canonical_stds) == 1 else raw_std
     identity = json.dumps(
-        [key, tcm.fold_tr(label or ""), tcm.fold_tr(row.get("standard") or ""),
+        [key, tcm.fold_tr(label or ""), tcm.fold_tr(norm_std),
          tcm.fold_tr(row.get("sub_method") or "")],
         ensure_ascii=False,
     )

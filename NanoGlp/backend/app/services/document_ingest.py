@@ -578,7 +578,8 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
         q_auth = str(qd.get("customer_authorized") or "").strip()
         q_phone = str(qd.get("customer_phone") or "").strip()
         q_email = str(qd.get("customer_email") or "").strip()
-        if q_auth or q_phone or q_email:
+        contacts_from_non_quote = bool(suggested_fields.get("contacts")) and contact_entry.get("doc_category") != "PRICE_OFFER"
+        if (q_auth or q_phone or q_email) and not contacts_from_non_quote:
             q_contact: Dict[str, str] = {"name": q_auth, "email": q_email}
             if q_phone:
                 q_contact["phone"] = q_phone
@@ -602,7 +603,8 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
                 joined_qa = "; ".join(
                     f"{a['analysis']} · {a['method']}" if a["method"] else a["analysis"] for a in clean_qa
                 )
-                suggested_fields["requested_analysis"] = joined_qa
+                if is_empty(suggested_fields.get("requested_analysis")):
+                    suggested_fields["requested_analysis"] = joined_qa
                 extracted_fields.append({
                     "field": "quote_analyses",
                     "label": "Talep Edilen Analizler",
@@ -736,6 +738,19 @@ def stage_draft_documents(
                 except DocumentParsingError as exc:
                     item["status"] = "FAILED"
                     item["error"] = exc.message
+            if norm_role in ("quote_pdf", "customer_approval"):
+                kept_items = []
+                for prev in manifest["items"]:
+                    if prev.get("doc_role") == norm_role:
+                        prev_stored = prev.get("stored_name")
+                        if prev_stored:
+                            try:
+                                (draft_dir / prev_stored).unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                    else:
+                        kept_items.append(prev)
+                manifest["items"] = kept_items
             manifest["items"].append(item)
         except HTTPException:
             raise

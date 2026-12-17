@@ -1321,6 +1321,7 @@ export default function SampleTracking() {
     setDrawerError(null);
     try {
       const prevIds = new Set((draftDocResult?.documents || []).map((d) => d.file_id));
+      const prevHadQuote = (draftDocResult?.documents || []).some((d) => d.doc_role === 'quote_pdf');
       const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken, {
         runOcr: shouldRunOcr,
         docRole: targetRole,
@@ -1333,24 +1334,26 @@ export default function SampleTracking() {
       if (shouldRunOcr && dataOut.suggested_fields) {
         const sf = dataOut.suggested_fields;
         const firstContact = Array.isArray(sf.contacts) && sf.contacts[0] ? sf.contacts[0] : null;
+        const isReplacingQuote = targetRole === 'quote_pdf' && prevHadQuote;
         setForm((prev) => ({
           ...prev,
-          ...(sf.quote_no ? { quote_no: sf.quote_no } : {}),
-          ...(sf.quote_date ? { quote_date: sf.quote_date } : {}),
-          ...(sf.sales_manager ? { sales_manager: sf.sales_manager } : {}),
-          ...(sf.sponsor_name ? { sponsor_name: sf.sponsor_name } : {}),
-          ...(sf.sponsor_address ? { sponsor_address: sf.sponsor_address } : {}),
-          ...(firstContact?.name ? { customer_authorized: firstContact.name } : {}),
-          ...(firstContact?.phone ? { customer_phone: firstContact.phone } : {}),
-          ...(firstContact?.email ? { customer_email: firstContact.email } : {}),
-          ...(Array.isArray(sf.quote_analyses) && sf.quote_analyses.length > 0
-            ? {
-                quote_analyses: sf.quote_analyses.map((a) => ({
+          quote_no: sf.quote_no || (isReplacingQuote ? '' : prev.quote_no),
+          quote_date: sf.quote_date || (isReplacingQuote ? '' : prev.quote_date),
+          sales_manager: sf.sales_manager || (isReplacingQuote ? '' : prev.sales_manager),
+          sponsor_name: sf.sponsor_name || (isReplacingQuote ? '' : prev.sponsor_name),
+          sponsor_address: sf.sponsor_address || (isReplacingQuote ? '' : prev.sponsor_address),
+          customer_authorized: firstContact?.name || (isReplacingQuote ? '' : prev.customer_authorized),
+          customer_phone: firstContact?.phone || (isReplacingQuote ? '' : prev.customer_phone),
+          customer_email: firstContact?.email || (isReplacingQuote ? '' : prev.customer_email),
+          quote_analyses:
+            Array.isArray(sf.quote_analyses) && sf.quote_analyses.length > 0
+              ? sf.quote_analyses.map((a) => ({
                   analysis: a.analysis || '',
                   method: a.method || '',
-                })),
-              }
-            : {}),
+                }))
+              : isReplacingQuote
+              ? []
+              : prev.quote_analyses,
         }));
       }
 
@@ -1661,7 +1664,9 @@ export default function SampleTracking() {
     try {
       const { data: res } = await deleteSample(deletingRow.id, true);
       if (drawerId === deletingRow.id || res?.deleted_child_ids?.includes(drawerId)) closeDrawer();
-      const label = deletingRow.official_study_code || deletingRow.request_code || deletingRow.requested_test_label || deletingRow.study_code;
+      const label = deletingRow.parent_sample_id
+        ? (deletingRow.official_study_code || deletingRow.requested_test_label || deletingRow.requested_analysis || deletingRow.study_code)
+        : (deletingRow.official_study_code || deletingRow.request_code || deletingRow.requested_test_label || deletingRow.study_code);
       const childSuffix = res?.deleted_children_count
         ? ` ve bağlı ${res.deleted_children_count} alt çalışma`
         : '';
@@ -2443,13 +2448,23 @@ export default function SampleTracking() {
                           </span>
                           {child.status === 'ONGOING' && child.ongoing_phase && (
                             <div className="mt-1 flex flex-wrap gap-1">
-                              <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                {child.ongoing_phase === 'CUSTOMER_REVIEW'
-                                  ? t('Müşteri incelemesinde', 'In Customer Review')
-                                  : child.ongoing_phase === 'IN_REPORTING_QA'
-                                  ? t('Rapor / QA Bekliyor', 'Reporting / QA Pending')
-                                  : t('Deney Sürüyor', 'Experiment Active')}
-                              </span>
+                              {child.ongoing_phase === 'CONFIRMATION_PENDING' ? (
+                                <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  {t('Satış teyidi bekliyor', 'Sales Confirmation Pending')}
+                                </span>
+                              ) : child.ongoing_phase === 'CUSTOMER_APPROVED' ? (
+                                <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                  {t('Müşteri Onayladı · Final Bekliyor', 'Customer Approved · Final Pending')}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                  {child.ongoing_phase === 'CUSTOMER_REVIEW'
+                                    ? t('Müşteri incelemesinde', 'In Customer Review')
+                                    : child.ongoing_phase === 'IN_REPORTING_QA'
+                                    ? t('Rapor / QA Bekliyor', 'Reporting / QA Pending')
+                                    : t('Deney Sürüyor', 'Experiment Active')}
+                                </span>
+                              )}
                             </div>
                           )}
                           {child.is_overdue && (
