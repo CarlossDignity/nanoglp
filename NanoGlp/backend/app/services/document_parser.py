@@ -1411,7 +1411,9 @@ _PRICE_OFFER_STOP_MARKERS = (
     "dokuman no:",
     "offer / contract terms",
     "teklif / sozlesme kosullari",
+    "teklif / sozlesme sartlari",
     "teklif kosullari",
+    "teklif sartlari",
     "glp accredited",
     "glp akredite",
 )
@@ -1466,7 +1468,12 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
     # Stop at page 2 terms if present
     cutoff = len(raw_lines)
     for i, fl in enumerate(folded_lines):
-        if "offer / contract terms" in fl or "teklif / sozlesme kosullari" in fl or "teklif sartlari" in fl:
+        if (
+            "offer / contract terms" in fl
+            or "teklif / sozlesme kosullari" in fl
+            or "teklif / sozlesme sartlari" in fl
+            or "teklif sartlari" in fl
+        ):
             cutoff = i
             break
     lines = raw_lines[:cutoff]
@@ -1475,16 +1482,17 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
     def _is_known_label(fl: str) -> bool:
         prefixes = (
             "customer name", "musteri adi", "firma adi", "kurum adi",
-            "customer address", "musteri adresi", "adres", "customer", "address",
+            "customer address", "musteri adresi", "firma adresi", "kurum adresi", "adres", "customer", "address",
             "authorized", "yetkili", "ilgili kisi",
             "phone", "telefon", "tel",
             "e-mail", "email", "e-posta", "eposta", "mail",
             "offer no", "teklif no", "teklif tarihi", "offer date",
             "valid until", "validity", "expiry date", "gecerlilik tarihi", "gecerlilik suresi", "gecerlilik", "teklif gecerlilik", "son gecerlilik",
             "bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan",
-            "page", "sayfa", "customer information", "musteri bilgileri",
+            "page", "sayfa", "customer information", "musteri bilgileri", "firma bilgileri",
             "analysis and price information", "analiz ve fiyat bilgileri", "analiz bilgileri",
-            "sample name", "numune adi", "requested analysis", "talep edilen analiz",
+            "sample name", "numune adi", "requested analysis", "requested analyses",
+            "talep edilen analiz", "talep edilen analizler", "istenen analiz", "istenen analizler",
         )
         stripped = fl.strip(" :")
         return any(stripped == p or stripped.startswith(p + " ") or stripped.startswith(p + ":") or stripped.startswith(p + "/") for p in prefixes)
@@ -1564,10 +1572,10 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             sponsor_name, _ = _next_val_with_idx(i, after_colon)
             continue
 
-        # Multi-line "Customer\nAddress\n: ..." OR single-line "Customer Address : ..." / "Müşteri Adresi : ..."
+        # Multi-line "Customer\nAddress\n: ..." OR single-line "Customer Address : ..." / "Müşteri Adresi : ..." / "Firma Adresi : ..."
         if not sponsor_address and (
-            any(fl.startswith(k) for k in ("customer address", "musteri adresi", "adres"))
-            or (fl == "address" and i > 0 and flines[i - 1] in ("customer", "musteri"))
+            any(fl.startswith(k) for k in ("customer address", "musteri adresi", "firma adresi", "kurum adresi", "adres"))
+            or (fl == "address" and i > 0 and flines[i - 1] in ("customer", "musteri", "firma"))
         ):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
             val, consumed_idx = _next_val_with_idx(i, after_colon)
@@ -1604,6 +1612,16 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
                 customer_email = cand_em
             continue
 
+    # Fallback validity date from contract terms (Page 2: "17.12.2026 tarihine kadar geçerlidir" / "valid until ...")
+    if not quote_valid_until:
+        folded_full = _fold_tr_simple(clean_text)
+        m_tr = re.search(r"(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*tarihine\s*kadar\s*gecerlidir", folded_full)
+        m_en = re.search(r"valid\s*until\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})", folded_full) if not m_tr else None
+        raw_clause_dt = (m_tr or m_en).group(1) if (m_tr or m_en) else None
+        parsed_clause_dt = _parse_offer_date_iso(raw_clause_dt)
+        if parsed_clause_dt and (not quote_date or parsed_clause_dt >= quote_date):
+            quote_valid_until = parsed_clause_dt
+
     # Parse ANALYSIS AND PRICE INFORMATION / ANALİZ VE FİYAT BİLGİLERİ table (NO prices!)
     table_start: Optional[int] = None
     for i, fl in enumerate(flines):
@@ -1622,22 +1640,41 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
     analyses: List[Dict[str, str]] = []
     if table_start is not None:
         header_tokens = {
-            "sample name", "numune adi", "ornek adi",
-            "requested analysis", "talep edilen analiz", "istenen analiz", "analiz adi", "analiz",
-            "analysis method", "analiz metodu", "metot", "yontem", "standart",
-            "quantity", "adet", "miktar", "sayi",
-            "discounted total price", "indirimli toplam fiyat", "toplam fiyat", "birim fiyat", "fiyat", "tutar", "unit price", "total price",
+            "sample name", "sample", "numune adi", "numune", "ornek adi",
+            "requested analysis", "requested analyses",
+            "talep edilen analiz", "talep edilen analizler",
+            "istenen analiz", "istenen analizler",
+            "analiz adi", "analizler", "analiz",
+            "analysis method", "analysis methods", "analiz metodu", "analiz metotlari",
+            "metot", "method", "yontem", "standart", "standard",
+            "quantity", "qty", "adet", "miktar", "sayi",
+            "discounted total price", "discounted total", "discounted", "discount",
+            "indirimli toplam fiyat", "indirimli toplam", "indirimli birim fiyat", "indirimli", "indirim", "iskonto",
+            "toplam fiyat", "toplam tutar", "toplam", "birim fiyat", "liste fiyati", "fiyat", "tutar",
+            "unit price", "total price", "total amount", "total", "price", "amount",
+            "birim", "para birimi", "currency",
         }
+        ambiguous_header_or_footer = {
+            "toplam fiyat", "total price", "indirimli toplam", "discounted total",
+            "toplam tutar", "total amount", "toplam", "total", "indirim", "discount",
+        }
+        pure_header_tokens = header_tokens - ambiguous_header_or_footer
         table_tokens: List[str] = []
         for i in range(table_start, len(lines)):
             fl = flines[i]
             fl_clean = fl.strip(" :-")
+            # Skip table column headers BEFORE checking stop markers (handles multi-line wrapped headers
+            # like "İstenen Analizler" / "İndirimli" / "Toplam Fiyat" in Turkish İLU.SÇP.16.F.04 offers)
+            if fl_clean in pure_header_tokens:
+                continue
+            if fl_clean in ambiguous_header_or_footer:
+                if not table_tokens:
+                    continue
+                break
             if fl_clean in _PRICE_OFFER_EXACT_STOP or any(st in fl for st in _PRICE_OFFER_STOP_MARKERS):
                 break
             if re.match(r"^(?:kdv|vat|indirim|discount)\b", fl_clean):
                 break
-            if fl_clean in header_tokens:
-                continue
             if _is_known_label(fl):
                 continue
             table_tokens.append(lines[i])
@@ -1650,7 +1687,8 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             tok = table_tokens[idx]
             tok_f = _fold_tr_simple(tok).strip(" :-")
             if (
-                tok_f in _PRICE_OFFER_EXACT_STOP
+                tok_f in header_tokens
+                or tok_f in _PRICE_OFFER_EXACT_STOP
                 or _PRICE_CURRENCY_RE.search(tok)
                 or _PURE_NUM_RE.match(tok.strip())
             ):

@@ -678,6 +678,98 @@ class QuoteOcrAndMultiTestDeleteTests(unittest.TestCase):
         self.assertFalse(body_get.get("requested_tests_needs_confirmation"))
         self.assertEqual(len(body_get["test_records"]), 2)
 
+    def test_06_turkish_wrapped_price_header_does_not_leak_or_truncate_analyses(self):
+        """Regression for Turkish İLU.SÇP.16.F.04 quote layout where wrapped header
+        ('İstenen Analizler' + 'İndirimli' + 'Toplam Fiyat') and 'Firma Adresi' caused
+        header tokens to leak into quote_analyses and truncated actual test rows."""
+        from app.services import document_parser as dp
+
+        sample_tr_text = """--- Sayfa 1 ---
+FİYAT TEKLİF FORMU
+  Firma Adı
+: ÖRNEK KİMYA SANAYİ VE TİC A.Ş.
+  Firma Adresi
+: ORGANİZE SANAYİ BÖLGESİ 5. YOL NO:42, İZMİR
+  Yetkili
+: Deniz Kaya
+ Telefon
+: 0232 000 00 00
+ E-Posta : deniz@ornek.com
+  Teklif No / Tarih / Rev.
+: T26018999ED / 17.11.2026 / 0
+ Sayfa
+:
+1/2
+  Teklif Veren
+:Esra DOĞAN
+FİRMA BİLGİLERİ
+ANALİZ ve FİYAT BİLGİLERİ
+Numune Adı
+İstenen Analizler
+Analiz Metodu
+Adet
+İndirimli
+Toplam Fiyat
+*Deri İrritasyon Testi - In Vivo OECD 404
+EN ISO 10993-23
+1
+65.000,00 TL
+Analiz Süresi:
+0
+İş günü
+Numune Miktarı:
+65.000,00TL
+İndirimli Genel Toplam:
+65.000,00 TL
+Dokuman No: İLU.SÇP.16.F.04 Yayın Tarihi: 09.12.2022
+
+--- Sayfa 2 ---
+TEKLİF / SÖZLEŞME ŞARTLARI
+1. Fiyatlarımıza %20 KDV dahil değildir.
+2. Bu sözleşme/teklif teklif tarihindeki Euro kurunun %15 artmaması koşuluyla 17.12.2026 tarihine kadar geçerlidir.
+"""
+        parsed = dp._parse_price_offer_text(sample_tr_text)
+        self.assertEqual(parsed["quote_no"], "T26018999ED")
+        self.assertEqual(parsed["quote_date"], "2026-11-17")
+        self.assertEqual(parsed["quote_valid_until"], "2026-12-17")
+        self.assertEqual(parsed["sales_manager"], "Esra DOĞAN")
+        self.assertEqual(parsed["sponsor_name"], "ÖRNEK KİMYA SANAYİ VE TİC A.Ş.")
+        self.assertEqual(parsed["sponsor_address"], "ORGANİZE SANAYİ BÖLGESİ 5. YOL NO:42, İZMİR")
+        self.assertEqual(
+            parsed["quote_analyses"],
+            [{"analysis": "Deri İrritasyon Testi - In Vivo OECD 404", "method": "EN ISO 10993-23"}],
+        )
+        # Ensure wrapped headers or prices NEVER leak
+        for item in parsed["quote_analyses"]:
+            low = item["analysis"].lower()
+            self.assertNotIn("istenen analiz", low)
+            self.assertNotIn("indirimli", low)
+            self.assertNotIn("toplam fiyat", low)
+            self.assertNotIn("65.000", low)
+
+        # Also verify 3-line wrapped "İndirimli / Toplam / Fiyat" header + post-row "Toplam" footer stop
+        sample_tr_3line = """ANALİZ ve FİYAT BİLGİLERİ
+Numune Adı
+İstenen Analizler
+Analiz Metodu
+Adet
+İndirimli
+Toplam
+Fiyat
+*Akut Sistemik Toksisite Testi
+EN ISO 10993-11
+1
+45.000,00 TL
+Toplam
+45.000,00 TL
+Sonradan Gelen Metin
+"""
+        parsed_3 = dp._parse_price_offer_text(sample_tr_3line)
+        self.assertEqual(
+            parsed_3["quote_analyses"],
+            [{"analysis": "Akut Sistemik Toksisite Testi", "method": "EN ISO 10993-11"}],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
