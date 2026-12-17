@@ -2109,13 +2109,13 @@ export default function SampleTracking() {
         </div>
       )}
 
-      {/* Tablo */}
+      {/* Tablo — table-fixed ile masaüstü ekranlarda sıfır yatay taşma */}
       <div className="border border-slate-200 bg-white rounded-lg overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50/60">
+        <table className="w-full min-w-[960px] table-fixed text-xs">
+          <thead className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500 bg-slate-50/60">
             <tr>
               {canDelete && (
-                <th className="w-8 px-2 py-2.5 text-center">
+                <th className="w-8 px-1.5 py-2.5 text-center">
                   <input
                     type="checkbox"
                     data-testid="select-all-samples-checkbox"
@@ -2127,16 +2127,16 @@ export default function SampleTracking() {
                   />
                 </th>
               )}
-              <th className="text-left px-2.5 py-2.5 font-medium">{t('Talep / Çalışma', 'Request / Study')}</th>
-              <th className="text-left px-2 py-2.5 font-medium whitespace-nowrap">{t('Açılış', 'Opened')}</th>
-              <th className="text-left px-2.5 py-2.5 font-medium">Test maddesi / Sponsor</th>
-              <th className="text-left px-2 py-2.5 font-medium">Numune</th>
-              <th className="text-left px-2 py-2.5 font-medium">{t('Çalışma Yöneticisi', 'Study Director')}</th>
-              <th className="text-left px-2 py-2.5 font-medium">{t('Satış Sorumlusu', 'Sales')}</th>
-              <th className="text-left px-2 py-2.5 font-medium">Takvim</th>
-              <th className="text-left px-2 py-2.5 font-medium">Durum</th>
-              <th className="text-left px-2 py-2.5 font-medium whitespace-nowrap">İş akışı</th>
-              <th className="w-11 px-2 py-2.5 text-right font-medium" aria-label="Aksiyonlar"></th>
+              <th className="w-[18%] text-left px-2 py-2.5 font-medium">{t('Talep / Çalışma', 'Request / Study')}</th>
+              <th className="w-[7%] text-left px-1.5 py-2.5 font-medium whitespace-nowrap">{t('Açılış', 'Opened')}</th>
+              <th className="w-[17%] text-left px-2 py-2.5 font-medium">Test maddesi / Sponsor</th>
+              <th className="w-[10%] text-left px-1.5 py-2.5 font-medium">Numune</th>
+              <th className="w-[10%] text-left px-1.5 py-2 font-medium leading-tight">{t('Çalışma Yöneticisi', 'Study Director')}</th>
+              <th className="w-[9%] text-left px-1.5 py-2 font-medium leading-tight">{t('Satış Sorumlusu', 'Sales Manager')}</th>
+              <th className="w-[10%] text-left px-1.5 py-2.5 font-medium">Takvim</th>
+              <th className="w-[11%] text-left px-1.5 py-2.5 font-medium">Durum</th>
+              <th className="w-[5.5%] text-left px-1.5 py-2 font-medium leading-tight">İş akışı</th>
+              <th className="w-9 px-1.5 py-2.5 text-right font-medium" aria-label="Aksiyonlar"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -2169,7 +2169,7 @@ export default function SampleTracking() {
                     className={`hover:bg-slate-50/80 cursor-pointer ${rowSelected ? 'bg-purple-50/40' : ''} ${isExpanded ? 'bg-white' : ''}`}
                   >
                     {canDelete && (
-                      <td className="px-2 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
+                      <td className="px-1.5 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           data-testid={`select-sample-checkbox-${r.id}`}
@@ -2180,8 +2180,8 @@ export default function SampleTracking() {
                         />
                       </td>
                     )}
-                    <td className="px-2.5 py-2.5 align-top max-w-[200px]">
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                    <td className="px-2 py-2.5 align-top overflow-hidden">
+                      <div className="flex items-center gap-1 flex-wrap">
                         {hasChildTests && (
                           <button
                             type="button"
@@ -2202,25 +2202,25 @@ export default function SampleTracking() {
                         {r.serial_no != null && (
                           <span className="font-mono text-[10px] text-slate-400 tabular-nums">#{r.serial_no}</span>
                         )}
-                        <span className="font-mono text-[12px] font-semibold text-slate-900">{r.request_code || r.study_code}</span>
+                        <span className="font-mono text-[11px] font-semibold text-slate-900 break-all">{r.request_code || r.study_code}</span>
                         {(r.glp_type || 'GLP') === 'NON-GLP' && (
-                          <span className="border border-slate-300 bg-slate-50 rounded px-1 py-0.5 text-[10px] font-mono text-slate-600">
+                          <span className="border border-slate-300 bg-slate-50 rounded px-1 py-0.5 text-[9px] font-mono text-slate-600">
                             NON-GLP
                           </span>
                         )}
                         {r.legacy_archive && (
-                          <span className="border border-slate-200 bg-slate-100 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                          <span className="border border-slate-200 bg-slate-100 rounded px-1 py-0.5 text-[9px] font-medium text-slate-500">
                             Excel Arşiv
                           </span>
                         )}
                       </div>
                       {r.official_study_code && r.official_study_code !== r.request_code && (
-                        <p className="mt-0.5 text-xs text-slate-700">{t('Çalışma', 'Study')} · <span className="font-mono">{r.official_study_code}</span></p>
+                        <p className="mt-0.5 text-[11px] text-slate-700 truncate" title={r.official_study_code}>{t('Çalışma', 'Study')} · <span className="font-mono">{r.official_study_code}</span></p>
                       )}
-                      {r.study_code_pending && !r.request_only && <p className="mt-0.5 text-xs text-amber-800">
+                      {r.study_code_pending && !r.request_only && <p className="mt-0.5 text-[11px] text-amber-800">
                         {t('Çalışma kodu bekleniyor', 'Awaiting study code')}
                       </p>}
-                      <div className={isExpanded ? 'sr-only' : 'mt-0.5 max-w-[190px] space-y-0.5 text-slate-500'}>
+                      <div className={isExpanded ? 'sr-only' : 'mt-0.5 space-y-0.5 text-[11px] text-slate-500'}>
                         {testNames.length ? testNames.map((name) => (
                           <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
                             {t(name)}
@@ -2228,144 +2228,140 @@ export default function SampleTracking() {
                         )) : <p>—</p>}
                       </div>
                       {isExpanded && (
-                        <p className="mt-0.5 text-[11px] text-slate-400">
+                        <p className="mt-0.5 text-[10px] text-slate-400 truncate">
                           {t('Ana talep · bağlı çalışmalar aşağıda', 'Parent request · linked studies below')}
                         </p>
                       )}
                     </td>
-                    <td className="px-2 py-2.5 align-top whitespace-nowrap font-mono text-[11px] text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
-                    <td className="px-2.5 py-2.5 align-top max-w-[185px]">
-                      <p className="text-slate-900 break-words leading-snug">{r.test_item_name || '—'}</p>
-                      <p className="text-slate-500 mt-0.5 break-words leading-snug">{r.sponsor_name || r.billing_company || (r.quote_no ? `Teklif: ${r.quote_no}` : '—')}</p>
+                    <td className="px-1.5 py-2.5 align-top whitespace-nowrap font-mono text-[11px] text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
+                    <td className="px-2 py-2.5 align-top overflow-hidden">
+                      <p className="text-slate-900 break-words leading-snug text-[11px] font-medium" title={r.test_item_name || ''}>{r.test_item_name || '—'}</p>
+                      <p className="text-slate-500 mt-0.5 break-words leading-snug text-[11px]" title={r.sponsor_name || r.billing_company || ''}>{r.sponsor_name || r.billing_company || (r.quote_no ? `Teklif: ${r.quote_no}` : '—')}</p>
                     </td>
-                    <td className="px-2 py-2.5 align-top whitespace-nowrap">
-                      <span className="font-mono text-slate-800">{r.test_item_code || '—'}</span>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-slate-500">
+                    <td className="px-1.5 py-2.5 align-top overflow-hidden">
+                      <span className="block font-mono text-[11px] text-slate-800 truncate" title={r.test_item_code || ''}>{r.test_item_code || '—'}</span>
+                      <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
                         <Dot cls={(r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
-                        {r.sample_status || 'Bekleniyor'}
+                        <span className="truncate">{r.sample_status || 'Bekleniyor'}</span>
                       </p>
                       {r.animal_status_code === 'CONSUMABLES_PENDING' && (
-                        <span className="mt-1 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                          {t('⚠️ Sarf Malzeme Bekleniyor', '⚠️ Consumables Pending')}
+                        <span className="mt-1 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 leading-tight">
+                          {t('Sarf Bekleniyor', 'Consumables Pending')}
                         </span>
                       )}
                       {r.animal_status_code === 'QUARANTINE' && (
-                        <span className="mt-1 inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                        <span className="mt-1 inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-medium text-indigo-700">
                           {t('Karantina (+7g)', 'Quarantine (+7d)')}
                         </span>
                       )}
                       {r.animal_status_code === 'REUSE' && (
-                        <span className="mt-1 inline-flex items-center rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-700">
-                          {t('Tekrar Kullanım (Vet/HADYEK)', 'Animal Reuse (Vet/IACUC)')}
+                        <span className="mt-1 inline-flex items-center rounded border border-purple-200 bg-purple-50 px-1 py-0.5 text-[9px] font-medium text-purple-700 leading-tight">
+                          {t('Tekrar Kullanım', 'Animal Reuse')}
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-2.5 align-top text-slate-800 max-w-[125px] truncate" title={r.test_records?.length ? t('Test bazında') : (r.study_director_name || 'Atanmamış')}>
+                    <td className="px-1.5 py-2.5 align-top text-[11px] text-slate-800 truncate" title={r.test_records?.length ? t('Test bazında') : (r.study_director_name || 'Atanmamış')}>
                       {r.test_records?.length
                         ? <span className="text-slate-600">{t('Test bazında')}</span>
                         : r.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
                     </td>
-                    <td className="px-2 py-2.5 align-top text-slate-800 max-w-[115px] truncate" data-testid="row-sales-manager" title={r.sales_manager || t('Atanmamış', 'Unassigned')}>
+                    <td className="px-1.5 py-2.5 align-top text-[11px] text-slate-800 truncate" data-testid="row-sales-manager" title={r.sales_manager || t('Atanmamış', 'Unassigned')}>
                       {r.sales_manager ? r.sales_manager : <span className="text-slate-400 italic">{t('Atanmamış', 'Unassigned')}</span>}
                     </td>
-                    <td className="px-2 py-2.5 align-top whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-700">
+                    <td className="px-1.5 py-2.5 align-top font-mono tabular-nums text-[11px] text-slate-700 leading-tight">
                       {r.test_records?.length ? (
-                        <span className="font-sans text-xs text-slate-600">{t('Test bazında')}</span>
+                        <span className="font-sans text-[11px] text-slate-600">{t('Test bazında')}</span>
                       ) : r.dates.start ? (
                         <>
-                          {fmtD(r.dates.start)} → {fmtD(r.dates.end)}
-                          {!r.scheduled && <p className="font-sans text-[10px] text-slate-400">tarihler elle girilmiş</p>}
+                          <span className="block whitespace-nowrap">{fmtD(r.dates.start)}</span>
+                          <span className="block whitespace-nowrap text-slate-500">→ {fmtD(r.dates.end)}</span>
+                          {!r.scheduled && <p className="font-sans text-[9px] text-slate-400 truncate">elle girilmiş</p>}
                           {r.date_inconsistency_warnings?.length > 0 && (
                             <span
-                              className="mt-1 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-amber-800"
+                              className="mt-0.5 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 font-sans text-[9px] font-semibold text-amber-800"
                               title={r.date_inconsistency_warnings.join('\n')}
                             >
-                              {t('Tarih tutarsızlığı', 'Date inconsistency')}
+                              {t('Tarih tutarsız', 'Date conflict')}
                             </span>
                           )}
                         </>
                       ) : (
-                        <span className="font-sans text-xs text-slate-400">Takvim yok</span>
+                        <span className="font-sans text-[11px] text-slate-400">Takvim yok</span>
                       )}
                     </td>
-                    <td className="px-2 py-2.5 align-top whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5 text-slate-800">
+                    <td className="px-1.5 py-2.5 align-top overflow-hidden">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-800">
                         <Dot cls={sm.dot} />
-                        {sm.label}
+                        <span className="truncate">{sm.label}</span>
                       </span>
                       {r.status === 'ONGOING' && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {r.ongoing_phase === 'CONFIRMATION_PENDING' ? (
-                            <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                            <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1 py-0.5 text-[9px] font-semibold text-orange-800 leading-tight">
                               {t(
                                 r.ongoing_phase_label || 'Teyit bekleniyor',
                                 r.report_status?.delivery_note_conflict_owner === 'SD_QA'
-                                  ? 'SD / QA Confirmation Pending'
-                                  : 'Sales Confirmation Pending'
+                                  ? 'SD / QA Pending'
+                                  : 'Sales Pending'
                               )}
                             </span>
                           ) : r.ongoing_phase === 'CUSTOMER_REVIEW' ? (
-                            <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800">
+                            <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1 py-0.5 text-[9px] font-semibold text-violet-800 leading-tight">
                               {t('Müşteri incelemesinde', 'In Customer Review')}
                             </span>
                           ) : r.ongoing_phase === 'CUSTOMER_APPROVED' ? (
-                            <span className="inline-flex items-center rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
-                              {t('Müşteri onayladı · Final bekleniyor', 'Customer Approved · Final Pending')}
+                            <span className="inline-flex items-center rounded border border-teal-200 bg-teal-50 px-1 py-0.5 text-[9px] font-semibold text-teal-800 leading-tight">
+                              {t('Müşteri onayladı', 'Customer Approved')}
                             </span>
                           ) : r.ongoing_phase === 'IN_REPORTING_QA' ? (
-                            <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
-                              {t('Rapor / QA Bekliyor', 'Reporting / QA Pending')}
+                            <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[9px] font-semibold text-blue-700 leading-tight">
+                              {t('Rapor / QA Bekliyor', 'Reporting / QA')}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-[9px] font-semibold text-emerald-700 leading-tight">
                               {t('Deney Sürüyor', 'Experiment Active')}
                             </span>
                           )}
                           {r.report_status?.final_payment_hold && (
-                            <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              {t('Final ödeme bekliyor', 'Final Awaiting Payment')}
+                            <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 leading-tight">
+                              {t('Final ödeme bekliyor', 'Awaiting Payment')}
                             </span>
                           )}
                           {r.contract_deadline_passed_while_payment_hold && (
                             <span
-                              className="inline-flex items-center rounded border border-amber-300 bg-amber-50/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
+                              className="inline-flex items-center rounded border border-amber-300 bg-amber-50/70 px-1 py-0.5 text-[9px] font-semibold text-amber-900 leading-tight"
                               title={`Müşteri Taahhüt Tarihi: ${fmtD(r.contract_commitment_date)}`}
                             >
-                              {t('Sözleşme tarihi geçti (Ödeme bekleniyor)', 'Contract Date Passed (Awaiting Payment)')}
+                              {t('Sözleşme geçti (Ödeme)', 'Contract Passed (Pay)')}
                             </span>
                           )}
                         </div>
                       )}
                       {r.is_overdue && (
-                        <p className="mt-0.5 text-[11px] font-medium text-red-700" title={r.overdue_reasons.join('\n')}>
+                        <p className="mt-0.5 text-[10px] font-medium text-red-700" title={r.overdue_reasons.join('\n')}>
                           Gecikmiş
                         </p>
                       )}
                       {r.is_contract_deadline_exceeded && (
                         <span
-                          className="mt-0.5 inline-flex items-center rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700"
+                          className="mt-0.5 inline-flex items-center rounded border border-red-200 bg-red-50 px-1 py-0.5 text-[9px] font-semibold text-red-700 leading-tight"
                           title={`Müşteri Taahhüt Tarihi: ${fmtD(r.contract_commitment_date)}`}
                         >
-                          {t('Sözleşme Termini Aşılıyor', 'Contract Deadline Exceeded')}
+                          {t('Termin Aşılıyor', 'Deadline Exceeded')}
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-2.5 align-top whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono tabular-nums text-slate-600">
+                    <td className="px-1.5 py-2.5 align-top whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono text-[11px] tabular-nums text-slate-600">
                           {prog.done}/{prog.total}
                         </span>
-                        {prog.abroad > 0 && (
-                          <span className="border border-amber-200 bg-amber-50 rounded px-1 py-0.2 text-[10px] text-amber-800">
-                            yurt dışı
-                          </span>
-                        )}
                       </div>
-                      <div className="mt-1 h-0.5 w-12 bg-slate-100">
+                      <div className="mt-1 h-0.5 w-10 bg-slate-100">
                         <div className="h-full bg-slate-700" style={{ width: `${(prog.done / prog.total) * 100}%` }} />
                       </div>
                     </td>
-                    <td className="px-2 py-2.5 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-1.5 py-2.5 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
                         data-testid={`row-actions-menu-${r.id}`}
@@ -2397,15 +2393,15 @@ export default function SampleTracking() {
                         className={`bg-[#F8FAFC] hover:bg-purple-50/45 cursor-pointer transition-colors ${isLastChild ? 'border-b-2 border-b-slate-200/80' : ''}`}
                       >
                         {canDelete && (
-                          <td className="px-2 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()} />
+                          <td className="px-1.5 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()} />
                         )}
-                        <td className={`py-2 pr-2 align-top max-w-[200px] ${canDelete ? 'pl-2.5' : 'pl-4 border-l-[3px] border-l-purple-400/80'}`}>
-                          <div className="flex items-start gap-1.5">
-                            <CornerDownRight className="w-3.5 h-3.5 text-purple-400 shrink-0 mt-0.5" />
+                        <td className={`py-2 pr-1.5 align-top overflow-hidden ${canDelete ? 'pl-2' : 'pl-3 border-l-[3px] border-l-purple-400/80'}`}>
+                          <div className="flex items-start gap-1">
+                            <CornerDownRight className="w-3 h-3 text-purple-400 shrink-0 mt-0.5" />
                             <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-1 flex-wrap">
                                 {cOfficialCode ? (
-                                  <span className="inline-flex items-center whitespace-nowrap rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-purple-900">
+                                  <span className="inline-flex items-center whitespace-nowrap rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-purple-900">
                                     {cOfficialCode}
                                   </span>
                                 ) : (
@@ -2414,85 +2410,86 @@ export default function SampleTracking() {
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs font-medium text-slate-800 break-words leading-snug" title={cLabel}>
+                              <p className="text-[11px] font-medium text-slate-800 break-words leading-snug" title={cLabel}>
                                 {t(cLabel)}
                               </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-2 py-2 align-top whitespace-nowrap font-mono text-[11px] text-slate-400">
+                        <td className="px-1.5 py-2 align-top whitespace-nowrap font-mono text-[11px] text-slate-400">
                           {child.created_on ? fmtD(child.created_on) : '—'}
                         </td>
-                        <td className="px-2.5 py-2 align-top whitespace-nowrap">
+                        <td className="px-2 py-2 align-top truncate">
                           <span className="text-[11px] text-slate-400">
                             ↳ {r.request_code || r.study_code}
                           </span>
                         </td>
-                        <td className="px-2 py-2 align-top whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <td className="px-1.5 py-2 align-top overflow-hidden">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                             <Dot cls={(child.sample_status || r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
-                            {child.sample_status || r.sample_status || 'Bekleniyor'}
+                            <span className="truncate">{child.sample_status || r.sample_status || 'Bekleniyor'}</span>
                           </span>
                         </td>
-                        <td className="px-2 py-2 align-top text-xs text-slate-800 max-w-[125px] truncate" title={child.study_director_name || 'Atanmamış'}>
+                        <td className="px-1.5 py-2 align-top text-[11px] text-slate-800 truncate" title={child.study_director_name || 'Atanmamış'}>
                           {child.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
                         </td>
-                        <td className="px-2 py-2 align-top text-xs text-slate-400 whitespace-nowrap">
+                        <td className="px-1.5 py-2 align-top text-[11px] text-slate-400 whitespace-nowrap">
                           ↳
                         </td>
-                        <td className="px-2 py-2 align-top whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-700">
+                        <td className="px-1.5 py-2 align-top font-mono tabular-nums text-[11px] text-slate-700 leading-tight">
                           {cDates.start ? (
                             <>
-                              {fmtD(cDates.start)} → {fmtD(cDates.end)}
-                              {!child.scheduled && <p className="font-sans text-[10px] text-slate-400">tarihler elle girilmiş</p>}
+                              <span className="block whitespace-nowrap">{fmtD(cDates.start)}</span>
+                              <span className="block whitespace-nowrap text-slate-500">→ {fmtD(cDates.end)}</span>
+                              {!child.scheduled && <p className="font-sans text-[9px] text-slate-400 truncate">elle girilmiş</p>}
                             </>
                           ) : (
-                            <span className="font-sans text-xs text-slate-400">Takvim yok</span>
+                            <span className="font-sans text-[11px] text-slate-400">Takvim yok</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 align-top whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5 text-xs text-slate-800">
+                        <td className="px-1.5 py-2 align-top overflow-hidden">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-800">
                             <Dot cls={cSm.dot} />
-                            {cSm.label}
+                            <span className="truncate">{cSm.label}</span>
                           </span>
                           {child.status === 'ONGOING' && child.ongoing_phase && (
                             <div className="mt-1 flex flex-wrap gap-1">
                               {child.ongoing_phase === 'CONFIRMATION_PENDING' ? (
-                                <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                  {t('Satış teyidi bekliyor', 'Sales Confirmation Pending')}
+                                <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 leading-tight">
+                                  {t('Satış teyidi bekliyor', 'Sales Pending')}
                                 </span>
                               ) : child.ongoing_phase === 'CUSTOMER_APPROVED' ? (
-                                <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                                  {t('Müşteri Onayladı · Final Bekliyor', 'Customer Approved · Final Pending')}
+                                <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] font-semibold text-indigo-700 leading-tight">
+                                  {t('Müşteri Onayladı', 'Customer Approved')}
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-[9px] font-semibold text-emerald-700 leading-tight">
                                   {child.ongoing_phase === 'CUSTOMER_REVIEW'
                                     ? t('Müşteri incelemesinde', 'In Customer Review')
                                     : child.ongoing_phase === 'IN_REPORTING_QA'
-                                    ? t('Rapor / QA Bekliyor', 'Reporting / QA Pending')
+                                    ? t('Rapor / QA Bekliyor', 'Reporting / QA')
                                     : t('Deney Sürüyor', 'Experiment Active')}
                                 </span>
                               )}
                             </div>
                           )}
                           {child.is_overdue && (
-                            <p className="mt-0.5 text-[11px] font-medium text-red-700" title={(child.overdue_reasons || []).join('\n')}>
+                            <p className="mt-0.5 text-[10px] font-medium text-red-700" title={(child.overdue_reasons || []).join('\n')}>
                               Gecikmiş
                             </p>
                           )}
                         </td>
-                        <td className="px-2 py-2 align-top whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs tabular-nums text-slate-600">
+                        <td className="px-1.5 py-2 align-top whitespace-nowrap">
+                          <div className="flex items-center gap-1">
+                            <span className="font-mono text-[11px] tabular-nums text-slate-600">
                               {cProg.done}/{cProg.total}
                             </span>
                           </div>
-                          <div className="mt-1 h-0.5 w-12 bg-slate-200/80">
+                          <div className="mt-1 h-0.5 w-10 bg-slate-200/80">
                             <div className="h-full bg-purple-600" style={{ width: `${Math.min(100, (cProg.done / (cProg.total || 11)) * 100)}%` }} />
                           </div>
                         </td>
-                        <td className="px-2 py-2 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <td className="px-1.5 py-2 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             data-testid={`row-actions-menu-${child.id}`}
