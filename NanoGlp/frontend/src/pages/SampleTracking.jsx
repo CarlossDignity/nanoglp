@@ -1158,7 +1158,8 @@ export default function SampleTracking() {
   const activeQuoteInfo = useMemo(() => {
     if (!filter.quoteFilter) return null;
     const matching = items.filter((i) => matchesQuoteFilter(i, filter.quoteFilter));
-    const lead = matching[0] || null;
+    if (matching.length === 0) return null;
+    const lead = matching[0];
     const qs = lead?.quote_summary || null;
     return {
       quoteNo: qs?.quote_no || filter.quoteFilter.quoteNo || (qs?.id ? `Teklif #${qs.id}` : 'Teklif'),
@@ -2321,7 +2322,7 @@ export default function SampleTracking() {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {perms.can_create && !isReadOnly && activeQuoteInfo.sourceSample && (
+            {(perms.can_add_quote_sample || perms.can_create) && !isReadOnly && activeQuoteInfo.sourceSample && (
               <button
                 type="button"
                 data-testid="banner-add-quote-sample-btn"
@@ -2855,7 +2856,7 @@ export default function SampleTracking() {
                   : t('İş Akışı & Takvimi Gör / Planla', 'View Workflow & Schedule / Plan')}
               </span>
             </button>
-            {!isChild && perms.can_create && !isReadOnly && (
+            {!isChild && (perms.can_add_quote_sample || perms.can_create) && !isReadOnly && (
               <button
                 type="button"
                 data-testid={`row-add-quote-sample-btn-${mRow.id}`}
@@ -3079,7 +3080,7 @@ export default function SampleTracking() {
                           <FileText className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                           <span className="font-semibold text-slate-700">Teklif:</span>
                           <span className="font-mono font-semibold text-slate-900">
-                            {detail.quote_summary?.quote_no || detail.quote_no || `Teklif #${detail.quote_id}`}
+                            {detail.quote_summary?.quote_no || detail.quote_no || (detail.quote_id ? `Teklif #${detail.quote_id}` : 'Henüz teklif no yok')}
                           </span>
                           {(detail.quote_summary?.quote_date || detail.quote_summary?.valid_until) && (
                             <span className="font-mono text-[11px] text-slate-500">
@@ -3092,7 +3093,7 @@ export default function SampleTracking() {
                             </span>
                           )}
                         </div>
-                        {perms.can_create && !isReadOnly && (
+                        {(detail.sample_permissions?.can_add_quote_sample || perms.can_add_quote_sample || perms.can_create) && !isReadOnly && (
                           <button
                             type="button"
                             data-testid="drawer-add-quote-sample-btn"
@@ -4780,12 +4781,21 @@ export default function SampleTracking() {
         onClose={() => setAddQuoteSampleTarget(null)}
         onCreated={async (createdSample) => {
           setAddQuoteSampleTarget(null);
+          setEditing(null);
+          setDrawerError(null);
+          setLastPlan(null);
+          setPlanStartDate('');
+          setDocResult(null);
+          setDocList([]);
           setNotice(
             `${createdSample.request_code || createdSample.study_code} (Numune #${createdSample.quote_sample_index || ''}) teklife eklendi.`
           );
           await load();
           setDrawerId(createdSample.id);
           setDetail(createdSample);
+          if (perms.can_upload_documents) {
+            getSampleDocuments(createdSample.id).then((r) => setDocList(r.data?.documents || [])).catch(() => {});
+          }
         }}
       />
 
@@ -4795,9 +4805,18 @@ export default function SampleTracking() {
         onClose={() => setWithdrawTestTarget(null)}
         onWithdrawn={async (updatedParent, removedLabel) => {
           setWithdrawTestTarget(null);
+          setEditing(null);
+          setDrawerError(null);
+          setLastPlan(null);
+          setPlanStartDate('');
+          setDocResult(null);
+          setDocList([]);
           setNotice(`'${removedLabel}' testi talepten çıkarıldı ve Denetim İzine kaydedildi.`);
           setDrawerId(updatedParent.id);
           setDetail(updatedParent);
+          if (perms.can_upload_documents) {
+            getSampleDocuments(updatedParent.id).then((r) => setDocList(r.data?.documents || [])).catch(() => {});
+          }
           await load();
         }}
       />

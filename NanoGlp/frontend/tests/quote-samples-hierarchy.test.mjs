@@ -19,7 +19,7 @@ test('sampleTrackingFilters: Sponsor options merge Turkish case variants and fal
   const rows = [
     { id: 1, sponsor_name: 'THEO MANUFACTURING BV', billing_company: '' },
     { id: 2, sponsor_name: 'Theo Manufacturing BV', billing_company: '' },
-    { id: 3, sponsor_name: '', billing_company: 'Anadolu Medikal A.Ş.' },
+    { id: 3, sponsor_name: '—', billing_company: 'Anadolu Medikal A.Ş.' },
     { id: 4, sponsor_name: '', billing_company: '' },
   ];
   const opts = buildSponsorOptions(rows, rows, 'Belirtilmemiş', 'ALL');
@@ -78,8 +78,11 @@ test('sampleTrackingFilters: Quote pill formatting and quote-group sorting', () 
   assert.equal(formatQuotePillLabel(m2), 'T26030101IT · Numune 2/2');
   assert.equal(formatQuotePillLabel(none), null);
 
+  const legacySameQuoteNo = { id: 5, quote_id: null, quote_no: 'T26030101IT' };
   assert.equal(matchesQuoteFilter(m1, { quoteId: 20, quoteNo: 'T26030101IT' }), true);
   assert.equal(matchesQuoteFilter(single, { quoteId: 20, quoteNo: 'T26030101IT' }), false);
+  assert.equal(matchesQuoteFilter(legacySameQuoteNo, { quoteId: 20, quoteNo: 'T26030101IT' }), false);
+  assert.equal(matchesQuoteFilter(legacySameQuoteNo, { quoteId: null, quoteNo: 'T26030101IT' }), true);
 
   const sorted = [none, single, m2, m1].sort(compareSamplesByQuoteGroup);
   assert.deepEqual(sorted.map((x) => x.id), [2, 3, 1, 4]);

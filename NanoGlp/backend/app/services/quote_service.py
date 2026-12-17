@@ -8,10 +8,17 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.cytotoxicity import CytotoxicityPlateRecord
+from app.models.cytotoxicity import CytotoxicityPlateRecord, CytotoxicityReferenceFormRecord
 from app.models.document import Document
 from app.models.quote import Quote
-from app.models.raw_data_verification import RawManualEntry, RawScanBatch
+from app.models.raw_data_verification import (
+    RawDraftApproval,
+    RawFieldVerification,
+    RawManualEntry,
+    RawReportApproval,
+    RawScanBatch,
+    RawSharedSourceLink,
+)
 from app.models.sample import (
     AcuteStudyForm,
     SampleFM092,
@@ -22,6 +29,7 @@ from app.models.sample import (
 )
 from app.models.study import Study, StudyStatus
 from app.models.study_approval import StudyApprovalStep
+from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User
 from app.services import sample_service as ss
 from app.services import test_catalog_matcher as tcm
@@ -202,15 +210,21 @@ def sync_quote_from_step01(
     billing_company: Optional[str] = None,
     contacts: Optional[List[Dict[str, Any]]] = None,
     attachments: Optional[Dict[str, Any]] = None,
+    overwrite_metadata: bool = False,
+    sync_quote_no_to_siblings: bool = True,
 ) -> Optional[Quote]:
-    """Mirror Step 01 updates or uploaded quote/approval files onto the parent Quote."""
+    """Mirror Step 01 / Sales edits or uploaded quote/approval files onto the parent Quote (and sync quote_no to siblings)."""
     if sample.parent_sample_id or not sample.quote_id:
         return None
     quote = db.get(Quote, sample.quote_id)
     if quote is None:
         return None
-    if quote_no and quote_no.strip():
-        quote.quote_no = quote_no.strip()
+    quote_no_changed = False
+    if quote_no is not None:
+        clean_qno = quote_no.strip() or None
+        if clean_qno and quote.quote_no != clean_qno:
+            quote.quote_no = clean_qno
+            quote_no_changed = True
     if quote_date is not None:
         quote.quote_date = quote_date
     if valid_until is not None:
@@ -219,18 +233,27 @@ def sync_quote_from_step01(
         quote.glp_type = glp_type.strip().upper()
     if sales_manager and sales_manager.strip():
         quote.sales_manager = sales_manager.strip()
-    if sponsor_name and sponsor_name.strip() and not quote.sponsor_name:
+    if sponsor_name and sponsor_name.strip() and (overwrite_metadata or not quote.sponsor_name):
         quote.sponsor_name = sponsor_name.strip()
-    if sponsor_address and sponsor_address.strip() and not quote.sponsor_address:
+    if sponsor_address and sponsor_address.strip() and (overwrite_metadata or not quote.sponsor_address):
         quote.sponsor_address = sponsor_address.strip()
-    if billing_company and billing_company.strip() and not quote.billing_company:
+    if billing_company and billing_company.strip() and (overwrite_metadata or not quote.billing_company):
         quote.billing_company = billing_company.strip()
-    if contacts and not quote.contacts:
+    if contacts and (overwrite_metadata or not quote.contacts):
         quote.contacts = copy.deepcopy(contacts)
     if attachments:
         cur = copy.deepcopy(quote.attachments or {})
         cur.update(_extract_step01_attachments(attachments))
         quote.attachments = cur or None
+    if quote_no_changed and sync_quote_no_to_siblings:
+        siblings = (
+            db.query(SampleRecord)
+            .filter(SampleRecord.quote_id == quote.id, SampleRecord.parent_sample_id.is_(None), SampleRecord.id != sample.id)
+            .all()
+        )
+        for sib in siblings:
+            sib.quote_no = quote.quote_no
+            ss.sync_requested_test_shared_fields(db, sib, {"quote_no"})
     db.flush()
     return quote
 
@@ -368,35 +391,65 @@ def check_withdraw_test_eligibility(db: Session, sample: SampleRecord) -> Tuple[
     if (sample.stored_status or "").upper() in ("ONGOING", "IN_PROGRESS", "COMPLETED"):
         return False, "Devam eden veya tamamlanmış test çıkarılamaz."
 
+    if any((sample.planned_start, sample.planned_end)):
+        return False, "Planlama takvimi veya tarihleri oluşturulmuş test çıkarılamaz."
+
     if any((sample.experiment_start_date, sample.experiment_end_date, sample.draft_report_date, sample.final_report_date)):
         return False, "Deney veya rapor tarihi kaydedilmiş test çıkarılamaz."
 
     wf = sample.workflow if isinstance(sample.workflow, dict) else {}
-    for sig_step in ("6", "11"):
-        st = wf.get(sig_step) or {}
-        if isinstance(st, dict):
-            if st.get("done"):
+    for wf_key, st in wf.items():
+        if not (str(wf_key).isdigit() and int(wf_key) not in ss.REQUEST_SHARED_STEPS):
+            continue
+        if not isinstance(st, dict):
+            continue
+        approvals = st.get("approvals") or {}
+        has_signed = isinstance(approvals, dict) and any(bool(v) for v in approvals.values())
+        has_progress = any(
+            bool(st.get(k))
+            for k in ("done", "done_at", "order_date", "received_date", "delivered_date")
+        )
+        if has_signed or has_progress:
+            if str(wf_key) in ("6", "11"):
                 return False, "Plan veya final raporu imzalanmış test çıkarılamaz."
-            approvals = st.get("approvals") or {}
-            if isinstance(approvals, dict) and any(bool(v) for v in approvals.values()):
-                return False, "Plan veya final raporu imzalanmış test çıkarılamaz."
+            return False, "İş akışı adımı ilerlemiş (etik kurul, hayvan siparişi veya rapor adımı girilmiş) test çıkarılamaz."
 
     # Check sample-scoped raw data tables
     for raw_model in (AcuteStudyForm, SensitizationStudyForm, SampleFM092, SampleFM092Digital):
         if db.query(raw_model.sample_id).filter(raw_model.sample_id == sample.id).first() is not None:
             return False, "Ham veri kaydı bulunan test çıkarılamaz."
 
-    # Check linked Study (status + study-scoped raw data / official approvals)
+    # Check linked Study (status + active schedule steps + study-scoped raw data / official approvals)
     linked_study = ss.find_study(db, sample.study_code)
     if linked_study is not None:
         if linked_study.status in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS, StudyStatus.COMPLETED):
             return False, "Onaylanmış, devam eden veya tamamlanmış GLP çalışması çıkarılamaz."
-        if db.query(RawManualEntry.id).filter(RawManualEntry.study_id == linked_study.id).first() is not None:
-            return False, "Dijital ham veri kaydı bulunan çalışma çıkarılamaz."
-        if db.query(RawScanBatch.id).filter(RawScanBatch.study_id == linked_study.id).first() is not None:
-            return False, "Ham veri taraması yüklenmiş çalışma çıkarılamaz."
-        if db.query(CytotoxicityPlateRecord.id).filter(CytotoxicityPlateRecord.study_id == linked_study.id).first() is not None:
-            return False, "Sitotoksisite plaka kaydı bulunan çalışma çıkarılamaz."
+        active_step = (
+            db.query(StudyStep.id)
+            .filter(
+                StudyStep.study_id == linked_study.id,
+                (
+                    StudyStep.status.in_((StepStatus.IN_PROGRESS, StepStatus.COMPLETED))
+                    | StudyStep.actual_start.is_not(None)
+                    | StudyStep.actual_end.is_not(None)
+                ),
+            )
+            .first()
+        )
+        if active_step is not None:
+            return False, "Başlatılmış veya tamamlanmış çalışma adımı bulunan test çıkarılamaz."
+        for study_guard_model, msg in (
+            (RawManualEntry, "Dijital ham veri kaydı bulunan çalışma çıkarılamaz."),
+            (RawScanBatch, "Ham veri taraması yüklenmiş çalışma çıkarılamaz."),
+            (RawFieldVerification, "Ham veri doğrulama kaydı bulunan çalışma çıkarılamaz."),
+            (RawSharedSourceLink, "Ortak ham veri kaynağı bağlı çalışma çıkarılamaz."),
+            (RawDraftApproval, "Müşteri taslak onayı kaydedilmiş çalışma çıkarılamaz."),
+            (RawReportApproval, "Final rapor onayı kaydedilmiş çalışma çıkarılamaz."),
+            (CytotoxicityPlateRecord, "Sitotoksisite plaka kaydı bulunan çalışma çıkarılamaz."),
+            (CytotoxicityReferenceFormRecord, "Sitotoksisite referans formu kaydedilmiş çalışma çıkarılamaz."),
+        ):
+            if db.query(study_guard_model.id).filter(study_guard_model.study_id == linked_study.id).first() is not None:
+                return False, msg
         if (
             db.query(StudyApprovalStep.id)
             .filter(StudyApprovalStep.study_id == linked_study.id, StudyApprovalStep.status == "APPROVED")

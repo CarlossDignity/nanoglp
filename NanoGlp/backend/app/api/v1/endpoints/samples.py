@@ -541,6 +541,7 @@ def _tracking_items(db: Session, perms: Dict[str, Any], today: date, *, for_expo
             test_children=tests_by_parent.get(s.id, []),
             shipment_row=shipments_by_sample.get(s.id),
             quote_summaries=quote_summaries,
+            include_withdraw_checks=not for_export,
         )
         for s in samples
     ]
@@ -961,7 +962,7 @@ def create_sample_under_quote(
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
-    if not perms["can_create"]:
+    if not perms.get("can_add_quote_sample"):
         raise HTTPException(403, "Teklife yeni numune ekleme yetkiniz yok.")
     if db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
@@ -1041,7 +1042,7 @@ def create_sibling_sample_from_sample(
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
-    if not perms["can_create"]:
+    if not perms.get("can_add_quote_sample"):
         raise HTTPException(403, "Teklife yeni numune ekleme yetkiniz yok.")
     if db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
@@ -1065,6 +1066,8 @@ def withdraw_requested_test(
     reason = payload.reason.strip()
     if len(reason) < 3:
         raise HTTPException(422, "Test çıkarma gerekçesi en az 3 karakter olmalıdır.")
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     sample = _get_or_404(db, sample_id)
     eligible, block_reason = quote_service.check_withdraw_test_eligibility(db, sample)
     if not eligible:
@@ -1133,12 +1136,32 @@ def add_requested_test(
         raise HTTPException(422, "Geçerli test bilgisi girin.")
 
     existing_children = requested_tests.children_for(db, sample)
+    new_identity = requested_tests.test_identity(new_rows[0])
+    existing_identities = {ch.requested_test_key for ch in existing_children if ch.requested_test_key}
+    if sample.confirmed_test:
+        existing_identities.add(requested_tests.test_identity(sample.confirmed_test))
+    if not existing_children and (sample.requested_analysis or "").strip():
+        inferred_existing_rows = quote_service.build_test_rows_from_analyses(
+            quote_service.infer_analyses_from_text(sample.requested_analysis)
+        )
+        for erow in inferred_existing_rows:
+            existing_identities.add(requested_tests.test_identity(erow))
+    if new_identity in existing_identities:
+        raise HTTPException(409, "Bu test bu numunede zaten ekli.")
+
     if existing_children:
-        created = requested_tests.confirm_requested_tests(db, sample, new_rows, current_user.id)
+        try:
+            created = requested_tests.confirm_requested_tests(db, sample, new_rows, current_user.id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         if not created:
             raise HTTPException(409, "Bu test bu numunede zaten ekli.")
         all_children = requested_tests.children_for(db, sample)
-        sample.requested_analysis = "; ".join(ch.requested_analysis for ch in all_children if ch.requested_analysis)[:255] or None
+        parts = []
+        if sample.confirmed_test and sample.confirmed_test.get("display_label"):
+            parts.append(sample.confirmed_test["display_label"])
+        parts.extend(ch.requested_analysis for ch in all_children if ch.requested_analysis)
+        sample.requested_analysis = "; ".join(parts)[:255] or None
     elif not (sample.requested_analysis or "").strip():
         sample.requested_analysis = new_label[:255]
         inferred = infer_sample_template_code(sample.requested_analysis)
@@ -1148,21 +1171,34 @@ def add_requested_test(
     else:
         existing_analyses = quote_service.infer_analyses_from_text(sample.requested_analysis)
         combined = quote_service.clean_quote_analyses(existing_analyses + [new_item])
-        if len(combined) == len(existing_analyses):
-            raise HTTPException(409, "Bu test bu numunede zaten ekli.")
         legacy_work = (
             ss.find_study(db, sample.study_code) is not None
             or bool(sample.official_study_code)
-            or any((sample.experiment_start_date, sample.experiment_end_date, sample.draft_report_date, sample.final_report_date))
+            or any(
+                value
+                for key, value in (sample.workflow or {}).items()
+                if str(key).isdigit() and int(key) not in ss.REQUEST_SHARED_STEPS
+            )
+            or any((
+                sample.planned_start,
+                sample.planned_end,
+                sample.experiment_start_date,
+                sample.experiment_end_date,
+                sample.draft_report_date,
+                sample.final_report_date,
+            ))
         )
-        if legacy_work and not sample.confirmed_test:
-            first_rows = quote_service.build_test_rows_from_analyses(existing_analyses[:1])
-            if first_rows:
-                sample.confirmed_test = {**first_rows[0], "confirmed_by_id": current_user.id}
-            created = requested_tests.confirm_requested_tests(db, sample, new_rows, current_user.id)
-        else:
-            all_rows = quote_service.build_test_rows_from_analyses(combined)
-            created = requested_tests.confirm_requested_tests(db, sample, all_rows, current_user.id)
+        try:
+            if legacy_work and not sample.confirmed_test:
+                first_rows = quote_service.build_test_rows_from_analyses(existing_analyses[:1])
+                if first_rows:
+                    sample.confirmed_test = {**first_rows[0], "confirmed_by_id": current_user.id}
+                created = requested_tests.confirm_requested_tests(db, sample, new_rows, current_user.id)
+            else:
+                all_rows = quote_service.build_test_rows_from_analyses(combined)
+                created = requested_tests.confirm_requested_tests(db, sample, all_rows, current_user.id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         all_children = requested_tests.children_for(db, sample)
         if all_children:
             parts = []
@@ -1802,6 +1838,24 @@ def update_sample(
                     )
         if "lab_arrival_date" in changed and sample.lab_arrival_date and (sample.stored_status or "").upper() in ("", "EXPECTED"):
             sample.stored_status = "PLANNED"
+        if not sample.parent_sample_id and sample.quote_id and perms["can_edit_sales"]:
+            quote_sync_fields = {"quote_no", "glp_type", "sales_manager", "sponsor_name", "sponsor_address", "billing_company", "contacts"}
+            if (set(changed) & quote_sync_fields) or ("quote_valid_until" in payload.model_fields_set) or ("quote_date" in payload.model_fields_set):
+                quote_service.sync_quote_from_step01(
+                    db,
+                    sample,
+                    quote_no=sample.quote_no if "quote_no" in changed else None,
+                    quote_date=payload.quote_date if "quote_date" in payload.model_fields_set else None,
+                    valid_until=payload.quote_valid_until if "quote_valid_until" in payload.model_fields_set else None,
+                    glp_type=sample.glp_type if "glp_type" in changed else None,
+                    sales_manager=sample.sales_manager if "sales_manager" in changed else None,
+                    sponsor_name=sample.sponsor_name if "sponsor_name" in changed else None,
+                    sponsor_address=sample.sponsor_address if "sponsor_address" in changed else None,
+                    billing_company=sample.billing_company if "billing_company" in changed else None,
+                    contacts=sample.contacts if "contacts" in changed else None,
+                    overwrite_metadata=True,
+                    sync_quote_no_to_siblings=True,
+                )
         if changed or study_changed or propagated:
             after_snapshot = {f: _audit_json_safe(getattr(sample, f, None)) for f in tracked_fields}
             diff_old: Dict[str, Any] = {}
@@ -1886,12 +1940,18 @@ def _sync_parent_after_child_delete(db: Session, parent: Optional[SampleRecord])
     if parent is None:
         return
     remaining = requested_tests.children_for(db, parent)
-    if remaining:
-        joined = "; ".join(ch.requested_analysis for ch in remaining if ch.requested_analysis) or None
-        parent.requested_analysis = joined
+    parts: List[str] = []
+    if parent.confirmed_test:
+        parent_label = parent.confirmed_test.get("display_label") or parent.confirmed_test.get("raw_label")
+        if parent_label:
+            parts.append(str(parent_label))
+    parts.extend(ch.requested_analysis for ch in remaining if ch.requested_analysis)
+    if parts:
+        parent.requested_analysis = "; ".join(parts)[:255]
     else:
         parent.requested_analysis = None
-        parent.template_code = None
+        if not parent.confirmed_test:
+            parent.template_code = None
 
 
 def _delete_sample_record(db: Session, sample: SampleRecord, cascade_study: bool) -> tuple[bool, List[str]]:

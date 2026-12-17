@@ -250,8 +250,20 @@ def reset_all_operational_data(
         db.delete(st)
     db.flush()
 
+    from app.models.quote import Quote
+    from app.models.sample import (
+        AcuteStudyForm,
+        SampleFM092,
+        SampleFM092Digital,
+        SampleShipment,
+        SensitizationStudyForm,
+    )
+
     db.query(Study).delete(synchronize_session=False)
+    for aux_model in (SampleShipment, AcuteStudyForm, SensitizationStudyForm, SampleFM092, SampleFM092Digital):
+        db.query(aux_model).delete(synchronize_session=False)
     db.query(SampleRecord).delete(synchronize_session=False)
+    db.query(Quote).delete(synchronize_session=False)
     db.query(Document).delete(synchronize_session=False)
 
     db.add(

@@ -58,8 +58,12 @@ export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, onClose,
 
   if (!open || !sourceSample) return null;
 
-  const quoteNo = quoteSummary?.quote_no || sourceSample?.quote_no || `Teklif #${quoteSummary?.id || ''}`;
-  const nextSampleNo = (quoteSummary?.sample_count || 1) + 1;
+  const quoteNo = quoteSummary?.quote_no || sourceSample?.quote_no || (quoteSummary?.id ? `Teklif #${quoteSummary.id}` : 'Yeni Teklif');
+  const maxExistingIdx = (quoteSummary?.siblings || []).reduce(
+    (mx, sib) => Math.max(mx, Number(sib?.sample_index || 0)),
+    0
+  );
+  const nextSampleNo = Math.max(maxExistingIdx, Number(quoteSummary?.sample_count || 1)) + 1;
 
   const toggleIndex = (idx) => {
     setSelectedIdx((prev) => {
@@ -86,6 +90,10 @@ export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, onClose,
     const chosen = pool.filter((_, idx) => selectedIdx.has(idx) && pool[idx].analysis?.trim());
     if (customAnalysis.trim()) {
       chosen.push({ analysis: customAnalysis.trim(), method: customMethod.trim() });
+    }
+    if (pool.length > 0 && chosen.length === 0) {
+      setErr('Lütfen bu numune için en az bir test seçin veya aşağıdan farklı bir test ekleyin.');
+      return;
     }
     setBusy(true);
     setErr(null);
@@ -410,12 +418,24 @@ export function AddRequestedTestModal({ open, sample, quoteAnalyses = [], onClos
 
   if (!open || !sample) return null;
 
-  const existingLower = new Set(
-    (sample.test_records || []).map((ch) => String(ch.requested_analysis || ch.requested_test_label || '').toLowerCase()),
-  );
+  const existingLower = new Set();
+  for (const ch of sample.test_records || []) {
+    const lbl = String(ch.requested_analysis || ch.requested_test_label || '').trim().toLowerCase();
+    if (lbl) existingLower.add(lbl);
+  }
+  if (sample.confirmed_test?.display_label) {
+    existingLower.add(String(sample.confirmed_test.display_label).trim().toLowerCase());
+  }
+  if (sample.requested_analysis) {
+    for (const part of String(sample.requested_analysis).split(';')) {
+      const clean = part.trim().toLowerCase();
+      if (clean) existingLower.add(clean);
+    }
+  }
   const poolSuggestions = (quoteAnalyses || []).filter((qa) => {
     const lbl = qa.method ? `${qa.analysis} · ${qa.method}` : qa.analysis;
-    return qa.analysis && !existingLower.has(lbl.toLowerCase());
+    const normA = String(qa.analysis || '').trim().toLowerCase();
+    return Boolean(qa.analysis) && !existingLower.has(lbl.toLowerCase()) && !existingLower.has(normA);
   });
 
   const submitTest = async (aName, aMethod) => {

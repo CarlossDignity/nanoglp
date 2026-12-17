@@ -1480,7 +1480,7 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             "phone", "telefon", "tel",
             "e-mail", "email", "e-posta", "eposta", "mail",
             "offer no", "teklif no", "teklif tarihi", "offer date",
-            "valid until", "validity", "expiry date", "gecerlilik tarihi", "teklif gecerlilik", "son gecerlilik",
+            "valid until", "validity", "expiry date", "gecerlilik tarihi", "gecerlilik suresi", "gecerlilik", "teklif gecerlilik", "son gecerlilik",
             "bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan",
             "page", "sayfa", "customer information", "musteri bilgileri",
             "analysis and price information", "analiz ve fiyat bilgileri", "analiz bilgileri",
@@ -1545,7 +1545,7 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             continue
 
         if not quote_valid_until and any(
-            k in fl for k in ("valid until", "validity date", "validity", "gecerlilik tarihi", "teklif gecerlilik", "son gecerlilik")
+            k in fl for k in ("valid until", "validity date", "validity", "gecerlilik tarihi", "gecerlilik suresi", "teklif gecerlilik", "son gecerlilik", "gecerlilik")
         ):
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
             cand_val_dt, _ = _next_val_with_idx(i, after_colon)
@@ -1835,7 +1835,7 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
     if data.get("quote_date"):
         data["quote_date"] = _parse_offer_date_iso(data["quote_date"]) or data["quote_date"]
     if data.get("quote_valid_until"):
-        data["quote_valid_until"] = _parse_offer_date_iso(data["quote_valid_until"]) or data["quote_valid_until"]
+        data["quote_valid_until"] = _parse_offer_date_iso(data["quote_valid_until"])
 
     raw_analyses = data.get("quote_analyses") or []
     clean_analyses: List[Dict[str, str]] = []

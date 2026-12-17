@@ -11,7 +11,11 @@ export function normalizeSponsorKey(raw) {
 }
 
 export function getSampleSponsorName(sample) {
-  return String(sample?.sponsor_name || sample?.billing_company || '').trim();
+  const clean = (raw) => {
+    const s = String(raw || '').trim();
+    return s && s !== '-' && s !== '—' ? s : '';
+  };
+  return clean(sample?.sponsor_name) || clean(sample?.billing_company);
 }
 
 export function buildSponsorOptions(
@@ -73,8 +77,8 @@ export function matchesDateRange(sample, mode = 'opened', fromIso = '', toIso = 
 
 export function matchesQuoteFilter(sample, quoteFilter) {
   if (!quoteFilter) return true;
-  if (quoteFilter.quoteId != null && sample?.quote_id != null) {
-    return Number(sample.quote_id) === Number(quoteFilter.quoteId);
+  if (quoteFilter.quoteId != null) {
+    return sample?.quote_id != null && Number(sample.quote_id) === Number(quoteFilter.quoteId);
   }
   if (quoteFilter.quoteNo) {
     const target = String(quoteFilter.quoteNo).trim().toLowerCase();

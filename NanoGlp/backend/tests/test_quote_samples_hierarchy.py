@@ -25,10 +25,12 @@ from app.database import Base, get_db  # noqa: E402
 from app.main import _ensure_sqlite_columns, app as fastapi_app  # noqa: E402
 import app.models  # noqa: E402, F401
 from app.models.audit_log import AuditLog  # noqa: E402
+from app.models.cytotoxicity import CytotoxicityReferenceFormRecord  # noqa: E402
 from app.models.quote import Quote  # noqa: E402
 from app.models.role_permission import ensure_default_role_permissions  # noqa: E402
 from app.models.sample import AcuteStudyForm, SampleRecord  # noqa: E402
 from app.models.study import Study, StudyStatus  # noqa: E402
+from app.models.study_step import StepStatus, StudyStep  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services import document_parser  # noqa: E402
 from app.utils.security import create_access_token, get_password_hash  # noqa: E402
@@ -163,9 +165,17 @@ class QuoteSamplesHierarchyTests(unittest.TestCase):
                 role="GLPTOTLP",
                 is_active=True,
             )
-            db.add_all([cls.admin, cls.sales, cls.qa, cls.sd, cls.umut])
+            cls.sales_support = User(
+                username="q_ssup",
+                email="q_ssup@nanolab.com.tr",
+                full_name="Satış Destek",
+                hashed_password=get_password_hash("Ssup1234!"),
+                role="SALES_SUPPORT",
+                is_active=True,
+            )
+            db.add_all([cls.admin, cls.sales, cls.qa, cls.sd, cls.umut, cls.sales_support])
             db.commit()
-            for u in (cls.admin, cls.sales, cls.qa, cls.sd, cls.umut):
+            for u in (cls.admin, cls.sales, cls.qa, cls.sd, cls.umut, cls.sales_support):
                 db.refresh(u)
         finally:
             db.close()
@@ -623,6 +633,166 @@ class QuoteSamplesHierarchyTests(unittest.TestCase):
                 self.assertEqual(tuple(row), ("GLP2026-001", "Mevcut Sponsor", None, None))
         finally:
             mig_engine.dispose()
+
+    def test_06_review_findings_regressions(self):
+        from datetime import datetime
+
+        # 1. Legacy single-test sample with official_study_code + template_code:
+        #    add 2nd test -> withdraw 2nd test -> parent confirmed_test & template_code MUST be preserved!
+        db = self.SessionLocal()
+        try:
+            parent_leg = SampleRecord(
+                study_code="GLP2026-901",
+                intake_request_code="TLP2026-901",
+                official_study_code="GLP2026-901",
+                needs_official_code=False,
+                template_code="ISO_10993_10_SENS",
+                requested_analysis="Sensitization Test · EN ISO 10993-10",
+                sponsor_name="Guardian Sponsor",
+                test_item_name="Patch Alpha",
+                quote_no="T-GUARD-01",
+                sales_manager="İlknur Toklu",
+                glp_type="GLP",
+                stored_status="PLANNED",
+                workflow={},
+            )
+            db.add(parent_leg)
+            db.commit()
+            db.refresh(parent_leg)
+            pid = parent_leg.id
+        finally:
+            db.close()
+
+        # ISO variant duplicate (ISO 10993-10 vs EN ISO 10993-10) -> 409!
+        dup_iso = self.client.post(
+            f"/api/v1/samples/{pid}/add-test",
+            headers=_auth(self.sales),
+            json={"analysis": "Sensitization Test", "method": "ISO 10993-10"},
+        )
+        self.assertEqual(dup_iso.status_code, 409, dup_iso.text)
+
+        # Add 2nd distinct test -> creates 1 child while keeping parent's confirmed_test
+        add2 = self.client.post(
+            f"/api/v1/samples/{pid}/add-test",
+            headers=_auth(self.sales),
+            json={"analysis": "Acute Systemic Toxicity", "method": "EN ISO 10993-11"},
+        )
+        self.assertEqual(add2.status_code, 200, add2.text)
+        child_id = add2.json()["test_records"][0]["id"]
+
+        # Withdraw that 2nd child -> parent's template_code & requested_analysis MUST survive!
+        w_back = self.client.post(
+            f"/api/v1/samples/{child_id}/withdraw-test",
+            headers=_auth(self.sales),
+            json={"reason": "Müşteri ikinci testten vazgeçti"},
+        )
+        self.assertEqual(w_back.status_code, 200, w_back.text)
+        restored = w_back.json()
+        self.assertEqual(restored["template_code"], "ISO_10993_10_SENS")
+        self.assertIn("Sensitization", restored["requested_analysis"] or "")
+
+        # 2. GLP guards: planned_start, workflow step 3, CytotoxicityReferenceFormRecord, IN_PROGRESS StudyStep -> 409!
+        r_multi = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "quote_no": "T-GUARD-02",
+                "sponsor_name": "Guard Labs",
+                "quote_analyses": [
+                    {"analysis": "Cytotoxicity Study", "method": "EN ISO 10993-5"},
+                    {"analysis": "Sensitization Test", "method": "EN ISO 10993-10"},
+                    {"analysis": "Acute Systemic Toxicity", "method": "EN ISO 10993-11"},
+                    {"analysis": "Intracutaneous Reactivity Irritation Test", "method": "EN ISO 10993-23"},
+                ],
+            },
+        )
+        self.assertEqual(r_multi.status_code, 201, r_multi.text)
+        mp = r_multi.json()
+        c_cyto, c_sens, c_acute, c_irr = mp["test_records"]
+
+        db = self.SessionLocal()
+        try:
+            # Guard 1: planned_start on c_sens
+            s_sens = db.get(SampleRecord, c_sens["id"])
+            s_sens.planned_start = date(2026, 12, 20)
+
+            # Guard 2: workflow step 3 (animal order) on c_acute
+            s_acute = db.get(SampleRecord, c_acute["id"])
+            s_acute.workflow = {"3": {"done": True, "order_date": "2026-12-10"}}
+
+            # Guard 3: DRAFT Study with CytotoxicityReferenceFormRecord on c_cyto
+            st_cyto = Study(
+                study_code=c_cyto["study_code"],
+                title="Cyto Draft",
+                test_type="Cytotoxicity",
+                template_code="ISO_10993_5_CYTO",
+                sponsor_name="Guard Labs",
+                test_item_name="Item",
+                study_director_id=self.sd.id,
+                status=StudyStatus.DRAFT,
+            )
+            db.add(st_cyto)
+            db.flush()
+            db.add(CytotoxicityReferenceFormRecord(study_id=st_cyto.id, form_code="FM235", fields_json={"lot": "L1"}))
+
+            # Guard 4: DRAFT Study with IN_PROGRESS StudyStep on c_irr
+            st_irr = Study(
+                study_code=c_irr["study_code"],
+                title="Irr Draft",
+                test_type="Irritation",
+                template_code="ISO_10993_23_IC",
+                sponsor_name="Guard Labs",
+                test_item_name="Item",
+                study_director_id=self.sd.id,
+                status=StudyStatus.DRAFT,
+            )
+            db.add(st_irr)
+            db.flush()
+            db.add(
+                StudyStep(
+                    study_id=st_irr.id,
+                    step_order=1,
+                    step_name="Extraction",
+                    planned_start=datetime(2026, 12, 18, 9, 0),
+                    planned_end=datetime(2026, 12, 19, 9, 0),
+                    status=StepStatus.IN_PROGRESS,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        for cid in (c_cyto["id"], c_sens["id"], c_acute["id"], c_irr["id"]):
+            res_block = self.client.post(
+                f"/api/v1/samples/{cid}/withdraw-test",
+                headers=_auth(self.sales),
+                json={"reason": "GLP korumasını aşmaya çalış"},
+            )
+            self.assertEqual(res_block.status_code, 409, f"Expected 409 for child {cid}, got {res_block.status_code}: {res_block.text}")
+
+        # 3. SALES_SUPPORT can add sibling sample under quote, and PUT /samples/{id} quote_no edit syncs Quote + sibling!
+        sib_ss = self.client.post(
+            f"/api/v1/samples/quotes/{mp['quote_id']}/samples",
+            headers=_auth(self.sales_support),
+            json={"test_item_name": "Destek Numune 2", "selected_analyses": [{"analysis": "Sensitization Test", "method": "EN ISO 10993-10"}]},
+        )
+        self.assertEqual(sib_ss.status_code, 201, sib_ss.text)
+        sib_id = sib_ss.json()["id"]
+
+        upd_s1 = self.client.put(
+            f"/api/v1/samples/{mp['id']}",
+            headers=_auth(self.sales),
+            json={"quote_no": "T-GUARD-02-REV2"},
+        )
+        self.assertEqual(upd_s1.status_code, 200, upd_s1.text)
+        self.assertEqual(upd_s1.json()["quote_summary"]["quote_no"], "T-GUARD-02-REV2")
+        sib_after = self.client.get(f"/api/v1/samples/{sib_id}", headers=_auth(self.sales)).json()
+        self.assertEqual(sib_after["quote_no"], "T-GUARD-02-REV2")
+
+        # Cleanup
+        for sid in (pid, mp["id"], sib_id):
+            self.assertEqual(self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.admin)).status_code, 200)
 
 
 atexit.register(TMP.cleanup)

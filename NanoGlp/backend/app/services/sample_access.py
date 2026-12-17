@@ -38,7 +38,10 @@ def tracking_permissions(user):
             or (can_write_samples and has_role(user, "SALES_SUPPORT"))
             or permissions["can_delete"]
         ),
-        can_add_quote_sample=bool(permissions["can_create"]),
+        can_add_quote_sample=bool(
+            permissions["can_create"]
+            or (can_write_samples and has_role(user, "SALES_SUPPORT"))
+        ),
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
         can_confirm_sales_delivery=bool(permissions["can_edit_sales"] or (can_write_samples and has_role(user, "SALES_SUPPORT"))),
@@ -126,6 +129,7 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     test_children = kwargs.pop("test_children", None)
     shipment_row = kwargs.pop("shipment_row", _UNSET)
     quote_summaries = kwargs.pop("quote_summaries", None)
+    include_withdraw_checks = kwargs.pop("include_withdraw_checks", True)
     result = samples.serialize_sample(db, sample, permissions, **kwargs)
     result["quote_summary"] = quote_service.build_quote_summary_for_sample(db, sample, bulk_map=quote_summaries)
     if not sample.parent_sample_id:
@@ -157,7 +161,7 @@ def serialize_for_user(db, sample, permissions, **kwargs):
                                    today=kwargs.get("today"), dossier_docs=[], quote_summaries=quote_summaries)
                 for child in children
             ]
-            if detailed:
+            if detailed and include_withdraw_checks:
                 actor_can_withdraw = bool(permissions.get("can_withdraw_test"))
                 for child_obj, child_dict in zip(children, result["test_records"]):
                     if actor_can_withdraw:
@@ -184,7 +188,7 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     if kwargs.get("detailed", True):
         withdraw_ok = False
         withdraw_reason = None
-        if sample.parent_sample_id and permissions.get("can_withdraw_test"):
+        if include_withdraw_checks and sample.parent_sample_id and permissions.get("can_withdraw_test"):
             withdraw_ok, withdraw_reason = quote_service.check_withdraw_test_eligibility(db, sample)
         result["sample_permissions"] = {
             "can_edit_request_code": bool(permissions.get("can_edit_request_code")) and not sample.parent_sample_id,
