@@ -4,7 +4,7 @@ import AcuteStudyForms from '../components/AcuteStudyForms';
 import FilterDropdown from '../components/FilterDropdown';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Briefcase, Calendar, Check, Eye, FileDown, History, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
+import { ArrowUpDown, Briefcase, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, History, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -692,6 +692,9 @@ export default function SampleTracking() {
     isStrictSysAdmin;
   const [deletingRow, setDeletingRow] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [collapsedRequestIds, setCollapsedRequestIds] = useState({});
+  const toggleExpandRequest = (id) =>
+    setCollapsedRequestIds((prev) => ({ ...prev, [id]: !prev[id] }));
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [resetAllOpen, setResetAllOpen] = useState(false);
   const [studyNoteDraft, setStudyNoteDraft] = useState('');
@@ -2041,16 +2044,20 @@ export default function SampleTracking() {
               </tr>
             ) : (
               filtered.map((r) => {
-                const sm = STATUS_META[r.status];
-                const prog = r.workflow_progress || { done: r.progress, total: 11 };
+                const sm = STATUS_META[r.status] || STATUS_META.EXPECTED;
+                const prog = r.workflow_progress || { done: r.progress || 0, total: 11 };
                 const testNames = trackingTestNames(r);
-                const rowDeletable = !r.test_records?.length;
+                const childTests = Array.isArray(r.test_records) ? r.test_records : [];
+                const hasChildTests = childTests.length > 0;
+                const isExpanded = hasChildTests && !collapsedRequestIds[r.id];
+                const rowDeletable = !hasChildTests;
                 const rowSelected = selectedIds.includes(r.id);
                 return (
+                  <React.Fragment key={r.id}>
                   <tr
-                    key={r.id}
+                    data-testid={`sample-row-${r.id}`}
                     onClick={() => openDrawer(r.id)}
-                    className={`hover:bg-slate-50/80 cursor-pointer ${rowSelected ? 'bg-purple-50/40' : ''}`}
+                    className={`hover:bg-slate-50/80 cursor-pointer ${rowSelected ? 'bg-purple-50/40' : ''} ${isExpanded ? 'bg-white' : ''}`}
                   >
                     {canDelete && (
                       <td className="px-3 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
@@ -2068,6 +2075,23 @@ export default function SampleTracking() {
                     )}
                     <td className="px-4 py-2.5 align-top">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        {hasChildTests && (
+                          <button
+                            type="button"
+                            data-testid={`toggle-subrows-${r.id}`}
+                            aria-expanded={isExpanded}
+                            aria-label={isExpanded ? 'Bağlı çalışmaları gizle' : 'Bağlı çalışmaları göster'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleExpandRequest(r.id);
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-md border border-purple-200 bg-purple-50 hover:bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 transition"
+                            title={isExpanded ? 'Bağlı çalışmaları daralt' : 'Bağlı çalışmaları genişlet'}
+                          >
+                            {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                            <span>{childTests.length} çalışma</span>
+                          </button>
+                        )}
                         {r.serial_no != null && (
                           <span className="font-mono text-[10px] text-slate-400 tabular-nums">#{r.serial_no}</span>
                         )}
@@ -2089,13 +2113,18 @@ export default function SampleTracking() {
                       {r.study_code_pending && !r.request_only && <p className="mt-0.5 text-xs text-amber-800">
                         {t('Çalışma kodu bekleniyor', 'Awaiting study code')}
                       </p>}
-                      <div className="mt-0.5 max-w-[230px] space-y-0.5 text-slate-500">
+                      <div className={isExpanded ? 'sr-only' : 'mt-0.5 max-w-[230px] space-y-0.5 text-slate-500'}>
                         {testNames.length ? testNames.map((name) => (
                           <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
                             {t(name)}
                           </p>
                         )) : <p>—</p>}
                       </div>
+                      {isExpanded && (
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {t('Ana talep · bağlı çalışmalar aşağıda', 'Parent request · linked studies below')}
+                        </p>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
                     <td className="px-3 py-2.5 align-top">
@@ -2270,6 +2299,146 @@ export default function SampleTracking() {
                       </div>
                     </td>
                   </tr>
+                  {isExpanded && childTests.map((child, childIdx) => {
+                    const cSm = STATUS_META[child.status] || STATUS_META.EXPECTED;
+                    const cProg = child.workflow_progress || { done: child.progress || 0, total: 11 };
+                    const cLabel = child.requested_test_label || child.requested_analysis || '—';
+                    const cTemplateReady = child.template_resolution?.can_plan !== false;
+                    const cOfficialCode = child.official_study_code || null;
+                    const cDates = child.dates || {};
+                    const isLastChild = childIdx === childTests.length - 1;
+                    return (
+                      <tr
+                        key={`child-${r.id}-${child.id}`}
+                        data-testid={`child-sample-row-${child.id}`}
+                        onClick={() => openDrawer(child.id)}
+                        className={`bg-[#F8FAFC] hover:bg-purple-50/45 cursor-pointer transition-colors ${isLastChild ? 'border-b-2 border-b-slate-200/80' : ''}`}
+                      >
+                        {canDelete && (
+                          <td className="px-3 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()}>
+                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-purple-300" aria-hidden="true" />
+                          </td>
+                        )}
+                        <td className={`py-2 pr-3 align-top ${canDelete ? 'pl-3' : 'pl-5 border-l-[3px] border-l-purple-400/80'}`}>
+                          <div className="flex items-start gap-1.5">
+                            <CornerDownRight className="w-3.5 h-3.5 text-purple-400 shrink-0 mt-0.5" />
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {cOfficialCode ? (
+                                  <span className="inline-flex items-center whitespace-nowrap rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-purple-900">
+                                    {cOfficialCode}
+                                  </span>
+                                ) : !cTemplateReady ? (
+                                  <span className="inline-flex items-center whitespace-nowrap rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    {t('Şablon hazır değil', 'Template not ready')}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center whitespace-nowrap rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    {t('Kod bekleniyor', 'Code pending')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs font-medium text-slate-800 min-w-[180px] max-w-[235px] break-words" title={cLabel}>
+                                {t(cLabel)}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 align-top whitespace-nowrap font-mono text-[11px] text-slate-400">
+                          {child.created_on ? fmtD(child.created_on) : '—'}
+                        </td>
+                        <td className="px-3 py-2 align-top whitespace-nowrap">
+                          <span className="text-[11px] text-slate-400">
+                            ↳ {r.request_code || r.study_code}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 align-top whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                            <Dot cls={(child.sample_status || r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
+                            {child.sample_status || r.sample_status || 'Bekleniyor'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 align-top text-xs text-slate-800 whitespace-nowrap">
+                          {child.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
+                        </td>
+                        <td className="px-3 py-2 align-top text-xs text-slate-400 whitespace-nowrap">
+                          ↳
+                        </td>
+                        <td className="px-3 py-2 align-top whitespace-nowrap font-mono tabular-nums text-xs text-slate-700">
+                          {cDates.start ? (
+                            <>
+                              {fmtD(cDates.start)} → {fmtD(cDates.end)}
+                              {!child.scheduled && <p className="font-sans text-[10px] text-slate-400">tarihler elle girilmiş</p>}
+                            </>
+                          ) : (
+                            <span className="font-sans text-slate-400">Takvim yok</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 align-top whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-xs text-slate-800">
+                            <Dot cls={cSm.dot} />
+                            {cSm.label}
+                          </span>
+                          {child.status === 'ONGOING' && child.ongoing_phase && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                {child.ongoing_phase === 'CUSTOMER_REVIEW'
+                                  ? t('Müşteri incelemesinde', 'In Customer Review')
+                                  : child.ongoing_phase === 'IN_REPORTING_QA'
+                                  ? t('Rapor / QA Bekliyor', 'Reporting / QA Pending')
+                                  : t('Deney Sürüyor', 'Experiment Active')}
+                              </span>
+                            </div>
+                          )}
+                          {child.is_overdue && (
+                            <p className="mt-0.5 text-[11px] font-medium text-red-700" title={(child.overdue_reasons || []).join('\n')}>
+                              Gecikmiş
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 align-top">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs tabular-nums text-slate-600">
+                              {cProg.done}/{cProg.total}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-0.5 w-16 bg-slate-200/80">
+                            <div className="h-full bg-purple-600" style={{ width: `${Math.min(100, (cProg.done / (cProg.total || 11)) * 100)}%` }} />
+                          </div>
+                        </td>
+                        <td className="px-4 py-2 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`child-open-btn-${child.id}`}
+                              onClick={() => (cTemplateReady ? handleWorkflowOrPlan(child) : openDrawer(child.id))}
+                              disabled={busy[`plan-${child.id}`]}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition"
+                            >
+                              {busy[`plan-${child.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
+                              {cTemplateReady ? t('Takvim / Detay', 'Schedule / Detail') : t('Detayı Gör', 'View Detail')}
+                            </button>
+                            {perms.can_export_study_plan && cOfficialCode && (() => {
+                              const childCanDocx = hasProtocolCapability(child.protocol_readiness, 'study_plan_docx', true);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDocx(child)}
+                                  disabled={busy[`docx-${child.id}`] || !childCanDocx}
+                                  title={!childCanDocx ? 'Bu test şablonu için Study Plan Word çıktısı henüz açılmamıştır.' : undefined}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 px-2 py-1 text-[11px] font-medium text-slate-700 transition"
+                                >
+                                  {busy[`docx-${child.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !childCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
+                                  .docx
+                                </button>
+                              );
+                            })()}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  </React.Fragment>
                 );
               })
             )}
