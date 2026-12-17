@@ -6,7 +6,7 @@ import DateRangeFilter from '../components/DateRangeFilter';
 import { AddQuoteSampleModal, AddRequestedTestModal, WithdrawTestModal } from '../components/QuoteHierarchyModals';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Briefcase, Building2, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, FileText, History, Loader2, Lock, MinusCircle, MoreHorizontal, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Briefcase, Building2, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, FileText, History, Loader2, Lock, MinusCircle, MoreHorizontal, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -2927,7 +2927,21 @@ export default function SampleTracking() {
           <div className="fixed inset-0 bg-slate-900/20 z-40" onClick={closeDrawer} />
           <aside className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-[640px] bg-white border-l border-slate-200 shadow-2xl flex flex-col">
             <header className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
-              <div className="min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0">
+                {drawerId !== 'new' && detail?.parent_sample_id && (
+                  <button
+                    type="button"
+                    data-testid="drawer-back-to-parent-btn"
+                    onClick={() => openDrawer(detail.parent_sample_id)}
+                    aria-label="Ana numune kaydına dön"
+                    title="Ana numune kaydına dön"
+                    className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span className="sr-only">Ana numune kaydına dön</span>
+                  </button>
+                )}
+                <div className="min-w-0">
                 {drawerId === 'new' ? (
                   <h3 className="text-sm font-semibold text-slate-900">Yeni numune / çalışma kaydı</h3>
                 ) : (
@@ -3031,6 +3045,7 @@ export default function SampleTracking() {
                     )}
                   </>
                 )}
+                </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {isStrictSysAdmin && drawerId !== 'new' && detail && (
@@ -3149,7 +3164,7 @@ export default function SampleTracking() {
                     </div>
                   )}
 
-                  {detail.parent_sample_id && (
+                  {detail.parent_sample_id && (detail.study?.id || (detail.sample_permissions?.can_withdraw_test && !isReadOnly)) && (
                     <Section
                       title={detail.requested_test_label}
                       actions={
@@ -3171,14 +3186,13 @@ export default function SampleTracking() {
                         ) : null
                       }
                     >
-                      <div className="flex flex-wrap items-center gap-3">
-                        <LinkBtn onClick={() => openDrawer(detail.parent_sample_id)}>Ana numune kaydına dön</LinkBtn>
-                        {detail.study?.id && (
+                      {detail.study?.id && (
+                        <div className="flex flex-wrap items-center gap-3">
                           <LinkBtn onClick={() => navigate(`/studies?study_id=${detail.study.id}`)}>
                             GLP çalışmalarını aç
                           </LinkBtn>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </Section>
                   )}
 
