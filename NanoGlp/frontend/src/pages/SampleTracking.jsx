@@ -2,9 +2,11 @@ import AnimalOrder from '../components/AnimalOrder';
 import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
 import FilterDropdown from '../components/FilterDropdown';
+import DateRangeFilter from '../components/DateRangeFilter';
+import { AddQuoteSampleModal, AddRequestedTestModal, WithdrawTestModal } from '../components/QuoteHierarchyModals';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Briefcase, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, History, Loader2, Lock, MoreHorizontal, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
+import { ArrowUpDown, Briefcase, Building2, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, FileText, History, Loader2, Lock, MinusCircle, MoreHorizontal, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -40,6 +42,16 @@ import {
   normalizePersonKey,
   normalizeSalesManagerKey,
 } from '../utils/salesManagerFilter';
+import {
+  DATE_FILTER_MODES,
+  buildSponsorOptions,
+  compareSamplesByQuoteGroup,
+  formatQuotePillLabel,
+  getSampleSponsorName,
+  matchesDateRange,
+  matchesQuoteFilter,
+  normalizeSponsorKey,
+} from '../utils/sampleTrackingFilters';
 
 
 const fmtD = (iso) => {
@@ -701,8 +713,26 @@ export default function SampleTracking() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState({});
-  const [filter, setFilter] = useState({ status: 'ALL', glp: 'ALL', q: '', sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL', pendingAction: 'ALL' });
+  const [filter, setFilter] = useState({
+    status: 'ALL',
+    glp: 'ALL',
+    q: '',
+    sd: 'ALL',
+    sales: 'ALL',
+    sponsor: 'ALL',
+    dateMode: 'opened',
+    dateFrom: '',
+    dateTo: '',
+    quoteFilter: null,
+    openOnly: false,
+    overdue: false,
+    subPhase: 'ALL',
+    pendingAction: 'ALL',
+  });
   const [openedSort, setOpenedSort] = useState('');
+  const [addQuoteSampleTarget, setAddQuoteSampleTarget] = useState(null);
+  const [withdrawTestTarget, setWithdrawTestTarget] = useState(null);
+  const [addTestModalOpen, setAddTestModalOpen] = useState(false);
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
   const [detail, setDetail] = useState(null);
@@ -860,13 +890,34 @@ export default function SampleTracking() {
   };
 
   const applyFilter = useCallback(
-    (source, { glp = 'ALL', status = 'ALL', sd = 'ALL', sales = 'ALL', openOnly = false, overdue = false, subPhase = 'ALL', pendingAction = 'ALL', q = '' } = {}) =>
+    (
+      source,
+      {
+        glp = 'ALL',
+        status = 'ALL',
+        sd = 'ALL',
+        sales = 'ALL',
+        sponsor = 'ALL',
+        dateMode = 'opened',
+        dateFrom = '',
+        dateTo = '',
+        quoteFilter = null,
+        openOnly = false,
+        overdue = false,
+        subPhase = 'ALL',
+        pendingAction = 'ALL',
+        q = '',
+      } = {}
+    ) =>
       source
         .filter((i) => (glp === 'ALL' ? true : (i.glp_type || 'GLP') === glp))
         .filter((i) => (status === 'ALL' ? true : i.status === status))
         .filter((i) => (openOnly ? isOpenRecord(i) : true))
         .filter((i) => (sd === 'ALL' ? true : normalizePersonKey(i.study_director_name) === sd))
         .filter((i) => (sales === 'ALL' ? true : normalizeSalesManagerKey(i.sales_manager) === sales))
+        .filter((i) => (sponsor === 'ALL' ? true : normalizeSponsorKey(getSampleSponsorName(i)) === sponsor))
+        .filter((i) => matchesDateRange(i, dateMode, dateFrom, dateTo))
+        .filter((i) => matchesQuoteFilter(i, quoteFilter))
         .filter((i) => (overdue ? i.is_overdue : true))
         .filter((i) => matchesSubPhase(i, subPhase))
         .filter((i) => matchesPendingAction(i, pendingAction))
@@ -874,10 +925,21 @@ export default function SampleTracking() {
     [matchesSearch]
   );
 
-  // KPI cards: match current glp + sd + sales + q so clicking any card produces exact row count
+  // KPI cards: match current glp + sd + sales + sponsor + date + quote + q so clicking any card produces exact row count
   const cardUniverse = useMemo(
-    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, sales: filter.sales, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.q]
+    () =>
+      applyFilter(items, {
+        glp: filter.glp,
+        sd: filter.sd,
+        sales: filter.sales,
+        sponsor: filter.sponsor,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.sponsor, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.q]
   );
   const cardCounts = useMemo(
     () => ({
@@ -912,13 +974,18 @@ export default function SampleTracking() {
         glp: filter.glp,
         status: filter.status,
         sales: filter.sales,
+        sponsor: filter.sponsor,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
         openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
         pendingAction: filter.pendingAction,
         q: filter.q,
       }),
-    [items, applyFilter, filter.glp, filter.status, filter.sales, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
+    [items, applyFilter, filter.glp, filter.status, filter.sales, filter.sponsor, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
   );
   const studyDirectorOptions = useMemo(
     () => buildStudyDirectorOptions(sdUniverse, items, t('Atanmamış', 'Unassigned'), filter.sd),
@@ -929,10 +996,24 @@ export default function SampleTracking() {
     return studyDirectorOptions.find((opt) => opt.key === filter.sd)?.label || filter.sd;
   }, [filter.sd, studyDirectorOptions]);
 
-  // Sub-phase pills: match current glp + status + sd + sales + openOnly + pendingAction + q (not overdue / subPhase)
+  // Sub-phase pills: match current glp + status + sd + sales + sponsor + date + quote + openOnly + pendingAction + q
   const baseFilteredItems = useMemo(
-    () => applyFilter(items, { glp: filter.glp, status: filter.status, sd: filter.sd, sales: filter.sales, openOnly: filter.openOnly, pendingAction: filter.pendingAction, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sales, filter.openOnly, filter.pendingAction, filter.q]
+    () =>
+      applyFilter(items, {
+        glp: filter.glp,
+        status: filter.status,
+        sd: filter.sd,
+        sales: filter.sales,
+        sponsor: filter.sponsor,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
+        openOnly: filter.openOnly,
+        pendingAction: filter.pendingAction,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sales, filter.sponsor, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.openOnly, filter.pendingAction, filter.q]
   );
 
   const subPhaseCounts = useMemo(
@@ -949,6 +1030,9 @@ export default function SampleTracking() {
   const filtered = useMemo(() => {
     return applyFilter(items, filter)
       .sort((a, b) => {
+        if (openedSort === 'quote_group') {
+          return compareSamplesByQuoteGroup(a, b);
+        }
         if (openedSort) {
           if (!a.created_on || !b.created_on) return Number(!a.created_on) - Number(!b.created_on);
           const byDate = a.created_on.localeCompare(b.created_on) || a.id - b.id;
@@ -970,17 +1054,35 @@ export default function SampleTracking() {
         status: filter.status,
         sd: filter.sd,
         sales: filter.sales,
+        sponsor: filter.sponsor,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
         openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
         pendingAction: filter.pendingAction,
         q: filter.q,
       }),
-    [items, applyFilter, filter.status, filter.sd, filter.sales, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
+    [items, applyFilter, filter.status, filter.sd, filter.sales, filter.sponsor, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
   );
   const glpFilteredItems = useMemo(
-    () => applyFilter(items, { glp: filter.glp, sd: filter.sd, sales: filter.sales, overdue: filter.overdue, pendingAction: filter.pendingAction, q: filter.q }),
-    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.overdue, filter.pendingAction, filter.q]
+    () =>
+      applyFilter(items, {
+        glp: filter.glp,
+        sd: filter.sd,
+        sales: filter.sales,
+        sponsor: filter.sponsor,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
+        overdue: filter.overdue,
+        pendingAction: filter.pendingAction,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.glp, filter.sd, filter.sales, filter.sponsor, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.overdue, filter.pendingAction, filter.q]
   );
   const salesUniverse = useMemo(
     () =>
@@ -988,13 +1090,18 @@ export default function SampleTracking() {
         glp: filter.glp,
         status: filter.status,
         sd: filter.sd,
+        sponsor: filter.sponsor,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
         openOnly: filter.openOnly,
         overdue: filter.overdue,
         subPhase: filter.subPhase,
         pendingAction: filter.pendingAction,
         q: filter.q,
       }),
-    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sponsor, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
   );
   const salesManagerOptions = useMemo(
     () => buildSalesManagerOptions(salesUniverse, items, t('Atanmamış', 'Unassigned'), filter.sales),
@@ -1004,6 +1111,65 @@ export default function SampleTracking() {
     if (filter.sales === 'ALL') return '';
     return salesManagerOptions.find((opt) => opt.key === filter.sales)?.label || filter.sales;
   }, [filter.sales, salesManagerOptions]);
+  const sponsorUniverse = useMemo(
+    () =>
+      applyFilter(items, {
+        glp: filter.glp,
+        status: filter.status,
+        sd: filter.sd,
+        sales: filter.sales,
+        dateMode: filter.dateMode,
+        dateFrom: filter.dateFrom,
+        dateTo: filter.dateTo,
+        quoteFilter: filter.quoteFilter,
+        openOnly: filter.openOnly,
+        overdue: filter.overdue,
+        subPhase: filter.subPhase,
+        pendingAction: filter.pendingAction,
+        q: filter.q,
+      }),
+    [items, applyFilter, filter.glp, filter.status, filter.sd, filter.sales, filter.dateMode, filter.dateFrom, filter.dateTo, filter.quoteFilter, filter.openOnly, filter.overdue, filter.subPhase, filter.pendingAction, filter.q]
+  );
+  const sponsorOptions = useMemo(
+    () => buildSponsorOptions(sponsorUniverse, items, t('Belirtilmemiş', 'Unspecified'), filter.sponsor),
+    [sponsorUniverse, items, t, filter.sponsor]
+  );
+  const activeSponsorLabel = useMemo(() => {
+    if (filter.sponsor === 'ALL') return '';
+    return sponsorOptions.find((opt) => opt.key === filter.sponsor)?.label || filter.sponsor;
+  }, [filter.sponsor, sponsorOptions]);
+
+  const toggleQuoteFilterFromSample = useCallback((row) => {
+    const qId = row?.quote_id ?? null;
+    const qNo = String(row?.quote_summary?.quote_no || row?.quote_no || '').trim() || null;
+    if (qId == null && !qNo) return;
+    setFilter((prev) => {
+      const same =
+        prev.quoteFilter &&
+        ((qId != null && prev.quoteFilter.quoteId === qId) ||
+          (qId == null && qNo && prev.quoteFilter.quoteNo?.toLowerCase() === qNo.toLowerCase()));
+      return {
+        ...prev,
+        quoteFilter: same ? null : { quoteId: qId, quoteNo: qNo },
+      };
+    });
+  }, []);
+
+  const activeQuoteInfo = useMemo(() => {
+    if (!filter.quoteFilter) return null;
+    const matching = items.filter((i) => matchesQuoteFilter(i, filter.quoteFilter));
+    const lead = matching[0] || null;
+    const qs = lead?.quote_summary || null;
+    return {
+      quoteNo: qs?.quote_no || filter.quoteFilter.quoteNo || (qs?.id ? `Teklif #${qs.id}` : 'Teklif'),
+      quoteDate: qs?.quote_date || null,
+      validUntil: qs?.valid_until || null,
+      sponsorName: qs?.sponsor_name || lead?.sponsor_name || lead?.billing_company || '',
+      sampleCount: qs?.sample_count || matching.length,
+      sourceSample: lead,
+      quoteSummary: qs,
+    };
+  }, [filter.quoteFilter, items]);
   const salesManagerSuggestions = useMemo(() => {
     const seen = new Set();
     const out = [];
@@ -1264,6 +1430,7 @@ export default function SampleTracking() {
           glp_type: form.glp_type || 'GLP',
           contacts: mergedContacts,
           ...(form.quote_date ? { quote_date: form.quote_date } : {}),
+          ...(form.quote_valid_until ? { quote_valid_until: form.quote_valid_until } : {}),
           ...(cleanQuoteAnalyses.length ? { quote_analyses: cleanQuoteAnalyses } : {}),
           ...(draftDocToken ? { draft_token: draftDocToken } : {}),
         };
@@ -1368,6 +1535,7 @@ export default function SampleTracking() {
           ...prev,
           quote_no: sf.quote_no || (isReplacingQuote ? '' : prev.quote_no),
           quote_date: sf.quote_date || (isReplacingQuote ? '' : prev.quote_date),
+          quote_valid_until: sf.quote_valid_until || (isReplacingQuote ? '' : prev.quote_valid_until),
           sales_manager: sf.sales_manager || (isReplacingQuote ? '' : prev.sales_manager),
           sponsor_name: sf.sponsor_name || (isReplacingQuote ? '' : prev.sponsor_name),
           sponsor_address: sf.sponsor_address || (isReplacingQuote ? '' : prev.sponsor_address),
@@ -1918,6 +2086,25 @@ export default function SampleTracking() {
         </div>
 
         <FilterDropdown
+          testId="sponsor-filter"
+          clearTestId="clear-sponsor-filter"
+          icon={Building2}
+          prefix={t('Firma:', 'Sponsor:')}
+          ariaLabel={t('Firma / Sponsor filtresi', 'Sponsor filter')}
+          clearAriaLabel={t('Firma filtresini temizle', 'Clear Sponsor filter')}
+          value={filter.sponsor}
+          emptyValue="ALL"
+          onChange={(nextVal) => setFilter({ ...filter, sponsor: nextVal })}
+          options={[
+            { key: 'ALL', label: t('Tümü', 'All'), count: sponsorUniverse.length },
+            ...sponsorOptions,
+          ]}
+          searchable
+          searchPlaceholder={t('Firma / sponsor ara…', 'Search sponsor…')}
+          emptyText={t('Eşleşen firma yok', 'No matching sponsor')}
+        />
+
+        <FilterDropdown
           testId="study-director-filter"
           clearTestId="clear-study-director-filter"
           icon={UserCheck}
@@ -1955,6 +2142,16 @@ export default function SampleTracking() {
           emptyText={t('Eşleşen kişi yok', 'No match')}
         />
 
+        <DateRangeFilter
+          mode={filter.dateMode}
+          from={filter.dateFrom}
+          to={filter.dateTo}
+          onChange={({ dateMode, dateFrom, dateTo }) =>
+            setFilter((prev) => ({ ...prev, dateMode, dateFrom, dateTo }))
+          }
+          align="right"
+        />
+
         <FilterDropdown
           testId="sort-order-filter"
           clearTestId="clear-sort-order-filter"
@@ -1967,6 +2164,7 @@ export default function SampleTracking() {
           onChange={(nextVal) => setOpenedSort(nextVal)}
           options={[
             { key: '', label: t('Varsayılan', 'Default') },
+            { key: 'quote_group', label: t('Teklife Göre Grupla', 'Group by Quote') },
             { key: 'newest', label: t('Açılış · Yeniden eskiye', 'Opened · Newest') },
             { key: 'oldest', label: t('Açılış · Eskiden yeniye', 'Opened · Oldest') },
           ]}
@@ -2050,16 +2248,43 @@ export default function SampleTracking() {
           </div>
         )}
 
-        {(filter.sd !== 'ALL' || filter.sales !== 'ALL' || filter.openOnly || filter.overdue || filter.subPhase !== 'ALL' || filter.pendingAction !== 'ALL') && (
+        {(filter.sd !== 'ALL' ||
+          filter.sales !== 'ALL' ||
+          filter.sponsor !== 'ALL' ||
+          Boolean(filter.dateFrom || filter.dateTo) ||
+          Boolean(filter.quoteFilter) ||
+          filter.openOnly ||
+          filter.overdue ||
+          filter.subPhase !== 'ALL' ||
+          filter.pendingAction !== 'ALL') && (
           <button
             type="button"
             data-testid="clear-active-filters"
-            onClick={() => setFilter({ ...filter, sd: 'ALL', sales: 'ALL', openOnly: false, overdue: false, subPhase: 'ALL', pendingAction: 'ALL' })}
+            onClick={() =>
+              setFilter({
+                ...filter,
+                sd: 'ALL',
+                sales: 'ALL',
+                sponsor: 'ALL',
+                dateFrom: '',
+                dateTo: '',
+                quoteFilter: null,
+                openOnly: false,
+                overdue: false,
+                subPhase: 'ALL',
+                pendingAction: 'ALL',
+              })
+            }
             className="text-xs text-purple-700 hover:underline font-medium"
           >
             {[
+              filter.sponsor !== 'ALL' ? t(`Firma: ${activeSponsorLabel}`, `Sponsor: ${activeSponsorLabel}`) : '',
               filter.sd !== 'ALL' ? t(`ÇY: ${activeSdLabel}`, `SD: ${activeSdLabel}`) : '',
               filter.sales !== 'ALL' ? t(`Satış: ${activeSalesLabel}`, `Sales: ${activeSalesLabel}`) : '',
+              filter.dateFrom || filter.dateTo
+                ? `${DATE_FILTER_MODES.find((m) => m.key === filter.dateMode)?.shortLabel || 'Tarih'}: ${fmtD(filter.dateFrom)}–${fmtD(filter.dateTo)}`
+                : '',
+              filter.quoteFilter ? `Teklif: ${activeQuoteInfo?.quoteNo || filter.quoteFilter.quoteNo || ''}` : '',
               filter.overdue ? t('Gecikmiş', 'Overdue') : '',
               filter.pendingAction !== 'ALL'
                 ? (PENDING_ACTION_ROWS.find((r) => r.key === filter.pendingAction)?.label || filter.pendingAction)
@@ -2072,6 +2297,56 @@ export default function SampleTracking() {
           </button>
         )}
       </div>
+
+      {/* Seçili Teklif Odak Şeridi */}
+      {activeQuoteInfo && (
+        <div
+          data-testid="active-quote-banner"
+          className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-purple-200 bg-purple-50/70 px-4 py-2 text-xs text-purple-950"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <FileText className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+            <span className="font-semibold">Teklif:</span>
+            <span className="font-mono font-semibold text-purple-900">{activeQuoteInfo.quoteNo}</span>
+            {(activeQuoteInfo.quoteDate || activeQuoteInfo.validUntil) && (
+              <span className="font-mono text-[11px] text-purple-700">
+                ({fmtD(activeQuoteInfo.quoteDate)} – {fmtD(activeQuoteInfo.validUntil)})
+              </span>
+            )}
+            <span className="rounded-full bg-purple-200/70 px-2 py-0.5 text-[10px] font-semibold text-purple-900">
+              {activeQuoteInfo.sampleCount} Numune
+            </span>
+            {activeQuoteInfo.sponsorName && (
+              <span className="text-slate-600 truncate max-w-[260px]">· {activeQuoteInfo.sponsorName}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {perms.can_create && !isReadOnly && activeQuoteInfo.sourceSample && (
+              <button
+                type="button"
+                data-testid="banner-add-quote-sample-btn"
+                onClick={() =>
+                  setAddQuoteSampleTarget({
+                    sourceSample: activeQuoteInfo.sourceSample,
+                    quoteSummary: activeQuoteInfo.quoteSummary,
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-md bg-purple-700 hover:bg-purple-800 px-2.5 py-1 text-[11px] font-semibold text-white"
+              >
+                <Plus className="w-3 h-3" /> Bu Teklife Numune Ekle
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="banner-clear-quote-filter-btn"
+              onClick={() => setFilter((prev) => ({ ...prev, quoteFilter: null }))}
+              className="rounded-md border border-purple-200 bg-white hover:bg-purple-50 px-2.5 py-1 text-[11px] font-medium text-purple-800"
+            >
+              Tümünü Göster
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Toplu silme seçim çubuğu (yalnızca SYSADMIN) */}
       {canDelete && selectedIds.length > 0 && (
@@ -2209,6 +2484,36 @@ export default function SampleTracking() {
                           </span>
                         )}
                       </div>
+                      {(() => {
+                        const qLabel = formatQuotePillLabel(r);
+                        if (!qLabel) return null;
+                        const isMulti = (r.quote_summary?.sample_count || 0) > 1;
+                        const isFilteredQuote = Boolean(filter.quoteFilter && matchesQuoteFilter(r, filter.quoteFilter));
+                        return (
+                          <button
+                            type="button"
+                            data-testid={`quote-pill-${r.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleQuoteFilterFromSample(r);
+                            }}
+                            title={
+                              isFilteredQuote
+                                ? 'Teklif filtresini kaldır'
+                                : 'Bu teklife bağlı numuneleri filtrele'
+                            }
+                            className={`mt-1 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] transition truncate ${
+                              isFilteredQuote
+                                ? 'border-purple-500 bg-purple-600 text-white font-semibold'
+                                : isMulti
+                                ? 'border-indigo-200 bg-indigo-50 text-indigo-800 font-semibold hover:bg-indigo-100'
+                                : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-purple-300 hover:bg-purple-50 hover:text-purple-800'
+                            }`}
+                          >
+                            <span className="truncate">{qLabel}</span>
+                          </button>
+                        );
+                      })()}
                       {r.official_study_code && r.official_study_code !== r.request_code && (
                         <p className="mt-0.5 text-[11px] text-slate-700 truncate" title={r.official_study_code}>{t('Çalışma', 'Study')} · <span className="font-mono">{r.official_study_code}</span></p>
                       )}
@@ -2550,6 +2855,20 @@ export default function SampleTracking() {
                   : t('İş Akışı & Takvimi Gör / Planla', 'View Workflow & Schedule / Plan')}
               </span>
             </button>
+            {!isChild && perms.can_create && !isReadOnly && (
+              <button
+                type="button"
+                data-testid={`row-add-quote-sample-btn-${mRow.id}`}
+                onClick={() => {
+                  setOpenRowMenu(null);
+                  setAddQuoteSampleTarget({ sourceSample: mRow, quoteSummary: mRow.quote_summary || null });
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-purple-700 hover:bg-purple-50 font-medium"
+              >
+                <Plus className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                <span>{t('Bu Teklife Numune Ekle', 'Add Sample to Quote')}</span>
+              </button>
+            )}
             {canDocx && (
               <button
                 type="button"
@@ -2750,33 +3069,169 @@ export default function SampleTracking() {
                 <p className="p-8 text-center text-xs text-slate-400">Yükleniyor…</p>
               ) : (
                 <>
-                  {detail.parent_sample_id && (
-                    <Section title={detail.requested_test_label}>
-                      <LinkBtn onClick={() => openDrawer(detail.parent_sample_id)}>Ana numune kaydına dön</LinkBtn>
-                      {detail.study?.id && (
-                        <LinkBtn onClick={() => navigate(`/studies?study_id=${detail.study.id}`)}>
-                          GLP çalışmalarını aç
-                        </LinkBtn>
+                  {drawerId !== 'new' && !detail.parent_sample_id && (detail.quote_summary || detail.quote_no || detail.sample_permissions?.can_add_quote_sample) && (
+                    <div
+                      data-testid="quote-siblings-strip"
+                      className="border-b border-slate-200 bg-slate-50/70 px-6 py-3 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs">
+                          <FileText className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                          <span className="font-semibold text-slate-700">Teklif:</span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {detail.quote_summary?.quote_no || detail.quote_no || `Teklif #${detail.quote_id}`}
+                          </span>
+                          {(detail.quote_summary?.quote_date || detail.quote_summary?.valid_until) && (
+                            <span className="font-mono text-[11px] text-slate-500">
+                              {fmtD(detail.quote_summary?.quote_date)} – {fmtD(detail.quote_summary?.valid_until)}
+                            </span>
+                          )}
+                          {(detail.quote_summary?.sample_count || 1) > 1 && (
+                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                              {detail.quote_summary.sample_count} Numune
+                            </span>
+                          )}
+                        </div>
+                        {perms.can_create && !isReadOnly && (
+                          <button
+                            type="button"
+                            data-testid="drawer-add-quote-sample-btn"
+                            onClick={() =>
+                              setAddQuoteSampleTarget({
+                                sourceSample: detail,
+                                quoteSummary: detail.quote_summary || null,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-purple-300 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 text-[11px] font-semibold text-purple-800 whitespace-nowrap"
+                          >
+                            <Plus className="w-3 h-3" /> Yeni Numune Ekle
+                          </button>
+                        )}
+                      </div>
+                      {detail.quote_summary?.siblings?.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {detail.quote_summary.siblings.map((sib) => {
+                            const isCurrent = sib.id === detail.id;
+                            const arrDt = sib.istanbul_arrival_date || sib.lab_arrival_date || sib.expected_arrival_date;
+                            return (
+                              <button
+                                key={sib.id}
+                                type="button"
+                                data-testid={`quote-sibling-pill-${sib.id}`}
+                                onClick={() => !isCurrent && openDrawer(sib.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition max-w-full ${
+                                  isCurrent
+                                    ? 'border-purple-400 bg-purple-600 text-white font-semibold cursor-default'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-purple-300 hover:bg-purple-50'
+                                }`}
+                              >
+                                <span className="font-mono">
+                                  #{sib.position} · {sib.request_code}
+                                </span>
+                                {sib.test_item_name && (
+                                  <span className={`truncate max-w-[130px] ${isCurrent ? 'text-purple-100' : 'text-slate-500'}`}>
+                                    {sib.test_item_name}
+                                  </span>
+                                )}
+                                {arrDt && (
+                                  <span className={`font-mono text-[10px] ${isCurrent ? 'text-purple-200' : 'text-slate-400'}`}>
+                                    ({fmtD(arrDt)})
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
+                    </div>
+                  )}
+
+                  {detail.parent_sample_id && (
+                    <Section
+                      title={detail.requested_test_label}
+                      actions={
+                        detail.sample_permissions?.can_withdraw_test && !isReadOnly ? (
+                          <button
+                            type="button"
+                            data-testid="drawer-withdraw-this-test-btn"
+                            onClick={() =>
+                              setWithdrawTestTarget({
+                                target: detail,
+                                parentRequestCode: detail.request_code,
+                                wasInsideChild: true,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900"
+                          >
+                            <MinusCircle className="w-3 h-3" /> Testi Çıkar
+                          </button>
+                        ) : null
+                      }
+                    >
+                      <div className="flex flex-wrap items-center gap-3">
+                        <LinkBtn onClick={() => openDrawer(detail.parent_sample_id)}>Ana numune kaydına dön</LinkBtn>
+                        {detail.study?.id && (
+                          <LinkBtn onClick={() => navigate(`/studies?study_id=${detail.study.id}`)}>
+                            GLP çalışmalarını aç
+                          </LinkBtn>
+                        )}
+                      </div>
                     </Section>
                   )}
 
                   {(detail.test_records?.length > 0 || detail.requested_tests_confirmation_token) && (
-                    <Section title="Talep Edilen Testler" hint="Her testin takvimi, veri girişleri ve raporları kendi kaydında izlenir.">
+                    <Section
+                      title="Talep Edilen Testler"
+                      hint="Her testin takvimi, veri girişleri ve raporları kendi kaydında izlenir."
+                      actions={
+                        detail.sample_permissions?.can_add_requested_test && !isReadOnly ? (
+                          <button
+                            type="button"
+                            data-testid="drawer-add-test-btn"
+                            onClick={() => setAddTestModalOpen(true)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white hover:bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                          >
+                            <Plus className="w-3 h-3" /> Test Ekle
+                          </button>
+                        ) : null
+                      }
+                    >
                       {detail.test_records?.map((test) => (
-                        <button
+                        <div
                           key={test.id}
-                          type="button"
-                          className="mb-2 flex w-full items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50"
-                          onClick={() => openDrawer(test.id)}
+                          className="mb-2 flex w-full items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs hover:bg-slate-50"
                         >
-                          <span className="font-semibold">
-                            {test.requested_test_label}{test.official_study_code ? ` · ${test.official_study_code}` : ''}
-                          </span>
-                          <span className="text-slate-600">
-                            {test.status_label}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            className="flex flex-1 min-w-0 items-center justify-between gap-3 text-left"
+                            onClick={() => openDrawer(test.id)}
+                          >
+                            <span className="font-semibold text-slate-900 truncate">
+                              {test.requested_test_label}{test.official_study_code ? ` · ${test.official_study_code}` : ''}
+                            </span>
+                            <span className="text-slate-600 shrink-0">
+                              {test.status_label}
+                            </span>
+                          </button>
+                          {test.can_withdraw_test && !isReadOnly && (
+                            <button
+                              type="button"
+                              data-testid={`withdraw-test-btn-${test.id}`}
+                              title="Müşteri vazgeçtiyse başlanmamış bu testi gerekçeyle çıkar"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setWithdrawTestTarget({
+                                  target: test,
+                                  parentRequestCode: detail.request_code || detail.study_code,
+                                  wasInsideChild: false,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 shrink-0"
+                            >
+                              <MinusCircle className="w-3 h-3" /> Çıkar
+                            </button>
+                          )}
+                        </div>
                       ))}
                       {detail.test_records?.length > 0 && detail.requested_test_label && (
                         <p className="mb-2 text-xs text-slate-600">
@@ -2806,6 +3261,21 @@ export default function SampleTracking() {
                   {drawerId !== 'new' && (
                     <Section
                       title="Çalışma Bilgileri"
+                      actions={
+                        !detail.parent_sample_id &&
+                        !(detail.test_records?.length > 0) &&
+                        detail.sample_permissions?.can_add_requested_test &&
+                        !isReadOnly ? (
+                          <button
+                            type="button"
+                            data-testid="drawer-add-test-btn"
+                            onClick={() => setAddTestModalOpen(true)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white hover:bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                          >
+                            <Plus className="w-3 h-3" /> Test Ekle
+                          </button>
+                        ) : null
+                      }
                     >
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
                         {(detail.document_requested_tests?.length > 0 || (!(detail.test_records?.length > 0) && !detail.parent_sample_id)) && (
@@ -3038,10 +3508,7 @@ export default function SampleTracking() {
                       <FormField label="Teklif no">
                         <input className={`${inputCls} font-mono`} value={form.quote_no || ''} onChange={(e) => setForm({ ...form, quote_no: e.target.value })} />
                       </FormField>
-                      <FormField label="Teklif tarihi">
-                        <input type="date" className={inputCls} value={form.quote_date || ''} onChange={(e) => setForm({ ...form, quote_date: e.target.value })} />
-                      </FormField>
-                      <FormField label="Satış Sorumlusu" wide>
+                      <FormField label="Satış Sorumlusu">
                         <input
                           className={inputCls}
                           list="new-sample-sales-managers"
@@ -3055,6 +3522,18 @@ export default function SampleTracking() {
                             ))}
                           </datalist>
                         )}
+                      </FormField>
+                      <FormField label="Teklif tarihi">
+                        <input type="date" className={inputCls} value={form.quote_date || ''} onChange={(e) => setForm({ ...form, quote_date: e.target.value })} />
+                      </FormField>
+                      <FormField label="Geçerlilik tarihi">
+                        <input
+                          type="date"
+                          data-testid="new-quote-valid-until"
+                          className={inputCls}
+                          value={form.quote_valid_until || ''}
+                          onChange={(e) => setForm({ ...form, quote_valid_until: e.target.value })}
+                        />
                       </FormField>
 
                       {/* Müşteri ve Yetkili Bilgileri */}
@@ -4293,6 +4772,48 @@ export default function SampleTracking() {
           </div>
         </div>
       )}
+
+      <AddQuoteSampleModal
+        open={Boolean(addQuoteSampleTarget)}
+        sourceSample={addQuoteSampleTarget?.sourceSample || null}
+        quoteSummary={addQuoteSampleTarget?.quoteSummary || null}
+        onClose={() => setAddQuoteSampleTarget(null)}
+        onCreated={async (createdSample) => {
+          setAddQuoteSampleTarget(null);
+          setNotice(
+            `${createdSample.request_code || createdSample.study_code} (Numune #${createdSample.quote_sample_index || ''}) teklife eklendi.`
+          );
+          await load();
+          setDrawerId(createdSample.id);
+          setDetail(createdSample);
+        }}
+      />
+
+      <WithdrawTestModal
+        target={withdrawTestTarget?.target || null}
+        parentRequestCode={withdrawTestTarget?.parentRequestCode || ''}
+        onClose={() => setWithdrawTestTarget(null)}
+        onWithdrawn={async (updatedParent, removedLabel) => {
+          setWithdrawTestTarget(null);
+          setNotice(`'${removedLabel}' testi talepten çıkarıldı ve Denetim İzine kaydedildi.`);
+          setDrawerId(updatedParent.id);
+          setDetail(updatedParent);
+          await load();
+        }}
+      />
+
+      <AddRequestedTestModal
+        open={addTestModalOpen}
+        sample={detail}
+        quoteAnalyses={detail?.quote_summary?.quote_analyses || []}
+        onClose={() => setAddTestModalOpen(false)}
+        onAdded={async (updatedParent, addedLabel) => {
+          setAddTestModalOpen(false);
+          setNotice(`'${addedLabel}' testi numuneye eklendi.`);
+          setDetail(updatedParent);
+          await load();
+        }}
+      />
 
       {resetAllOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">

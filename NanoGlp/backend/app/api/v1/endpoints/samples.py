@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.audit_log import AuditLog
+from app.models.quote import Quote
 from app.models.sample import (
     APPROVAL_ROLES,
     PLAN_SIGNERS,
@@ -40,6 +41,7 @@ from app.services.sample_document_state import assign_sample_template, infer_sam
 from app.services import sample_access, sample_requested_tests as requested_tests
 from app.services import sample_shipment as shipment
 from app.services import sales_ops_workflow as sales_ops
+from app.services import quote_service
 from app.services.audit_trail import record_audit_event, _json_safe as _audit_json_safe
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.protocol_registry import (
@@ -94,6 +96,7 @@ class SampleIn(BaseModel):
     quote_analyses: Optional[List[QuoteAnalysisIn]] = None
     quote_no: Optional[str] = None
     quote_date: Optional[date] = None
+    quote_valid_until: Optional[date] = None
     sales_manager: Optional[str] = None
     study_note: Optional[str] = Field(default=None, max_length=4000)
     expected_arrival_date: Optional[date] = None
@@ -477,6 +480,7 @@ def _payload_dict(payload: SampleIn) -> Dict[str, Any]:
     data.pop("apply_to_related", None)
     data.pop("draft_token", None)
     data.pop("quote_date", None)
+    data.pop("quote_valid_until", None)
     return data
 
 
@@ -519,6 +523,11 @@ def _tracking_items(db: Session, perms: Dict[str, Any], today: date, *, for_expo
         if sample_ids
         else {}
     )
+    quote_summaries = quote_service.build_quote_summaries_bulk(
+        db,
+        [s.quote_id for s in samples if s.quote_id],
+        root_samples=samples,
+    )
     return [
         sample_access.serialize_for_user(
             db,
@@ -531,6 +540,7 @@ def _tracking_items(db: Session, perms: Dict[str, Any], today: date, *, for_expo
             dossier_docs=docs_by_code.get(s.study_code, []),
             test_children=tests_by_parent.get(s.id, []),
             shipment_row=shipments_by_sample.get(s.id),
+            quote_summaries=quote_summaries,
         )
         for s in samples
     ]
@@ -606,19 +616,9 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     data = _payload_dict(payload)
     data.pop("study_code", None)
     raw_quote_analyses = data.pop("quote_analyses", None)
-    clean_quote_analyses = [
-        {
-            "analysis": str(item.get("analysis") or "").strip(),
-            "method": str(item.get("method") or "").strip(),
-        }
-        for item in (raw_quote_analyses or [])
-        if isinstance(item, dict) and str(item.get("analysis") or "").strip()
-    ]
+    clean_quote_analyses = quote_service.clean_quote_analyses(raw_quote_analyses)
     if clean_quote_analyses and not data.get("requested_analysis"):
-        data["requested_analysis"] = "; ".join(
-            f"{a['analysis']} · {a['method']}" if a["method"] else a["analysis"]
-            for a in clean_quote_analyses
-        )[:255]
+        data["requested_analysis"] = quote_service.format_analyses_summary(clean_quote_analyses)
     draft_token = (payload.draft_token or "").strip() or None
     if draft_token:
         if not perms["can_upload_documents"]:
@@ -659,23 +659,7 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
 
     auto_created_children: List[SampleRecord] = []
     if len(clean_quote_analyses) >= 2:
-        quote_test_rows = []
-        for qa in clean_quote_analyses:
-            label = f"{qa['analysis']} · {qa['method']}" if qa["method"] else qa["analysis"]
-            enriched = tcm.enrich_requested_test(
-                {
-                    "name": qa["analysis"],
-                    "standard": qa["method"] or None,
-                    "raw_label": label,
-                    "mark_status": "CHECKED",
-                    "source_page": 1,
-                }
-            )
-            if enriched:
-                # Preserve exact editable label entered by user / read from quote
-                enriched["display_label"] = label
-                enriched["raw_label"] = label
-                quote_test_rows.append(enriched)
+        quote_test_rows = quote_service.build_test_rows_from_analyses(clean_quote_analyses)
         if len(quote_test_rows) >= 2:
             auto_created_children = requested_tests.confirm_requested_tests(db, sample, quote_test_rows, current_user.id)
 
@@ -706,12 +690,22 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     try:
         if draft_token:
             draft_result, draft_dir, created_files = di.attach_draft_documents(db, draft_token, sample, current_user)
+        staged_atts = (draft_result or {}).get("sales_ops_attachments")
+        quote_service.create_quote_for_sample(
+            db,
+            sample,
+            current_user,
+            quote_date=payload.quote_date,
+            valid_until=payload.quote_valid_until,
+            quote_analyses=clean_quote_analyses,
+            attachments=staged_atts,
+        )
         sales_ops.initialize_for_new_sample(
             db,
             sample,
             current_user,
             quote_date=payload.quote_date,
-            staged_attachments=(draft_result or {}).get("sales_ops_attachments"),
+            staged_attachments=staged_atts,
         )
         db.commit()
     except Exception:
@@ -818,6 +812,389 @@ def discard_draft_sample_documents(
         raise HTTPException(status_code=403, detail="Yeni kayıt belgesi temizleme yetkiniz yok.")
     di.discard_draft(draft_token, current_user)
     return {"status": "discarded"}
+
+
+class QuoteSampleCreateIn(BaseModel):
+    glp_type: Optional[str] = None
+    test_item_name: Optional[str] = Field(default=None, max_length=255)
+    expected_arrival_date: Optional[date] = None
+    istanbul_arrival_date: Optional[date] = None
+    sales_manager: Optional[str] = Field(default=None, max_length=255)
+    study_note: Optional[str] = Field(default=None, max_length=4000)
+    selected_analyses: List[QuoteAnalysisIn] = Field(default_factory=list)
+    requested_analysis: Optional[str] = Field(default=None, max_length=255)
+
+
+class QuoteUpdateIn(BaseModel):
+    quote_no: Optional[str] = Field(default=None, max_length=100)
+    quote_date: Optional[date] = None
+    valid_until: Optional[date] = None
+    quote_analyses: Optional[List[QuoteAnalysisIn]] = None
+
+
+class WithdrawTestIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AddRequestedTestIn(BaseModel):
+    analysis: str = Field(min_length=1, max_length=255)
+    method: Optional[str] = Field(default=None, max_length=120)
+
+
+def _create_sample_under_quote_impl(
+    db: Session,
+    quote: Quote,
+    payload: QuoteSampleCreateIn,
+    current_user: User,
+    perms: Dict[str, Any],
+) -> Dict[str, Any]:
+    glp_type = str(payload.glp_type or quote.glp_type or "GLP").strip().upper()
+    if glp_type not in {"GLP", "NON-GLP"}:
+        raise HTTPException(422, "Geçerli çalışma türünü seçin.")
+
+    clean_selected = quote_service.clean_quote_analyses([a.model_dump() for a in (payload.selected_analyses or [])])
+    req_analysis_text = (
+        quote_service.format_analyses_summary(clean_selected)
+        or (payload.requested_analysis.strip()[:255] if payload.requested_analysis and payload.requested_analysis.strip() else None)
+    )
+
+    code = ss.compute_next_request_code(db)
+    if db.query(SampleRecord).filter(
+        or_(SampleRecord.study_code == code, SampleRecord.intake_request_code == code)
+    ).first():
+        raise HTTPException(409, f"'{code}' talep kodu zaten mevcut. İşlemi tekrar deneyin.")
+
+    next_idx = quote_service.next_quote_sample_index(db, quote.id)
+    new_sample = SampleRecord(
+        study_code=code,
+        intake_request_code=code,
+        needs_official_code=True,
+        quote_id=quote.id,
+        quote_sample_index=next_idx,
+        glp_type=glp_type,
+        quote_no=quote.quote_no,
+        sponsor_name=quote.sponsor_name,
+        sponsor_address=quote.sponsor_address,
+        billing_company=quote.billing_company,
+        contacts=copy.deepcopy(quote.contacts) if isinstance(quote.contacts, list) else None,
+        sales_manager=(payload.sales_manager.strip() if payload.sales_manager and payload.sales_manager.strip() else quote.sales_manager) or current_user.full_name,
+        test_item_name=(payload.test_item_name.strip() if payload.test_item_name and payload.test_item_name.strip() else None),
+        expected_arrival_date=payload.expected_arrival_date,
+        istanbul_arrival_date=payload.istanbul_arrival_date,
+        study_note=(payload.study_note.strip() if payload.study_note and payload.study_note.strip() else None),
+        requested_analysis=req_analysis_text,
+        workflow={},
+        stored_status="EXPECTED",
+    )
+    db.add(new_sample)
+
+    if len(clean_selected) < 2 and new_sample.requested_analysis:
+        inferred = infer_sample_template_code(new_sample.requested_analysis)
+        if inferred:
+            assign_sample_template(new_sample, inferred)
+
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Talep kaydı aynı anda açıldı. İşlemi yeniden deneyin.") from exc
+
+    created_children: List[SampleRecord] = []
+    if len(clean_selected) >= 2:
+        test_rows = quote_service.build_test_rows_from_analyses(clean_selected)
+        if len(test_rows) >= 2:
+            created_children = requested_tests.confirm_requested_tests(db, new_sample, test_rows, current_user.id)
+
+    # Merge any newly entered analyses into Quote pool
+    if clean_selected:
+        merged_pool = quote_service.clean_quote_analyses(list(quote.quote_analyses or []) + clean_selected)
+        quote.quote_analyses = merged_pool or None
+
+    inherited_atts = copy.deepcopy(quote.attachments) if isinstance(quote.attachments, dict) else None
+    sales_ops.initialize_for_new_sample(
+        db,
+        new_sample,
+        current_user,
+        quote_date=quote.quote_date,
+        staged_attachments=inherited_atts,
+    )
+
+    audit_vals: Dict[str, Any] = {
+        "request_code": code,
+        "quote_id": quote.id,
+        "quote_no": quote.quote_no,
+        "quote_sample_index": next_idx,
+        "glp_type": new_sample.glp_type,
+        "sponsor_name": new_sample.sponsor_name,
+        "test_item_name": new_sample.test_item_name,
+        "requested_analysis": new_sample.requested_analysis,
+        "expected_arrival_date": new_sample.expected_arrival_date.isoformat() if new_sample.expected_arrival_date else None,
+        "istanbul_arrival_date": new_sample.istanbul_arrival_date.isoformat() if new_sample.istanbul_arrival_date else None,
+    }
+    if created_children:
+        audit_vals["created_sample_ids"] = [ch.id for ch in created_children]
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=new_sample.id,
+        action="ADD_QUOTE_SAMPLE",
+        study_code=code,
+        request_code=code,
+        category="CREATE",
+        module="SAMPLES",
+        new_values={k: v for k, v in audit_vals.items() if v not in (None, "", [])},
+        reason=(
+            f"{current_user.full_name} ({current_user.username}): "
+            f"'{quote.quote_no or f'Teklif #{quote.id}'}' teklifine Numune #{next_idx} ({code}) eklendi."
+        ),
+    )
+    db.commit()
+    return sample_access.serialize_for_user(db, new_sample, perms)
+
+
+@router.post("/quotes/{quote_id}/samples", status_code=status.HTTP_201_CREATED, summary="Mevcut Teklife Yeni Numune Kaydı Ekle")
+def create_sample_under_quote(
+    quote_id: int,
+    payload: QuoteSampleCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_create"]:
+        raise HTTPException(403, "Teklife yeni numune ekleme yetkiniz yok.")
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    quote = db.get(Quote, quote_id)
+    if quote is None:
+        raise HTTPException(404, "Teklif kaydı bulunamadı.")
+    return _create_sample_under_quote_impl(db, quote, payload, current_user, perms)
+
+
+@router.put("/quotes/{quote_id}", summary="Teklif Bilgilerini (No, Tarih, Geçerlilik, Analiz Havuzu) Güncelle")
+def update_quote(
+    quote_id: int,
+    payload: QuoteUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not (perms["can_edit_sales"] or perms["can_delete"]):
+        raise HTTPException(403, "Teklif bilgilerini yalnızca Satış veya Sistem Yöneticisi düzenleyebilir.")
+    quote = db.get(Quote, quote_id)
+    if quote is None:
+        raise HTTPException(404, "Teklif kaydı bulunamadı.")
+
+    old_snap: Dict[str, Any] = {}
+    new_snap: Dict[str, Any] = {}
+    fields_set = payload.model_fields_set
+
+    if "quote_no" in fields_set:
+        new_no = (payload.quote_no or "").strip() or None
+        if quote.quote_no != new_no:
+            old_snap["quote_no"] = quote.quote_no
+            new_snap["quote_no"] = new_no
+            quote.quote_no = new_no
+            # Sync quote_no to linked samples and their children
+            roots = db.query(SampleRecord).filter(SampleRecord.quote_id == quote.id, SampleRecord.parent_sample_id.is_(None)).all()
+            for r in roots:
+                r.quote_no = new_no
+                ss.sync_requested_test_shared_fields(db, r, {"quote_no"})
+    if "quote_date" in fields_set and quote.quote_date != payload.quote_date:
+        old_snap["quote_date"] = quote.quote_date.isoformat() if quote.quote_date else None
+        new_snap["quote_date"] = payload.quote_date.isoformat() if payload.quote_date else None
+        quote.quote_date = payload.quote_date
+    if "valid_until" in fields_set and quote.valid_until != payload.valid_until:
+        old_snap["valid_until"] = quote.valid_until.isoformat() if quote.valid_until else None
+        new_snap["valid_until"] = payload.valid_until.isoformat() if payload.valid_until else None
+        quote.valid_until = payload.valid_until
+    if "quote_analyses" in fields_set:
+        cleaned = quote_service.clean_quote_analyses([a.model_dump() for a in (payload.quote_analyses or [])]) or None
+        if (quote.quote_analyses or None) != cleaned:
+            old_snap["quote_analyses"] = quote.quote_analyses
+            new_snap["quote_analyses"] = cleaned
+            quote.quote_analyses = cleaned
+
+    if new_snap:
+        record_audit_event(
+            db,
+            user=current_user,
+            entity_name="Quote",
+            entity_id=quote.id,
+            action="UPDATE_QUOTE",
+            study_code=quote.quote_no,
+            category="UPDATE",
+            module="SAMPLES",
+            old_values=old_snap,
+            new_values=new_snap,
+            reason=f"{current_user.full_name} ({current_user.username}): '{quote.quote_no or f'Teklif #{quote.id}'}' teklif bilgileri güncellendi.",
+        )
+    db.commit()
+    return quote_service.build_quote_summaries_bulk(db, [quote.id]).get(quote.id)
+
+
+@router.post("/{sample_id}/quote-samples", status_code=status.HTTP_201_CREATED, summary="Kaydın Teklifine Yeni Numune Ekle (Eski Kayıtları Otomatik Bağlar)")
+def create_sibling_sample_from_sample(
+    sample_id: int,
+    payload: QuoteSampleCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms["can_create"]:
+        raise HTTPException(403, "Teklife yeni numune ekleme yetkiniz yok.")
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    sample = _get_or_404(db, sample_id)
+    if sample.parent_sample_id:
+        sample = _get_or_404(db, sample.parent_sample_id)
+    quote = quote_service.ensure_quote_for_sample(db, sample, current_user)
+    return _create_sample_under_quote_impl(db, quote, payload, current_user, perms)
+
+
+@router.post("/{sample_id}/withdraw-test", summary="Başlanmamış Alt Testi Gerekçeyle Talepten Çıkar (Satış / SYSADMIN)")
+def withdraw_requested_test(
+    sample_id: int,
+    payload: WithdrawTestIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms.get("can_withdraw_test"):
+        raise HTTPException(403, "Talep edilen testi çıkarma yetkisi Satış, Satış Destek veya Sistem Yöneticisine tanımlıdır.")
+    reason = payload.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(422, "Test çıkarma gerekçesi en az 3 karakter olmalıdır.")
+    sample = _get_or_404(db, sample_id)
+    eligible, block_reason = quote_service.check_withdraw_test_eligibility(db, sample)
+    if not eligible:
+        raise HTTPException(409, block_reason or "Bu test kaydı çıkarılamaz.")
+
+    parent = _get_or_404(db, sample.parent_sample_id)
+    req_c = parent.request_code
+    child_code = sample.official_study_code or sample.study_code
+    child_label = sample.requested_analysis or (sample.confirmed_test or {}).get("display_label") or child_code
+    snap = {
+        "study_code": child_code,
+        "request_code": req_c,
+        "parent_sample_id": parent.id,
+        "requested_analysis": child_label,
+        "sponsor_name": sample.sponsor_name,
+        "test_item_name": sample.test_item_name,
+        "withdraw_reason": reason,
+    }
+    deleted_study, orphan_files = _delete_sample_record(db, sample, cascade_study=True)
+    snap["deleted_linked_study"] = deleted_study
+    db.flush()
+    _sync_parent_after_child_delete(db, parent)
+
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample_id,
+        action="WITHDRAW_REQUESTED_TEST",
+        study_code=child_code,
+        request_code=req_c,
+        category="DELETE",
+        module="SAMPLES",
+        old_values=snap,
+        reason=f"{current_user.full_name} ({current_user.username}): '{req_c}' numunesinden '{child_label}' testi çıkarıldı. Gerekçe: {reason}",
+    )
+    db.commit()
+    _unlink_orphan_uploads(orphan_files)
+    return sample_access.serialize_for_user(db, parent, perms, sync_schedule_dates=False)
+
+
+@router.post("/{sample_id}/add-test", summary="Mevcut Numune Talebine Yeni Test Ekle (Satış / SYSADMIN)")
+def add_requested_test(
+    sample_id: int,
+    payload: AddRequestedTestIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms.get("can_withdraw_test"):
+        raise HTTPException(403, "Numuneye yeni test ekleme yetkisi Satış, Satış Destek veya Sistem Yöneticisine tanımlıdır.")
+    sample = _get_or_404(db, sample_id)
+    if sample.parent_sample_id:
+        raise HTTPException(409, "Yeni test ana numune kaydı üzerinden eklenir.")
+    if (sample.stored_status or "").upper() in ("CANCELLED", "COMPLETED"):
+        raise HTTPException(409, "İptal edilmiş veya tamamlanmış numuneye yeni test eklenemez.")
+
+    aname = payload.analysis.strip()
+    amethod = (payload.method or "").strip()
+    if not aname:
+        raise HTTPException(422, "Analiz adı boş olamaz.")
+    new_item = {"analysis": aname, "method": amethod}
+    new_label = f"{aname} · {amethod}" if amethod else aname
+    new_rows = quote_service.build_test_rows_from_analyses([new_item])
+    if not new_rows:
+        raise HTTPException(422, "Geçerli test bilgisi girin.")
+
+    existing_children = requested_tests.children_for(db, sample)
+    if existing_children:
+        created = requested_tests.confirm_requested_tests(db, sample, new_rows, current_user.id)
+        if not created:
+            raise HTTPException(409, "Bu test bu numunede zaten ekli.")
+        all_children = requested_tests.children_for(db, sample)
+        sample.requested_analysis = "; ".join(ch.requested_analysis for ch in all_children if ch.requested_analysis)[:255] or None
+    elif not (sample.requested_analysis or "").strip():
+        sample.requested_analysis = new_label[:255]
+        inferred = infer_sample_template_code(sample.requested_analysis)
+        if inferred:
+            assign_sample_template(sample, inferred)
+        created = []
+    else:
+        existing_analyses = quote_service.infer_analyses_from_text(sample.requested_analysis)
+        combined = quote_service.clean_quote_analyses(existing_analyses + [new_item])
+        if len(combined) == len(existing_analyses):
+            raise HTTPException(409, "Bu test bu numunede zaten ekli.")
+        legacy_work = (
+            ss.find_study(db, sample.study_code) is not None
+            or bool(sample.official_study_code)
+            or any((sample.experiment_start_date, sample.experiment_end_date, sample.draft_report_date, sample.final_report_date))
+        )
+        if legacy_work and not sample.confirmed_test:
+            first_rows = quote_service.build_test_rows_from_analyses(existing_analyses[:1])
+            if first_rows:
+                sample.confirmed_test = {**first_rows[0], "confirmed_by_id": current_user.id}
+            created = requested_tests.confirm_requested_tests(db, sample, new_rows, current_user.id)
+        else:
+            all_rows = quote_service.build_test_rows_from_analyses(combined)
+            created = requested_tests.confirm_requested_tests(db, sample, all_rows, current_user.id)
+        all_children = requested_tests.children_for(db, sample)
+        if all_children:
+            parts = []
+            if sample.confirmed_test and sample.confirmed_test.get("display_label"):
+                parts.append(sample.confirmed_test["display_label"])
+            parts.extend(ch.requested_analysis for ch in all_children if ch.requested_analysis)
+            sample.requested_analysis = "; ".join(parts)[:255] or sample.requested_analysis
+
+    if sample.quote_id:
+        quote = db.get(Quote, sample.quote_id)
+        if quote is not None:
+            quote.quote_analyses = quote_service.clean_quote_analyses(list(quote.quote_analyses or []) + [new_item]) or None
+
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="ADD_REQUESTED_TEST",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.request_code,
+        category="CREATE",
+        module="SAMPLES",
+        new_values={
+            "added_test": new_label,
+            "created_sample_ids": [ch.id for ch in created],
+            "requested_analysis": sample.requested_analysis,
+        },
+        reason=f"{current_user.full_name} ({current_user.username}): '{sample.request_code}' numunesine '{new_label}' testi eklendi.",
+    )
+    db.commit()
+    return sample_access.serialize_for_user(db, sample, perms, sync_schedule_dates=False)
 
 
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")
@@ -1278,19 +1655,9 @@ def update_sample(
     data = _payload_dict(payload)
     data.pop("study_code", None)
     raw_quote_analyses = data.pop("quote_analyses", None)
-    clean_quote_analyses = [
-        {
-            "analysis": str(item.get("analysis") or "").strip(),
-            "method": str(item.get("method") or "").strip(),
-        }
-        for item in (raw_quote_analyses or [])
-        if isinstance(item, dict) and str(item.get("analysis") or "").strip()
-    ]
+    clean_quote_analyses = quote_service.clean_quote_analyses(raw_quote_analyses)
     if clean_quote_analyses and not data.get("requested_analysis"):
-        data["requested_analysis"] = "; ".join(
-            f"{a['analysis']} · {a['method']}" if a["method"] else a["analysis"]
-            for a in clean_quote_analyses
-        )[:255]
+        data["requested_analysis"] = quote_service.format_analyses_summary(clean_quote_analyses)
     draft_entry_date = data.pop("draft_report_entry_date", None)
     draft_entry_type = data.pop("draft_report_entry_type", None)
     sales_confirmation = data.pop("sales_delivery_confirmation", None)
@@ -1500,16 +1867,19 @@ def _unlink_orphan_uploads(stored_filenames: List[str]) -> None:
     from pathlib import Path
     from app.config import settings
 
-    upload_root = Path(settings.UPLOAD_DIR)
+    upload_root = Path(settings.UPLOAD_DIR).resolve()
+    sales_ops_root = (upload_root / "sales_ops").resolve()
     for fn in stored_filenames:
         if not fn:
             continue
-        try:
-            target = (upload_root / Path(fn).name).resolve()
-            if upload_root.resolve() in target.parents and target.is_file():
-                target.unlink(missing_ok=True)
-        except OSError:
-            pass
+        safe_name = Path(fn).name
+        for base in (upload_root, sales_ops_root):
+            try:
+                target = (base / safe_name).resolve()
+                if base in target.parents and target.is_file():
+                    target.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _sync_parent_after_child_delete(db: Session, parent: Optional[SampleRecord]) -> None:
@@ -1562,7 +1932,10 @@ def _delete_sample_record(db: Session, sample: SampleRecord, cascade_study: bool
                 stored_candidates = [d.stored_filename for d in deletable_docs if d.stored_filename]
                 db.query(Document).filter(Document.id.in_(del_ids)).delete(synchronize_session=False)
                 db.flush()
+                protected_files = quote_service.collect_protected_filenames(db, exclude_sample_ids={sample.id})
                 for sf in stored_candidates:
+                    if sf in protected_files:
+                        continue
                     still_ref = db.query(Document.id).filter(Document.stored_filename == sf).first()
                     if still_ref is None:
                         orphan_files.append(sf)
@@ -1601,6 +1974,7 @@ def bulk_delete_samples(
     skipped: List[Dict[str, Any]] = []
     already_deleted: set[int] = set()
     touched_parent_ids: set[int] = set()
+    touched_quote_ids: set[int] = set()
     orphan_files_to_unlink: List[str] = []
 
     for sid in unique_ids:
@@ -1665,6 +2039,7 @@ def bulk_delete_samples(
             snap["deleted_child_ids"] = this_child_ids
             snap["deleted_child_codes"] = this_child_codes
         parent_id_before = sample.parent_sample_id
+        quote_id_before = sample.quote_id
         del_study, p_orphans = _delete_sample_record(db, sample, payload.cascade_study)
         orphan_files_to_unlink.extend(p_orphans)
         if del_study:
@@ -1674,6 +2049,8 @@ def bulk_delete_samples(
         already_deleted.add(sid)
         if parent_id_before:
             touched_parent_ids.add(parent_id_before)
+        if quote_id_before:
+            touched_quote_ids.add(quote_id_before)
         # Flush after each record so subsequent children_for() queries see prior deletions
         db.flush()
         deleted_codes.append(code)
@@ -1684,6 +2061,9 @@ def bulk_delete_samples(
         if pid not in already_deleted:
             surviving_parent = db.get(SampleRecord, pid)
             _sync_parent_after_child_delete(db, surviving_parent)
+
+    if touched_quote_ids:
+        orphan_files_to_unlink.extend(quote_service.cleanup_orphan_quotes(db, touched_quote_ids))
 
     if deleted_ids:
         all_suppressed_ids = deleted_ids + deleted_child_ids
@@ -1803,6 +2183,7 @@ def delete_sample(
         snap["deleted_child_codes"] = deleted_child_codes
         snap["deleted_ids"] = [sample.id, *deleted_child_ids]
 
+    quote_id_before = sample.quote_id
     deleted_study, p_orphans = _delete_sample_record(db, sample, cascade_study)
     orphan_files_to_unlink.extend(p_orphans)
     if deleted_study:
@@ -1813,6 +2194,9 @@ def delete_sample(
     if parent_id_before and parent_ref is not None:
         db.flush()
         _sync_parent_after_child_delete(db, parent_ref)
+    elif quote_id_before:
+        db.flush()
+        orphan_files_to_unlink.extend(quote_service.cleanup_orphan_quotes(db, [quote_id_before]))
 
     if parent_id_before:
         reason = f"{current_user.full_name} ({current_user.username}): '{req_c}' talebine bağlı '{sample.requested_analysis or code}' alt çalışması silindi."

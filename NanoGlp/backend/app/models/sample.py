@@ -41,9 +41,12 @@ class SampleRecord(Base):
     official_study_code = Column(String(100), nullable=True)
     needs_official_code = Column(Boolean, nullable=True)
     parent_sample_id = Column(Integer, ForeignKey("sample_records.id"), nullable=True)
+    quote_id = Column(Integer, ForeignKey("quotes.id", ondelete="SET NULL"), nullable=True, index=True)
+    quote_sample_index = Column(Integer, nullable=True)
     requested_test_key = Column(String(255), nullable=True)
     confirmed_test = Column(JSON, nullable=True)
     parent_sample = relationship("SampleRecord", remote_side=[id], foreign_keys=[parent_sample_id])
+    quote = relationship("Quote", foreign_keys=[quote_id])
 
     @property
     def request_code(self):

@@ -871,6 +871,20 @@ def execute_step(
             s01_synced.add("contacts")
         if s01_synced:
             ss.sync_requested_test_shared_fields(db, sample, s01_synced)
+        if sample.quote_id:
+            from app.services import quote_service
+            quote_service.sync_quote_from_step01(
+                db,
+                sample,
+                quote_no=sample.quote_no,
+                quote_date=payload.quote_date,
+                glp_type=sample.glp_type,
+                sales_manager=sample.sales_manager,
+                sponsor_name=sample.sponsor_name,
+                sponsor_address=sample.sponsor_address,
+                billing_company=sample.billing_company,
+                contacts=sample.contacts,
+            )
         s01["updated"] = _stamp(user)
         if payload.complete or s01.get("done"):
             missing = _missing_step_01(sample, rev)
@@ -915,6 +929,16 @@ def execute_step(
             s02_synced.add("contacts")
         if s02_synced:
             ss.sync_requested_test_shared_fields(db, sample, s02_synced)
+            if sample.quote_id:
+                from app.services import quote_service
+                quote_service.sync_quote_from_step01(
+                    db,
+                    sample,
+                    sponsor_name=sample.sponsor_name,
+                    sponsor_address=sample.sponsor_address,
+                    billing_company=sample.billing_company,
+                    contacts=sample.contacts,
+                )
         if payload.supporting_note is not None:
             s02["supporting_note"] = payload.supporting_note.strip()
         dossier_docs = db.query(Document).filter(Document.dossier_key == sample.study_code).all()
@@ -1213,6 +1237,9 @@ def upload_step_file(
         files["sample_photos"] = photos
     else:
         files[kind] = entry
+        if step_key == "01" and kind in ("quote_pdf", "customer_approval") and sample.quote_id:
+            from app.services import quote_service
+            quote_service.sync_quote_from_step01(db, sample, attachments={kind: entry})
 
     # Auto-complete single-file upload steps (07 signed_agreement, 09 shipment_photo)
     if step_key == "07" and kind == "signed_agreement":

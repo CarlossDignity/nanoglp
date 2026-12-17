@@ -1595,6 +1595,8 @@ def serialize_sample(
         "sponsor_address": s.sponsor_address,
         "contacts": contacts_out,
         "quote_no": s.quote_no,
+        "quote_id": s.quote_id,
+        "quote_sample_index": s.quote_sample_index,
         "sales_manager": s.sales_manager,
         "study_note": s.study_note,
         "study_agreement_date": ag_dt.isoformat() if ag_dt else None,

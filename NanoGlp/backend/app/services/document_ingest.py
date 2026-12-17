@@ -561,6 +561,7 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
         for qk, qlbl in (
             ("quote_no", "Teklif No"),
             ("quote_date", "Teklif Tarihi"),
+            ("quote_valid_until", "Geçerlilik Tarihi"),
             ("sales_manager", "Satış Sorumlusu"),
             ("sponsor_name", "Müşteri / Sponsor Adı"),
             ("sponsor_address", "Müşteri Adresi"),

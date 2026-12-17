@@ -451,6 +451,16 @@ export const generateSalesOpsAgreement = (id, data) =>
   api.post(`/samples/${id}/sales-ops/step/06/generate-agreement`, data);
 export const cancelSalesOps = (id, data) => api.post(`/samples/${id}/sales-ops/cancel`, data);
 export const createSample = (data) => api.post('/samples', data);
+export const createSampleUnderQuote = (quoteId, data) =>
+  api.post(`/samples/quotes/${quoteId}/samples`, data);
+export const createSiblingSampleFromSample = (sampleId, data) =>
+  api.post(`/samples/${sampleId}/quote-samples`, data);
+export const updateQuote = (quoteId, data) =>
+  api.put(`/samples/quotes/${quoteId}`, data);
+export const withdrawSampleTest = (sampleId, reason) =>
+  api.post(`/samples/${sampleId}/withdraw-test`, { reason });
+export const addSampleTest = (sampleId, data) =>
+  api.post(`/samples/${sampleId}/add-test`, data);
 export const updateSample = (id, data) => api.put(`/samples/${id}`, data);
 export const deleteSample = (id, cascadeStudy = true) =>
   api.delete(`/samples/${id}`, { params: { cascade_study: cascadeStudy } });

@@ -12,6 +12,7 @@ from app.models.calibration import SystemCalibration
 from app.models.role_permission import RolePermission
 from app.models.test_restriction import TestRestriction
 from app.models.room_capacity import AnimalRoomCapacity
+from app.models.quote import Quote
 from app.models.sample import AcuteStudyForm, SampleRecord, SensitizationStudyForm
 from app.models.raw_data_verification import (
     RawManualEntry,
@@ -41,6 +42,7 @@ __all__ = [
     "RolePermission",
     "TestRestriction",
     "AnimalRoomCapacity",
+    "Quote",
     "SampleRecord",
     "AcuteStudyForm",
     "SensitizationStudyForm",

@@ -5,6 +5,7 @@ from app.models.role_permission import RolePolicyUpdate
 from app.models.user import User, UserRole, has_role
 from app.services import sample_service as samples
 from app.services import sales_ops_workflow as sales_ops
+from app.services import quote_service
 from app.services.protocol_registry import CYTOTOXICITY_CODE, build_readiness_payload
 from app.services.templates import TEMPLATES
 from app.services.study_approvals import get_plan_approval_tracking
@@ -32,6 +33,12 @@ def tracking_permissions(user):
         can_edit_sales_support=can_write_samples and (admin or has_role(user, "SALES_SUPPORT")),
         can_edit_tby=can_write_samples and (admin or has_role(user, "PLANNING_COORDINATOR")),
         can_edit_lab_manager=can_write_samples and (admin or has_role(user, "GLP_LAB_MANAGER")),
+        can_withdraw_test=bool(
+            permissions["can_edit_sales"]
+            or (can_write_samples and has_role(user, "SALES_SUPPORT"))
+            or permissions["can_delete"]
+        ),
+        can_add_quote_sample=bool(permissions["can_create"]),
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
         can_confirm_sales_delivery=bool(permissions["can_edit_sales"] or (can_write_samples and has_role(user, "SALES_SUPPORT"))),
@@ -118,7 +125,9 @@ def serialize_for_user(db, sample, permissions, **kwargs):
     dossier_docs = kwargs.pop("dossier_docs", None)
     test_children = kwargs.pop("test_children", None)
     shipment_row = kwargs.pop("shipment_row", _UNSET)
+    quote_summaries = kwargs.pop("quote_summaries", None)
     result = samples.serialize_sample(db, sample, permissions, **kwargs)
+    result["quote_summary"] = quote_service.build_quote_summary_for_sample(db, sample, bulk_map=quote_summaries)
     if not sample.parent_sample_id:
         if shipment_row is _UNSET:
             shipment_row = db.get(SampleShipment, sample.id)
@@ -145,9 +154,18 @@ def serialize_for_user(db, sample, permissions, **kwargs):
         if children:
             result["test_records"] = [
                 serialize_for_user(db, child, permissions, detailed=False, sync_schedule_dates=False,
-                                   today=kwargs.get("today"), dossier_docs=[])
+                                   today=kwargs.get("today"), dossier_docs=[], quote_summaries=quote_summaries)
                 for child in children
             ]
+            if detailed:
+                actor_can_withdraw = bool(permissions.get("can_withdraw_test"))
+                for child_obj, child_dict in zip(children, result["test_records"]):
+                    if actor_can_withdraw:
+                        ok_w, block_w = quote_service.check_withdraw_test_eligibility(db, child_obj)
+                    else:
+                        ok_w, block_w = False, None
+                    child_dict["can_withdraw_test"] = ok_w
+                    child_dict["withdraw_test_blocked_reason"] = block_w
             if not detailed or result["request_only"]:
                 samples.apply_request_summary(result, result["test_records"])
         if detailed and (permissions["can_edit_sales"] or permissions["can_assign_planning"]):
@@ -164,6 +182,10 @@ def serialize_for_user(db, sample, permissions, **kwargs):
         code = resolution["matched_template_code"] or resolution["catalog_template_code"]
         result["protocol_readiness"] = build_readiness_payload(code) if code in TEMPLATES else None
     if kwargs.get("detailed", True):
+        withdraw_ok = False
+        withdraw_reason = None
+        if sample.parent_sample_id and permissions.get("can_withdraw_test"):
+            withdraw_ok, withdraw_reason = quote_service.check_withdraw_test_eligibility(db, sample)
         result["sample_permissions"] = {
             "can_edit_request_code": bool(permissions.get("can_edit_request_code")) and not sample.parent_sample_id,
             "can_assign_study_code": (
@@ -173,6 +195,14 @@ def serialize_for_user(db, sample, permissions, **kwargs):
             "can_edit_draft_report_dates": bool(permissions.get("can_edit_draft_report_dates")),
             "can_confirm_sales_delivery": bool(permissions.get("can_confirm_sales_delivery")),
             "can_confirm_sd_qa_delivery": bool(permissions.get("can_confirm_sd_qa_delivery")),
+            "can_withdraw_test": withdraw_ok,
+            "withdraw_test_blocked_reason": withdraw_reason,
+            "can_add_quote_sample": bool(permissions.get("can_add_quote_sample")) and not sample.parent_sample_id,
+            "can_add_requested_test": (
+                bool(permissions.get("can_withdraw_test"))
+                and not sample.parent_sample_id
+                and (sample.stored_status or "").upper() not in ("CANCELLED", "COMPLETED")
+            ),
         }
     readiness = result.get("protocol_readiness") or {}
     for step in result.get("workflow", []):

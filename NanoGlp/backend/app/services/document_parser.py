@@ -1480,6 +1480,7 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             "phone", "telefon", "tel",
             "e-mail", "email", "e-posta", "eposta", "mail",
             "offer no", "teklif no", "teklif tarihi", "offer date",
+            "valid until", "validity", "expiry date", "gecerlilik tarihi", "teklif gecerlilik", "son gecerlilik",
             "bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan",
             "page", "sayfa", "customer information", "musteri bilgileri",
             "analysis and price information", "analiz ve fiyat bilgileri", "analiz bilgileri",
@@ -1516,6 +1517,7 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
 
     quote_no: Optional[str] = None
     quote_date: Optional[str] = None
+    quote_valid_until: Optional[str] = None
     sales_manager: Optional[str] = None
     sponsor_name: Optional[str] = None
     sponsor_address: Optional[str] = None
@@ -1540,6 +1542,16 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
             after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
             cand_dt, _ = _next_val_with_idx(i, after_colon)
             quote_date = _parse_offer_date_iso(cand_dt)
+            continue
+
+        if not quote_valid_until and any(
+            k in fl for k in ("valid until", "validity date", "validity", "gecerlilik tarihi", "teklif gecerlilik", "son gecerlilik")
+        ):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            cand_val_dt, _ = _next_val_with_idx(i, after_colon)
+            parsed_valid = _parse_offer_date_iso(cand_val_dt)
+            if parsed_valid:
+                quote_valid_until = parsed_valid
             continue
 
         if not sales_manager and any(k in fl for k in ("bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan")):
@@ -1691,6 +1703,7 @@ def _parse_price_offer_text(text: str) -> Dict[str, Any]:
     return {
         "quote_no": quote_no,
         "quote_date": quote_date,
+        "quote_valid_until": quote_valid_until,
         "sales_manager": sales_manager,
         "sponsor_name": sponsor_name,
         "sponsor_address": sponsor_address,
@@ -1706,6 +1719,7 @@ Belge Türkçe veya İngilizce olabilir.
 GÖREVİN: Yalnızca aşağıdaki alanları eksiksiz çıkar; FİYAT, TUTAR, KDV, İNDİRİM veya ADET BİLGİLERİNİ KESİNLİKLE ÇIKARMA:
 - quote_no: Teklif No / Offer No (sadece numara, örn. T26019599IT)
 - quote_date: Teklif tarihi YYYY-MM-DD biçiminde (örn. 2026-12-14)
+- quote_valid_until: Teklif son geçerlilik tarihi YYYY-MM-DD biçiminde (belgede açıkça yazıyorsa; yoksa null)
 - sales_manager: Teklifi veren kişi / Bidder / Satış Sorumlusu
 - sponsor_name: Müşteri Adı / Customer Name / Firma Adı
 - sponsor_address: Müşteri Adresi / Customer Address
@@ -1724,6 +1738,7 @@ PRICE_OFFER_SCHEMA: Dict[str, Any] = {
         "properties": {
             "quote_no": {"type": ["string", "null"]},
             "quote_date": {"type": ["string", "null"]},
+            "quote_valid_until": {"type": ["string", "null"]},
             "sales_manager": {"type": ["string", "null"]},
             "sponsor_name": {"type": ["string", "null"]},
             "sponsor_address": {"type": ["string", "null"]},
@@ -1746,6 +1761,7 @@ PRICE_OFFER_SCHEMA: Dict[str, Any] = {
         "required": [
             "quote_no",
             "quote_date",
+            "quote_valid_until",
             "sales_manager",
             "sponsor_name",
             "sponsor_address",
@@ -1789,11 +1805,11 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
                     {"role": "user", "content": user_content},
                 ],
                 response_schema=PRICE_OFFER_SCHEMA,
-                max_tokens=1500,
             )
             for k in (
                 "quote_no",
                 "quote_date",
+                "quote_valid_until",
                 "sales_manager",
                 "sponsor_name",
                 "sponsor_address",
@@ -1818,6 +1834,8 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
 
     if data.get("quote_date"):
         data["quote_date"] = _parse_offer_date_iso(data["quote_date"]) or data["quote_date"]
+    if data.get("quote_valid_until"):
+        data["quote_valid_until"] = _parse_offer_date_iso(data["quote_valid_until"]) or data["quote_valid_until"]
 
     raw_analyses = data.get("quote_analyses") or []
     clean_analyses: List[Dict[str, str]] = []
@@ -1834,7 +1852,7 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
     sponsor_contact = " · ".join(contact_parts) if contact_parts else None
     populated_fields = [
         k
-        for k in ("quote_no", "quote_date", "sales_manager", "sponsor_name", "sponsor_address", "customer_authorized", "customer_phone", "customer_email")
+        for k in ("quote_no", "quote_date", "quote_valid_until", "sales_manager", "sponsor_name", "sponsor_address", "customer_authorized", "customer_phone", "customer_email")
         if data.get(k)
     ]
     if clean_analyses:
@@ -1848,6 +1866,7 @@ def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
         "ai_model": settings.OPENAI_MODEL if method_used == "QUOTE_VISION_OCR" else "deterministic-quote-parser",
         "quote_no": data.get("quote_no"),
         "quote_date": data.get("quote_date"),
+        "quote_valid_until": data.get("quote_valid_until"),
         "sales_manager": data.get("sales_manager"),
         "sponsor_name": data.get("sponsor_name"),
         "sponsor_address": data.get("sponsor_address"),
