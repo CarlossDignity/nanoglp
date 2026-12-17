@@ -27,17 +27,54 @@ function parseFallbackAnalyses(sample) {
   return raw;
 }
 
-export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, onClose, onCreated }) {
+function normalizeCatalogItems(catalogOptions = []) {
+  const out = [];
+  const seen = new Set();
+  for (const item of catalogOptions || []) {
+    if (!item) continue;
+    let analysis = String(item.analysis || item.title || '').trim();
+    let method = String(item.method || item.standard || '').trim();
+    if (!analysis && item.label) {
+      const parts = String(item.label).split(/\s+[—–-]\s+/);
+      if (parts.length >= 2) {
+        method = method || parts[0].trim();
+        analysis = parts.slice(1).join(' — ').trim();
+      } else {
+        analysis = String(item.label).trim();
+      }
+    }
+    if (!analysis) continue;
+    const key = `${analysis.toLowerCase()}|${method.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      code: item.code || key,
+      analysis,
+      method,
+      lifecycle_status: item.lifecycle_status || 'NOT_READY',
+      readiness_status: item.readiness_status || 'PROTOCOL_NOT_READY',
+    });
+  }
+  return out;
+}
+
+export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, catalogOptions = [], onClose, onCreated }) {
   const [testItemName, setTestItemName] = useState('');
   const [glpType, setGlpType] = useState('GLP');
   const [arrivalDate, setArrivalDate] = useState('');
   const [studyNote, setStudyNote] = useState('');
   const [pool, setPool] = useState([]);
   const [selectedIdx, setSelectedIdx] = useState(new Set());
-  const [customAnalysis, setCustomAnalysis] = useState('');
-  const [customMethod, setCustomMethod] = useState('');
+  const [selectedCatalogCode, setSelectedCatalogCode] = useState('');
+  const [selectedCatalogMethod, setSelectedCatalogMethod] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+
+  const normalizedCatalog = normalizeCatalogItems(catalogOptions);
+  const readyCatalog = normalizedCatalog.filter((c) => c.lifecycle_status !== 'NOT_READY');
+  const unreadyCatalog = normalizedCatalog.filter((c) => c.lifecycle_status === 'NOT_READY');
+  const methodOptions = [...new Set(normalizedCatalog.map((c) => c.method).filter(Boolean))];
+  const chosenCatalogItem = normalizedCatalog.find((c) => c.code === selectedCatalogCode) || null;
 
   useEffect(() => {
     if (!open) return;
@@ -51,8 +88,8 @@ export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, onClose,
     setTestItemName('');
     setArrivalDate('');
     setStudyNote('');
-    setCustomAnalysis('');
-    setCustomMethod('');
+    setSelectedCatalogCode('');
+    setSelectedCatalogMethod('');
     setErr(null);
   }, [open, sourceSample?.id, quoteSummary?.id]);
 
@@ -74,25 +111,42 @@ export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, onClose,
     });
   };
 
-  const addCustomToPool = () => {
-    const a = customAnalysis.trim();
-    if (!a) return;
-    const m = customMethod.trim();
-    const newIdx = pool.length;
-    setPool((prev) => [...prev, { analysis: a, method: m }]);
-    setSelectedIdx((prev) => new Set([...prev, newIdx]));
-    setCustomAnalysis('');
-    setCustomMethod('');
+  const handleCatalogPick = (code) => {
+    setSelectedCatalogCode(code);
+    const match = normalizedCatalog.find((c) => c.code === code);
+    setSelectedCatalogMethod(match?.method || '');
+  };
+
+  const addSelectedCatalogToPool = () => {
+    if (!chosenCatalogItem) return;
+    const a = chosenCatalogItem.analysis;
+    const m = selectedCatalogMethod || chosenCatalogItem.method || '';
+    const existingIdx = pool.findIndex(
+      (item) => item.analysis.toLowerCase() === a.toLowerCase() && (item.method || '').toLowerCase() === m.toLowerCase()
+    );
+    if (existingIdx >= 0) {
+      setSelectedIdx((prev) => new Set([...prev, existingIdx]));
+    } else {
+      const newIdx = pool.length;
+      setPool((prev) => [...prev, { analysis: a, method: m }]);
+      setSelectedIdx((prev) => new Set([...prev, newIdx]));
+    }
+    setSelectedCatalogCode('');
+    setSelectedCatalogMethod('');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     const chosen = pool.filter((_, idx) => selectedIdx.has(idx) && pool[idx].analysis?.trim());
-    if (customAnalysis.trim()) {
-      chosen.push({ analysis: customAnalysis.trim(), method: customMethod.trim() });
+    if (chosenCatalogItem) {
+      const a = chosenCatalogItem.analysis;
+      const m = selectedCatalogMethod || chosenCatalogItem.method || '';
+      if (!chosen.some((x) => x.analysis.toLowerCase() === a.toLowerCase() && (x.method || '').toLowerCase() === m.toLowerCase())) {
+        chosen.push({ analysis: a, method: m });
+      }
     }
     if (pool.length > 0 && chosen.length === 0) {
-      setErr('Lütfen bu numune için en az bir test seçin veya aşağıdan farklı bir test ekleyin.');
+      setErr('Lütfen bu numune için en az bir test seçin veya aşağıdan şablonlardan bir test ekleyin.');
       return;
     }
     setBusy(true);
@@ -226,27 +280,55 @@ export function AddQuoteSampleModal({ open, sourceSample, quoteSummary, onClose,
             )}
 
             <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
-              <span className="block text-[10px] font-medium text-slate-500">Farklı bir test ekle</span>
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px_auto] gap-1.5">
-                <input
-                  data-testid="add-quote-sample-custom-analysis"
+              <span className="block text-[10px] font-medium text-slate-500">Şablonlardan farklı bir test ekle</span>
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_145px_auto] gap-1.5">
+                <select
+                  data-testid="add-quote-sample-catalog-select"
+                  aria-label="Talep edilen analiz şablonu"
                   className={inputCls}
-                  placeholder="Talep edilen analiz"
-                  value={customAnalysis}
-                  onChange={(e) => setCustomAnalysis(e.target.value)}
-                />
-                <input
-                  data-testid="add-quote-sample-custom-method"
+                  value={selectedCatalogCode}
+                  onChange={(e) => handleCatalogPick(e.target.value)}
+                >
+                  <option value="">Test şablonu seçin…</option>
+                  {readyCatalog.length > 0 && (
+                    <optgroup label="Hazır / Aktif Test Şablonları">
+                      {readyCatalog.map((item) => (
+                        <option key={item.code} value={item.code}>
+                          {item.analysis}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {unreadyCatalog.length > 0 && (
+                    <optgroup label="Diğer Katalog Test Şablonları">
+                      {unreadyCatalog.map((item) => (
+                        <option key={item.code} value={item.code}>
+                          {item.analysis}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                <select
+                  data-testid="add-quote-sample-method-select"
+                  aria-label="Analiz metodu"
                   className={`${inputCls} font-mono`}
-                  placeholder="Metot (ISO/OECD)"
-                  value={customMethod}
-                  onChange={(e) => setCustomMethod(e.target.value)}
-                />
+                  value={selectedCatalogMethod}
+                  disabled={!selectedCatalogCode}
+                  onChange={(e) => setSelectedCatalogMethod(e.target.value)}
+                >
+                  <option value="">Metot seçin…</option>
+                  {methodOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   data-testid="add-quote-sample-custom-add-btn"
-                  disabled={!customAnalysis.trim()}
-                  onClick={addCustomToPool}
+                  disabled={!selectedCatalogCode}
+                  onClick={addSelectedCatalogToPool}
                   className="inline-flex items-center justify-center gap-1 rounded border border-purple-200 bg-purple-50 hover:bg-purple-100 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-purple-800 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" /> Ekle
@@ -403,15 +485,21 @@ export function WithdrawTestModal({ target, parentRequestCode, onClose, onWithdr
   );
 }
 
-export function AddRequestedTestModal({ open, sample, quoteAnalyses = [], onClose, onAdded }) {
-  const [analysis, setAnalysis] = useState('');
+export function AddRequestedTestModal({ open, sample, quoteAnalyses = [], catalogOptions = [], onClose, onAdded }) {
+  const [selectedCode, setSelectedCode] = useState('');
   const [method, setMethod] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
 
+  const normalizedCatalog = normalizeCatalogItems(catalogOptions);
+  const readyCatalog = normalizedCatalog.filter((c) => c.lifecycle_status !== 'NOT_READY');
+  const unreadyCatalog = normalizedCatalog.filter((c) => c.lifecycle_status === 'NOT_READY');
+  const methodOptions = [...new Set(normalizedCatalog.map((c) => c.method).filter(Boolean))];
+  const chosenItem = normalizedCatalog.find((c) => c.code === selectedCode) || null;
+
   useEffect(() => {
     if (!open) return;
-    setAnalysis('');
+    setSelectedCode('');
     setMethod('');
     setErr(null);
   }, [open, sample?.id]);
@@ -461,7 +549,7 @@ export function AddRequestedTestModal({ open, sample, quoteAnalyses = [], onClos
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          submitTest(analysis, method);
+          if (chosenItem) submitTest(chosenItem.analysis, method || chosenItem.method);
         }}
         className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
       >
@@ -497,25 +585,56 @@ export function AddRequestedTestModal({ open, sample, quoteAnalyses = [], onClos
 
         <div className="space-y-2.5">
           <label className="block">
-            <span className="block text-[11px] font-medium text-slate-600 mb-1">Talep Edilen Analiz</span>
-            <input
-              data-testid="add-test-analysis-input"
+            <span className="block text-[11px] font-medium text-slate-600 mb-1">Talep Edilen Analiz (Test Şablonu)</span>
+            <select
+              data-testid="add-test-analysis-select"
               required
               className={inputCls}
-              placeholder="Örn. Acute Systemic Toxicity"
-              value={analysis}
-              onChange={(e) => setAnalysis(e.target.value)}
-            />
+              value={selectedCode}
+              onChange={(e) => {
+                const code = e.target.value;
+                setSelectedCode(code);
+                const match = normalizedCatalog.find((c) => c.code === code);
+                setMethod(match?.method || '');
+              }}
+            >
+              <option value="">Test şablonu seçin…</option>
+              {readyCatalog.length > 0 && (
+                <optgroup label="Hazır / Aktif Test Şablonları">
+                  {readyCatalog.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.analysis}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {unreadyCatalog.length > 0 && (
+                <optgroup label="Diğer Katalog Test Şablonları">
+                  {unreadyCatalog.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.analysis}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
           </label>
           <label className="block">
             <span className="block text-[11px] font-medium text-slate-600 mb-1">Analiz Metodu (ISO / OECD)</span>
-            <input
-              data-testid="add-test-method-input"
+            <select
+              data-testid="add-test-method-select"
               className={`${inputCls} font-mono`}
-              placeholder="Örn. EN ISO 10993-11"
               value={method}
+              disabled={!selectedCode}
               onChange={(e) => setMethod(e.target.value)}
-            />
+            >
+              <option value="">Metot seçin…</option>
+              {methodOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
 
@@ -531,7 +650,7 @@ export function AddRequestedTestModal({ open, sample, quoteAnalyses = [], onClos
           <button
             type="submit"
             data-testid="confirm-add-test-btn"
-            disabled={busy || !analysis.trim()}
+            disabled={busy || !chosenItem}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 px-3.5 py-1.5 text-xs font-semibold text-white"
           >
             {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

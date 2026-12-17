@@ -13,6 +13,7 @@ import {
   formatQuotePillLabel,
   matchesDateRange,
   matchesQuoteFilter,
+  normalizeSearchText,
 } from '../src/utils/sampleTrackingFilters.js';
 
 test('sampleTrackingFilters: Sponsor options merge Turkish case variants and fallback to billing_company', () => {
@@ -86,6 +87,10 @@ test('sampleTrackingFilters: Quote pill formatting and quote-group sorting', () 
 
   const sorted = [none, single, m2, m1].sort(compareSamplesByQuoteGroup);
   assert.deepEqual(sorted.map((x) => x.id), [2, 3, 1, 4]);
+
+  assert.equal(normalizeSearchText('T26019599ıt'), normalizeSearchText('T26019599IT'));
+  assert.equal(normalizeSearchText('T26019599İT'), normalizeSearchText('t26019599it'));
+  assert.equal(normalizeSearchText('İrritasyon'), normalizeSearchText('ırrıtasyon'));
 });
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -302,6 +307,11 @@ test('SampleTracking renders quote pills, filters by quote, shows sibling strip,
             summary: { expected: 2, planned: 1, ongoing: 0, overdue: 0 },
             permissions: { can_create: true, can_edit_sales: true, can_upload_documents: true, can_withdraw_test: true, can_add_quote_sample: true },
             templates: [],
+            analysis_catalog: [
+              { code: 'ISO_10993_23_IC', analysis: 'İntrakütanöz Reaktivite Testi', method: 'ISO 10993-23', lifecycle_status: 'PRODUCTION', readiness_status: 'READY' },
+              { code: 'ISO_10993_23_SKIN', analysis: 'İrritasyon Testi – Deri Maruziyeti', method: 'ISO 10993-23', lifecycle_status: 'NOT_READY', readiness_status: 'PROTOCOL_NOT_READY' },
+              { code: 'OECD_471_AMES', analysis: 'Genotoksisite Testi – AMES Testi', method: 'OECD 471', lifecycle_status: 'NOT_READY', readiness_status: 'PROTOCOL_NOT_READY' },
+            ],
             sales_managers: ['İlknur Toklu'],
           },
         };
@@ -351,7 +361,19 @@ test('SampleTracking renders quote pills, filters by quote, shows sibling strip,
   });
   assert.equal(rootEl.findAllByProps({ 'data-testid': 'sample-row-103' }).length, 1);
 
-  // 3. Open Sample 101 drawer -> verify sibling strip + withdraw test modal flow
+  // 2b. Search with Turkish dotless lowercase 'ıt' matches 'T26019599IT'
+  const searchInput = rootEl.findByProps({ type: 'search' });
+  await act(async () => {
+    searchInput.props.onChange({ target: { value: 'T26019599ıt' } });
+  });
+  assert.equal(rootEl.findAllByProps({ 'data-testid': 'sample-row-101' }).length, 1);
+  assert.equal(rootEl.findAllByProps({ 'data-testid': 'sample-row-102' }).length, 1);
+  assert.equal(rootEl.findAllByProps({ 'data-testid': 'sample-row-103' }).length, 0);
+  await act(async () => {
+    searchInput.props.onChange({ target: { value: '' } });
+  });
+
+  // 3. Open Sample 101 drawer -> verify sibling strip + catalog dropdown in AddQuoteSampleModal + withdraw test modal flow
   await act(async () => {
     rootEl.findByProps({ 'data-testid': 'sample-row-101' }).props.onClick();
   });
@@ -359,6 +381,24 @@ test('SampleTracking renders quote pills, filters by quote, shows sibling strip,
   assert.match(txt(strip), /T26019599IT/);
   assert.match(txt(strip), /#\s*1\s*·\s*TLP2026-051/);
   assert.match(txt(strip), /#\s*2\s*·\s*TLP2026-052/);
+
+  // Open AddQuoteSampleModal -> pick catalog template -> method auto-fills from catalog
+  await act(async () => {
+    rootEl.findByProps({ 'data-testid': 'drawer-add-quote-sample-btn' }).props.onClick();
+  });
+  const catalogSelect = rootEl.findByProps({ 'data-testid': 'add-quote-sample-catalog-select' });
+  await act(async () => {
+    catalogSelect.props.onChange({ target: { value: 'OECD_471_AMES' } });
+  });
+  const methodSelect = rootEl.findByProps({ 'data-testid': 'add-quote-sample-method-select' });
+  assert.equal(methodSelect.props.value, 'OECD 471');
+  await act(async () => {
+    rootEl.findByProps({ 'data-testid': 'add-quote-sample-custom-add-btn' }).props.onClick();
+  });
+  assert.match(txt(rootEl.findByProps({ 'data-testid': 'add-quote-sample-modal' })), /Genotoksisite Testi – AMES Testi/);
+  await act(async () => {
+    rootEl.findByProps({ 'data-testid': 'add-quote-sample-modal' }).findAllByType('button').find((b) => txt(b).trim() === 'Vazgeç').props.onClick();
+  });
 
   // Click Çıkar on test 202
   await act(async () => {

@@ -307,10 +307,13 @@ class QuoteSamplesHierarchyTests(unittest.TestCase):
         pool_names = [a["analysis"] for a in s3["quote_summary"]["quote_analyses"]]
         self.assertIn("Cytotoxicity Study", pool_names)
 
-        # 5. Verify list endpoint includes quote_summary with 3 siblings on all 3 records
+        # 5. Verify list endpoint includes quote_summary with 3 siblings on all 3 records + full analysis_catalog
         list_resp = self.client.get("/api/v1/samples", headers=_auth(self.sales))
         self.assertEqual(list_resp.status_code, 200)
-        by_id = {it["id"]: it for it in list_resp.json()["items"]}
+        list_body = list_resp.json()
+        catalog_codes = {item["code"] for item in (list_body.get("analysis_catalog") or [])}
+        self.assertTrue({"ISO_10993_23_IC", "ISO_10993_10_SENS", "ISO_10993_23_SKIN", "OECD_471_AMES"}.issubset(catalog_codes))
+        by_id = {it["id"]: it for it in list_body["items"]}
         self.assertEqual(by_id[s1["id"]]["quote_summary"]["sample_count"], 3)
         self.assertEqual(by_id[s1["id"]]["quote_summary"]["sample_position"], 1)
         self.assertEqual(by_id[s2["id"]]["quote_summary"]["sample_position"], 2)

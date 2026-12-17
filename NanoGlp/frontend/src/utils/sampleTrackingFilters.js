@@ -6,6 +6,15 @@ export const DATE_FILTER_MODES = [
   { key: 'experiment_start', label: 'Deney Başlangıcı', shortLabel: 'Deney' },
 ];
 
+export function normalizeSearchText(raw) {
+  return String(raw || '')
+    .replace(/[İIı]/g, 'i')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export function normalizeSponsorKey(raw) {
   return normalizePersonKey(raw);
 }
@@ -81,8 +90,8 @@ export function matchesQuoteFilter(sample, quoteFilter) {
     return sample?.quote_id != null && Number(sample.quote_id) === Number(quoteFilter.quoteId);
   }
   if (quoteFilter.quoteNo) {
-    const target = String(quoteFilter.quoteNo).trim().toLowerCase();
-    const cur = String(sample?.quote_summary?.quote_no || sample?.quote_no || '').trim().toLowerCase();
+    const target = normalizeSearchText(quoteFilter.quoteNo);
+    const cur = normalizeSearchText(sample?.quote_summary?.quote_no || sample?.quote_no || '');
     return Boolean(target && cur && target === cur);
   }
   return false;

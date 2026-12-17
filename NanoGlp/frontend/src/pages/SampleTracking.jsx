@@ -50,6 +50,7 @@ import {
   getSampleSponsorName,
   matchesDateRange,
   matchesQuoteFilter,
+  normalizeSearchText,
   normalizeSponsorKey,
 } from '../utils/sampleTrackingFilters';
 
@@ -843,7 +844,7 @@ export default function SampleTracking() {
   };
 
   const matchesSearch = useCallback((i, query) => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query);
     if (!q) return true;
     const testNames = trackingTestNames(i);
     return [
@@ -861,11 +862,12 @@ export default function SampleTracking() {
       i.sales_manager,
       i.study_note,
       i.quote_no,
+      i.quote_summary?.quote_no,
       i.animal_consumable_status,
       i.payment_status,
     ]
       .filter(Boolean)
-      .some((s) => String(s).toLowerCase().includes(q));
+      .some((s) => normalizeSearchText(s).includes(q));
   }, [t]);
 
   const isOpenRecord = (i) => i.status !== 'COMPLETED' && i.status !== 'CANCELLED';
@@ -4778,6 +4780,7 @@ export default function SampleTracking() {
         open={Boolean(addQuoteSampleTarget)}
         sourceSample={addQuoteSampleTarget?.sourceSample || null}
         quoteSummary={addQuoteSampleTarget?.quoteSummary || null}
+        catalogOptions={data?.analysis_catalog || data?.catalog_templates || data?.templates || []}
         onClose={() => setAddQuoteSampleTarget(null)}
         onCreated={async (createdSample) => {
           setAddQuoteSampleTarget(null);
@@ -4825,6 +4828,7 @@ export default function SampleTracking() {
         open={addTestModalOpen}
         sample={detail}
         quoteAnalyses={detail?.quote_summary?.quote_analyses || []}
+        catalogOptions={data?.analysis_catalog || data?.catalog_templates || data?.templates || []}
         onClose={() => setAddTestModalOpen(false)}
         onAdded={async (updatedParent, addedLabel) => {
           setAddTestModalOpen(false);

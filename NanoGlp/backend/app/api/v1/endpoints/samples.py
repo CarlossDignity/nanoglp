@@ -558,6 +558,33 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         db.query(User).filter(User.with_role("SALES"), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
     )
+    all_catalog = list_catalog_protocols(db=db, include_unready=True)
+    analysis_catalog = [
+        {
+            "code": item["code"],
+            "analysis": item["title"],
+            "method": item["standard"],
+            "label": f"{item['title']} · {item['standard']}" if item.get("standard") else item["title"],
+            "lifecycle_status": item["lifecycle_status"],
+            "readiness_status": item["readiness_status"],
+        }
+        for item in all_catalog
+    ]
+    seen_catalog_codes = {item["code"] for item in all_catalog}
+    for extra_code, (extra_name, extra_sub, extra_std) in tcm._CANONICAL_TEST_LABELS.items():
+        if extra_code in seen_catalog_codes:
+            continue
+        title = f"{extra_name} – {extra_sub}" if extra_sub else extra_name
+        analysis_catalog.append(
+            {
+                "code": extra_code,
+                "analysis": title,
+                "method": extra_std or "",
+                "label": f"{title} · {extra_std}" if extra_std else title,
+                "lifecycle_status": "NOT_READY",
+                "readiness_status": "PROTOCOL_NOT_READY",
+            }
+        )
     return {
         "items": items,
         "summary": ss.build_summary(items),
@@ -569,6 +596,8 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
             {
                 "code": item["code"],
                 "template_version": item["template_version"],
+                "title": item["title"],
+                "standard": item["standard"],
                 "label": f"{item['standard']} — {item['title']}",
                 "cage_count": item["cage_count"],
                 "species": item["species_label"],
@@ -589,6 +618,8 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
             {
                 "code": item["code"],
                 "template_version": item["template_version"],
+                "title": item["title"],
+                "standard": item["standard"],
                 "label": f"{item['standard']} — {item['title']}",
                 "cage_count": item["cage_count"],
                 "species": item["species_label"],
@@ -597,8 +628,9 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
                 "readiness_status": item["readiness_status"],
                 "capabilities": item["capabilities"],
             }
-            for item in list_catalog_protocols(db=db, include_unready=True)
+            for item in all_catalog
         ],
+        "analysis_catalog": analysis_catalog,
     }
 
 
