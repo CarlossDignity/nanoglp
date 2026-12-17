@@ -4,7 +4,7 @@ import AcuteStudyForms from '../components/AcuteStudyForms';
 import FilterDropdown from '../components/FilterDropdown';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Briefcase, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, History, Loader2, Lock, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
+import { ArrowUpDown, Briefcase, Calendar, Check, ChevronDown, ChevronRight, CornerDownRight, Eye, FileDown, History, Loader2, Lock, MoreHorizontal, Plus, Trash2, UploadCloud, UserCheck, X } from 'lucide-react';
 import * as sampleApi from '../services/api';
 import {
   getSamples,
@@ -392,13 +392,13 @@ function DocUpload({
             {draftMode
               ? 'Teklif PDF’i ve Müşteri Onay Beyanını Yükleyin'
               : compact
-              ? 'Belgeden Doldur (TIIS / CoA / MSDS PDF — OCR)'
-              : 'TIIS / CoA / MSDS Belgelerini Yükle & OCR ile Otomatik Doldur'}
+              ? 'Belgeden Doldur (TIIS / CoA / MSDS PDF)'
+              : 'TIIS / CoA / MSDS Belgelerini Yükle'}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
             {draftMode
-              ? 'Teklif PDF’i ve müşteri onayını içeren sözleşme veya mail görüntüsünü seçin. Bu aşamada OCR çalıştırılmaz (TIIS / CoA / MSDS OCR okuması 02. adımda, numune fotoğrafları ise numune İstanbul’a ulaştıktan sonra 04. adımda eklenir).'
-              : 'Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve Polar / Apolar çözücüler PDF’ten OCR ile okunarak boş alanlara yazılır.'}
+              ? 'Teklif PDF’i ve müşteri onayını içeren sözleşme veya mail görüntüsünü seçin.'
+              : 'Lot / Seri No, SKT, Üretim Tarihi, Saklama Koşulu, Sponsor, Test Maddesi ve çözücüler belgeden otomatik okunarak boş alanlara yazılır.'}
           </p>
           {draftMode && onDraftDocRoleChange && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -422,7 +422,7 @@ function DocUpload({
           className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 rounded px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap"
         >
           {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5 text-slate-500" />}
-          {busy ? (draftMode ? 'Dosya ekleniyor…' : 'Vision OCR okuyor…') : 'PDF / Belge Seç'}
+          {busy ? (draftMode ? 'Dosya ekleniyor…' : 'Belge okunuyor…') : 'Belge Seç'}
         </button>
       </div>
 
@@ -728,8 +728,42 @@ export default function SampleTracking() {
   const [draftDocRole, setDraftDocRole] = useState('quote_pdf');
   const [draftDocPreviews, setDraftDocPreviews] = useState({});
   const [draftPreviewModal, setDraftPreviewModal] = useState(null);
+  const [openRowMenu, setOpenRowMenu] = useState(null); // { id, isChild, row, parentRow, top, right }
   const draftDocPreviewsRef = useRef({});
   draftDocPreviewsRef.current = draftDocPreviews;
+
+  useEffect(() => {
+    if (!openRowMenu || typeof window === 'undefined') return undefined;
+    const close = () => setOpenRowMenu(null);
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openRowMenu]);
+
+  const toggleRowActionMenu = (e, payload) => {
+    e.stopPropagation();
+    if (openRowMenu && openRowMenu.id === payload.id) {
+      setOpenRowMenu(null);
+      return;
+    }
+    const rect = e.currentTarget?.getBoundingClientRect?.();
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const estHeight = 148;
+    const top = rect
+      ? (rect.bottom + estHeight > vh ? Math.max(8, rect.top - estHeight) : rect.bottom + 4)
+      : 120;
+    const right = rect ? Math.max(12, vw - rect.right) : 24;
+    setOpenRowMenu({ ...payload, top, right });
+  };
 
   const clearDraftPreviews = useCallback(() => {
     const cur = draftDocPreviewsRef.current || {};
@@ -1383,12 +1417,12 @@ export default function SampleTracking() {
         const extractedCount = (dataOut.extracted_fields || []).length;
         setNotice(
           extractedCount > 0
-            ? `Teklif formu OCR ile okundu (${extractedCount} bilgi dolduruldu). Aşağıdaki alanları kontrol edip düzenleyebilirsiniz.`
+            ? `Teklif formu okundu (${extractedCount} bilgi dolduruldu). Aşağıdaki alanları kontrol edip düzenleyebilirsiniz.`
             : 'Teklif formu eklendi. Okunamayan alanları aşağıdan elle girebilirsiniz.'
         );
       } else {
         setNotice(
-          `Onay belgesi eklendi (OCR çalıştırılmadı): ${dataOut.ok_count || 0} dosya hazır` +
+          `Onay belgesi eklendi: ${dataOut.ok_count || 0} dosya hazır` +
             (dataOut.failed_count ? `, ${dataOut.failed_count} dosya eklenemedi.` : '. Kaydet’e bastığınızda 01. adıma bağlanır.')
         );
       }
@@ -2081,7 +2115,7 @@ export default function SampleTracking() {
           <thead className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50/60">
             <tr>
               {canDelete && (
-                <th className="w-9 px-3 py-2.5 text-center">
+                <th className="w-8 px-2 py-2.5 text-center">
                   <input
                     type="checkbox"
                     data-testid="select-all-samples-checkbox"
@@ -2093,16 +2127,16 @@ export default function SampleTracking() {
                   />
                 </th>
               )}
-              <th className="text-left px-4 py-2.5 font-medium">{t('Talep / Çalışma', 'Request / Study')}</th>
-              <th className="text-left px-3 py-2.5 font-medium">{t('Açılış tarihi', 'Opened on')}</th>
-              <th className="text-left px-3 py-2.5 font-medium">Test maddesi / Sponsor</th>
-              <th className="text-left px-3 py-2.5 font-medium">Numune</th>
-              <th className="text-left px-3 py-2.5 font-medium">Çalışma Yöneticisi</th>
-              <th className="text-left px-3 py-2.5 font-medium">{t('Satış Sorumlusu', 'Sales Manager')}</th>
-              <th className="text-left px-3 py-2.5 font-medium">Takvim</th>
-              <th className="text-left px-3 py-2.5 font-medium">Durum</th>
-              <th className="text-left px-3 py-2.5 font-medium">İş akışı</th>
-              <th className="px-4 py-2.5 text-right font-medium">Aksiyonlar</th>
+              <th className="text-left px-2.5 py-2.5 font-medium">{t('Talep / Çalışma', 'Request / Study')}</th>
+              <th className="text-left px-2 py-2.5 font-medium whitespace-nowrap">{t('Açılış', 'Opened')}</th>
+              <th className="text-left px-2.5 py-2.5 font-medium">Test maddesi / Sponsor</th>
+              <th className="text-left px-2 py-2.5 font-medium">Numune</th>
+              <th className="text-left px-2 py-2.5 font-medium">{t('Çalışma Yöneticisi', 'Study Director')}</th>
+              <th className="text-left px-2 py-2.5 font-medium">{t('Satış Sorumlusu', 'Sales')}</th>
+              <th className="text-left px-2 py-2.5 font-medium">Takvim</th>
+              <th className="text-left px-2 py-2.5 font-medium">Durum</th>
+              <th className="text-left px-2 py-2.5 font-medium whitespace-nowrap">İş akışı</th>
+              <th className="w-11 px-2 py-2.5 text-right font-medium" aria-label="Aksiyonlar"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -2135,7 +2169,7 @@ export default function SampleTracking() {
                     className={`hover:bg-slate-50/80 cursor-pointer ${rowSelected ? 'bg-purple-50/40' : ''} ${isExpanded ? 'bg-white' : ''}`}
                   >
                     {canDelete && (
-                      <td className="px-3 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
+                      <td className="px-2 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           data-testid={`select-sample-checkbox-${r.id}`}
@@ -2146,7 +2180,7 @@ export default function SampleTracking() {
                         />
                       </td>
                     )}
-                    <td className="px-4 py-2.5 align-top">
+                    <td className="px-2.5 py-2.5 align-top max-w-[200px]">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {hasChildTests && (
                           <button
@@ -2186,7 +2220,7 @@ export default function SampleTracking() {
                       {r.study_code_pending && !r.request_only && <p className="mt-0.5 text-xs text-amber-800">
                         {t('Çalışma kodu bekleniyor', 'Awaiting study code')}
                       </p>}
-                      <div className={isExpanded ? 'sr-only' : 'mt-0.5 max-w-[230px] space-y-0.5 text-slate-500'}>
+                      <div className={isExpanded ? 'sr-only' : 'mt-0.5 max-w-[190px] space-y-0.5 text-slate-500'}>
                         {testNames.length ? testNames.map((name) => (
                           <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
                             {t(name)}
@@ -2199,12 +2233,12 @@ export default function SampleTracking() {
                         </p>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
-                    <td className="px-3 py-2.5 align-top">
-                      <p className="text-slate-900">{r.test_item_name || '—'}</p>
-                      <p className="text-slate-500 mt-0.5">{r.sponsor_name || r.billing_company || (r.quote_no ? `Teklif: ${r.quote_no}` : '—')}</p>
+                    <td className="px-2 py-2.5 align-top whitespace-nowrap font-mono text-[11px] text-slate-700">{r.created_on ? fmtD(r.created_on) : '—'}</td>
+                    <td className="px-2.5 py-2.5 align-top max-w-[185px]">
+                      <p className="text-slate-900 break-words leading-snug">{r.test_item_name || '—'}</p>
+                      <p className="text-slate-500 mt-0.5 break-words leading-snug">{r.sponsor_name || r.billing_company || (r.quote_no ? `Teklif: ${r.quote_no}` : '—')}</p>
                     </td>
-                    <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                    <td className="px-2 py-2.5 align-top whitespace-nowrap">
                       <span className="font-mono text-slate-800">{r.test_item_code || '—'}</span>
                       <p className="mt-0.5 flex items-center gap-1.5 text-slate-500">
                         <Dot cls={(r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
@@ -2226,17 +2260,17 @@ export default function SampleTracking() {
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 align-top text-slate-800 whitespace-nowrap">
+                    <td className="px-2 py-2.5 align-top text-slate-800 max-w-[125px] truncate" title={r.test_records?.length ? t('Test bazında') : (r.study_director_name || 'Atanmamış')}>
                       {r.test_records?.length
                         ? <span className="text-slate-600">{t('Test bazında')}</span>
                         : r.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
                     </td>
-                    <td className="px-3 py-2.5 align-top text-slate-800 whitespace-nowrap" data-testid="row-sales-manager">
+                    <td className="px-2 py-2.5 align-top text-slate-800 max-w-[115px] truncate" data-testid="row-sales-manager" title={r.sales_manager || t('Atanmamış', 'Unassigned')}>
                       {r.sales_manager ? r.sales_manager : <span className="text-slate-400 italic">{t('Atanmamış', 'Unassigned')}</span>}
                     </td>
-                    <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono tabular-nums text-slate-700">
+                    <td className="px-2 py-2.5 align-top whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-700">
                       {r.test_records?.length ? (
-                        <span className="font-sans text-slate-600">{t('Test bazında')}</span>
+                        <span className="font-sans text-xs text-slate-600">{t('Test bazında')}</span>
                       ) : r.dates.start ? (
                         <>
                           {fmtD(r.dates.start)} → {fmtD(r.dates.end)}
@@ -2251,10 +2285,10 @@ export default function SampleTracking() {
                           )}
                         </>
                       ) : (
-                        <span className="font-sans text-slate-400">Takvim yok</span>
+                        <span className="font-sans text-xs text-slate-400">Takvim yok</span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                    <td className="px-2 py-2.5 align-top whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5 text-slate-800">
                         <Dot cls={sm.dot} />
                         {sm.label}
@@ -2316,7 +2350,7 @@ export default function SampleTracking() {
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 align-top">
+                    <td className="px-2 py-2.5 align-top whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono tabular-nums text-slate-600">
                           {prog.done}/{prog.total}
@@ -2327,49 +2361,24 @@ export default function SampleTracking() {
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 h-0.5 w-16 bg-slate-100">
+                      <div className="mt-1 h-0.5 w-12 bg-slate-100">
                         <div className="h-full bg-slate-700" style={{ width: `${(prog.done / prog.total) * 100}%` }} />
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleWorkflowOrPlan(r)}
-                          disabled={busy[`plan-${r.id}`]}
-                          className={ghostBtn}
-                        >
-                          {busy[`plan-${r.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
-                          İş Akışı &amp; Takvimi Gör / Planla
-                        </button>
-                        {!r.request_only && perms.can_export_study_plan && (() => {
-                          const rowCanDocx = hasProtocolCapability(r.protocol_readiness, 'study_plan_docx', true);
-                          return (
-                          <button
-                            type="button"
-                            onClick={() => handleDocx(r)}
-                            disabled={busy[`docx-${r.id}`] || !rowCanDocx}
-                            title={!rowCanDocx ? 'Bu test şablonu için Study Plan Word çıktısı henüz açılmamıştır.' : undefined}
-                            className={ghostBtn}
-                          >
-                            {busy[`docx-${r.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !rowCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
-                            Study Plan İndir (.docx)
-                          </button>
-                          );
-                        })()}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            data-testid={`delete-sample-btn-${r.id}`}
-                            onClick={() => setDeletingRow(r)}
-                            disabled={busy[`del-${r.id}`]}
-                            className="inline-flex items-center gap-1 border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] disabled:opacity-40 rounded px-2 py-1.5 text-xs font-semibold text-[#B42318]"
-                            title={hasChildTests ? `Talebi ve bağlı ${childTests.length} alt çalışmayı sil` : 'Kaydı ve bağlı çalışmayı sil'}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> Sil
-                          </button>
-                        )}
-                      </div>
+                    <td className="px-2 py-2.5 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        data-testid={`row-actions-menu-${r.id}`}
+                        aria-label={`${r.request_code || r.study_code} aksiyonları`}
+                        aria-expanded={openRowMenu?.id === r.id}
+                        onClick={(e) => toggleRowActionMenu(e, { id: r.id, isChild: false, row: r, parentRow: null, hasChildTests, childCount: childTests.length })}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                        title={t('İşlemler', 'Actions')}
+                      >
+                        {busy[`plan-${r.id}`] || busy[`docx-${r.id}`] || busy[`del-${r.id}`]
+                          ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          : <MoreHorizontal className="w-4 h-4" />}
+                      </button>
                     </td>
                   </tr>
                   {isExpanded && childTests.map((child, childIdx) => {
@@ -2388,9 +2397,9 @@ export default function SampleTracking() {
                         className={`bg-[#F8FAFC] hover:bg-purple-50/45 cursor-pointer transition-colors ${isLastChild ? 'border-b-2 border-b-slate-200/80' : ''}`}
                       >
                         {canDelete && (
-                          <td className="px-3 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()} />
+                          <td className="px-2 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()} />
                         )}
-                        <td className={`py-2 pr-3 align-top ${canDelete ? 'pl-3' : 'pl-5 border-l-[3px] border-l-purple-400/80'}`}>
+                        <td className={`py-2 pr-2 align-top max-w-[200px] ${canDelete ? 'pl-2.5' : 'pl-4 border-l-[3px] border-l-purple-400/80'}`}>
                           <div className="flex items-start gap-1.5">
                             <CornerDownRight className="w-3.5 h-3.5 text-purple-400 shrink-0 mt-0.5" />
                             <div className="min-w-0 space-y-0.5">
@@ -2405,43 +2414,43 @@ export default function SampleTracking() {
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs font-medium text-slate-800 min-w-[180px] max-w-[235px] break-words" title={cLabel}>
+                              <p className="text-xs font-medium text-slate-800 break-words leading-snug" title={cLabel}>
                                 {t(cLabel)}
                               </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-2 align-top whitespace-nowrap font-mono text-[11px] text-slate-400">
+                        <td className="px-2 py-2 align-top whitespace-nowrap font-mono text-[11px] text-slate-400">
                           {child.created_on ? fmtD(child.created_on) : '—'}
                         </td>
-                        <td className="px-3 py-2 align-top whitespace-nowrap">
+                        <td className="px-2.5 py-2 align-top whitespace-nowrap">
                           <span className="text-[11px] text-slate-400">
                             ↳ {r.request_code || r.study_code}
                           </span>
                         </td>
-                        <td className="px-3 py-2 align-top whitespace-nowrap">
+                        <td className="px-2 py-2 align-top whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
                             <Dot cls={(child.sample_status || r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
                             {child.sample_status || r.sample_status || 'Bekleniyor'}
                           </span>
                         </td>
-                        <td className="px-3 py-2 align-top text-xs text-slate-800 whitespace-nowrap">
+                        <td className="px-2 py-2 align-top text-xs text-slate-800 max-w-[125px] truncate" title={child.study_director_name || 'Atanmamış'}>
                           {child.study_director_name || <span className="text-slate-400 italic">Atanmamış</span>}
                         </td>
-                        <td className="px-3 py-2 align-top text-xs text-slate-400 whitespace-nowrap">
+                        <td className="px-2 py-2 align-top text-xs text-slate-400 whitespace-nowrap">
                           ↳
                         </td>
-                        <td className="px-3 py-2 align-top whitespace-nowrap font-mono tabular-nums text-xs text-slate-700">
+                        <td className="px-2 py-2 align-top whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-700">
                           {cDates.start ? (
                             <>
                               {fmtD(cDates.start)} → {fmtD(cDates.end)}
                               {!child.scheduled && <p className="font-sans text-[10px] text-slate-400">tarihler elle girilmiş</p>}
                             </>
                           ) : (
-                            <span className="font-sans text-slate-400">Takvim yok</span>
+                            <span className="font-sans text-xs text-slate-400">Takvim yok</span>
                           )}
                         </td>
-                        <td className="px-3 py-2 align-top whitespace-nowrap">
+                        <td className="px-2 py-2 align-top whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5 text-xs text-slate-800">
                             <Dot cls={cSm.dot} />
                             {cSm.label}
@@ -2473,56 +2482,30 @@ export default function SampleTracking() {
                             </p>
                           )}
                         </td>
-                        <td className="px-3 py-2 align-top">
+                        <td className="px-2 py-2 align-top whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-xs tabular-nums text-slate-600">
                               {cProg.done}/{cProg.total}
                             </span>
                           </div>
-                          <div className="mt-1 h-0.5 w-16 bg-slate-200/80">
+                          <div className="mt-1 h-0.5 w-12 bg-slate-200/80">
                             <div className="h-full bg-purple-600" style={{ width: `${Math.min(100, (cProg.done / (cProg.total || 11)) * 100)}%` }} />
                           </div>
                         </td>
-                        <td className="px-4 py-2 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              data-testid={`child-open-btn-${child.id}`}
-                              onClick={() => (cTemplateReady ? handleWorkflowOrPlan(child) : openDrawer(child.id))}
-                              disabled={busy[`plan-${child.id}`]}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition"
-                            >
-                              {busy[`plan-${child.id}`] && <Loader2 className="w-3 h-3 animate-spin" />}
-                              {cTemplateReady ? t('Takvim / Detay', 'Schedule / Detail') : t('Detayı Gör', 'View Detail')}
-                            </button>
-                            {perms.can_export_study_plan && cOfficialCode && (() => {
-                              const childCanDocx = hasProtocolCapability(child.protocol_readiness, 'study_plan_docx', true);
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDocx(child)}
-                                  disabled={busy[`docx-${child.id}`] || !childCanDocx}
-                                  title={!childCanDocx ? 'Bu test şablonu için Study Plan Word çıktısı henüz açılmamıştır.' : undefined}
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 px-2 py-1 text-[11px] font-medium text-slate-700 transition"
-                                >
-                                  {busy[`docx-${child.id}`] ? <Loader2 className="w-3 h-3 animate-spin" /> : !childCanDocx ? <Lock className="w-3 h-3" /> : <FileDown className="w-3 h-3" />}
-                                  .docx
-                                </button>
-                              );
-                            })()}
-                            {canDelete && (
-                              <button
-                                type="button"
-                                data-testid={`delete-sample-btn-${child.id}`}
-                                onClick={() => setDeletingRow({ ...child, parent_request_code: r.request_code || r.study_code })}
-                                disabled={busy[`del-${child.id}`]}
-                                className="inline-flex items-center gap-1 rounded border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] disabled:opacity-40 px-2 py-1 text-[11px] font-semibold text-[#B42318]"
-                                title="Yalnızca bu alt çalışmayı sil"
-                              >
-                                <Trash2 className="w-3 h-3" /> Sil
-                              </button>
-                            )}
-                          </div>
+                        <td className="px-2 py-2 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            data-testid={`row-actions-menu-${child.id}`}
+                            aria-label={`${cOfficialCode || cLabel} aksiyonları`}
+                            aria-expanded={openRowMenu?.id === child.id}
+                            onClick={(e) => toggleRowActionMenu(e, { id: child.id, isChild: true, row: child, parentRow: r, cTemplateReady, cOfficialCode })}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                            title={t('İşlemler', 'Actions')}
+                          >
+                            {busy[`plan-${child.id}`] || busy[`docx-${child.id}`] || busy[`del-${child.id}`]
+                              ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              : <MoreHorizontal className="w-4 h-4" />}
+                          </button>
                         </td>
                       </tr>
                     );
@@ -2537,6 +2520,90 @@ export default function SampleTracking() {
       <p className="text-[11px] text-slate-400">
         {filtered.length} / {items.length} {t('kayıt', 'records')}
       </p>
+
+      {/* Satır Aksiyon Popover Menüsü (⋯) — sabit konumlu olduğu için tablo taşmasında kırpılmaz */}
+      {openRowMenu && (() => {
+        const mRow = openRowMenu.row;
+        const isChild = openRowMenu.isChild;
+        const canDocx = isChild
+          ? Boolean(perms.can_export_study_plan && openRowMenu.cOfficialCode)
+          : Boolean(!mRow.request_only && perms.can_export_study_plan);
+        const docxReady = hasProtocolCapability(mRow.protocol_readiness, 'study_plan_docx', true);
+        return (
+          <div
+            data-testid={`row-actions-popover-${mRow.id}`}
+            onClick={(e) => e.stopPropagation()}
+            style={{ top: openRowMenu.top, right: openRowMenu.right }}
+            className="fixed z-50 w-56 rounded-lg border border-slate-200 bg-white py-1 shadow-xl text-xs"
+          >
+            <button
+              type="button"
+              data-testid={isChild ? `child-open-btn-${mRow.id}` : `row-open-btn-${mRow.id}`}
+              disabled={busy[`plan-${mRow.id}`]}
+              onClick={() => {
+                setOpenRowMenu(null);
+                if (isChild) {
+                  if (openRowMenu.cTemplateReady) handleWorkflowOrPlan(mRow);
+                  else openDrawer(mRow.id);
+                } else {
+                  handleWorkflowOrPlan(mRow);
+                }
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>
+                {isChild
+                  ? (openRowMenu.cTemplateReady ? t('Takvim / Detay', 'Schedule / Detail') : t('Detayı Gör', 'View Detail'))
+                  : t('İş Akışı & Takvimi Gör / Planla', 'View Workflow & Schedule / Plan')}
+              </span>
+            </button>
+            {canDocx && (
+              <button
+                type="button"
+                disabled={busy[`docx-${mRow.id}`] || !docxReady}
+                title={!docxReady ? 'Bu test şablonu için Study Plan Word çıktısı henüz açılmamıştır.' : undefined}
+                onClick={() => {
+                  setOpenRowMenu(null);
+                  handleDocx(mRow);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                {!docxReady ? <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" /> : <FileDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                <span>Study Plan İndir (.docx)</span>
+              </button>
+            )}
+            {canDelete && (
+              <>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  data-testid={`delete-sample-btn-${mRow.id}`}
+                  disabled={busy[`del-${mRow.id}`]}
+                  onClick={() => {
+                    setOpenRowMenu(null);
+                    setDeletingRow(
+                      isChild
+                        ? { ...mRow, parent_request_code: openRowMenu.parentRow?.request_code || openRowMenu.parentRow?.study_code }
+                        : mRow
+                    );
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-[#B42318] hover:bg-[#FEF3F2] disabled:opacity-40"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isChild
+                      ? t('Alt Çalışmayı Sil', 'Delete Sub-Study')
+                      : openRowMenu.hasChildTests
+                      ? t(`Talebi ve ${openRowMenu.childCount} Çalışmayı Sil`, `Delete Request & ${openRowMenu.childCount} Studies`)
+                      : t('Kaydı Sil', 'Delete Record')}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ============================================================= */}
       {/* SAĞDAN KAYAN ÇEKMECE                                            */}
@@ -2715,7 +2782,7 @@ export default function SampleTracking() {
                             {test.requested_test_label}{test.official_study_code ? ` · ${test.official_study_code}` : ''}
                           </span>
                           <span className="text-slate-600">
-                            {test.template_resolution?.status === 'TEMPLATE_NOT_READY' ? 'Planlama şablonu hazır değil' : test.status_label}
+                            {test.status_label}
                           </span>
                         </button>
                       ))}
@@ -2747,7 +2814,6 @@ export default function SampleTracking() {
                   {drawerId !== 'new' && (
                     <Section
                       title="Çalışma Bilgileri"
-                      hint="Yüklenen TIIS ve talep belgelerinden okunan testler otomatik listelenir."
                     >
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
                         <Field
@@ -2782,21 +2848,16 @@ export default function SampleTracking() {
                                             {t('Sayfa', 'Page')} {rt.source_page}
                                           </span>
                                         )}
-                                        <span
-                                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                            isUnclear
-                                              ? 'border-orange-300 bg-white text-orange-800'
-                                              : isReady
-                                              ? 'border-emerald-300 bg-white text-emerald-800'
-                                              : 'border-amber-300 bg-amber-50 text-amber-900'
-                                          }`}
-                                        >
-                                          {isUnclear
-                                            ? t('İşaret okunamadı · Teyit bekliyor', 'Mark unreadable · Confirmation pending')
-                                            : isReady
-                                            ? (isDraft ? t('Taslak / Test Modu', 'Draft / Test Mode') : t('Şablon hazır', 'Template ready'))
-                                            : t('Planlama şablonu hazır değil', 'Planning template not ready')}
-                                        </span>
+                                        {isUnclear && (
+                                          <span className="rounded border border-orange-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                                            {t('İşaret okunamadı · Teyit bekliyor', 'Mark unreadable · Confirmation pending')}
+                                          </span>
+                                        )}
+                                        {isReady && (
+                                          <span className="rounded border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                            {isDraft ? t('Taslak / Test Modu', 'Draft / Test Mode') : t('Şablon hazır', 'Template ready')}
+                                          </span>
+                                        )}
                                       </span>
                                       {isUnclear && rt.review_id && perms.can_upload_documents && (
                                         <details className="basis-full">
@@ -2823,6 +2884,27 @@ export default function SampleTracking() {
                                   );
                                 })}
                               </ul>
+                            ) : detail.test_records?.length > 0 ? (
+                              <ul data-testid="document-requested-tests" className="mt-1 space-y-1.5">
+                                {detail.test_records.map((tr) => (
+                                  <li
+                                    key={tr.id}
+                                    data-testid="document-requested-test-row"
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-900"
+                                  >
+                                    <span className="font-medium break-words">
+                                      {tr.requested_test_label || tr.requested_analysis}
+                                    </span>
+                                    <span className="rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-800 shrink-0">
+                                      {tr.official_study_code || t('Teklif / Talep', 'Quotation / Request')}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : detail.parent_sample_id && (detail.requested_test_label || detail.requested_analysis) ? (
+                              <div data-testid="document-requested-tests" className="mt-1 rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-900">
+                                {detail.requested_test_label || detail.requested_analysis}
+                              </div>
                             ) : (
                               <span data-testid="document-requested-tests" className="text-slate-400">
                                 {detail.template_resolution?.match_basis?.startsWith('TIIS_SELECTION_')
@@ -2979,14 +3061,11 @@ export default function SampleTracking() {
                           <option value="GLP">GLP</option>
                           <option value="NON-GLP">Non-GLP</option>
                         </select>
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          {t('Talep kodu kayıt açıldığında otomatik oluşturulur (örn. TLP2026-001).', 'The request code is generated when the record is created (e.g. TLP2026-001).')}
-                        </p>
                       </FormField>
                       <FormField label="Teklif no">
                         <input className={`${inputCls} font-mono`} value={form.quote_no || ''} onChange={(e) => setForm({ ...form, quote_no: e.target.value })} />
                       </FormField>
-                      <FormField label="Teklif tarihi (FM.060 için)">
+                      <FormField label="Teklif tarihi">
                         <input type="date" className={inputCls} value={form.quote_date || ''} onChange={(e) => setForm({ ...form, quote_date: e.target.value })} />
                       </FormField>
                       <FormField label="Satış Sorumlusu" wide>
@@ -3005,10 +3084,10 @@ export default function SampleTracking() {
                         )}
                       </FormField>
 
-                      {/* Tekliften OCR ile okunan / düzenlenebilir Müşteri Bilgileri */}
+                      {/* Müşteri ve Yetkili Bilgileri */}
                       <div className="col-span-2 mt-1 rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2.5" data-testid="new-record-customer-info">
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                          {t('Müşteri ve Yetkili Bilgileri (Tekliften otomatik okunur · düzenlenebilir)', 'Customer & Contact Info (Auto-filled from quotation · editable)')}
+                          {t('Müşteri ve Yetkili Bilgileri', 'Customer & Contact Info')}
                         </p>
                         <div className="grid grid-cols-2 gap-2.5">
                           <FormField label={t('Müşteri Adı', 'Customer Name')} wide>
@@ -3055,11 +3134,11 @@ export default function SampleTracking() {
                         </div>
                       </div>
 
-                      {/* Tekliften OCR ile okunan / düzenlenebilir Analiz & Metot Listesi (fiyat hariç) */}
+                      {/* Analiz ve Metot Bilgileri (alt alta, geniş okunaklı yerleşim) */}
                       <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2" data-testid="quote-analyses-editor">
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                            {t('Analiz ve Metot Bilgileri (Fiyatsız · düzenlenebilir)', 'Requested Analyses & Methods (No prices · editable)')}
+                            {t('Analiz ve Metot Bilgileri', 'Requested Analyses & Methods')}
                           </p>
                           <button
                             type="button"
@@ -3077,47 +3156,64 @@ export default function SampleTracking() {
                         </div>
                         {(form.quote_analyses || []).length === 0 ? (
                           <p className="text-[11px] text-slate-400">
-                            {t('Teklif PDF’i yüklendiğinde analizler burada otomatik listelenir veya elle ekleyebilirsiniz.', 'Analyses appear automatically when a quotation PDF is uploaded, or add manually.')}
+                            {t('Henüz analiz eklenmedi.', 'No analyses added yet.')}
                           </p>
                         ) : (
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
                             {(form.quote_analyses || []).map((row, idx) => (
-                              <div key={idx} className="flex items-center gap-1.5">
-                                <input
-                                  data-testid={`quote-analysis-name-${idx}`}
-                                  className={`${inputCls} flex-1`}
-                                  placeholder={t('Talep Edilen Analiz', 'Requested Analysis')}
-                                  value={row.analysis || ''}
-                                  onChange={(e) => {
-                                    const next = [...(form.quote_analyses || [])];
-                                    next[idx] = { ...next[idx], analysis: e.target.value };
-                                    setForm({ ...form, quote_analyses: next });
-                                  }}
-                                />
-                                <input
-                                  data-testid={`quote-analysis-method-${idx}`}
-                                  className={`${inputCls} w-44 font-mono text-xs`}
-                                  placeholder={t('Analiz Metodu (ISO/OECD)', 'Analysis Method')}
-                                  value={row.method || ''}
-                                  onChange={(e) => {
-                                    const next = [...(form.quote_analyses || [])];
-                                    next[idx] = { ...next[idx], method: e.target.value };
-                                    setForm({ ...form, quote_analyses: next });
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  aria-label="Analizi kaldır"
-                                  onClick={() =>
-                                    setForm({
-                                      ...form,
-                                      quote_analyses: (form.quote_analyses || []).filter((_, i) => i !== idx),
-                                    })
-                                  }
-                                  className="rounded border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-500 hover:border-red-300 hover:text-red-700"
-                                >
-                                  ×
-                                </button>
+                              <div key={idx} className="rounded-md border border-slate-200 bg-white p-2.5 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold text-slate-500">
+                                    {t(`Analiz #${idx + 1}`, `Analysis #${idx + 1}`)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label="Analizi kaldır"
+                                    onClick={() =>
+                                      setForm({
+                                        ...form,
+                                        quote_analyses: (form.quote_analyses || []).filter((_, i) => i !== idx),
+                                      })
+                                    }
+                                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-500 hover:border-red-300 hover:text-red-700"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                      {t('Talep Edilen Analiz', 'Requested Analysis')}
+                                    </label>
+                                    <input
+                                      data-testid={`quote-analysis-name-${idx}`}
+                                      className={inputCls}
+                                      placeholder={t('Talep Edilen Analiz', 'Requested Analysis')}
+                                      value={row.analysis || ''}
+                                      onChange={(e) => {
+                                        const next = [...(form.quote_analyses || [])];
+                                        next[idx] = { ...next[idx], analysis: e.target.value };
+                                        setForm({ ...form, quote_analyses: next });
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                      {t('Analiz Metodu', 'Analysis Method')}
+                                    </label>
+                                    <input
+                                      data-testid={`quote-analysis-method-${idx}`}
+                                      className={`${inputCls} font-mono text-xs`}
+                                      placeholder={t('Analiz Metodu (ISO/OECD)', 'Analysis Method')}
+                                      value={row.method || ''}
+                                      onChange={(e) => {
+                                        const next = [...(form.quote_analyses || [])];
+                                        next[idx] = { ...next[idx], method: e.target.value };
+                                        setForm({ ...form, quote_analyses: next });
+                                      }}
+                                    />
+                                  </div>
+                                </div>
                               </div>
                             ))}
                           </div>

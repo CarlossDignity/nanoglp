@@ -45,8 +45,8 @@ STEP_META: Dict[str, Dict[str, str]] = {
     "02": {
         "no": "02",
         "role_label": "Satış Sorumlusu",
-        "title": "TIIS, CoA, MSDS/SDS ve Destekleyici Belgeler (OCR)",
-        "desc": "TIIS, CoA, MSDS/SDS belgeleri OCR ile okunur; test maddesi, sponsor, analizler ve ilgili kişiler kontrol edilip kaydedilir.",
+        "title": "TIIS, CoA, MSDS/SDS ve Destekleyici Belgeler",
+        "desc": "TIIS, CoA, MSDS/SDS belgeleri yüklenir; test maddesi, sponsor, analizler ve ilgili kişiler kontrol edilip kaydedilir.",
     },
     "03": {
         "no": "03",
@@ -389,7 +389,7 @@ def _missing_step_01(sample: SampleRecord, rev: Dict[str, Any]) -> List[str]:
 def _missing_step_02(sample: SampleRecord, ocr_docs: List[Dict[str, Any]]) -> List[str]:
     missing = []
     if not ocr_docs:
-        missing.append("En az bir TIIS / CoA / MSDS belgesi (OCR)")
+        missing.append("En az bir TIIS / CoA / MSDS belgesi")
     if not str(sample.sponsor_name or "").strip():
         missing.append("Sponsor adı")
     if not str(sample.requested_analysis or "").strip():

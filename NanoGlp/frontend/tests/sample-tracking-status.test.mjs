@@ -383,7 +383,8 @@ test('SampleTracking empty state displays zero counts and allocates the request 
       newBtn.props.onClick();
     });
     const drawerText = text(view.root);
-    assert.match(drawerText, /Talep kodu kayıt açıldığında otomatik oluşturulur/);
+    assert.match(drawerText, /Yeni numune \/ çalışma kaydı/);
+    assert.doesNotMatch(drawerText, /Talep kodu kayıt açıldığında otomatik oluşturulur/);
     assert.doesNotMatch(drawerText, /Çalışma kodu \(GLP No\)/);
 
     const typeSelect = view.root.findAllByType('select').find((s) =>

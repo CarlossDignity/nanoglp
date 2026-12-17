@@ -159,7 +159,9 @@ test('Multi-test parent renders expandable child sub-rows with per-study code, S
     assert.match(txt(c2Row), /Ezgi Nur AKIN/);
     assert.equal(txt(tree.root).includes('TEST-INTERNAL'), false);
 
-    // SYSADMIN sees delete button on BOTH multi-test parent AND child sub-row, with clear cascade / single warnings
+    // SYSADMIN sees delete button inside ⋯ menu on BOTH multi-test parent AND child sub-row, with clear cascade / single warnings
+    const parentMenuBtn = tree.root.findByProps({ 'data-testid': 'row-actions-menu-200' });
+    await act(async () => parentMenuBtn.props.onClick({ stopPropagation() {}, currentTarget: {} }));
     const parentDelBtn = tree.root.findByProps({ 'data-testid': 'delete-sample-btn-200' });
     await act(async () => parentDelBtn.props.onClick());
     const parentModal = tree.root.findByProps({ 'data-testid': 'delete-sample-modal' });
@@ -167,6 +169,8 @@ test('Multi-test parent renders expandable child sub-rows with per-study code, S
     const cancelBtn = parentModal.findAllByType('button').find((b) => txt(b).includes('Vazgeç'));
     await act(async () => cancelBtn.props.onClick());
 
+    const childMenuBtn = tree.root.findByProps({ 'data-testid': 'row-actions-menu-201' });
+    await act(async () => childMenuBtn.props.onClick({ stopPropagation() {}, currentTarget: {} }));
     const childDelBtn = tree.root.findByProps({ 'data-testid': 'delete-sample-btn-201' });
     await act(async () => childDelBtn.props.onClick());
     const childModal = tree.root.findByProps({ 'data-testid': 'delete-sample-modal' });

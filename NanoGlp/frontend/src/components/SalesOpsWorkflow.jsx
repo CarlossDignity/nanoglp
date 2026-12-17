@@ -274,7 +274,7 @@ export default function SalesOpsWorkflow({
     setError('');
     try {
       const { data: blob } = await client.getShipmentCustomerDocument(sample.id, doc.id);
-      _showBlobPreview(blob, doc.category_label || 'OCR Belgesi', doc.filename, false);
+      _showBlobPreview(blob, doc.category_label || 'Yüklenen Belge', doc.filename, false);
     } catch (err) {
       const msg = typeof client.extractBlobError === 'function'
         ? await client.extractBlobError(err, t('Belge önizlenemedi.'))
@@ -575,7 +575,7 @@ export default function SalesOpsWorkflow({
                             onChange={(e) => setS01Form({ ...s01Form, quote_no: e.target.value })} />
                         </label>
                         <label className="block">
-                          <span className="block text-[11px] text-slate-500 mb-0.5">Teklif Tarihi (FM.060 için)</span>
+                          <span className="block text-[11px] text-slate-500 mb-0.5">Teklif Tarihi</span>
                           <input type="date" className={inputCls} disabled={!step.can_act} value={s01Form.quote_date || ''}
                             onChange={(e) => setS01Form({ ...s01Form, quote_date: e.target.value })} />
                         </label>
@@ -642,7 +642,7 @@ export default function SalesOpsWorkflow({
                                       quote_date: s01Form.quote_date || null,
                                       complete: true,
                                     }),
-                                    '01. adım tamamlandı; 02. adım (TIIS/CoA/MSDS OCR) açıldı.',
+                                    '01. adım tamamlandı; 02. adım açıldı.',
                                   )
                                 }
                               >
@@ -700,11 +700,11 @@ export default function SalesOpsWorkflow({
                       {step.can_act && (
                         <div className="rounded-lg border border-dashed border-blue-300 bg-blue-50/40 p-3 flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="font-semibold text-slate-900">TIIS, CoA, MSDS/SDS ve Destekleyici Belgeleri Yükle (OCR)</p>
+                            <p className="font-semibold text-slate-900">TIIS, CoA, MSDS/SDS ve Destekleyici Belgeleri Yükle</p>
                           </div>
                           <label className={`${primaryCls} cursor-pointer shrink-0`}>
                             {ocrBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
-                            <span>{ocrBusy ? 'OCR Okuyor…' : 'Belge Seç & OCR Oku'}</span>
+                            <span>{ocrBusy ? 'Belgeler Yükleniyor…' : 'Belge Seç'}</span>
                             <input
                               type="file"
                               multiple
@@ -757,7 +757,7 @@ export default function SalesOpsWorkflow({
 
                       {ocrResult?.applied?.length > 0 && (
                         <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-900">
-                          OCR ile {ocrResult.applied.length} boş alan otomatik dolduruldu:{' '}
+                          Belgeden {ocrResult.applied.length} boş alan otomatik dolduruldu:{' '}
                           {ocrResult.applied.map((a) => `${a.label}=${a.value}`).join(', ')}
                         </div>
                       )}
