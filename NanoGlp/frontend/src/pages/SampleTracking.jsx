@@ -122,11 +122,6 @@ function UnifiedStepCard({ stepNo, title, roleLabel, done = false, actions = nul
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="font-mono text-[11px] font-bold text-slate-700">{stepNo}</span>
             <h4 className="text-xs font-semibold text-slate-900">{title}</h4>
-            {roleLabel && (
-              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                {roleLabel}
-              </span>
-            )}
           </div>
         </div>
         {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
@@ -2813,6 +2808,7 @@ export default function SampleTracking() {
                       title="Çalışma Bilgileri"
                     >
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
+                        {(detail.document_requested_tests?.length > 0 || (!(detail.test_records?.length > 0) && !detail.parent_sample_id)) && (
                         <Field
                           label="Belgeden Okunan Testler"
                           wide
@@ -2881,27 +2877,6 @@ export default function SampleTracking() {
                                   );
                                 })}
                               </ul>
-                            ) : detail.test_records?.length > 0 ? (
-                              <ul data-testid="document-requested-tests" className="mt-1 space-y-1.5">
-                                {detail.test_records.map((tr) => (
-                                  <li
-                                    key={tr.id}
-                                    data-testid="document-requested-test-row"
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-900"
-                                  >
-                                    <span className="font-medium break-words">
-                                      {tr.requested_test_label || tr.requested_analysis}
-                                    </span>
-                                    <span className="rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-800 shrink-0">
-                                      {tr.official_study_code || t('Teklif / Talep', 'Quotation / Request')}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : detail.parent_sample_id && (detail.requested_test_label || detail.requested_analysis) ? (
-                              <div data-testid="document-requested-tests" className="mt-1 rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-900">
-                                {detail.requested_test_label || detail.requested_analysis}
-                              </div>
                             ) : (
                               <span data-testid="document-requested-tests" className="text-slate-400">
                                 {detail.template_resolution?.match_basis?.startsWith('TIIS_SELECTION_')
@@ -2911,6 +2886,7 @@ export default function SampleTracking() {
                             )
                           }
                         />
+                        )}
                         <Field
                           label={t('Çalışma Notu', 'Study Note')}
                           wide

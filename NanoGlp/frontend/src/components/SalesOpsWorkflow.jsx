@@ -513,9 +513,6 @@ export default function SalesOpsWorkflow({
                       <span className={`text-xs font-semibold ${step.locked ? 'text-slate-500' : 'text-slate-900'}`}>
                         {step.title}
                       </span>
-                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                        {step.role_label}
-                      </span>
                       {step.status === 'returned' && (
                         <span className="rounded border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-900">
                           {step.key === '07' ? '08. Adımdan İade Edildi' : '03. Adımdan İade Edildi'}
