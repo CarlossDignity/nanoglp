@@ -297,24 +297,24 @@ function DocUpload({
                   e.target.value = '';
                 }}
               />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0 space-y-1">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1">
                   <div className="text-xs font-medium text-slate-800">{slot.label}</div>
                   {slotDocs.length === 0 ? (
                     <span className="block text-[11px] text-slate-400">{t('Yüklenmedi', 'Not uploaded')}</span>
                   ) : (
                     <div className="space-y-1">
                       {slotDocs.map((d) => (
-                        <div key={`${d.filename}-${d.file_id}`} className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <div key={`${d.filename}-${d.file_id}`} className="flex items-center gap-2 text-[11px] min-w-0">
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${d.ok ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                          <span className="font-mono text-slate-900 break-all">{d.filename}</span>
-                          {!d.ok && d.error && <span className="text-red-700">{d.error}</span>}
+                          <span className="font-mono text-slate-900 truncate min-w-0" title={d.filename}>{d.filename}</span>
+                          {!d.ok && d.error && <span className="text-red-700 shrink-0">{d.error}</span>}
                           {onRemoveDraftFile && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => onRemoveDraftFile(d.file_id)}
-                              className="text-[11px] text-slate-500 hover:text-red-700 disabled:opacity-40"
+                              className="text-[11px] text-slate-500 hover:text-red-700 disabled:opacity-40 shrink-0"
                             >
                               {t('Kaldır', 'Remove')}
                             </button>
@@ -1113,12 +1113,20 @@ export default function SampleTracking() {
     try {
       let payload;
       if (editing === 'sales') {
+        const cleanedContacts = (form.contacts || [])
+          .map((c) => ({
+            name: String(c?.name || '').trim(),
+            email: String(c?.email || '').trim(),
+            ...(String(c?.phone || '').trim() ? { phone: String(c.phone).trim() } : {}),
+          }))
+          .filter((c) => c.name || c.email || c.phone);
         payload = {
           requested_analysis: form.requested_analysis,
           test_item_name: form.test_item_name,
           billing_company: form.billing_company,
           sponsor_name: form.sponsor_name,
-          contacts: (form.contacts || []).filter((c) => (c.name || '').trim() || (c.email || '').trim()),
+          ...(form.sponsor_address !== undefined ? { sponsor_address: form.sponsor_address } : {}),
+          contacts: cleanedContacts,
           quote_no: form.quote_no,
           sales_manager: form.sales_manager,
           study_agreement_date: blankToNull(form.study_agreement_date),
@@ -1201,10 +1209,33 @@ export default function SampleTracking() {
       }
 
       if (drawerId === 'new') {
+        const cleanQuoteAnalyses = (form.quote_analyses || [])
+          .map((a) => ({
+            analysis: String(a?.analysis || '').trim(),
+            method: String(a?.method || '').trim(),
+          }))
+          .filter((a) => a.analysis);
+        const primaryContact = {
+          name: String(form.customer_authorized || '').trim(),
+          phone: String(form.customer_phone || '').trim(),
+          email: String(form.customer_email || '').trim(),
+        };
+        const mergedContacts =
+          primaryContact.name || primaryContact.phone || primaryContact.email
+            ? [
+                {
+                  name: primaryContact.name,
+                  email: primaryContact.email,
+                  ...(primaryContact.phone ? { phone: primaryContact.phone } : {}),
+                },
+              ]
+            : payload.contacts || [];
         const createPayload = {
           ...payload,
           glp_type: form.glp_type || 'GLP',
+          contacts: mergedContacts,
           ...(form.quote_date ? { quote_date: form.quote_date } : {}),
+          ...(cleanQuoteAnalyses.length ? { quote_analyses: cleanQuoteAnalyses } : {}),
           ...(draftDocToken ? { draft_token: draftDocToken } : {}),
         };
         const res = await createSample(createPayload);
@@ -1280,6 +1311,7 @@ export default function SampleTracking() {
 
   const handleDraftDocFiles = async (files, roleOverride = null) => {
     const targetRole = roleOverride || draftDocRole;
+    const shouldRunOcr = targetRole === 'quote_pdf';
     const bad = files.filter((f) => !DOC_ACCEPT.includes((f.name.split('.').pop() || '').toLowerCase()));
     if (bad.length) {
       setDrawerError(`Desteklenmeyen dosya türü: ${bad.map((b) => b.name).join(', ')} (PDF, PNG, JPG, XLSX, TXT, CSV).`);
@@ -1290,13 +1322,38 @@ export default function SampleTracking() {
     try {
       const prevIds = new Set((draftDocResult?.documents || []).map((d) => d.file_id));
       const res = await sampleApi.uploadDraftSampleDocuments(files, draftDocToken, {
-        runOcr: false,
+        runOcr: shouldRunOcr,
         docRole: targetRole,
       });
       const dataOut = res.data || {};
       setDraftDocToken(dataOut.draft_token || null);
       setDraftDocResult(dataOut);
       setDraftDocConflicts([]);
+
+      if (shouldRunOcr && dataOut.suggested_fields) {
+        const sf = dataOut.suggested_fields;
+        const firstContact = Array.isArray(sf.contacts) && sf.contacts[0] ? sf.contacts[0] : null;
+        setForm((prev) => ({
+          ...prev,
+          ...(sf.quote_no ? { quote_no: sf.quote_no } : {}),
+          ...(sf.quote_date ? { quote_date: sf.quote_date } : {}),
+          ...(sf.sales_manager ? { sales_manager: sf.sales_manager } : {}),
+          ...(sf.sponsor_name ? { sponsor_name: sf.sponsor_name } : {}),
+          ...(sf.sponsor_address ? { sponsor_address: sf.sponsor_address } : {}),
+          ...(firstContact?.name ? { customer_authorized: firstContact.name } : {}),
+          ...(firstContact?.phone ? { customer_phone: firstContact.phone } : {}),
+          ...(firstContact?.email ? { customer_email: firstContact.email } : {}),
+          ...(Array.isArray(sf.quote_analyses) && sf.quote_analyses.length > 0
+            ? {
+                quote_analyses: sf.quote_analyses.map((a) => ({
+                  analysis: a.analysis || '',
+                  method: a.method || '',
+                })),
+              }
+            : {}),
+        }));
+      }
+
       const addedDocs = (dataOut.documents || []).filter((d) => d.file_id && !prevIds.has(d.file_id));
       if (addedDocs.length > 0 && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined') {
         const nextEntries = {};
@@ -1319,10 +1376,19 @@ export default function SampleTracking() {
           setDraftDocPreviews((prev) => ({ ...prev, ...nextEntries }));
         }
       }
-      setNotice(
-        `Yeni kayıt belgeleri eklendi (OCR çalıştırılmadı): ${dataOut.ok_count || 0} dosya hazır` +
-          (dataOut.failed_count ? `, ${dataOut.failed_count} dosya eklenemedi.` : '. Kaydet’e bastığınızda 01. adıma bağlanır.')
-      );
+      if (shouldRunOcr) {
+        const extractedCount = (dataOut.extracted_fields || []).length;
+        setNotice(
+          extractedCount > 0
+            ? `Teklif formu OCR ile okundu (${extractedCount} bilgi dolduruldu). Aşağıdaki alanları kontrol edip düzenleyebilirsiniz.`
+            : 'Teklif formu eklendi. Okunamayan alanları aşağıdan elle girebilirsiniz.'
+        );
+      } else {
+        setNotice(
+          `Onay belgesi eklendi (OCR çalıştırılmadı): ${dataOut.ok_count || 0} dosya hazır` +
+            (dataOut.failed_count ? `, ${dataOut.failed_count} dosya eklenemedi.` : '. Kaydet’e bastığınızda 01. adıma bağlanır.')
+        );
+      }
     } catch (err) {
       setDrawerError(extractError(err, 'Belgeler eklenemedi.'));
     } finally {
@@ -1515,7 +1581,7 @@ export default function SampleTracking() {
   const canDelete = Boolean(perms.can_delete) && !isReadOnly;
 
   const deletableFilteredIds = useMemo(
-    () => filtered.filter((r) => !r.test_records?.length).map((r) => r.id),
+    () => filtered.map((r) => r.id),
     [filtered]
   );
 
@@ -1573,11 +1639,12 @@ export default function SampleTracking() {
     setBusyKey('bulk-del', true);
     try {
       const { data: res } = await sampleApi.bulkDeleteSamples(selectedIds, true);
-      if (drawerId && res.deleted_ids?.includes(drawerId)) closeDrawer();
+      if (drawerId && (res.deleted_ids?.includes(drawerId) || res.deleted_child_ids?.includes(drawerId))) closeDrawer();
       setSelectedIds([]);
       setBulkDeleteOpen(false);
+      const childText = res.deleted_children_count ? `, ${res.deleted_children_count} alt çalışma` : '';
       const skippedText = res.skipped?.length ? ` (${res.skipped.length} kayıt atlandı)` : '';
-      setNotice(`${res.deleted_count} kayıt ve bağlı ${res.deleted_studies_count || 0} GLP çalışması silindi.${skippedText}`);
+      setNotice(`${res.deleted_count} kayıt${childText} ve bağlı ${res.deleted_studies_count || 0} GLP çalışması silindi.${skippedText}`);
       await load();
     } catch (err) {
       setError(extractError(err, 'Seçili kayıtlar silinemedi.'));
@@ -1592,9 +1659,13 @@ export default function SampleTracking() {
     setNotice(null);
     setBusyKey(`del-${deletingRow.id}`, true);
     try {
-      await deleteSample(deletingRow.id, true);
-      if (drawerId === deletingRow.id) closeDrawer();
-      setNotice(`'${deletingRow.study_code}' numune kaydı ve bağlı GLP çalışması silindi.`);
+      const { data: res } = await deleteSample(deletingRow.id, true);
+      if (drawerId === deletingRow.id || res?.deleted_child_ids?.includes(drawerId)) closeDrawer();
+      const label = deletingRow.official_study_code || deletingRow.request_code || deletingRow.requested_test_label || deletingRow.study_code;
+      const childSuffix = res?.deleted_children_count
+        ? ` ve bağlı ${res.deleted_children_count} alt çalışma`
+        : '';
+      setNotice(`'${label}'${childSuffix} kalıcı olarak silindi.`);
       setDeletingRow(null);
       await load();
     } catch (err) {
@@ -2050,7 +2121,6 @@ export default function SampleTracking() {
                 const childTests = Array.isArray(r.test_records) ? r.test_records : [];
                 const hasChildTests = childTests.length > 0;
                 const isExpanded = hasChildTests && !collapsedRequestIds[r.id];
-                const rowDeletable = !hasChildTests;
                 const rowSelected = selectedIds.includes(r.id);
                 return (
                   <React.Fragment key={r.id}>
@@ -2066,10 +2136,8 @@ export default function SampleTracking() {
                           data-testid={`select-sample-checkbox-${r.id}`}
                           aria-label={`${r.request_code || r.study_code} seç`}
                           checked={rowSelected}
-                          disabled={!rowDeletable}
-                          title={!rowDeletable ? 'Birden fazla alt test içeren kayıtlar toplu silinemez.' : undefined}
                           onChange={() => toggleSelectRow(r.id)}
-                          className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 accent-purple-600 cursor-pointer disabled:opacity-40"
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 accent-purple-600 cursor-pointer"
                         />
                       </td>
                     )}
@@ -2284,14 +2352,14 @@ export default function SampleTracking() {
                           </button>
                           );
                         })()}
-                        {canDelete && !r.test_records?.length && (
+                        {canDelete && (
                           <button
                             type="button"
                             data-testid={`delete-sample-btn-${r.id}`}
                             onClick={() => setDeletingRow(r)}
                             disabled={busy[`del-${r.id}`]}
                             className="inline-flex items-center gap-1 border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] disabled:opacity-40 rounded px-2 py-1.5 text-xs font-semibold text-[#B42318]"
-                            title="Kaydı ve bağlı çalışmayı sil"
+                            title={hasChildTests ? `Talebi ve bağlı ${childTests.length} alt çalışmayı sil` : 'Kaydı ve bağlı çalışmayı sil'}
                           >
                             <Trash2 className="w-3.5 h-3.5" /> Sil
                           </button>
@@ -2315,9 +2383,7 @@ export default function SampleTracking() {
                         className={`bg-[#F8FAFC] hover:bg-purple-50/45 cursor-pointer transition-colors ${isLastChild ? 'border-b-2 border-b-slate-200/80' : ''}`}
                       >
                         {canDelete && (
-                          <td className="px-3 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()}>
-                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-purple-300" aria-hidden="true" />
-                          </td>
+                          <td className="px-3 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()} />
                         )}
                         <td className={`py-2 pr-3 align-top ${canDelete ? 'pl-3' : 'pl-5 border-l-[3px] border-l-purple-400/80'}`}>
                           <div className="flex items-start gap-1.5">
@@ -2327,10 +2393,6 @@ export default function SampleTracking() {
                                 {cOfficialCode ? (
                                   <span className="inline-flex items-center whitespace-nowrap rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-purple-900">
                                     {cOfficialCode}
-                                  </span>
-                                ) : !cTemplateReady ? (
-                                  <span className="inline-flex items-center whitespace-nowrap rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                    {t('Şablon hazır değil', 'Template not ready')}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center whitespace-nowrap rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -2433,6 +2495,18 @@ export default function SampleTracking() {
                                 </button>
                               );
                             })()}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                data-testid={`delete-sample-btn-${child.id}`}
+                                onClick={() => setDeletingRow({ ...child, parent_request_code: r.request_code || r.study_code })}
+                                disabled={busy[`del-${child.id}`]}
+                                className="inline-flex items-center gap-1 rounded border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] disabled:opacity-40 px-2 py-1 text-[11px] font-semibold text-[#B42318]"
+                                title="Yalnızca bu alt çalışmayı sil"
+                              >
+                                <Trash2 className="w-3 h-3" /> Sil
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2577,13 +2651,13 @@ export default function SampleTracking() {
                     <History className="w-3 h-3" /> Denetim İzi
                   </button>
                 )}
-                {canDelete && drawerId !== 'new' && detail && !detail.test_records?.length && (
+                {canDelete && drawerId !== 'new' && detail && (
                   <button
                     type="button"
                     data-testid="drawer-delete-sample-btn"
                     onClick={() => setDeletingRow(detail)}
                     className="inline-flex items-center gap-1 border border-[#FECDCA] bg-[#FEF3F2] hover:bg-[#FEE4E2] rounded px-2 py-1 text-[11px] font-semibold text-[#B42318]"
-                    title="Kaydı ve bağlı çalışmayı sil"
+                    title={detail.test_records?.length ? `Talebi ve bağlı ${detail.test_records.length} alt çalışmayı sil` : 'Kaydı ve bağlı çalışmayı sil'}
                   >
                     <Trash2 className="w-3 h-3" /> Sil
                   </button>
@@ -2915,6 +2989,125 @@ export default function SampleTracking() {
                           </datalist>
                         )}
                       </FormField>
+
+                      {/* Tekliften OCR ile okunan / düzenlenebilir Müşteri Bilgileri */}
+                      <div className="col-span-2 mt-1 rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2.5" data-testid="new-record-customer-info">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                          {t('Müşteri ve Yetkili Bilgileri (Tekliften otomatik okunur · düzenlenebilir)', 'Customer & Contact Info (Auto-filled from quotation · editable)')}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <FormField label={t('Müşteri Adı', 'Customer Name')} wide>
+                            <input
+                              data-testid="new-customer-name"
+                              className={inputCls}
+                              value={form.sponsor_name || ''}
+                              onChange={(e) => setForm({ ...form, sponsor_name: e.target.value })}
+                            />
+                          </FormField>
+                          <FormField label={t('Müşteri Adresi', 'Customer Address')} wide>
+                            <input
+                              data-testid="new-customer-address"
+                              className={inputCls}
+                              value={form.sponsor_address || ''}
+                              onChange={(e) => setForm({ ...form, sponsor_address: e.target.value })}
+                            />
+                          </FormField>
+                          <FormField label={t('Yetkili Kişi', 'Authorized')}>
+                            <input
+                              data-testid="new-customer-authorized"
+                              className={inputCls}
+                              value={form.customer_authorized || ''}
+                              onChange={(e) => setForm({ ...form, customer_authorized: e.target.value })}
+                            />
+                          </FormField>
+                          <FormField label={t('Telefon', 'Phone')}>
+                            <input
+                              data-testid="new-customer-phone"
+                              className={inputCls}
+                              value={form.customer_phone || ''}
+                              onChange={(e) => setForm({ ...form, customer_phone: e.target.value })}
+                            />
+                          </FormField>
+                          <FormField label={t('E-Posta', 'E-Mail')} wide>
+                            <input
+                              type="email"
+                              data-testid="new-customer-email"
+                              className={inputCls}
+                              value={form.customer_email || ''}
+                              onChange={(e) => setForm({ ...form, customer_email: e.target.value })}
+                            />
+                          </FormField>
+                        </div>
+                      </div>
+
+                      {/* Tekliften OCR ile okunan / düzenlenebilir Analiz & Metot Listesi (fiyat hariç) */}
+                      <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2" data-testid="quote-analyses-editor">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                            {t('Analiz ve Metot Bilgileri (Fiyatsız · düzenlenebilir)', 'Requested Analyses & Methods (No prices · editable)')}
+                          </p>
+                          <button
+                            type="button"
+                            data-testid="add-quote-analysis-btn"
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                quote_analyses: [...(form.quote_analyses || []), { analysis: '', method: '' }],
+                              })
+                            }
+                            className="text-[11px] font-semibold text-purple-700 hover:underline"
+                          >
+                            + {t('Analiz Ekle', 'Add Analysis')}
+                          </button>
+                        </div>
+                        {(form.quote_analyses || []).length === 0 ? (
+                          <p className="text-[11px] text-slate-400">
+                            {t('Teklif PDF’i yüklendiğinde analizler burada otomatik listelenir veya elle ekleyebilirsiniz.', 'Analyses appear automatically when a quotation PDF is uploaded, or add manually.')}
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {(form.quote_analyses || []).map((row, idx) => (
+                              <div key={idx} className="flex items-center gap-1.5">
+                                <input
+                                  data-testid={`quote-analysis-name-${idx}`}
+                                  className={`${inputCls} flex-1`}
+                                  placeholder={t('Talep Edilen Analiz', 'Requested Analysis')}
+                                  value={row.analysis || ''}
+                                  onChange={(e) => {
+                                    const next = [...(form.quote_analyses || [])];
+                                    next[idx] = { ...next[idx], analysis: e.target.value };
+                                    setForm({ ...form, quote_analyses: next });
+                                  }}
+                                />
+                                <input
+                                  data-testid={`quote-analysis-method-${idx}`}
+                                  className={`${inputCls} w-44 font-mono text-xs`}
+                                  placeholder={t('Analiz Metodu (ISO/OECD)', 'Analysis Method')}
+                                  value={row.method || ''}
+                                  onChange={(e) => {
+                                    const next = [...(form.quote_analyses || [])];
+                                    next[idx] = { ...next[idx], method: e.target.value };
+                                    setForm({ ...form, quote_analyses: next });
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  aria-label="Analizi kaldır"
+                                  onClick={() =>
+                                    setForm({
+                                      ...form,
+                                      quote_analyses: (form.quote_analyses || []).filter((_, i) => i !== idx),
+                                    })
+                                  }
+                                  className="rounded border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-500 hover:border-red-300 hover:text-red-700"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </Section>
                   )}
@@ -3912,9 +4105,20 @@ export default function SampleTracking() {
                 <h4 className="text-sm font-semibold text-[#101828]">
                   {t(`Seçili ${selectedIds.length} Kaydı Sil`, `Delete ${selectedIds.length} Selected Records`)}
                 </h4>
-                <p className="mt-1 text-xs text-[#475467]">
-                  Seçilen <strong>{selectedIds.length}</strong> Numune Takip kaydı ve varsa bağlı GLP çalışmaları (takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?
-                </p>
+                {(() => {
+                  const linkedChildrenTotal = items
+                    .filter((item) => selectedIds.includes(item.id))
+                    .reduce((acc, item) => acc + (item.test_records?.length || 0), 0);
+                  return (
+                    <p className="mt-1 text-xs text-[#475467]">
+                      Seçilen <strong>{selectedIds.length}</strong> Numune Takip kaydı
+                      {linkedChildrenTotal > 0 ? (
+                        <> ve bağlı <strong>{linkedChildrenTotal}</strong> alt çalışma</>
+                      ) : null}{' '}
+                      (varsa GLP çalışmaları, takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?
+                    </p>
+                  );
+                })()}
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -3941,19 +4145,42 @@ export default function SampleTracking() {
       )}
 
       {deletingRow && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
+        <div data-testid="delete-sample-modal" className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/55 p-4">
           <div className="w-full max-w-md rounded-xl border border-[#EAECF0] bg-white p-5 shadow-xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FECDCA] bg-[#FEF3F2] text-[#D92D20]">
                 <Trash2 className="h-4 w-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h4 className="text-sm font-semibold text-[#101828]">
-                  {t('Kaydı Sil', 'Delete Record')} — {deletingRow.study_code}
+                  {deletingRow.parent_sample_id
+                    ? `${t('Alt Çalışmayı Sil', 'Delete Sub-Study')} — ${deletingRow.official_study_code || deletingRow.requested_test_label || deletingRow.requested_analysis || ''}`
+                    : `${t('Kaydı Sil', 'Delete Record')} — ${deletingRow.request_code || deletingRow.official_study_code || deletingRow.study_code}`}
                 </h4>
-                <p className="mt-1 text-xs text-[#475467]">
-                  Bu Numune Takip kaydı ve bağlı GLP çalışması (takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?
-                </p>
+                {deletingRow.test_records?.length > 0 ? (
+                  <div className="mt-1 space-y-1.5 text-xs text-[#475467]">
+                    <p>
+                      Bu talep (<strong>{deletingRow.request_code || deletingRow.study_code}</strong>) ve bağlı{' '}
+                      <strong className="text-[#B42318]">{deletingRow.test_records.length} alt çalışma</strong> (varsa GLP çalışmaları, takvim, ham veriler ve belgeler dahil) kalıcı olarak silinecek.
+                    </p>
+                    <ul className="rounded-lg border border-red-100 bg-red-50/50 px-2.5 py-1.5 text-[11px] text-slate-700 space-y-0.5">
+                      {deletingRow.test_records.map((ch) => (
+                        <li key={ch.id} className="truncate">
+                          • {ch.official_study_code ? `${ch.official_study_code} — ` : ''}
+                          {ch.requested_test_label || ch.requested_analysis}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : deletingRow.parent_sample_id ? (
+                  <p className="mt-1 text-xs text-[#475467]">
+                    Yalnızca bu alt çalışma (<strong>{deletingRow.requested_test_label || deletingRow.requested_analysis}</strong>) ve varsa bağlı GLP çalışması kalıcı olarak silinecek; ana talep ve diğer bağlı testler korunacak.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-[#475467]">
+                    Bu Numune Takip kaydı ve bağlı GLP çalışması (takvim, çakışmalar, ham veriler, taramalar ve belgeler dahil) kalıcı olarak silinecek. Emin misiniz?
+                  </p>
+                )}
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -3967,11 +4194,16 @@ export default function SampleTracking() {
               </button>
               <button
                 type="button"
+                data-testid="confirm-delete-sample-btn"
                 disabled={busy[`del-${deletingRow.id}`]}
                 onClick={handleConfirmDeleteRow}
                 className="rounded-lg bg-[#D92D20] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
               >
-                {busy[`del-${deletingRow.id}`] ? 'Siliniyor…' : 'Kalıcı Olarak Sil'}
+                {busy[`del-${deletingRow.id}`]
+                  ? 'Siliniyor…'
+                  : deletingRow.test_records?.length > 0
+                  ? `Talebi ve ${deletingRow.test_records.length} Alt Çalışmayı Sil`
+                  : 'Kalıcı Olarak Sil'}
               </button>
             </div>
           </div>

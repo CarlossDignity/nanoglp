@@ -95,7 +95,7 @@ def build_fm060_defaults(sample: Any, rev01: Optional[Dict[str, Any]] = None) ->
 
     defaults: Dict[str, Any] = {
         "sponsor_name": str(getattr(sample, "sponsor_name", None) or s01.get("sponsor_name") or "").strip(),
-        "sponsor_address": "",
+        "sponsor_address": str(getattr(sample, "sponsor_address", None) or "").strip(),
         "authorized_person": contact_name,
         "phone": contact_phone,
         "email": contact_email,

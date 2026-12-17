@@ -544,6 +544,73 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
             "section": "sales",
         })
 
+    # Pull quotation-specific fields (quote_no, quote_date, sales_manager, sponsor_name/address, contacts, analyses)
+    quote_item = next(
+        (
+            it
+            for it in reversed(items)
+            if isinstance(it.get("extracted_data"), dict)
+            and it.get("status") != "FAILED"
+            and (it.get("doc_category") == "PRICE_OFFER" or it.get("doc_role") == "quote_pdf")
+        ),
+        None,
+    )
+    if quote_item is not None:
+        qd = quote_item["extracted_data"]
+        qsrc = quote_item["original_filename"]
+        for qk, qlbl in (
+            ("quote_no", "Teklif No"),
+            ("quote_date", "Teklif Tarihi"),
+            ("sales_manager", "Satış Sorumlusu"),
+            ("sponsor_name", "Müşteri / Sponsor Adı"),
+            ("sponsor_address", "Müşteri Adresi"),
+        ):
+            qv = qd.get(qk)
+            if not is_empty(qv) and is_empty(suggested_fields.get(qk)):
+                suggested_fields[qk] = str(qv).strip()
+                extracted_fields.append({
+                    "field": qk,
+                    "label": qlbl,
+                    "value": suggested_fields[qk],
+                    "source_filename": qsrc,
+                    "section": "sales",
+                })
+        q_auth = str(qd.get("customer_authorized") or "").strip()
+        q_phone = str(qd.get("customer_phone") or "").strip()
+        q_email = str(qd.get("customer_email") or "").strip()
+        if q_auth or q_phone or q_email:
+            q_contact: Dict[str, str] = {"name": q_auth, "email": q_email}
+            if q_phone:
+                q_contact["phone"] = q_phone
+            suggested_fields["contacts"] = [q_contact]
+            extracted_fields.append({
+                "field": "contacts",
+                "label": "Yetkili / İletişim",
+                "value": " · ".join(p for p in (q_auth, q_phone, q_email) if p),
+                "source_filename": qsrc,
+                "section": "sales",
+            })
+        q_analyses = qd.get("quote_analyses") or []
+        if isinstance(q_analyses, list) and q_analyses:
+            clean_qa = [
+                {"analysis": str(a.get("analysis") or "").strip(), "method": str(a.get("method") or "").strip()}
+                for a in q_analyses
+                if isinstance(a, dict) and str(a.get("analysis") or "").strip()
+            ]
+            if clean_qa:
+                suggested_fields["quote_analyses"] = clean_qa
+                joined_qa = "; ".join(
+                    f"{a['analysis']} · {a['method']}" if a["method"] else a["analysis"] for a in clean_qa
+                )
+                suggested_fields["requested_analysis"] = joined_qa
+                extracted_fields.append({
+                    "field": "quote_analyses",
+                    "label": "Talep Edilen Analizler",
+                    "value": joined_qa,
+                    "source_filename": qsrc,
+                    "section": "sales",
+                })
+
     docs_out = [
         {
             "file_id": item["file_id"],
@@ -654,7 +721,10 @@ def stage_draft_documents(
                 item["status"] = "STORED"
             else:
                 try:
-                    parsed = document_parser.parse_document(data, safe_name)
+                    if norm_role == "quote_pdf":
+                        parsed = document_parser.parse_price_offer_document(data, safe_name)
+                    else:
+                        parsed = document_parser.parse_document(data, safe_name)
                     item["extracted_data"] = parsed
                     item["extraction_method"] = parsed.get("extraction_method")
                     item["doc_category"] = parsed.get("doc_category")
@@ -835,7 +905,11 @@ def attach_draft_documents(
                 "ok": doc.status != "FAILED",
             })
 
-        ocr_docs = [d for d in reversed(created_docs) if d.extraction_method != "STORED_NO_OCR"]
+        ocr_docs = [
+            d
+            for d in reversed(created_docs)
+            if d.extraction_method != "STORED_NO_OCR" and d.doc_category != "PRICE_OFFER"
+        ]
         autofill = (
             apply_document_autofill(db, sample, ocr_docs, user, study=None, related_samples=[], overwrite=False)
             if ocr_docs

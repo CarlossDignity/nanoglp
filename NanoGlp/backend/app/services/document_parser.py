@@ -20,8 +20,10 @@ VISION_CHUNK_SIZE = 5
 
 DOC_CATEGORY_LABELS: Dict[str, str] = {
     "CONTRACT_ORDER": "Sözleşme / Hizmet Siparişi",
+    "PRICE_OFFER": "Teklif Formu",
     "TIIS_FORM": "Test Maddesi Bilgi Formu (TIIS)",
     "COA_CERTIFICATE": "Analiz Sertifikası (CoA)",
+    "SDS_MSDS": "Güvenlik Bilgi Formu (SDS / MSDS)",
     "ANIMAL_ORIGIN_CERT": "Hayvan Menşei ve Sağlık Sertifikası",
     "FM083_ACCLIMATIZATION": "FM.083 Hayvan Kabul & Aklimatizasyon Formu",
     "SD_ASSIGNMENT": "Çalışma Direktörü (SD) Atama / Protokol",
@@ -350,8 +352,10 @@ def extract_content(content: bytes, filename: str) -> ExtractedContent:
 SYSTEM_PROMPT = """Sen Nanolab Edirne GLP Test Tesisi için çalışan uzman bir GLP Belge ve Vision OCR Analistisin.
 Kullanıcı bir çalışmaya ait çok sayfalı/çok belgeli bir dosya (Dossier) yüklüyor:
 - Sözleşme / Hizmet Siparişi (CONTRACT_ORDER)
+- Teklif Formu (PRICE_OFFER)
 - Test Maddesi Bilgi Formu / TIIS (TIIS_FORM)
 - Analiz Sertifikası / CoA (COA_CERTIFICATE)
+- Güvenlik Bilgi Formu / SDS / MSDS (SDS_MSDS)
 - Hayvan Menşei ve Sağlık Sertifikası (ANIMAL_ORIGIN_CERT)
 - FM.083 Hayvan Kabul ve Aklimatizasyon Formu (FM083_ACCLIMATIZATION)
 - Çalışma Direktörü (SD) Atama / Protokol (SD_ASSIGNMENT)
@@ -382,7 +386,7 @@ GÖREVİN:
 5. Tarihler:
    - `acclimatization_start_date`: Hayvan kabul / aklimatizasyon başlangıç tarihi (FM.083 veya kabul formundaki tarih). Mutlaka `YYYY-MM-DD` formatında döndür.
    - `animal_birth_date`: Hayvanların doğum tarihi veya yaşı (Menşei sertifikası veya FM.083'te yazdığı gibi, örn: `"10.05.2026"` veya `"12 haftalık"`).
-   - `manufacture_date` ve `expiry_date`: Test maddesi üretim ve son kullanma tarihleri.
+   - `manufacture_date` ve `expiry_date`: Test maddesi üretim ve son kullanma tarihleri. ÖNEMLİ: Güvenlik Bilgi Formu (SDS / MSDS) belgelerindeki "Hazırlama tarihi", "Yeniden düzenleme tarihi", "Preparation date" veya "Revision date" ASLA numune üretim/SKT tarihi değildir; SDS/MSDS belgelerinde `manufacture_date`, `expiry_date` ve `lot_batch_no` alanlarını `null` bırak.
 6. KESİN GLP KURALI:
    - Her belgede her alan OLMAZ! Örneğin CoA belgesinde hayvan doğum tarihi olmaz; Hayvan Menşei belgesinde Lot No olmaz.
    - Belgede OLMAYAN alanları `null` bırak ve bunlar için ASLA uyarı (`warnings`) üretme!
@@ -486,8 +490,10 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
                 "type": "string",
                 "enum": [
                     "CONTRACT_ORDER",
+                    "PRICE_OFFER",
                     "TIIS_FORM",
                     "COA_CERTIFICATE",
+                    "SDS_MSDS",
                     "ANIMAL_ORIGIN_CERT",
                     "FM083_ACCLIMATIZATION",
                     "SD_ASSIGNMENT",
@@ -1344,11 +1350,482 @@ def supplement_tiis_fields_from_stored_doc(doc: Any) -> Dict[str, str]:
     return out
 
 
+_SDS_TEXT_MARKERS = (
+    "guvenlik bilgi formu",
+    "safety data sheet",
+    "material safety data sheet",
+    "kkdik yonetmeligi",
+    "malzeme guvenlik bilgi formu",
+)
+_SDS_FILENAME_MARKERS = ("sds", "msds", "gbf", "safety data", "guvenlik bilgi")
+
+
+def _fold_tr_simple(val: str) -> str:
+    s = (val or "").replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
+    s = unicodedata.normalize("NFKD", s)
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
+def _is_sds_msds_document(filename: str, text: str) -> bool:
+    fn = _fold_tr_simple(filename)
+    if any(re.search(rf"(?:^|[^a-z0-9]){re.escape(m)}(?:$|[^a-z0-9])", fn) for m in _SDS_FILENAME_MARKERS):
+        return True
+    head = _fold_tr_simple((text or "")[:3500])
+    return any(m in head for m in _SDS_TEXT_MARKERS)
+
+
+_PRICE_OFFER_STOP_MARKERS = (
+    "analysis time",
+    "analiz suresi",
+    "total:",
+    "toplam:",
+    "discounted grand total",
+    "indirimli genel toplam",
+    "genel toplam",
+    "ara toplam",
+    "document no:",
+    "dokuman no:",
+    "offer / contract terms",
+    "teklif / sozlesme kosullari",
+    "teklif kosullari",
+    "glp accredited",
+    "glp akredite",
+)
+_PRICE_CURRENCY_RE = re.compile(r"(?:\b(?:EUR|USD|TRY|TL|GBP|CHF)\b|€|\$|₺|\d[\d.,]*\s*(?:EUR|USD|TRY|TL))", re.IGNORECASE)
+_PURE_NUM_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
+_METHOD_TOKEN_RE = re.compile(
+    r"(?:(?:EN\s+)?ISO\s*\d[\w./-]*|OECD\s*(?:TG\s*)?\d[\w./-]*|USP\s*<?\d[\w./-]*>?|EP\s*\d[\w./-]*|ASTM\s*[A-Z]?\d[\w./-]*|TS\s*EN[\w\s./-]*|In-?House|Dahili\s+Metot)",
+    re.IGNORECASE,
+)
+
+
+def _parse_offer_date_iso(raw_val: Optional[str]) -> Optional[str]:
+    if not raw_val:
+        return None
+    m = re.search(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b", raw_val)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    m2 = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", raw_val)
+    if m2:
+        return m2.group(0)
+    return None
+
+
+def _clean_offer_val(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    s = " ".join(str(val).split()).strip(" :;-")
+    return s or None
+
+
+def _parse_price_offer_text(text: str) -> Dict[str, Any]:
+    """Deterministic bilingual (EN + TR) parser for NanoLab Price Offer / Teklif Formu PDFs.
+
+    Extracts quote_no, quote_date, sales_manager (bidder), customer/sponsor name, address,
+    authorized person, phone, email, and requested analyses + analysis methods.
+    Strictly omits all prices, quantities, and financial totals.
+    """
+    clean_text = (text or "").replace("\xa0", " ").replace("\xad", "-").replace("\u2010", "-").replace("\u2011", "-")
+    raw_lines = [ln.strip() for ln in clean_text.splitlines() if ln.strip() and not ln.strip().startswith("--- Sayfa ")]
+    folded_lines = [_fold_tr_simple(ln) for ln in raw_lines]
+
+    # Stop at page 2 terms if present
+    cutoff = len(raw_lines)
+    for i, fl in enumerate(folded_lines):
+        if "offer / contract terms" in fl or "teklif / sozlesme kosullari" in fl or "teklif sartlari" in fl:
+            cutoff = i
+            break
+    lines = raw_lines[:cutoff]
+    flines = folded_lines[:cutoff]
+
+    def _next_val(idx: int, inline_rest: str) -> Optional[str]:
+        rest = inline_rest.lstrip(" :").strip()
+        if rest:
+            return _clean_offer_val(rest)
+        if idx + 1 < len(lines):
+            nxt = lines[idx + 1]
+            if nxt.startswith(":"):
+                val = nxt[1:].strip()
+                if val:
+                    return _clean_offer_val(val)
+                if idx + 2 < len(lines):
+                    return _clean_offer_val(lines[idx + 2])
+            return _clean_offer_val(nxt)
+        return None
+
+    def _is_known_label(fl: str) -> bool:
+        prefixes = (
+            "customer name", "musteri adi", "firma adi", "kurum adi",
+            "customer address", "musteri adresi", "adres", "customer", "address",
+            "authorized", "yetkili", "ilgili kisi",
+            "phone", "telefon", "tel",
+            "e-mail", "email", "e-posta", "eposta", "mail",
+            "offer no", "teklif no", "teklif tarihi", "offer date",
+            "bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan",
+            "page", "sayfa", "customer information", "musteri bilgileri",
+            "analysis and price information", "analiz ve fiyat bilgileri", "analiz bilgileri",
+            "sample name", "numune adi", "requested analysis", "talep edilen analiz",
+        )
+        stripped = fl.strip(" :")
+        return any(stripped == p or stripped.startswith(p + " ") or stripped.startswith(p + ":") or stripped.startswith(p + "/") for p in prefixes)
+
+    quote_no: Optional[str] = None
+    quote_date: Optional[str] = None
+    sales_manager: Optional[str] = None
+    sponsor_name: Optional[str] = None
+    sponsor_address: Optional[str] = None
+    customer_authorized: Optional[str] = None
+    customer_phone: Optional[str] = None
+    customer_email: Optional[str] = None
+
+    for i, (ln, fl) in enumerate(zip(lines, flines)):
+        # Offer No / Date / Rev.  OR  Teklif No / Tarih / Rev.
+        if not quote_no and any(k in fl for k in ("offer no", "teklif no")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            cand = _next_val(i, after_colon)
+            if cand:
+                parts = [p.strip() for p in cand.split("/") if p.strip()]
+                if parts:
+                    quote_no = parts[0]
+                if not quote_date:
+                    quote_date = _parse_offer_date_iso(cand)
+            continue
+
+        if not quote_date and any(k in fl for k in ("offer date", "teklif tarihi")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            quote_date = _parse_offer_date_iso(_next_val(i, after_colon))
+            continue
+
+        if not sales_manager and any(k in fl for k in ("bidder", "teklifi veren", "teklif veren", "satis sorumlusu", "hazirlayan")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            sales_manager = _next_val(i, after_colon)
+            continue
+
+        if not sponsor_name and any(fl.startswith(k) for k in ("customer name", "musteri adi", "firma adi", "kurum adi")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            sponsor_name = _next_val(i, after_colon)
+            continue
+
+        # Multi-line "Customer\nAddress\n: ..." OR single-line "Customer Address : ..." / "Müşteri Adresi : ..."
+        if not sponsor_address and (
+            any(fl.startswith(k) for k in ("customer address", "musteri adresi", "adres"))
+            or (fl == "address" and i > 0 and flines[i - 1] in ("customer", "musteri"))
+        ):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            val = _next_val(i, after_colon)
+            if val:
+                addr_parts = [val]
+                # Collect any immediate wrapped continuation lines before the next label
+                step = 1 if after_colon else 2
+                while i + step < len(lines):
+                    nxt_raw = lines[i + step]
+                    nxt_f = flines[i + step]
+                    if nxt_raw.startswith(":") or _is_known_label(nxt_f):
+                        break
+                    addr_parts.append(nxt_raw)
+                    step += 1
+                sponsor_address = " ".join(addr_parts).strip()
+            continue
+
+        if not customer_authorized and any(fl.startswith(k) for k in ("authorized", "yetkili", "ilgili kisi")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            customer_authorized = _next_val(i, after_colon)
+            continue
+
+        if not customer_phone and any(fl.startswith(k) for k in ("phone", "telefon", "tel:", "tel ")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            cand_ph = _next_val(i, after_colon)
+            if cand_ph and not _is_known_label(_fold_tr_simple(cand_ph)):
+                customer_phone = cand_ph
+            continue
+
+        if not customer_email and any(fl.startswith(k) for k in ("e-mail", "email", "e-posta", "eposta", "mail")):
+            after_colon = ln.split(":", 1)[1].strip() if ":" in ln else ""
+            cand_em = _next_val(i, after_colon)
+            if cand_em and "@" in cand_em:
+                customer_email = cand_em
+            continue
+
+    # Parse ANALYSIS AND PRICE INFORMATION / ANALİZ VE FİYAT BİLGİLERİ table (NO prices!)
+    table_start: Optional[int] = None
+    for i, fl in enumerate(flines):
+        if any(
+            h in fl
+            for h in (
+                "analysis and price information",
+                "analiz ve fiyat bilgileri",
+                "analiz bilgileri",
+                "analiz ve ucret bilgileri",
+            )
+        ):
+            table_start = i + 1
+            break
+
+    analyses: List[Dict[str, str]] = []
+    if table_start is not None:
+        header_tokens = {
+            "sample name", "numune adi", "ornek adi",
+            "requested analysis", "talep edilen analiz", "istenen analiz", "analiz adi", "analiz",
+            "analysis method", "analiz metodu", "metot", "yontem", "standart",
+            "quantity", "adet", "miktar", "sayi",
+            "discounted total price", "indirimli toplam fiyat", "toplam fiyat", "birim fiyat", "fiyat", "tutar", "unit price", "total price",
+        }
+        table_tokens: List[str] = []
+        for i in range(table_start, len(lines)):
+            fl = flines[i]
+            if any(st in fl for st in _PRICE_OFFER_STOP_MARKERS):
+                break
+            if fl.strip(" :") in header_tokens:
+                continue
+            if _is_known_label(fl):
+                continue
+            table_tokens.append(lines[i])
+
+        # Group tokens into (analysis, method) pairs while ignoring quantity & price tokens
+        idx = 0
+        while idx < len(table_tokens):
+            tok = table_tokens[idx]
+            if _PRICE_CURRENCY_RE.search(tok) or _PURE_NUM_RE.match(tok):
+                idx += 1
+                continue
+            # Check if token itself has both analysis and method separated by tab/double-space or parens
+            clean_name = tok.lstrip("*•- ").strip()
+            if not clean_name:
+                idx += 1
+                continue
+            # If this token looks like a pure method with no analysis yet, skip stray token
+            if _METHOD_TOKEN_RE.fullmatch(clean_name) and not analyses:
+                idx += 1
+                continue
+            method_val = ""
+            if idx + 1 < len(table_tokens):
+                nxt = table_tokens[idx + 1].strip()
+                if (
+                    not _PRICE_CURRENCY_RE.search(nxt)
+                    and not _PURE_NUM_RE.match(nxt)
+                    and (bool(_METHOD_TOKEN_RE.search(nxt)) or (tok.startswith("*") and not nxt.startswith("*")))
+                ):
+                    method_val = nxt.lstrip("*•- ").strip()
+                    idx += 2
+                else:
+                    idx += 1
+            else:
+                idx += 1
+            analyses.append({"analysis": clean_name, "method": method_val})
+
+    return {
+        "quote_no": quote_no,
+        "quote_date": quote_date,
+        "sales_manager": sales_manager,
+        "sponsor_name": sponsor_name,
+        "sponsor_address": sponsor_address,
+        "customer_authorized": customer_authorized,
+        "customer_phone": customer_phone,
+        "customer_email": customer_email,
+        "quote_analyses": analyses,
+    }
+
+
+PRICE_OFFER_SYSTEM_PROMPT = """Sen Nanolab Edirne GLP Test Tesisi için çalışan Teklif Formu (Price Offer Form / Fiyat Teklif Formu) OCR analistisin.
+Belge Türkçe veya İngilizce olabilir.
+GÖREVİN: Yalnızca aşağıdaki alanları eksiksiz çıkar; FİYAT, TUTAR, KDV, İNDİRİM veya ADET BİLGİLERİNİ KESİNLİKLE ÇIKARMA:
+- quote_no: Teklif No / Offer No (sadece numara, örn. T26019599IT)
+- quote_date: Teklif tarihi YYYY-MM-DD biçiminde (örn. 2026-12-14)
+- sales_manager: Teklifi veren kişi / Bidder / Satış Sorumlusu
+- sponsor_name: Müşteri Adı / Customer Name / Firma Adı
+- sponsor_address: Müşteri Adresi / Customer Address
+- customer_authorized: Yetkili / Authorized kişi adı
+- customer_phone: Telefon / Phone
+- customer_email: E-Posta / E-Mail
+- quote_analyses: Talep Edilen Analiz (analysis, başındaki * işaretini kaldır) ve Analiz Metodu (method, örn. EN ISO 10993-5) listesi.
+Belgede olmayan alanı null bırak, asla uydurma."""
+
+PRICE_OFFER_SCHEMA: Dict[str, Any] = {
+    "name": "glp_price_offer_extraction",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "quote_no": {"type": ["string", "null"]},
+            "quote_date": {"type": ["string", "null"]},
+            "sales_manager": {"type": ["string", "null"]},
+            "sponsor_name": {"type": ["string", "null"]},
+            "sponsor_address": {"type": ["string", "null"]},
+            "customer_authorized": {"type": ["string", "null"]},
+            "customer_phone": {"type": ["string", "null"]},
+            "customer_email": {"type": ["string", "null"]},
+            "quote_analyses": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "analysis": {"type": "string"},
+                        "method": {"type": ["string", "null"]},
+                    },
+                    "required": ["analysis", "method"],
+                },
+            },
+        },
+        "required": [
+            "quote_no",
+            "quote_date",
+            "sales_manager",
+            "sponsor_name",
+            "sponsor_address",
+            "customer_authorized",
+            "customer_phone",
+            "customer_email",
+            "quote_analyses",
+        ],
+    },
+}
+
+
+def parse_price_offer_document(content: bytes, filename: str) -> Dict[str, Any]:
+    """Parse an English or Turkish Quotation / Price Offer PDF or image (excluding all prices)."""
+    from app.services import test_catalog_matcher as tcm
+
+    extracted = extract_content(content, filename)
+    text_parsed = _parse_price_offer_text(extracted.text or "") if (extracted.text or "").strip() else {}
+    populated_core = sum(
+        1
+        for k in ("quote_no", "sales_manager", "sponsor_name", "customer_email", "quote_analyses")
+        if text_parsed.get(k)
+    )
+    method_used = "QUOTE_TEXT_PARSER"
+    data = dict(text_parsed)
+
+    # Scanned image quotation or sparse embedded text -> Vision LLM fallback when API key is configured
+    if populated_core < 2 and extracted.page_images_b64 and settings.OPENAI_API_KEY:
+        try:
+            user_content: List[Dict[str, Any]] = [
+                {"type": "text", "text": f"Belge adı: {filename}\nMetin:\n{(extracted.text or '')[:6000]}"},
+            ]
+            for img_b64 in extracted.page_images_b64[:2]:
+                user_content.append(
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img_b64}", "detail": "high"}}
+                )
+            llm_raw = _call_openai(
+                [
+                    {"role": "system", "content": PRICE_OFFER_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_content},
+                ],
+                response_schema=PRICE_OFFER_SCHEMA,
+                max_tokens=1500,
+            )
+            for k in (
+                "quote_no",
+                "quote_date",
+                "sales_manager",
+                "sponsor_name",
+                "sponsor_address",
+                "customer_authorized",
+                "customer_phone",
+                "customer_email",
+            ):
+                if not data.get(k) and _clean_str(llm_raw.get(k)):
+                    data[k] = _clean_str(llm_raw.get(k))
+            if not data.get("quote_analyses") and isinstance(llm_raw.get("quote_analyses"), list):
+                data["quote_analyses"] = [
+                    {
+                        "analysis": str(item.get("analysis") or "").lstrip("*•- ").strip(),
+                        "method": str(item.get("method") or "").strip(),
+                    }
+                    for item in llm_raw["quote_analyses"]
+                    if isinstance(item, dict) and str(item.get("analysis") or "").strip()
+                ]
+            method_used = "QUOTE_VISION_OCR"
+        except Exception:
+            pass
+
+    if data.get("quote_date"):
+        data["quote_date"] = _parse_offer_date_iso(data["quote_date"]) or data["quote_date"]
+
+    raw_analyses = data.get("quote_analyses") or []
+    clean_analyses: List[Dict[str, str]] = []
+    req_tests: List[Dict[str, Any]] = []
+    for item in raw_analyses:
+        if not isinstance(item, dict):
+            continue
+        aname = str(item.get("analysis") or "").lstrip("*•- ").strip()
+        amethod = str(item.get("method") or "").strip()
+        if not aname:
+            continue
+        clean_analyses.append({"analysis": aname, "method": amethod})
+        enriched = tcm.enrich_requested_test(
+            {
+                "name": aname,
+                "standard": amethod or None,
+                "raw_label": f"{aname} · {amethod}" if amethod else aname,
+                "mark_status": "CHECKED",
+                "source_page": 1,
+            }
+        )
+        if enriched:
+            req_tests.append(enriched)
+
+    contact_parts = [p for p in (data.get("customer_authorized"), data.get("customer_phone"), data.get("customer_email")) if p]
+    sponsor_contact = " · ".join(contact_parts) if contact_parts else None
+    populated_fields = [
+        k
+        for k in ("quote_no", "quote_date", "sales_manager", "sponsor_name", "sponsor_address", "customer_authorized", "customer_phone", "customer_email")
+        if data.get(k)
+    ]
+    if clean_analyses:
+        populated_fields.append("quote_analyses")
+
+    return {
+        "doc_category": "PRICE_OFFER",
+        "doc_category_label": DOC_CATEGORY_LABELS["PRICE_OFFER"],
+        "doc_summary": f"Teklif Formu ({data.get('quote_no') or filename})",
+        "extraction_method": method_used,
+        "ai_model": settings.OPENAI_MODEL if method_used == "QUOTE_VISION_OCR" else "deterministic-quote-parser",
+        "quote_no": data.get("quote_no"),
+        "quote_date": data.get("quote_date"),
+        "sales_manager": data.get("sales_manager"),
+        "sponsor_name": data.get("sponsor_name"),
+        "sponsor_address": data.get("sponsor_address"),
+        "sponsor_contact": sponsor_contact,
+        "customer_authorized": data.get("customer_authorized"),
+        "customer_phone": data.get("customer_phone"),
+        "customer_email": data.get("customer_email"),
+        "quote_analyses": clean_analyses,
+        "requested_tests": req_tests,
+        "primary_study_code": None,
+        "study_codes": [],
+        "populated_fields": populated_fields,
+        "warnings": list(extracted.warnings),
+        "needs_review": not populated_fields,
+    }
+
+
 def parse_document(content: bytes, filename: str) -> Dict[str, Any]:
     extracted = extract_content(content, filename)
     _normalize_scanned_page_orientations(extracted)
     raw = _llm_call(_build_messages(extracted, filename))
-    is_tiis = raw.get("doc_category") == "TIIS_FORM" or "Test Maddesi Bilgi Formu" in (extracted.text or "")
+    is_sds = raw.get("doc_category") == "SDS_MSDS" or _is_sds_msds_document(filename, extracted.text or "")
+    is_tiis = (not is_sds) and (
+        raw.get("doc_category") == "TIIS_FORM"
+        or "Test Maddesi Bilgi Formu" in (extracted.text or "")
+        or "Test Maddesi Bilgi Sayfası" in (extracted.text or "")
+    )
+    if is_sds:
+        raw["doc_category"] = "SDS_MSDS"
+        # SDS / MSDS documents describe product safety, NEVER a specific sample batch's mfg/expiry/lot!
+        for batch_field in (
+            "manufacture_date",
+            "expiry_date",
+            "lot_batch_no",
+            "animal_species_strain",
+            "animal_count",
+            "animal_birth_date",
+            "acclimatization_start_date",
+        ):
+            raw[batch_field] = None
     checkbox_state = None
     if is_tiis:
         raw["doc_category"] = "TIIS_FORM"

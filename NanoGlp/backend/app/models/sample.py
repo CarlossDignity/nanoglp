@@ -69,6 +69,7 @@ class SampleRecord(Base):
     test_item_name = Column(String(255), nullable=True)
     billing_company = Column(String(255), nullable=True)
     sponsor_name = Column(String(255), nullable=True)
+    sponsor_address = Column(Text, nullable=True)
     contacts = Column(JSON, nullable=True)
     quote_no = Column(String(100), nullable=True)
     sales_manager = Column(String(255), nullable=True)

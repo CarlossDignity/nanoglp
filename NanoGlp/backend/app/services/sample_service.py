@@ -51,7 +51,7 @@ STATUS_LABELS = {
 }
 
 SALES_FIELDS = (
-    "requested_analysis", "test_item_name", "billing_company", "sponsor_name", "contacts",
+    "requested_analysis", "test_item_name", "billing_company", "sponsor_name", "sponsor_address", "contacts",
     "quote_no", "sales_manager", "study_note", "expected_arrival_date", "payment_status", "study_agreement_date",
 )
 TRM_FIELDS = (
@@ -1592,6 +1592,7 @@ def serialize_sample(
         "test_item_name": s.test_item_name,
         "billing_company": s.billing_company,
         "sponsor_name": s.sponsor_name,
+        "sponsor_address": s.sponsor_address,
         "contacts": contacts_out,
         "quote_no": s.quote_no,
         "sales_manager": s.sales_manager,
@@ -1848,10 +1849,20 @@ def apply_field_updates(sample: SampleRecord, payload: Dict[str, Any], fields: T
         if f in DATE_FIELDS:
             val = parse_date_any(val)
         elif f == "contacts":
-            val = [
-                {"name": str(c.get("name") or "").strip(), "email": str(c.get("email") or "").strip()}
-                for c in (val or []) if isinstance(c, dict) and (c.get("name") or c.get("email"))
-            ]
+            cleaned_contacts = []
+            for c in (val or []):
+                if not isinstance(c, dict):
+                    continue
+                nm = str(c.get("name") or "").strip()
+                em = str(c.get("email") or "").strip()
+                ph = str(c.get("phone") or "").strip()
+                if not (nm or em or ph):
+                    continue
+                entry = {"name": nm, "email": em}
+                if ph:
+                    entry["phone"] = ph
+                cleaned_contacts.append(entry)
+            val = cleaned_contacts
         elif f == "template_code":
             val = resolve_template_code(val) if val else None
         elif isinstance(val, str):

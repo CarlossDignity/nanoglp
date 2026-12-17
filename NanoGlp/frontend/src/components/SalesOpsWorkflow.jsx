@@ -87,6 +87,7 @@ export default function SalesOpsWorkflow({
   const [s02Form, setS02Form] = useState({
     test_item_name: '',
     sponsor_name: '',
+    sponsor_address: '',
     billing_company: '',
     requested_analysis: '',
     contacts: [],
@@ -114,6 +115,7 @@ export default function SalesOpsWorkflow({
     setS02Form({
       test_item_name: snap.test_item_name ?? d02.test_item_name ?? '',
       sponsor_name: snap.sponsor_name ?? d02.sponsor_name ?? '',
+      sponsor_address: snap.sponsor_address ?? d02.sponsor_address ?? sample?.sponsor_address ?? '',
       billing_company: snap.billing_company ?? d02.billing_company ?? '',
       requested_analysis: snap.requested_analysis ?? d02.requested_analysis ?? '',
       contacts: Array.isArray(snap.contacts)
@@ -325,8 +327,8 @@ export default function SalesOpsWorkflow({
     const previewIndex = kind === 'sample_photos' ? Math.max(0, existing.length - 1) : 0;
     const previewLabel = kind === 'sample_photos' ? `${label} #${previewIndex + 1}` : label;
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/60 px-3 py-2">
-        <div className="min-w-0 space-y-1">
+      <div className="flex items-center justify-between gap-3 rounded border border-slate-200 bg-slate-50/60 px-3 py-2">
+        <div className="min-w-0 flex-1 space-y-1">
           <div className="text-xs font-medium text-slate-800">{label}</div>
           <div className="flex flex-wrap items-center gap-1.5">
             {kind === 'sample_photos' ? (
@@ -722,12 +724,16 @@ export default function SalesOpsWorkflow({
                       )}
 
                       {state.ocr_documents?.length > 0 ? (
-                        <ul className="space-y-1.5 rounded border border-slate-200 bg-white p-2.5">
+                        <ul className="divide-y divide-slate-100 rounded border border-slate-200 bg-white px-2.5 py-1">
                           {state.ocr_documents.map((doc) => (
-                            <li key={doc.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                              <div className="min-w-0 flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-slate-800 break-all">{doc.filename}</span>
-                                <span className="text-slate-500">{doc.category_label || doc.status}</span>
+                            <li key={doc.id} className="flex items-center justify-between gap-3 py-1.5 text-[11px]">
+                              <div className="min-w-0 flex-1">
+                                <p className="font-mono text-slate-800 truncate" title={doc.filename}>
+                                  {doc.filename}
+                                </p>
+                                <p className="text-[10px] text-slate-500 truncate">
+                                  {doc.category_label || doc.status}
+                                </p>
                               </div>
                               {typeof client.getShipmentCustomerDocument === 'function' && (
                                 <button
@@ -735,7 +741,7 @@ export default function SalesOpsWorkflow({
                                   data-testid={`sales-ops-ocr-preview-${doc.id}`}
                                   disabled={isBusy}
                                   onClick={() => openOcrDocPreview(doc)}
-                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 shrink-0"
+                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 shrink-0 whitespace-nowrap"
                                 >
                                   <Eye className="w-3 h-3" />
                                   <span>Önizle</span>
@@ -792,12 +798,17 @@ export default function SalesOpsWorkflow({
                               onChange={(e) => setS02Form({ ...s02Form, billing_company: e.target.value })} />
                           </label>
                           <label className="block sm:col-span-2">
+                            <span className="block text-[11px] text-slate-500 mb-0.5">Müşteri / Sponsor Adresi</span>
+                            <input className={inputCls} disabled={!step.can_act} value={s02Form.sponsor_address || ''}
+                              onChange={(e) => setS02Form({ ...s02Form, sponsor_address: e.target.value })} />
+                          </label>
+                          <label className="block sm:col-span-2">
                             <span className="block text-[11px] text-slate-500 mb-0.5">Talep Edilen Analizler *</span>
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.requested_analysis || ''}
                               onChange={(e) => setS02Form({ ...s02Form, requested_analysis: e.target.value })} />
                           </label>
                           <div className="sm:col-span-2 space-y-1.5">
-                            <span className="block text-[11px] text-slate-500">İlgili Kişiler (isim ve e-posta)</span>
+                            <span className="block text-[11px] text-slate-500">İlgili Kişiler (yetkili, telefon, e-posta)</span>
                             {(s02Form.contacts || []).length === 0 && !step.can_act ? (
                               <p className="text-[11px] text-slate-400">—</p>
                             ) : (
@@ -807,7 +818,7 @@ export default function SalesOpsWorkflow({
                                     <input
                                       className={inputCls}
                                       disabled={!step.can_act}
-                                      placeholder="Ad Soyad"
+                                      placeholder="Yetkili / Ad Soyad"
                                       value={c.name || ''}
                                       onChange={(e) => {
                                         const next = [...(s02Form.contacts || [])];
@@ -818,7 +829,18 @@ export default function SalesOpsWorkflow({
                                     <input
                                       className={inputCls}
                                       disabled={!step.can_act}
-                                      placeholder="e-posta"
+                                      placeholder="Telefon"
+                                      value={c.phone || ''}
+                                      onChange={(e) => {
+                                        const next = [...(s02Form.contacts || [])];
+                                        next[idx] = { ...next[idx], phone: e.target.value };
+                                        setS02Form({ ...s02Form, contacts: next });
+                                      }}
+                                    />
+                                    <input
+                                      className={inputCls}
+                                      disabled={!step.can_act}
+                                      placeholder="E-Posta"
                                       value={c.email || ''}
                                       onChange={(e) => {
                                         const next = [...(s02Form.contacts || [])];
@@ -843,7 +865,7 @@ export default function SalesOpsWorkflow({
                               <button
                                 type="button"
                                 className="text-[11px] font-medium text-blue-700 hover:underline"
-                                onClick={() => setS02Form({ ...s02Form, contacts: [...(s02Form.contacts || []), { name: '', email: '' }] })}
+                                onClick={() => setS02Form({ ...s02Form, contacts: [...(s02Form.contacts || []), { name: '', phone: '', email: '' }] })}
                               >
                                 + İlgili kişi ekle
                               </button>

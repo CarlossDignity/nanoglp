@@ -95,6 +95,11 @@ _CONFLICT_FIELDS: Tuple[Tuple[str, str], ...] = (
 )
 
 
+_AUTHORITATIVE_BATCH_CATEGORIES = {"TIIS_FORM", "COA_CERTIFICATE"}
+_SDS_FILENAME_HINTS = ("sds", "msds", "gbf", "safety data", "guvenlik bilgi")
+_NAME_COMPAT_FIELDS = {"test_item_name", "sponsor_name", "billing_company"}
+
+
 def _norm_conflict_value(val: Any) -> str:
     if val is None:
         return ""
@@ -102,12 +107,47 @@ def _norm_conflict_value(val: Any) -> str:
     return text
 
 
+def _is_sds_or_non_batch_doc(doc: Any, data: Dict[str, Any]) -> bool:
+    cat = (data.get("doc_category") or getattr(doc, "doc_category", None) or "").strip().upper()
+    if cat not in _AUTHORITATIVE_BATCH_CATEGORIES:
+        return True
+    fname = tcm.fold_tr(getattr(doc, "original_filename", None) or getattr(doc, "filename", None) or "")
+    if any(hint in fname for hint in _SDS_FILENAME_HINTS):
+        return True
+    return False
+
+
+def _norm_name_for_compat(val: str) -> str:
+    folded = tcm.fold_tr(val)
+    cleaned = "".join(ch if (ch.isalnum() or ch in "% ") else " " for ch in folded)
+    return " ".join(cleaned.split()).strip()
+
+
+def _are_compatible_names(a: str, b: str) -> bool:
+    na = _norm_name_for_compat(a)
+    nb = _norm_name_for_compat(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    short, long_s = (na, nb) if len(na) <= len(nb) else (nb, na)
+    # Short brand/product name that is a prefix/containment of the full descriptive title
+    if len(short) >= 8 and (long_s.startswith(short + " ") or f" {short} " in f" {long_s} "):
+        return True
+    return False
+
+
 def detect_document_conflicts(
     db: Session,
     sample: SampleRecord,
     dossier_docs: Optional[List[Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """Detect conflicting OCR-extracted field values across uploaded documents of the same study."""
+    """Detect real conflicting OCR-extracted field values across authoritative batch documents (TIIS <-> CoA).
+
+    Excludes SDS/MSDS, quotation/approval, and generic reference sheets (whose preparation/revision
+    dates are not sample batch production/expiry dates), and treats short/long compatible product
+    or sponsor titles as matching rather than contradictory.
+    """
     docs = dossier_docs
     if docs is None:
         if sample.study_code:
@@ -121,12 +161,14 @@ def detect_document_conflicts(
             docs = []
     conflicts: List[Dict[str, Any]] = []
     for field_key, field_label in _CONFLICT_FIELDS:
-        seen_by_norm: Dict[str, Dict[str, Any]] = {}
+        entries: List[Tuple[str, Dict[str, Any]]] = []
         for doc in docs:
             if getattr(doc, "status", None) == "FAILED":
                 continue
             data = getattr(doc, "extracted_data", None)
             if not isinstance(data, dict):
+                continue
+            if _is_sds_or_non_batch_doc(doc, data):
                 continue
             raw_val = data.get(field_key)
             cleaned = _norm_conflict_value(raw_val)
@@ -135,17 +177,29 @@ def detect_document_conflicts(
             norm = tcm.fold_tr(cleaned)
             source_pages = data.get("source_pages") if isinstance(data.get("source_pages"), dict) else {}
             page_no = source_pages.get(field_key) or data.get("source_page")
-            if norm not in seen_by_norm:
-                seen_by_norm[norm] = {
-                    "value": cleaned,
-                    "source_doc": getattr(doc, "original_filename", None) or getattr(doc, "filename", None) or f"Belge #{getattr(doc, 'id', '')}",
-                    "doc_category": data.get("doc_category") or getattr(doc, "doc_category", None),
-                    "source_page": page_no,
-                }
-        if len(seen_by_norm) > 1:
+            item = {
+                "value": cleaned,
+                "source_doc": getattr(doc, "original_filename", None) or getattr(doc, "filename", None) or f"Belge #{getattr(doc, 'id', '')}",
+                "doc_category": data.get("doc_category") or getattr(doc, "doc_category", None),
+                "source_page": page_no,
+            }
+            matched_existing = False
+            for idx, (existing_norm, existing_item) in enumerate(entries):
+                if norm == existing_norm:
+                    matched_existing = True
+                    break
+                if field_key in _NAME_COMPAT_FIELDS and _are_compatible_names(cleaned, existing_item["value"]):
+                    # Keep the more descriptive (longer) label as representative
+                    if len(cleaned) > len(existing_item["value"]):
+                        entries[idx] = (norm, item)
+                    matched_existing = True
+                    break
+            if not matched_existing:
+                entries.append((norm, item))
+        if len(entries) > 1:
             conflicts.append({
                 "field": field_key,
                 "label": field_label,
-                "values": list(seen_by_norm.values()),
+                "values": [item for _, item in entries],
             })
     return conflicts

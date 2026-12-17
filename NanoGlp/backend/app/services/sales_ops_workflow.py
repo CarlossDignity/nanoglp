@@ -128,6 +128,7 @@ class StepActionPayload(BaseModel):
     # Step 01
     glp_type: Optional[str] = Field(default=None, max_length=20)
     sponsor_name: Optional[str] = Field(default=None, max_length=255)
+    sponsor_address: Optional[str] = Field(default=None, max_length=1000)
     billing_company: Optional[str] = Field(default=None, max_length=255)
     requested_analysis: Optional[str] = Field(default=None, max_length=500)
     test_item_name: Optional[str] = Field(default=None, max_length=255)
@@ -469,7 +470,7 @@ def _public_files(files: Dict[str, Any]) -> Dict[str, Any]:
 def _step_02_ocr_docs(dossier_docs: List[Document]) -> List[Dict[str, Any]]:
     rows = []
     for d in dossier_docs:
-        if d.extraction_method == "STORED_NO_OCR":
+        if d.extraction_method == "STORED_NO_OCR" or d.doc_category in ("PRICE_OFFER", "QUOTE_PDF", "CUSTOMER_APPROVAL"):
             continue
         rows.append({
             "id": d.id,
@@ -654,6 +655,7 @@ def public_state(
             "official_study_code": sample.official_study_code,
             "glp_type": sample.glp_type or "GLP",
             "sponsor_name": sample.sponsor_name,
+            "sponsor_address": sample.sponsor_address,
             "billing_company": sample.billing_company,
             "requested_analysis": sample.requested_analysis,
             "test_item_name": sample.test_item_name,
@@ -837,7 +839,7 @@ def execute_step(
         _assert_role(flags, "sales", "Satış Sorumlusu")
         s01 = steps["01"]
         s01_synced: set[str] = set()
-        for f_name in ("glp_type", "sponsor_name", "billing_company", "requested_analysis", "test_item_name", "quote_no", "sales_manager"):
+        for f_name in ("glp_type", "sponsor_name", "sponsor_address", "billing_company", "requested_analysis", "test_item_name", "quote_no", "sales_manager"):
             val = getattr(payload, f_name)
             if val is not None:
                 clean = val.strip().upper() if f_name == "glp_type" else val.strip()
@@ -851,11 +853,19 @@ def execute_step(
         if payload.quote_date is not None:
             s01["quote_date"] = payload.quote_date.isoformat()
         if payload.contacts is not None:
-            cleaned_contacts = [
-                {"name": str(c.get("name") or "").strip(), "email": str(c.get("email") or "").strip()}
-                for c in payload.contacts
-                if isinstance(c, dict) and (str(c.get("name") or "").strip() or str(c.get("email") or "").strip())
-            ]
+            cleaned_contacts = []
+            for c in payload.contacts:
+                if not isinstance(c, dict):
+                    continue
+                nm = str(c.get("name") or "").strip()
+                em = str(c.get("email") or "").strip()
+                ph = str(c.get("phone") or "").strip()
+                if not (nm or em or ph):
+                    continue
+                ent = {"name": nm, "email": em}
+                if ph:
+                    ent["phone"] = ph
+                cleaned_contacts.append(ent)
             s01["contacts"] = cleaned_contacts
             sample.contacts = cleaned_contacts
             s01_synced.add("contacts")
@@ -877,7 +887,7 @@ def execute_step(
         _assert_role(flags, "sales", "Satış Sorumlusu")
         s02 = steps["02"]
         s02_synced: set[str] = set()
-        for f_name in ("sponsor_name", "billing_company", "requested_analysis", "test_item_name"):
+        for f_name in ("sponsor_name", "sponsor_address", "billing_company", "requested_analysis", "test_item_name"):
             val = getattr(payload, f_name)
             if val is not None:
                 clean = val.strip()
@@ -887,11 +897,19 @@ def execute_step(
         if payload.requested_analysis is not None and not sample.confirmed_test and ss.find_study(db, sample.study_code) is None:
             sample.template_code = ss.infer_template_code(sample.requested_analysis)
         if payload.contacts is not None:
-            cleaned_contacts = [
-                {"name": str(c.get("name") or "").strip(), "email": str(c.get("email") or "").strip()}
-                for c in payload.contacts
-                if isinstance(c, dict) and (str(c.get("name") or "").strip() or str(c.get("email") or "").strip())
-            ]
+            cleaned_contacts = []
+            for c in payload.contacts:
+                if not isinstance(c, dict):
+                    continue
+                nm = str(c.get("name") or "").strip()
+                em = str(c.get("email") or "").strip()
+                ph = str(c.get("phone") or "").strip()
+                if not (nm or em or ph):
+                    continue
+                ent = {"name": nm, "email": em}
+                if ph:
+                    ent["phone"] = ph
+                cleaned_contacts.append(ent)
             s02["contacts"] = cleaned_contacts
             sample.contacts = cleaned_contacts
             s02_synced.add("contacts")

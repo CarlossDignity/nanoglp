@@ -73,6 +73,12 @@ def require_samples_access(current_user: User = Depends(get_current_user)) -> Us
 class ContactIn(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
+    phone: Optional[str] = None
+
+
+class QuoteAnalysisIn(BaseModel):
+    analysis: str = Field(min_length=1, max_length=255)
+    method: Optional[str] = Field(default=None, max_length=120)
 
 
 class SampleIn(BaseModel):
@@ -83,7 +89,9 @@ class SampleIn(BaseModel):
     test_item_name: Optional[str] = None
     billing_company: Optional[str] = None
     sponsor_name: Optional[str] = None
+    sponsor_address: Optional[str] = None
     contacts: Optional[List[ContactIn]] = None
+    quote_analyses: Optional[List[QuoteAnalysisIn]] = None
     quote_no: Optional[str] = None
     quote_date: Optional[date] = None
     sales_manager: Optional[str] = None
@@ -597,6 +605,20 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
         raise HTTPException(status_code=403, detail="Yeni numune kaydı oluşturma yetkiniz yok.")
     data = _payload_dict(payload)
     data.pop("study_code", None)
+    raw_quote_analyses = data.pop("quote_analyses", None)
+    clean_quote_analyses = [
+        {
+            "analysis": str(item.get("analysis") or "").strip(),
+            "method": str(item.get("method") or "").strip(),
+        }
+        for item in (raw_quote_analyses or [])
+        if isinstance(item, dict) and str(item.get("analysis") or "").strip()
+    ]
+    if clean_quote_analyses and not data.get("requested_analysis"):
+        data["requested_analysis"] = "; ".join(
+            f"{a['analysis']} · {a['method']}" if a["method"] else a["analysis"]
+            for a in clean_quote_analyses
+        )[:255]
     draft_token = (payload.draft_token or "").strip() or None
     if draft_token:
         if not perms["can_upload_documents"]:
@@ -634,11 +656,37 @@ def create_sample(payload: SampleIn, db: Session = Depends(get_db), current_user
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Talep kaydı aynı anda açıldı. İşlemi yeniden deneyin.") from exc
+
+    auto_created_children: List[SampleRecord] = []
+    if len(clean_quote_analyses) >= 2:
+        quote_test_rows = []
+        for qa in clean_quote_analyses:
+            label = f"{qa['analysis']} · {qa['method']}" if qa["method"] else qa["analysis"]
+            enriched = tcm.enrich_requested_test(
+                {
+                    "name": qa["analysis"],
+                    "standard": qa["method"] or None,
+                    "raw_label": label,
+                    "mark_status": "CHECKED",
+                    "source_page": 1,
+                }
+            )
+            if enriched:
+                # Preserve exact editable label entered by user / read from quote
+                enriched["display_label"] = label
+                enriched["raw_label"] = label
+                quote_test_rows.append(enriched)
+        if len(quote_test_rows) >= 2:
+            auto_created_children = requested_tests.confirm_requested_tests(db, sample, quote_test_rows, current_user.id)
+
     initial_vals = {"request_code": code, "glp_type": sample.glp_type, "stored_status": sample.stored_status}
     for f_name in ss.SALES_FIELDS + ss.TRM_FIELDS + ss.PLANNING_FIELDS:
         val = getattr(sample, f_name, None)
         if val not in (None, "", []):
             initial_vals[f_name] = _audit_json_safe(val)
+    if auto_created_children:
+        initial_vals["created_sample_ids"] = [ch.id for ch in auto_created_children]
+        initial_vals["quote_analyses"] = clean_quote_analyses
     record_audit_event(
         db,
         user=current_user,
@@ -1229,6 +1277,20 @@ def update_sample(
         raise HTTPException(status_code=403, detail="Numune kaydı düzenleme yetkiniz bulunmamaktadır.")
     data = _payload_dict(payload)
     data.pop("study_code", None)
+    raw_quote_analyses = data.pop("quote_analyses", None)
+    clean_quote_analyses = [
+        {
+            "analysis": str(item.get("analysis") or "").strip(),
+            "method": str(item.get("method") or "").strip(),
+        }
+        for item in (raw_quote_analyses or [])
+        if isinstance(item, dict) and str(item.get("analysis") or "").strip()
+    ]
+    if clean_quote_analyses and not data.get("requested_analysis"):
+        data["requested_analysis"] = "; ".join(
+            f"{a['analysis']} · {a['method']}" if a["method"] else a["analysis"]
+            for a in clean_quote_analyses
+        )[:255]
     draft_entry_date = data.pop("draft_report_entry_date", None)
     draft_entry_type = data.pop("draft_report_entry_type", None)
     sales_confirmation = data.pop("sales_delivery_confirmation", None)
@@ -1469,42 +1531,79 @@ def bulk_delete_samples(
             unique_ids.append(sid)
 
     deleted_ids: List[int] = []
+    deleted_child_ids: List[int] = []
     deleted_codes: List[str] = []
     deleted_meta: List[Dict[str, Any]] = []
     deleted_studies_count = 0
     skipped: List[Dict[str, Any]] = []
+    already_deleted: set[int] = set()
 
     for sid in unique_ids:
+        if sid in already_deleted:
+            continue
         sample = db.query(SampleRecord).filter(SampleRecord.id == sid).first()
         if not sample:
             skipped.append({"id": sid, "study_code": None, "reason": "Kayıt bulunamadı."})
             continue
-        if sample.parent_sample_id or requested_tests.children_for(db, sample):
-            skipped.append({
-                "id": sid,
-                "study_code": sample.study_code,
-                "reason": "Birden fazla test içeren kayıtlar toplu silinemez.",
-            })
-            continue
         code = sample.official_study_code or sample.study_code
-        req_c = sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None)
+        parent_ref = db.get(SampleRecord, sample.parent_sample_id) if sample.parent_sample_id else None
+        req_c = (
+            (parent_ref.intake_request_code or parent_ref.study_code)
+            if parent_ref is not None
+            else (sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None))
+        )
+
+        # Cascade child tests when deleting a multi-test parent request
+        children = requested_tests.children_for(db, sample) if not sample.parent_sample_id else []
+        this_child_ids: List[int] = []
+        this_child_codes: List[str] = []
+        for child in children:
+            c_code = child.official_study_code or child.study_code
+            c_snap = {
+                "study_code": c_code,
+                "request_code": req_c,
+                "parent_sample_id": sample.id,
+                "requested_analysis": child.requested_analysis,
+                "sponsor_name": child.sponsor_name,
+                "test_item_name": child.test_item_name,
+                "sales_manager": child.sales_manager,
+                "stored_status": child.stored_status,
+            }
+            c_del_study = _delete_sample_record(db, child, payload.cascade_study)
+            if c_del_study:
+                deleted_studies_count += 1
+            c_snap["deleted_linked_study"] = c_del_study
+            this_child_ids.append(child.id)
+            this_child_codes.append(c_code)
+            deleted_child_ids.append(child.id)
+            already_deleted.add(child.id)
+            deleted_meta.append({"id": child.id, "study_code": c_code, "request_code": req_c, "snap": c_snap, "is_child": True})
+
         snap = {
             "study_code": code,
             "request_code": req_c,
+            "parent_sample_id": sample.parent_sample_id,
+            "requested_analysis": sample.requested_analysis,
             "sponsor_name": sample.sponsor_name,
             "test_item_name": sample.test_item_name,
             "sales_manager": sample.sales_manager,
             "stored_status": sample.stored_status,
         }
+        if this_child_ids:
+            snap["deleted_children_count"] = len(this_child_ids)
+            snap["deleted_child_ids"] = this_child_ids
+            snap["deleted_child_codes"] = this_child_codes
         del_study = _delete_sample_record(db, sample, payload.cascade_study)
         if del_study:
             deleted_studies_count += 1
         snap["deleted_linked_study"] = del_study
         deleted_ids.append(sid)
+        already_deleted.add(sid)
         deleted_codes.append(code)
-        deleted_meta.append({"id": sid, "study_code": code, "request_code": req_c, "snap": snap})
+        deleted_meta.append({"id": sid, "study_code": code, "request_code": req_c, "snap": snap, "is_child": bool(sample.parent_sample_id)})
 
     if deleted_ids:
+        all_suppressed_ids = deleted_ids + deleted_child_ids
         for item in deleted_meta:
             record_audit_event(
                 db,
@@ -1518,17 +1617,19 @@ def bulk_delete_samples(
                 module="SAMPLES",
                 old_values={
                     **item["snap"],
-                    "deleted_ids": deleted_ids,
+                    "deleted_ids": all_suppressed_ids,
                     "deleted_codes": deleted_codes,
                     "deleted_studies_count": deleted_studies_count,
                     "skipped_count": len(skipped),
                 },
-                reason=f"{current_user.full_name} ({current_user.username}): '{item['study_code']}' kaydı toplu silme ile silindi ({len(deleted_ids)} kayıt).",
+                reason=f"{current_user.full_name} ({current_user.username}): '{item['study_code']}' kaydı toplu silme ile silindi ({len(deleted_ids)} kayıt, {len(deleted_child_ids)} alt çalışma).",
             )
         db.commit()
     return {
         "status": "success",
         "deleted_ids": deleted_ids,
+        "deleted_child_ids": deleted_child_ids,
+        "deleted_children_count": len(deleted_child_ids),
         "deleted_codes": deleted_codes,
         "deleted_count": len(deleted_ids),
         "deleted_studies_count": deleted_studies_count,
@@ -1536,7 +1637,7 @@ def bulk_delete_samples(
     }
 
 
-@router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil (SYSADMIN)")
+@router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil (SYSADMIN — Ana Talep + Alt Testler veya Tekil Alt Test)")
 def delete_sample(
     sample_id: int,
     cascade_study: bool = Query(True, description="True ise bağlı GLP çalışmasını, planını, ham verilerini ve belgelerini de siler"),
@@ -1551,19 +1652,79 @@ def delete_sample(
         )
     sample = _get_or_404(db, sample_id)
     code = sample.official_study_code or sample.study_code
-    req_c = sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None)
-    if sample.parent_sample_id or requested_tests.children_for(db, sample):
-        raise HTTPException(409, "Birden fazla test içeren kayıtlar Numune Takip üzerinden silinemez.")
+    parent_ref = db.get(SampleRecord, sample.parent_sample_id) if sample.parent_sample_id else None
+    req_c = (
+        (parent_ref.intake_request_code or parent_ref.study_code)
+        if parent_ref is not None
+        else (sample.intake_request_code or (sample.study_code if (sample.study_code or "").upper().startswith("TLP") else None))
+    )
+
+    children = requested_tests.children_for(db, sample) if not sample.parent_sample_id else []
+    deleted_child_ids: List[int] = []
+    deleted_child_codes: List[str] = []
+    deleted_studies_count = 0
+
+    for child in children:
+        c_code = child.official_study_code or child.study_code
+        c_snap = {
+            "study_code": c_code,
+            "request_code": req_c,
+            "parent_sample_id": sample.id,
+            "requested_analysis": child.requested_analysis,
+            "sponsor_name": child.sponsor_name,
+            "test_item_name": child.test_item_name,
+            "sales_manager": child.sales_manager,
+            "stored_status": child.stored_status,
+        }
+        c_del_study = _delete_sample_record(db, child, cascade_study)
+        if c_del_study:
+            deleted_studies_count += 1
+        c_snap["deleted_linked_study"] = c_del_study
+        deleted_child_ids.append(child.id)
+        deleted_child_codes.append(c_code)
+        record_audit_event(
+            db,
+            user=current_user,
+            entity_name="SampleRecord",
+            entity_id=child.id,
+            action="DELETE_SAMPLE",
+            study_code=c_code,
+            request_code=req_c,
+            category="DELETE",
+            module="SAMPLES",
+            old_values={**c_snap, "deleted_ids": [sample.id, *deleted_child_ids]},
+            reason=f"{current_user.full_name} ({current_user.username}): '{req_c}' ana talebiyle birlikte '{child.requested_analysis or c_code}' alt çalışması silindi.",
+        )
+
     snap = {
         "study_code": code,
         "request_code": req_c,
+        "parent_sample_id": sample.parent_sample_id,
+        "requested_analysis": sample.requested_analysis,
         "sponsor_name": sample.sponsor_name,
         "test_item_name": sample.test_item_name,
         "sales_manager": sample.sales_manager,
         "stored_status": sample.stored_status,
     }
+    if deleted_child_ids:
+        snap["deleted_children_count"] = len(deleted_child_ids)
+        snap["deleted_child_ids"] = deleted_child_ids
+        snap["deleted_child_codes"] = deleted_child_codes
+        snap["deleted_ids"] = [sample.id, *deleted_child_ids]
+
     deleted_study = _delete_sample_record(db, sample, cascade_study)
+    if deleted_study:
+        deleted_studies_count += 1
     snap["deleted_linked_study"] = deleted_study
+    snap["deleted_studies_count"] = deleted_studies_count
+
+    if sample.parent_sample_id:
+        reason = f"{current_user.full_name} ({current_user.username}): '{req_c}' talebine bağlı '{sample.requested_analysis or code}' alt çalışması silindi."
+    elif deleted_child_ids:
+        reason = f"{current_user.full_name} ({current_user.username}): '{code}' talebi ve bağlı {len(deleted_child_ids)} alt çalışma silindi."
+    else:
+        reason = f"{current_user.full_name} ({current_user.username}): '{code}' numune kaydı silindi."
+
     record_audit_event(
         db,
         user=current_user,
@@ -1575,10 +1736,18 @@ def delete_sample(
         category="DELETE",
         module="SAMPLES",
         old_values=snap,
-        reason=f"{current_user.full_name} ({current_user.username}): '{code}' numune kaydı silindi.",
+        reason=reason,
     )
     db.commit()
-    return {"status": "success", "deleted_id": sample_id, "deleted_linked_study": deleted_study}
+    return {
+        "status": "success",
+        "deleted_id": sample_id,
+        "parent_sample_id": sample.parent_sample_id,
+        "deleted_linked_study": deleted_study,
+        "deleted_children_count": len(deleted_child_ids),
+        "deleted_child_ids": deleted_child_ids,
+        "deleted_studies_count": deleted_studies_count,
+    }
 
 
 @router.post("/{sample_id}/plan", summary="Numuneden Otomatik Taslak Takvim Oluştur / Yeniden Planla")

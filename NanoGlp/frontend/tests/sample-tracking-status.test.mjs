@@ -598,29 +598,27 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
     assert.ok(quoteInput, 'Expected separate quote_pdf file input inside Yeni Kayıt drawer');
     assert.ok(approvalInput, 'Expected separate customer_approval file input inside Yeni Kayıt drawer');
 
-    // Selecting quote PDF stages with runOcr: false & docRole: 'quote_pdf'
+    // Selecting quote PDF runs quotation OCR (runOcr: true & docRole: 'quote_pdf')
     await act(async () => {
       await quoteInput.props.onChange({ target: { files: [{ name: 'Teklif_2026.pdf' }], value: '' } });
     });
     assert.equal(draftUploads.length, 1);
-    assert.deepEqual(draftUploads[0][2], { runOcr: false, docRole: 'quote_pdf' });
+    assert.deepEqual(draftUploads[0][2], { runOcr: true, docRole: 'quote_pdf' });
 
-    // Selecting customer approval stages separately with runOcr: false & docRole: 'customer_approval'
+    // Selecting customer approval stages separately without OCR (runOcr: false & docRole: 'customer_approval')
     await act(async () => {
       await approvalInput.props.onChange({ target: { files: [{ name: 'Onay_Mail.png' }], value: '' } });
     });
     assert.equal(draftUploads.length, 2);
     assert.deepEqual(draftUploads[1][2], { runOcr: false, docRole: 'customer_approval' });
 
-    // User fills quote-stage fields only (TIIS fields moved to Step 02 post-OCR)
+    // User fills quote-stage fields (TIIS-only fields like Test Item Name & Billing Company stay in Step 02)
     const labelInput = (labelText) => {
       const label = view.root.findAllByType('label').find((l) => text(l).includes(labelText) && l.findAllByType('input').length > 0);
       assert.ok(label, `Expected label with input containing ${labelText}`);
       return label.findByType('input');
     };
-    assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Talep edilen analiz')), false);
     assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Test maddesinin adı')), false);
-    assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Sponsor')), false);
     assert.equal(view.root.findAllByType('label').some((l) => text(l).includes('Fatura edilecek firma')), false);
     await act(async () => labelInput('Teklif no').props.onChange({ target: { value: 'T26-9910' } }));
     await act(async () => labelInput('Teklif tarihi').props.onChange({ target: { value: '2026-12-10' } }));

@@ -596,10 +596,11 @@ def _mark_explicit(session: Session, row: AuditLog) -> None:
     if ent_low == "samplerecord":
         explicit.add(("sampleshipment", row.entity_id))
         if isinstance(row.old_values, dict):
-            for sid in row.old_values.get("deleted_ids") or []:
-                if isinstance(sid, int):
-                    explicit.add(("samplerecord", sid))
-                    explicit.add(("sampleshipment", sid))
+            for list_key in ("deleted_ids", "deleted_child_ids"):
+                for sid in row.old_values.get(list_key) or []:
+                    if isinstance(sid, int):
+                        explicit.add(("samplerecord", sid))
+                        explicit.add(("sampleshipment", sid))
         if isinstance(row.new_values, dict):
             for sid in row.new_values.get("created_sample_ids") or []:
                 if isinstance(sid, int):

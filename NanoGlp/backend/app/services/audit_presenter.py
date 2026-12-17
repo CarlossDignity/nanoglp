@@ -146,6 +146,7 @@ FIELD_LABELS: Dict[str, str] = {
     "sales_manager": "Satış Sorumlusu",
     "study_note": "Çalışma Notu",
     "sponsor_name": "Sponsor Adı",
+    "sponsor_address": "Sponsor / Müşteri Adresi",
     "billing_company": "Fatura Edilecek Firma",
     "test_item_name": "Test Maddesi Adı",
     "test_item_code": "Numune Kodu (TI)",
