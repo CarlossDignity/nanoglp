@@ -16,9 +16,15 @@ import {
   KeyRound,
   SlidersHorizontal,
   Bell,
+  FolderTree,
 } from 'lucide-react';
 import NotificationSettingsPanel from '../components/NotificationSettingsPanel';
+import AuthTreeSidebar from '../components/AuthTreeSidebar';
+import AuthNodeEditor from '../components/AuthNodeEditor';
+import AuthUserOverrideEditor from '../components/AuthUserOverrideEditor';
+import { flattenTreeNodes } from '../utils/authTreeHelpers';
 import { translateText } from '../i18n/translations';
+import * as apiModule from '../services/api';
 import {
   getUsers,
   createUser,
@@ -56,6 +62,7 @@ const DEFAULT_ROLE_OPTIONS = [
   { role_code: 'QA', role_label: 'Kalite Güvence (QA)' },
   { role_code: 'TECHNICIAN', role_label: 'Teknisyen' },
   { role_code: 'ANALYST', role_label: 'Analist' },
+  { role_code: 'SALES_MANAGER', role_label: 'Satış Müdürü' },
   { role_code: 'SALES', role_label: 'Satış Sorumlusu' },
   { role_code: 'SALES_SUPPORT', role_label: 'Satış Destek Personeli' },
   { role_code: 'GLPTOTLP', role_label: 'GLP / TLP Kod Yetkisi (GLPtoTLP)' },
@@ -130,6 +137,8 @@ function createDefaultNewRoleScreenMap() {
 const EMPTY_ROLE_FORM = {
   role_code: '',
   role_label: '',
+  node_type: 'GROUP',
+  parent_role_code: '',
   screen_permissions: createDefaultNewRoleScreenMap(),
 };
 
@@ -139,8 +148,14 @@ const ROLE_CODE_REGEX = /^[A-Z0-9_]{2,40}$/;
 export default function UserManagement({ onChanged }) {
   const { user: currentUser, isSysAdmin, refreshUser } = useAuth();
   const [activeTab, setActiveTab] = useState('users');
+  const [treeInitialized, setTreeInitialized] = useState(false);
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
+  const [authTree, setAuthTree] = useState([]);
+  const [permissionCatalog, setPermissionCatalog] = useState({ screens: [], categories: [] });
+  const [canEditTree, setCanEditTree] = useState(false);
+  const [treeSelection, setTreeSelection] = useState(null);
+  const [savingTree, setSavingTree] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -163,13 +178,33 @@ export default function UserManagement({ onChanged }) {
     setLoading(true);
     setError(null);
     try {
-      const [usersRes, rolesRes] = await Promise.all([
+      const fetchTree = typeof apiModule.getAuthTree === 'function'
+        ? apiModule.getAuthTree().catch(() => null)
+        : Promise.resolve(null);
+      const [usersRes, rolesRes, treeRes] = await Promise.all([
         getUsers(),
         getRoles().catch(() => ({ data: [] })),
+        fetchTree,
       ]);
-      setUsers(usersRes.data || []);
+      const loadedUsers = treeRes?.data?.users || usersRes.data || [];
+      setUsers(loadedUsers);
       const roleList = rolesRes.data?.length ? rolesRes.data : DEFAULT_ROLE_OPTIONS;
       setRoles(roleList);
+      if (treeRes?.data?.tree) {
+        setAuthTree(treeRes.data.tree);
+        setPermissionCatalog(treeRes.data.catalog || { screens: [], categories: [] });
+        setCanEditTree(Boolean(treeRes.data.can_edit_tree));
+        setTreeSelection((prev) => {
+          if (prev) return prev;
+          const firstRoot = treeRes.data.tree[0];
+          const firstChild = firstRoot?.children?.[0] || firstRoot;
+          return firstChild ? { type: 'node', roleCode: firstChild.role_code } : null;
+        });
+        setTreeInitialized((wasInit) => {
+          if (!wasInit) setActiveTab('tree');
+          return true;
+        });
+      }
       const drafts = {};
       roleList.forEach((r) => {
         drafts[r.role_code] = {
@@ -414,6 +449,8 @@ export default function UserManagement({ onChanged }) {
       await createRole({
         role_code: code,
         role_label: label,
+        node_type: newRoleForm.node_type || 'GROUP',
+        parent_role_code: newRoleForm.parent_role_code || null,
         screen_permissions: sp,
         allowed_menus: allowedMenus,
         is_read_only: allowedMenus.length > 0 && writeMenus.length === 0,
@@ -422,10 +459,13 @@ export default function UserManagement({ onChanged }) {
       setNewRoleForm({
         role_code: '',
         role_label: '',
+        node_type: 'GROUP',
+        parent_role_code: '',
         screen_permissions: createDefaultNewRoleScreenMap(),
       });
       await load();
-      setNotice(`Yeni '${label}' (${code}) rolü oluşturuldu.`);
+      setTreeSelection({ type: 'node', roleCode: code });
+      setNotice(`Yeni '${label}' (${code}) düğümü oluşturuldu.`);
     } catch (err) {
       setRoleFormError(extractError(err, 'Yeni rol oluşturulamadı.'));
     } finally {
@@ -447,6 +487,66 @@ export default function UserManagement({ onChanged }) {
     }
   };
 
+  const handleSaveTreeNode = async (roleCode, payload) => {
+    setSavingTree(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await updateRole(roleCode, payload);
+      await load();
+      if (currentUser && getUserRoles(currentUser).includes(roleCode)) {
+        await refreshUser?.();
+      }
+      onChanged?.();
+      setNotice(`'${payload.role_label || roleCode}' yetkileri güncellendi.`);
+    } catch (err) {
+      setError(extractError(err, 'Grup yetkileri güncellenemedi.'));
+    } finally {
+      setSavingTree(false);
+    }
+  };
+
+  const handleSaveTreeUserOverrides = async (userId, payload) => {
+    setSavingTree(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await updateUser(userId, payload);
+      await load();
+      if (currentUser && currentUser.id === userId) {
+        await refreshUser?.();
+      }
+      onChanged?.();
+      setNotice('Kişi grupları ve özel yetki ayarları kaydedildi.');
+    } catch (err) {
+      setError(extractError(err, 'Kişi yetkileri kaydedilemedi.'));
+    } finally {
+      setSavingTree(false);
+    }
+  };
+
+  const handleToggleMemberInGroup = async (userId, roleCode, add) => {
+    const target = users.find((u) => u.id === userId);
+    if (!target) return;
+    const prevRoles = getUserRoles(target);
+    const nextRoles = add
+      ? Array.from(new Set([...prevRoles, roleCode]))
+      : prevRoles.filter((r) => r !== roleCode);
+    if (!nextRoles.length) {
+      setError('Bir kullanıcının en az bir grubu bulunmalıdır.');
+      return;
+    }
+    await handleSaveTreeUserOverrides(userId, { roles: nextRoles });
+  };
+
+  const flatTreeNodes = flattenTreeNodes(authTree);
+  const selectedTreeNode = treeSelection?.type === 'node'
+    ? flatTreeNodes.find((n) => n.role_code === treeSelection.roleCode) || null
+    : null;
+  const selectedTreeUser = treeSelection?.type === 'user'
+    ? users.find((u) => u.id === treeSelection.userId) || null
+    : null;
+
   const roleOptions = roles.length ? roles : DEFAULT_ROLE_OPTIONS;
   const assignableRoles = [
     ...roleOptions,
@@ -465,18 +565,33 @@ export default function UserManagement({ onChanged }) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-slate-900">Kullanıcı ve Rol Yetkileri Yönetimi</h2>
+          <h2 className="text-xl font-semibold text-slate-900">Yetki Ağacı ve Kullanıcı Yönetimi</h2>
           <p className="text-sm text-slate-500">
-            Ekran bazlı 3 seviyeli yetki matrisi: her ekran için <strong>Gizli (Görmesin)</strong>,{' '}
-            <strong>Salt Okunur (Sadece Görsün)</strong> veya <strong>Tam Yetki (Düzenlesin)</strong> tanımlayın.
+            Departman ve grup bazlı yetkileri ağaç üzerinde yönetin; aynı gruptaki kişilere tek tıkla <strong>Özel Aç</strong> veya <strong>Özel Kapat</strong> tanımlayın.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {isSysAdmin && (
             <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1 shadow-xs">
+              {authTree.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="tab-auth-tree"
+                  onClick={() => setActiveTab('tree')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    activeTab === 'tree'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <FolderTree className="w-3.5 h-3.5" />
+                  <span>Yetki Ağacı</span>
+                </button>
+              )}
               <button
                 type="button"
+                data-testid="tab-users-list"
                 onClick={() => setActiveTab('users')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
                   activeTab === 'users'
@@ -485,7 +600,7 @@ export default function UserManagement({ onChanged }) {
                 }`}
               >
                 <UserCog className="w-3.5 h-3.5" />
-                <span>Kullanıcı Hesapları ({users.length})</span>
+                <span>Kullanıcı Listesi ({users.length})</span>
               </button>
               <button
                 type="button"
@@ -497,7 +612,7 @@ export default function UserManagement({ onChanged }) {
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Rol Yönetimi ve Ekran Yetki Matrisi ({roleOptions.length})</span>
+                <span>Ekran Matrisi ({roleOptions.length})</span>
               </button>
               <button
                 type="button"
@@ -510,7 +625,7 @@ export default function UserManagement({ onChanged }) {
                 }`}
               >
                 <Bell className="w-3.5 h-3.5" />
-                <span>Bildirim & E-posta Alıcıları</span>
+                <span>Bildirimler</span>
               </button>
             </div>
           )}
@@ -567,6 +682,62 @@ export default function UserManagement({ onChanged }) {
 
 
       {activeTab === 'notifications' && isSysAdmin && <NotificationSettingsPanel />}
+
+      {activeTab === 'tree' && authTree.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start" data-testid="auth-tree-workspace">
+          <div className="lg:col-span-4">
+            <AuthTreeSidebar
+              tree={authTree}
+              selection={treeSelection}
+              canEditTree={canEditTree}
+              onSelectNode={(roleCode) => setTreeSelection({ type: 'node', roleCode })}
+              onSelectUser={(userId) => setTreeSelection({ type: 'user', userId })}
+              onOpenCreateNode={() => {
+                setRoleFormError(null);
+                setNewRoleForm({
+                  role_code: '',
+                  role_label: '',
+                  node_type: 'GROUP',
+                  parent_role_code: treeSelection?.type === 'node' ? treeSelection.roleCode : '',
+                  screen_permissions: createDefaultNewRoleScreenMap(),
+                });
+                setRoleModalOpen(true);
+              }}
+              onOpenCreateUser={() => openCreateModal()}
+            />
+          </div>
+          <div className="lg:col-span-8">
+            {selectedTreeUser ? (
+              <AuthUserOverrideEditor
+                user={selectedTreeUser}
+                tree={authTree}
+                catalog={permissionCatalog}
+                canEditTree={canEditTree}
+                saving={savingTree}
+                onSaveUserOverrides={handleSaveTreeUserOverrides}
+                onOpenProfileEdit={(u) => openEditModal(u)}
+              />
+            ) : selectedTreeNode ? (
+              <AuthNodeEditor
+                node={selectedTreeNode}
+                tree={authTree}
+                catalog={permissionCatalog}
+                allUsers={users}
+                canEditTree={canEditTree}
+                saving={savingTree}
+                onSaveNode={handleSaveTreeNode}
+                onDeleteNode={handleDeleteCustomRole}
+                onSelectUser={(userId) => setTreeSelection({ type: 'user', userId })}
+                onToggleMemberInGroup={handleToggleMemberInGroup}
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-white p-10 text-center text-sm text-slate-400">
+                Soldaki ağaçtan bir departman, grup veya kişi seçin.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {activeTab === 'users' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
@@ -672,6 +843,18 @@ export default function UserManagement({ onChanged }) {
                           )}
                         </td>
                         <td className="px-5 py-3 text-right whitespace-nowrap">
+                          {authTree.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTreeSelection({ type: 'user', userId: u.id });
+                                setActiveTab('tree');
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-purple-700 hover:bg-purple-50 px-2.5 py-1.5 rounded transition mr-1"
+                            >
+                              <FolderTree className="w-3.5 h-3.5" /> Ağaçta Aç
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}
@@ -1161,6 +1344,37 @@ export default function UserManagement({ onChanged }) {
                 />
               </div>
             </div>
+
+            {authTree.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Düğüm Türü</label>
+                  <select
+                    value={newRoleForm.node_type || 'GROUP'}
+                    onChange={(e) => setNewRoleForm({ ...newRoleForm, node_type: e.target.value })}
+                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-xs bg-white"
+                  >
+                    <option value="GROUP">Grup / Rol</option>
+                    <option value="DEPARTMENT">Departman / Ana Dal</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Bağlı Olacağı Üst Dal</label>
+                  <select
+                    value={newRoleForm.parent_role_code || ''}
+                    onChange={(e) => setNewRoleForm({ ...newRoleForm, parent_role_code: e.target.value })}
+                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-xs bg-white"
+                  >
+                    <option value="">(Kök — Üst Dal Yok)</option>
+                    {flatTreeNodes.map((n) => (
+                      <option key={n.role_code} value={n.role_code}>
+                        {'— '.repeat(n.depth)}{n.role_label} ({n.role_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
 
             <div>
               <div className="flex items-center justify-between mb-2">

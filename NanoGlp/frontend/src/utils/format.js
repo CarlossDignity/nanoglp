@@ -71,6 +71,7 @@ export const conflictTypeLabel = {
 export const ROLE_LABEL = {
   SYSADMIN: 'Sistem Proje Yöneticisi (SYSADMIN)',
   EXECUTIVE: 'Üst Yönetim (GM / GMY)',
+  SALES_MANAGER: 'Satış Müdürü',
   SALES: 'Satış Sorumlusu',
   SALES_SUPPORT: 'Satış Destek Personeli',
   GLP_LAB_MANAGER: 'GLP Laboratuvar Müdürü',
@@ -85,11 +86,19 @@ export const ROLE_LABEL = {
   ANALYST: 'Analist',
   TECHNICIAN: 'Teknisyen',
   ADMIN: 'Sistem Yöneticisi',
+  DEPT_MANAGEMENT: 'Yönetim',
+  DEPT_SALES: 'Satış',
+  DEPT_PLANNING_INTAKE: 'Planlama ve Numune Kabul',
+  DEPT_LAB: 'Laboratuvar',
+  DEPT_REPORTING: 'Raporlama',
+  DEPT_SYSTEM: 'Sistem Yönetimi',
+  DEPT_LEGACY: 'Eski / Geçiş Rolleri',
 };
 
 export const ROLE_SHORT = {
   SYSADMIN: 'SYSADMIN',
   EXECUTIVE: 'GM / GMY',
+  SALES_MANAGER: 'Satış Müdürü',
   SALES: 'Satış',
   SALES_SUPPORT: 'Satış Destek',
   GLP_LAB_MANAGER: 'Lab Müdürü',
