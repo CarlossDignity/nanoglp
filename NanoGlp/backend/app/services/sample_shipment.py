@@ -11,6 +11,7 @@ from app.models.sample import SampleShipment
 from app.models.user import has_role
 from app.utils.security import has_capability
 from app.utils.facility_time import facility_today
+from app.services import permission_redaction as redaction
 
 
 PHOTO_EXTENSIONS = {"jpg", "jpeg", "png"}
@@ -63,7 +64,7 @@ def current_status(data):
 
 def public_state(sample, row, user, sample_permissions):
     data = row.data if row else {}
-    return {
+    return redaction.redact_shipment_payload({
         **{key: value for key, value in data.items() if key != "collection_plan"},
         "attachments": {
             kind: {key: value for key, value in item.items() if key != "stored_name"}
@@ -78,7 +79,7 @@ def public_state(sample, row, user, sample_permissions):
             "lab_arrival_date": sample.lab_arrival_date,
             "payment_status": sample.payment_status,
         },
-    }
+    }, user)
 
 
 def assert_can_change(role, permissions):

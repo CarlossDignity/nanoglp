@@ -1,0 +1,373 @@
+"""Defense-in-depth server-side data redaction driven by visibility.* capabilities."""
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Optional
+
+from fastapi import HTTPException
+
+from app.models.user import User
+from app.utils.security import has_capability
+
+COMMERCIAL_DOC_CATEGORIES = frozenset({
+    "PRICE_OFFER",
+    "QUOTE_PDF",
+    "CUSTOMER_APPROVAL",
+    "SPONSOR_AGREEMENT",
+    "SIGNED_AGREEMENT",
+})
+FINANCIAL_DOC_CATEGORIES = frozenset({
+    "INVOICE",
+    "INVOICE_FILE",
+})
+COMMERCIAL_FILE_KINDS = frozenset({
+    "quote_pdf",
+    "customer_approval",
+    "signed_agreement",
+    "generated_agreement",
+    "sponsor_agreement",
+})
+FINANCIAL_FILE_KINDS = frozenset({
+    "invoice_file",
+})
+
+FINANCIAL_KEYS = frozenset({
+    "payment_status",
+    "payment_amount",
+    "payment_currency",
+    "payment_note",
+    "invoice_no",
+    "final_payment_amount",
+    "invoice_file",
+    "final_payment_hold",
+})
+CONTACT_KEYS = frozenset({
+    "sponsor_address",
+    "sponsor_contact",
+    "customer_authorized",
+    "customer_phone",
+    "customer_email",
+    "billing_company",
+    "contacts",
+    "customer_address",
+    "sponsor_email",
+    "sponsor_phone",
+    "sponsor_representative",
+})
+SALES_NOTE_KEYS = frozenset({
+    "study_note",
+    "sales_note",
+    "supporting_note",
+    "cargo_note",
+})
+
+
+def visibility_flags(user: Optional[User]) -> Dict[str, bool]:
+    return {
+        "financials": has_capability(user, "visibility.financials", require_screen=False),
+        "customer_contact": has_capability(user, "visibility.customer_contact", require_screen=False),
+        "commercial_docs": has_capability(user, "visibility.commercial_docs", require_screen=False),
+        "sales_notes": has_capability(user, "visibility.sales_notes", require_screen=False),
+        "audit_logs": has_capability(user, "visibility.audit_logs", require_screen=False),
+    }
+
+
+def _flags_from(user_or_perms: Any) -> Dict[str, bool]:
+    if isinstance(user_or_perms, dict):
+        vis = user_or_perms.get("visibility")
+        if isinstance(vis, dict):
+            return {
+                "financials": bool(vis.get("financials", True)),
+                "customer_contact": bool(vis.get("customer_contact", True)),
+                "commercial_docs": bool(vis.get("commercial_docs", True)),
+                "sales_notes": bool(vis.get("sales_notes", True)),
+                "audit_logs": bool(vis.get("audit_logs", False)),
+            }
+        return {
+            "financials": True,
+            "customer_contact": True,
+            "commercial_docs": True,
+            "sales_notes": True,
+            "audit_logs": False,
+        }
+    return visibility_flags(user_or_perms)
+
+
+def _strip_keys(obj: Any, keys: frozenset[str]) -> None:
+    if not isinstance(obj, dict):
+        return
+    for k in list(obj.keys()):
+        if k in keys:
+            obj[k] = [] if k == "contacts" else None
+
+
+def _is_doc_blocked(category: Optional[str], flags: Dict[str, bool]) -> bool:
+    cat = str(category or "").strip().upper()
+    if not flags["commercial_docs"] and cat in COMMERCIAL_DOC_CATEGORIES:
+        return True
+    if not flags["financials"] and cat in FINANCIAL_DOC_CATEGORIES:
+        return True
+    return False
+
+
+def assert_file_download_allowed(
+    user: Optional[User],
+    *,
+    kind: Optional[str] = None,
+    category: Optional[str] = None,
+) -> None:
+    flags = visibility_flags(user)
+    k = str(kind or "").strip().lower()
+    cat = str(category or "").strip().upper()
+    if (k in FINANCIAL_FILE_KINDS or cat in FINANCIAL_DOC_CATEGORIES) and not flags["financials"]:
+        raise HTTPException(403, "Ödeme ve fatura belgelerini görüntüleme/indirme yetkiniz kapalıdır.")
+    if (k in COMMERCIAL_FILE_KINDS or cat in COMMERCIAL_DOC_CATEGORIES) and not flags["commercial_docs"]:
+        raise HTTPException(403, "Teklif, onay beyanı ve sözleşme belgelerini görüntüleme/indirme yetkiniz kapalıdır.")
+
+
+def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[str, Any]:
+    flags = _flags_from(user_or_perms)
+    redacted: List[str] = []
+
+    if not flags["financials"]:
+        redacted.append("financials")
+        _strip_keys(payload, FINANCIAL_KEYS)
+        rd = payload.get("report_delivery")
+        if isinstance(rd, dict):
+            rd["payment_status"] = None
+            rd["payment_hold"] = False
+            rd["payment_note"] = None
+            rd["final_payment_hold"] = False
+        so = payload.get("sales_ops_summary")
+        if isinstance(so, dict):
+            so["invoice_reminder_due"] = False
+        af = payload.get("document_autofill")
+        if isinstance(af, dict):
+            _strip_keys(af, FINANCIAL_KEYS)
+
+    if not flags["customer_contact"]:
+        redacted.append("customer_contact")
+        _strip_keys(payload, CONTACT_KEYS)
+        qs = payload.get("quote_summary")
+        if isinstance(qs, dict):
+            _strip_keys(qs, CONTACT_KEYS)
+        af = payload.get("document_autofill")
+        if isinstance(af, dict):
+            _strip_keys(af, CONTACT_KEYS)
+
+    if not flags["commercial_docs"]:
+        redacted.append("commercial_docs")
+        docs = payload.get("documents")
+        if isinstance(docs, list):
+            payload["documents"] = [
+                d for d in docs
+                if not (isinstance(d, dict) and _is_doc_blocked(d.get("doc_category"), flags))
+            ]
+
+    if not flags["sales_notes"]:
+        redacted.append("sales_notes")
+        _strip_keys(payload, SALES_NOTE_KEYS)
+
+    # Recursively redact child test records
+    if isinstance(payload.get("test_records"), list):
+        for child in payload["test_records"]:
+            if isinstance(child, dict):
+                redact_sample_payload(child, user_or_perms)
+
+    # Also redact nested extracted_data on remaining documents if contact/financials hidden
+    if isinstance(payload.get("documents"), list) and (not flags["financials"] or not flags["customer_contact"]):
+        for d in payload["documents"]:
+            if isinstance(d, dict) and isinstance(d.get("extracted_data"), dict):
+                if not flags["financials"]:
+                    _strip_keys(d["extracted_data"], FINANCIAL_KEYS)
+                if not flags["customer_contact"]:
+                    _strip_keys(d["extracted_data"], CONTACT_KEYS)
+
+    payload["redacted_groups"] = redacted
+    return payload
+
+
+def redact_workflow_payload(payload: Dict[str, Any], user: Optional[User]) -> Dict[str, Any]:
+    flags = visibility_flags(user)
+    redacted: List[str] = []
+    snap = payload.get("sample_snapshot")
+    files = payload.get("files")
+    steps = payload.get("steps")
+
+    if not flags["financials"]:
+        redacted.append("financials")
+        if isinstance(snap, dict):
+            _strip_keys(snap, FINANCIAL_KEYS)
+        if isinstance(files, dict):
+            for k in FINANCIAL_FILE_KINDS:
+                if k in files:
+                    files[k] = None
+        if isinstance(steps, list):
+            for st in steps:
+                if not isinstance(st, dict):
+                    continue
+                sdata = st.get("data")
+                if isinstance(sdata, dict):
+                    _strip_keys(sdata, FINANCIAL_KEYS)
+                    if st.get("key") == "10":
+                        sdata["invoice_reminder_due"] = False
+                if st.get("key") == "10":
+                    st["can_act"] = False
+
+    if not flags["customer_contact"]:
+        redacted.append("customer_contact")
+        if isinstance(snap, dict):
+            _strip_keys(snap, CONTACT_KEYS)
+        if isinstance(steps, list):
+            for st in steps:
+                if not isinstance(st, dict):
+                    continue
+                sdata = st.get("data")
+                if isinstance(sdata, dict):
+                    _strip_keys(sdata, CONTACT_KEYS)
+                    fm060_def = sdata.get("fm060_defaults")
+                    if isinstance(fm060_def, dict):
+                        _strip_keys(fm060_def, CONTACT_KEYS)
+
+    if not flags["commercial_docs"]:
+        redacted.append("commercial_docs")
+        if isinstance(files, dict):
+            for k in COMMERCIAL_FILE_KINDS:
+                if k in files:
+                    files[k] = None
+        if isinstance(payload.get("ocr_documents"), list):
+            payload["ocr_documents"] = [
+                d for d in payload["ocr_documents"]
+                if not (isinstance(d, dict) and _is_doc_blocked(d.get("doc_category"), flags))
+            ]
+        if isinstance(steps, list):
+            for st in steps:
+                if isinstance(st, dict) and st.get("key") in ("06", "07"):
+                    st["can_act"] = False
+
+    if not flags["sales_notes"]:
+        redacted.append("sales_notes")
+        if isinstance(snap, dict):
+            _strip_keys(snap, SALES_NOTE_KEYS)
+        if isinstance(steps, list):
+            for st in steps:
+                if isinstance(st, dict) and isinstance(st.get("data"), dict):
+                    _strip_keys(st["data"], SALES_NOTE_KEYS)
+
+    payload["redacted_groups"] = redacted
+    return payload
+
+
+def redact_shipment_payload(payload: Dict[str, Any], user: Optional[User]) -> Dict[str, Any]:
+    flags = visibility_flags(user)
+    if not flags["financials"]:
+        sample_block = payload.get("sample")
+        if isinstance(sample_block, dict):
+            _strip_keys(sample_block, FINANCIAL_KEYS)
+    if not flags["commercial_docs"]:
+        atts = payload.get("attachments")
+        if isinstance(atts, dict):
+            for k in list(atts.keys()):
+                if k in COMMERCIAL_FILE_KINDS:
+                    atts.pop(k, None)
+    return payload
+
+
+def redact_document_out(doc_out: Any, user: Optional[User]) -> Any:
+    """Return None if document itself is hidden by visibility.*, else return redacted copy."""
+    flags = visibility_flags(user)
+    if _is_doc_blocked(getattr(doc_out, "doc_category", None), flags):
+        return None
+    ed = getattr(doc_out, "extracted_data", None)
+    if isinstance(ed, dict) and (not flags["financials"] or not flags["customer_contact"] or not flags["sales_notes"]):
+        ed_copy = copy.deepcopy(ed)
+        if not flags["financials"]:
+            _strip_keys(ed_copy, FINANCIAL_KEYS)
+        if not flags["customer_contact"]:
+            _strip_keys(ed_copy, CONTACT_KEYS)
+        if not flags["sales_notes"]:
+            _strip_keys(ed_copy, SALES_NOTE_KEYS)
+        doc_out.extracted_data = ed_copy
+    return doc_out
+
+
+def redact_study_out(study_out: Any, user: Optional[User]) -> Any:
+    flags = visibility_flags(user)
+    if not flags["customer_contact"]:
+        study_out.sponsor_contact = None
+    return study_out
+
+
+def _sensitive_key_set(flags: Dict[str, bool]) -> frozenset[str]:
+    blocked: set[str] = set()
+    if not flags["financials"]:
+        blocked.update(FINANCIAL_KEYS)
+    if not flags["customer_contact"]:
+        blocked.update(CONTACT_KEYS)
+    if not flags["sales_notes"]:
+        blocked.update(SALES_NOTE_KEYS)
+    return frozenset(blocked)
+
+
+def _is_sensitive_key(key: str, blocked: frozenset[str]) -> bool:
+    low = str(key or "").strip().lower()
+    if low in blocked:
+        return True
+    tail = low.rsplit(".", 1)[-1]
+    if tail in blocked:
+        return True
+    return any(b in low for b in blocked if len(b) >= 6)
+
+
+def _mask_dict(obj: Any, blocked: frozenset[str]) -> tuple[Any, bool]:
+    if not isinstance(obj, dict):
+        return obj, False
+    out: Dict[str, Any] = {}
+    masked_any = False
+    for k, v in obj.items():
+        if _is_sensitive_key(k, blocked):
+            out[k] = "[Gizli]"
+            masked_any = True
+        elif isinstance(v, dict):
+            sub, sub_masked = _mask_dict(v, blocked)
+            out[k] = sub
+            masked_any = masked_any or sub_masked
+        else:
+            out[k] = v
+    return out, masked_any
+
+
+def redact_audit_items(items: List[Dict[str, Any]], user: Optional[User]) -> List[Dict[str, Any]]:
+    flags = visibility_flags(user)
+    blocked = _sensitive_key_set(flags)
+    if not blocked and flags["commercial_docs"]:
+        return items
+    cleaned: List[Dict[str, Any]] = []
+    for item in items:
+        copy_item = copy.deepcopy(item)
+        masked_any = False
+        if blocked:
+            if isinstance(copy_item.get("raw_old_values"), dict):
+                copy_item["raw_old_values"], m1 = _mask_dict(copy_item["raw_old_values"], blocked)
+                masked_any = masked_any or m1
+            if isinstance(copy_item.get("raw_new_values"), dict):
+                copy_item["raw_new_values"], m2 = _mask_dict(copy_item["raw_new_values"], blocked)
+                masked_any = masked_any or m2
+            if isinstance(copy_item.get("changes"), list):
+                new_changes = []
+                for ch in copy_item["changes"]:
+                    if isinstance(ch, dict) and _is_sensitive_key(ch.get("field", ""), blocked):
+                        new_changes.append({**ch, "old": "[Gizli]", "new": "[Gizli]"})
+                        masked_any = True
+                    else:
+                        new_changes.append(ch)
+                copy_item["changes"] = new_changes
+            if masked_any:
+                copy_item["reason"] = "Gizli alan güncellemesi (yetki kapsamında maskelendi)"
+                act = copy_item.get("action_label") or copy_item.get("action") or "Güncelleme"
+                actor_name = (copy_item.get("actor") or {}).get("full_name") or "Kullanıcı"
+                sc = copy_item.get("study_code") or copy_item.get("request_code") or ""
+                prefix = f"{actor_name} · {sc}: " if sc else f"{actor_name}: "
+                copy_item["summary"] = f"{prefix}{act} (gizli alanlar maskelendi)"
+        cleaned.append(copy_item)
+    return cleaned

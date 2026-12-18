@@ -34,6 +34,7 @@ from app.services.protocol_registry import (
     resolve_protocol,
 )
 from app.utils.security import has_capability, require_management_read, require_management_write, require_yigit_kadir
+from app.services import permission_redaction as redaction
 
 router = APIRouter(prefix="/studies", tags=["GLP Çalışmaları (Studies)"])
 
@@ -44,7 +45,7 @@ def get_all_studies(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    return db.query(Study).all()
+    return [redaction.redact_study_out(StudyOut.model_validate(s), current_user) for s in db.query(Study).all()]
 
 
 @router.post("", response_model=StudyOut, status_code=status.HTTP_201_CREATED)
@@ -113,7 +114,7 @@ def get_study_by_id(
     study = db.query(Study).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")
-    return study
+    return redaction.redact_study_out(StudyOut.model_validate(study), current_user)
 
 
 @router.get(

@@ -14,6 +14,7 @@ from app.models.audit_log import AuditLog
 from app.models.document import Document
 from app.models.user import User, UserRole
 from app.services import document_parser
+from app.services import permission_redaction as redaction
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
 from app.utils.file_security import validate_and_sanitize_upload
 from app.utils.security import require_management_read, require_management_write
@@ -460,7 +461,12 @@ def list_documents(
     else:
         q = q.filter((Document.dossier_key == None) | (~Document.dossier_key.like("RAW-%")))  # noqa: E711
     docs = q.order_by(Document.uploaded_at.desc(), Document.id.desc()).limit(min(limit, 200)).all()
-    return [_to_out(d) for d in docs]
+    results = []
+    for d in docs:
+        red = redaction.redact_document_out(_to_out(d), current_user)
+        if red is not None:
+            results.append(red)
+    return results
 
 
 @router.get("/{document_id}", response_model=DocumentOut, summary="Belge Detayı")
@@ -472,4 +478,7 @@ def get_document(
     doc = db.query(Document).filter(Document.id == document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Belge bulunamadı.")
-    return _to_out(doc)
+    red = redaction.redact_document_out(_to_out(doc), current_user)
+    if red is None:
+        raise HTTPException(status_code=403, detail="Bu belge kategorisini görüntüleme yetkiniz kapalıdır.")
+    return red

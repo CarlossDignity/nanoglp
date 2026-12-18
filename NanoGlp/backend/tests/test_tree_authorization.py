@@ -507,6 +507,253 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
             403,
         )
 
+    def test_07_server_side_redaction_across_all_endpoints_and_excel(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from app.config import settings
+        from app.models.document import Document
+        from app.models.sample import SampleRecord, SampleShipment
+        from app.models.study import Study
+
+        sales_ops_dir = Path(settings.UPLOAD_DIR) / "sales_ops"
+        sales_ops_dir.mkdir(parents=True, exist_ok=True)
+        (sales_ops_dir / "q_secret.pdf").write_bytes(b"%PDF-1.4 quote")
+        (sales_ops_dir / "inv_secret.pdf").write_bytes(b"%PDF-1.4 invoice")
+
+        with self.Session() as db:
+            pw = get_password_hash("Test1234!")
+            no_fin = User(
+                username="support.nofin",
+                full_name="No Financials Support",
+                role="SALES_SUPPORT",
+                custom_capability_permissions={"visibility.financials": "DENY"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            no_contact_docs_notes = User(
+                username="sales.restricted",
+                full_name="Restricted Sales",
+                role="SALES_MANAGER",
+                custom_capability_permissions={
+                    "visibility.customer_contact": "DENY",
+                    "visibility.commercial_docs": "DENY",
+                    "visibility.sales_notes": "DENY",
+                },
+                hashed_password=pw,
+                is_active=True,
+            )
+            qa_audit_nofin = User(
+                username="qa.audit.nofin",
+                full_name="QA Audit NoFin",
+                role="QA",
+                custom_capability_permissions={
+                    "visibility.audit_logs": "ALLOW",
+                    "visibility.financials": "DENY",
+                },
+                hashed_password=pw,
+                is_active=True,
+            )
+            sd_user = User(username="sd.owner", full_name="SD Owner", role="STUDY_DIRECTOR", hashed_password=pw, is_active=True)
+            db.add_all([no_fin, no_contact_docs_notes, qa_audit_nofin, sd_user])
+            db.flush()
+
+            sample = SampleRecord(
+                study_code="GLP2026-RED1",
+                official_study_code="GLP2026-RED1",
+                intake_request_code="TLP2026-RED1",
+                needs_official_code=False,
+                glp_type="GLP",
+                sponsor_name="Secret Pharma GmbH",
+                sponsor_address="Gizli Cadde No:99, Münih",
+                billing_company="Secret Billing AG",
+                contacts=[{"name": "Hans Secret", "email": "hans@secret.de", "phone": "+49 123"}],
+                requested_analysis="Intracutaneous Reactivity Test",
+                template_code="ISO_10993_23_IC",
+                payment_status="Ödeme Bekleniyor (95.000 EUR)",
+                study_note="Dahili satış marj notu %35",
+                sample_note="TRM teknik teslim notu korunmalı",
+                document_autofill={
+                    "sponsor_address": "Gizli Cadde No:99, Münih",
+                    "customer_email": "hans@secret.de",
+                    "payment_status": "Ödeme Bekleniyor",
+                },
+                stored_status="PLANNED",
+                workflow={},
+            )
+            db.add(sample)
+            db.flush()
+
+            shipment = SampleShipment(
+                sample_id=sample.id,
+                revision=1,
+                data={
+                    "rev01": {
+                        "version": "rev01",
+                        "step_schema": "rev01_v2",
+                        "initialized": True,
+                        "steps": {
+                            "01": {"done": True, "quote_no": "T26999", "sponsor_address": "Gizli Cadde No:99", "billing_company": "Secret Billing AG", "contacts": [{"name": "Hans Secret", "email": "hans@secret.de"}]},
+                            "02": {"done": True, "supporting_note": "Gizli destek notu"},
+                            "03": {"done": True, "decision": "APPROVE", "area_calculation": "6 cm2", "required_quantity": "2 adet"},
+                            "04": {"done": False, "payment_status": "Ön Ödeme Alındı", "payment_amount": "95000", "payment_currency": "EUR", "arrived_istanbul": False},
+                            "05": {"done": False},
+                            "06": {"done": False},
+                            "07": {"done": False},
+                            "08": {"done": False, "approvals": {}},
+                            "09": {"done": False, "cargo_note": "Gizli kargo notu"},
+                            "10": {"done": False, "invoice_no": "INV-2026-999", "final_payment_amount": "95000"},
+                        },
+                        "files": {
+                            "quote_pdf": {"filename": "quote.pdf", "stored_name": "q_secret.pdf"},
+                            "invoice_file": {"filename": "invoice.pdf", "stored_name": "inv_secret.pdf"},
+                        },
+                    }
+                },
+            )
+            doc_quote = Document(
+                original_filename="quote_secret.pdf",
+                stored_filename="q_secret.pdf",
+                content_type="application/pdf",
+                size_bytes=16,
+                sha256="a" * 64,
+                dossier_key="GLP2026-RED1",
+                doc_category="QUOTE_PDF",
+                status="PARSED",
+                extracted_data={"sponsor_address": "Gizli Cadde", "customer_email": "hans@secret.de"},
+            )
+            doc_tiis = Document(
+                original_filename="tiis_public.pdf",
+                stored_filename="tiis_pub.pdf",
+                content_type="application/pdf",
+                size_bytes=16,
+                sha256="b" * 64,
+                dossier_key="GLP2026-RED1",
+                doc_category="TEST_ITEM_INFO",
+                status="PARSED",
+                extracted_data={"sponsor_address": "Gizli Cadde", "customer_email": "hans@secret.de", "test_item_name": "Kateter X"},
+            )
+            study = Study(
+                study_code="GLP2026-RED1",
+                title="Secret Study",
+                template_code="ISO_10993_23_IC",
+                sponsor_name="Secret Pharma GmbH",
+                sponsor_contact="Hans Secret · hans@secret.de",
+                test_item_name="Kateter X",
+                study_director_id=sd_user.id,
+            )
+            audit_fin = AuditLog(
+                user_id=self.sysadmin.id,
+                entity_name="SampleRecord",
+                entity_id=sample.id,
+                action="UPDATE_SAMPLE",
+                study_code="GLP2026-RED1",
+                old_values={"payment_status": "Bekliyor", "payment_amount": "50000"},
+                new_values={"payment_status": "Ödendi", "payment_amount": "95000"},
+                reason="Ödeme tutarı 95000 EUR olarak güncellendi.",
+            )
+            db.add_all([shipment, doc_quote, doc_tiis, study, audit_fin])
+            db.commit()
+            for obj in (no_fin, no_contact_docs_notes, qa_audit_nofin, sample, doc_quote, doc_tiis, study):
+                db.refresh(obj)
+
+        # 1. visibility.financials == DENY
+        h_nofin = _auth_header(no_fin)
+        s_resp = self.client.get(f"/api/v1/samples/{sample.id}", headers=h_nofin)
+        self.assertEqual(s_resp.status_code, 200, s_resp.text)
+        s_json = s_resp.json()
+        self.assertIsNone(s_json.get("payment_status"))
+        self.assertIn("financials", s_json.get("redacted_groups", []))
+
+        wf_resp = self.client.get(f"/api/v1/samples/{sample.id}/sales-ops", headers=h_nofin)
+        self.assertEqual(wf_resp.status_code, 200, wf_resp.text)
+        wf_json = wf_resp.json()
+        self.assertIsNone(wf_json["sample_snapshot"].get("payment_status"))
+        self.assertIsNone((wf_json["files"] or {}).get("invoice_file"))
+        s04_data = next(st["data"] for st in wf_json["steps"] if st["key"] == "04")
+        self.assertIsNone(s04_data.get("payment_amount"))
+        self.assertIsNone(s04_data.get("payment_status"))
+        s10_data = next(st["data"] for st in wf_json["steps"] if st["key"] == "10")
+        self.assertIsNone(s10_data.get("invoice_no"))
+        self.assertIsNone(s10_data.get("final_payment_amount"))
+
+        # Invoice download blocked with 403
+        self.assertEqual(
+            self.client.get(f"/api/v1/samples/{sample.id}/sales-ops/files/invoice_file", headers=h_nofin).status_code,
+            403,
+        )
+        # Step 10 save blocked with 403
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{sample.id}/sales-ops/step/10",
+                headers=h_nofin,
+                json={"revision": wf_json["revision"], "payment_status": "Ödendi"},
+            ).status_code,
+            403,
+        )
+        # Step 04 Istanbul arrival save SUCCEEDS without payment fields AND preserves DB payment untouched!
+        r_s04 = self.client.post(
+            f"/api/v1/samples/{sample.id}/sales-ops/step/04",
+            headers=h_nofin,
+            json={"revision": wf_json["revision"], "arrived_istanbul": True},
+        )
+        self.assertEqual(r_s04.status_code, 200, r_s04.text)
+        with self.Session() as db:
+            refreshed_ship = db.get(SampleShipment, sample.id)
+            refreshed_s = db.get(SampleRecord, sample.id)
+            self.assertEqual(refreshed_ship.data["rev01"]["steps"]["04"]["payment_amount"], "95000")
+            self.assertEqual(refreshed_s.payment_status, "Ödeme Bekleniyor (95.000 EUR)")
+            self.assertTrue(refreshed_ship.data["rev01"]["steps"]["04"]["arrived_istanbul"])
+
+        # Excel export omits payment_status when visibility.financials == DENY
+        xlsx_resp = self.client.get("/api/v1/samples/export-study-status", headers=h_nofin)
+        self.assertEqual(xlsx_resp.status_code, 200, xlsx_resp.text)
+        wb = load_workbook(BytesIO(xlsx_resp.content))
+        glp_ws = wb.worksheets[0]
+        row_vals = [glp_ws.cell(8, col).value for col in range(1, 28)]
+        self.assertFalse(any(v and "95.000" in str(v) for v in row_vals))
+
+        # 2, 3, 4. visibility.customer_contact, commercial_docs, sales_notes == DENY
+        h_res = _auth_header(no_contact_docs_notes)
+        s_res = self.client.get(f"/api/v1/samples/{sample.id}", headers=h_res).json()
+        self.assertIsNone(s_res.get("sponsor_address"))
+        self.assertIsNone(s_res.get("billing_company"))
+        self.assertEqual(s_res.get("contacts"), [])
+        self.assertIsNone(s_res.get("study_note"))
+        self.assertEqual(s_res.get("sample_note"), "TRM teknik teslim notu korunmalı")
+
+        wf_res = self.client.get(f"/api/v1/samples/{sample.id}/sales-ops", headers=h_res).json()
+        self.assertIsNone((wf_res["files"] or {}).get("quote_pdf"))
+        s02_res = next(st["data"] for st in wf_res["steps"] if st["key"] == "02")
+        self.assertIsNone(s02_res.get("supporting_note"))
+        self.assertEqual(
+            self.client.get(f"/api/v1/samples/{sample.id}/sales-ops/files/quote_pdf", headers=h_res).status_code,
+            403,
+        )
+        # /documents filters QUOTE_PDF and strips contact from TIIS extracted_data
+        docs_res = self.client.get("/api/v1/documents", params={"dossier_key": "GLP2026-RED1"}, headers=h_res)
+        self.assertEqual(docs_res.status_code, 200, docs_res.text)
+        doc_names = [d["original_filename"] for d in docs_res.json()]
+        self.assertNotIn("quote_secret.pdf", doc_names)
+        self.assertIn("tiis_public.pdf", doc_names)
+        tiis_doc = next(d for d in docs_res.json() if d["original_filename"] == "tiis_public.pdf")
+        self.assertIsNone((tiis_doc.get("extracted_data") or {}).get("customer_email"))
+        self.assertIsNone((tiis_doc.get("extracted_data") or {}).get("sponsor_address"))
+
+        # /studies redacts sponsor_contact
+        st_res = self.client.get(f"/api/v1/studies/{study.id}", headers=h_res)
+        self.assertEqual(st_res.status_code, 200, st_res.text)
+        self.assertIsNone(st_res.json().get("sponsor_contact"))
+
+        # 5. Delegated audit_logs viewer with DENY visibility.financials sees audit entries with financials masked
+        aud_res = self.client.get("/api/v1/audit-logs", params={"study_code": "GLP2026-RED1"}, headers=_auth_header(qa_audit_nofin))
+        self.assertEqual(aud_res.status_code, 200, aud_res.text)
+        aud_items = aud_res.json()["items"]
+        self.assertTrue(len(aud_items) >= 1)
+        fin_item = next(it for it in aud_items if it["action"] == "UPDATE_SAMPLE")
+        self.assertNotIn("95000", str(fin_item.get("raw_new_values") or ""))
+        self.assertNotIn("95000", str(fin_item.get("changes") or ""))
+        self.assertNotIn("95000", str(fin_item.get("summary") or ""))
+
 
 if __name__ == "__main__":
     unittest.main()

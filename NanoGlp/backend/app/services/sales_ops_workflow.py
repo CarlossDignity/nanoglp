@@ -28,6 +28,7 @@ from app.utils.security import has_capability
 from app.services import document_ingest as di
 from app.services import fm060_sponsor_agreement as fm060
 from app.services import sample_service as ss
+from app.services import permission_redaction as redaction
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.templates import TEMPLATES, get_template, resolve_template_code
 from app.utils.facility_time import facility_today
@@ -657,7 +658,7 @@ def public_state(
         and bool(flags["cancel"])
     )
 
-    return {
+    return redaction.redact_workflow_payload({
         "workflow_mode": "legacy_compatible" if legacy else "rev01",
         "overall_status": overall_status,
         "current_step": None if cancelled else current_step,
@@ -693,7 +694,7 @@ def public_state(
             "stored_status": sample.stored_status,
             "template_code": sample.template_code,
         },
-    }
+    }, user)
 
 
 def _assert_revision(row: Optional[SampleShipment], revision: int) -> None:
@@ -844,6 +845,11 @@ def execute_step(
     if rev.get("cancelled"):
         raise HTTPException(409, "Bu çalışma iptal edilmiştir; hiçbir adımda işlem yapılamaz.")
 
+    if step_key == "10" and not redaction.visibility_flags(user)["financials"]:
+        raise HTTPException(403, "Ödeme ve fatura görünürlüğü kapalı olduğundan 10. adım güncellenemez.")
+    if step_key == "07" and not redaction.visibility_flags(user)["commercial_docs"]:
+        raise HTTPException(403, "Ticari belgeler görünürlüğü kapalı olduğundan 07. adım güncellenemez.")
+
     prereq_err = _step_prerequisite_error(rev, step_key, legacy=legacy)
     if prereq_err:
         raise HTTPException(409, prereq_err)
@@ -960,7 +966,7 @@ def execute_step(
                     billing_company=sample.billing_company,
                     contacts=sample.contacts,
                 )
-        if payload.supporting_note is not None:
+        if payload.supporting_note is not None and redaction.visibility_flags(user)["sales_notes"]:
             s02["supporting_note"] = payload.supporting_note.strip()
         dossier_docs = db.query(Document).filter(Document.dossier_key == sample.study_code).all()
         ocr_docs = _step_02_ocr_docs(dossier_docs)
@@ -1020,25 +1026,28 @@ def execute_step(
     elif step_key == "04":
         _assert_role(flags, "step_04", "Adım 04 (Ödeme & İstanbul Geliş)")
         s04 = steps["04"]
-        if payload.payment_status is not None:
-            s04["payment_status"] = payload.payment_status.strip()
-        if payload.payment_amount is not None:
-            s04["payment_amount"] = payload.payment_amount.strip()
-        if payload.payment_currency is not None:
-            s04["payment_currency"] = payload.payment_currency.strip().upper() or "EUR"
+        can_see_fin = redaction.visibility_flags(user)["financials"]
+        if can_see_fin:
+            if payload.payment_status is not None:
+                s04["payment_status"] = payload.payment_status.strip()
+            if payload.payment_amount is not None:
+                s04["payment_amount"] = payload.payment_amount.strip()
+            if payload.payment_currency is not None:
+                s04["payment_currency"] = payload.payment_currency.strip().upper() or "EUR"
         if payload.arrived_istanbul is not None:
             s04["arrived_istanbul"] = bool(payload.arrived_istanbul)
         if payload.istanbul_arrival_date is not None:
             s04["istanbul_arrival_date"] = payload.istanbul_arrival_date.isoformat()
 
-        if not str(s04.get("payment_status") or "").strip():
-            raise HTTPException(422, "Ödeme durumunu seçin.")
-        if not str(s04.get("payment_amount") or "").strip():
-            raise HTTPException(422, "Ödeme tutarını girin.")
+        if can_see_fin:
+            if not str(s04.get("payment_status") or "").strip():
+                raise HTTPException(422, "Ödeme durumunu seçin.")
+            if not str(s04.get("payment_amount") or "").strip():
+                raise HTTPException(422, "Ödeme tutarını girin.")
+            sample.payment_status = s04["payment_status"]
         if s04.get("arrived_istanbul") is None:
             raise HTTPException(422, "'Numune İstanbul'a geldi mi?' seçeneğini (Evet / Hayır) işaretleyin.")
 
-        sample.payment_status = s04["payment_status"]
         s04["updated"] = _stamp(user)
         if s04["arrived_istanbul"]:
             if not s04.get("istanbul_arrival_date"):
@@ -1049,7 +1058,10 @@ def execute_step(
             sample.istanbul_arrival_date = parsed_ist
             s04["done"] = True
             s04["completed"] = _stamp(user)
-            audit_reason = f"Adım 04 tamamlandı ({s04['payment_status']}, {s04['payment_amount']} {s04.get('payment_currency', 'EUR')}, İstanbul'a geldi: {s04['istanbul_arrival_date']})."
+            if can_see_fin:
+                audit_reason = f"Adım 04 tamamlandı ({s04['payment_status']}, {s04['payment_amount']} {s04.get('payment_currency', 'EUR')}, İstanbul'a geldi: {s04['istanbul_arrival_date']})."
+            else:
+                audit_reason = f"Adım 04 tamamlandı (İstanbul'a geldi: {s04['istanbul_arrival_date']})."
         else:
             s04["done"] = False
             s04["istanbul_arrival_date"] = None
@@ -1095,6 +1107,8 @@ def execute_step(
 
     elif step_key == "07":
         _assert_role(flags, "step_07", "Adım 07 (İmzalı Sözleşme)")
+        if not redaction.visibility_flags(user)["commercial_docs"]:
+            raise HTTPException(403, "Ticari belgeler görünürlüğü kapalı olduğundan 07. adım güncellenemez.")
         if not (rev.get("files") or {}).get("signed_agreement"):
             raise HTTPException(422, "07. adımı tamamlamak için imzalı sponsor sözleşmesini yükleyin.")
         steps["07"]["done"] = True
@@ -1162,7 +1176,7 @@ def execute_step(
             _assert_role(flags, "step_09_cargo", "Adım 09 (Kargo Fotoğrafı)")
             if not (rev.get("files") or {}).get("shipment_photo"):
                 raise HTTPException(422, "09. adımı tamamlamak için kargo fotoğrafını yükleyin.")
-            if payload.cargo_note is not None:
+            if payload.cargo_note is not None and redaction.visibility_flags(user)["sales_notes"]:
                 s09["cargo_note"] = payload.cargo_note.strip()
             s09["done"] = True
             s09["completed"] = _stamp(user)
@@ -1170,6 +1184,8 @@ def execute_step(
 
     elif step_key == "10":
         _assert_role(flags, "step_10", "Adım 10 (Fatura & Final Ödeme)")
+        if not redaction.visibility_flags(user)["financials"]:
+            raise HTTPException(403, "Ödeme ve fatura görünürlüğü kapalı olduğundan 10. adım güncellenemez.")
         s10 = steps["10"]
         if not (rev.get("files") or {}).get("invoice_file"):
             raise HTTPException(422, "10. adımı tamamlamak için fatura dosyasını yükleyin.")
@@ -1217,6 +1233,7 @@ def upload_step_file(
         "step_10": "Adım 10 (Fatura)",
     }
     _assert_role(flags, role_key, role_labels[role_key])
+    redaction.assert_file_download_allowed(user, kind=kind)
 
     row = db.get(SampleShipment, sample.id)
     _assert_revision(row, revision)
@@ -1297,6 +1314,8 @@ def generate_step_06_agreement(
         raise HTTPException(409, "Sponsor sözleşmesi ana numune kaydı üzerinden oluşturulur.")
     flags = role_flags(user, sample_permissions)
     _assert_role(flags, "step_06", "Adım 06 (FM.060 Sözleşme)")
+    if not redaction.visibility_flags(user)["commercial_docs"]:
+        raise HTTPException(403, "Ticari belgeler görünürlüğü kapalı olduğundan FM.060 sözleşmesi oluşturulamaz.")
 
     row = db.get(SampleShipment, sample.id)
     _assert_revision(row, payload.revision)

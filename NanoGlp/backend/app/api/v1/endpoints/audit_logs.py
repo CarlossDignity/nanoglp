@@ -14,6 +14,7 @@ from app.models.sample import SampleRecord
 from app.models.study import Study
 from app.models.user import User
 from app.services.audit_presenter import CATEGORY_LABELS, MODULE_LABELS, present_audit_logs
+from app.services import permission_redaction as redaction
 from app.utils.facility_time import FACILITY_TZ
 from app.utils.security import require_capability
 
@@ -186,7 +187,7 @@ def list_audit_logs(
         "page": page,
         "page_size": page_size,
         "timezone": "Europe/Istanbul",
-        "items": present_audit_logs(db, rows),
+        "items": redaction.redact_audit_items(present_audit_logs(db, rows), current_user),
     }
 
 

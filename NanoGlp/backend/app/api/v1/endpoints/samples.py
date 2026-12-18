@@ -38,7 +38,8 @@ from app.services import acute_study, fm092, sample_service as ss, sensitization
 from app.services.sample_tracking_xlsx import build_study_status_workbook
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template, infer_sample_template_code, resolve_sample_document_state
-from app.services import sample_access, sample_requested_tests as requested_tests
+from app.services import sample_access
+from app.services import permission_redaction as redaction, sample_requested_tests as requested_tests
 from app.services import sample_shipment as shipment
 from app.services import sales_ops_workflow as sales_ops
 from app.services import quote_service
@@ -1274,6 +1275,9 @@ def add_requested_test(
 
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")
 def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    custom_sp = getattr(current_user, "custom_screen_permissions", None) or {}
+    if isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE":
+        raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
     sample = _get_or_404(db, sample_id)
     perms = sample_access.tracking_permissions(current_user)
     return sample_access.serialize_for_user(db, sample, perms)
@@ -1485,6 +1489,7 @@ def get_shipment_file(
     sample_id: int, kind: str, db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
+    redaction.assert_file_download_allowed(current_user, kind=kind)
     sample = _shipment_sample(db, sample_id)
     row = db.get(SampleShipment, sample.id)
     attachment = (row.data.get("attachments", {}) if row else {}).get(kind)
@@ -1520,6 +1525,7 @@ def get_shipment_customer_document(
     doc = db.query(Document).filter_by(id=document_id, dossier_key=sample.study_code).one_or_none()
     if doc is None:
         raise HTTPException(404, "Müşteri belgesi bulunamadı.")
+    redaction.assert_file_download_allowed(current_user, category=doc.doc_category)
     root = Path(settings.UPLOAD_DIR).resolve()
     path = (root / doc.stored_filename).resolve()
     if path.parent != root or not path.is_file():
@@ -1603,6 +1609,7 @@ def get_sample_sales_ops_file(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
+    redaction.assert_file_download_allowed(current_user, kind=kind)
     sample = _shipment_sample(db, sample_id)
     path, filename, media = sales_ops.get_stored_file(db, sample, kind, index=index)
     record_audit_event(

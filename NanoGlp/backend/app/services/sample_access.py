@@ -12,6 +12,7 @@ from app.services.templates import TEMPLATES
 from app.services.study_approvals import get_plan_approval_tracking
 from app.services.sample_document_state import detect_document_conflicts, resolve_sample_document_state
 from app.services import sample_requested_tests as requested_tests
+from app.services import permission_redaction as redaction
 
 
 def tracking_permissions(user):
@@ -54,6 +55,7 @@ def tracking_permissions(user):
         scoped_qa_id=user.id if not admin and has_role(user, "QA") and not has_role(user, "STUDY_DIRECTOR") else None,
         actor_id=user.id,
         plan_signature_roles=plan_sigs,
+        visibility=redaction.visibility_flags(user),
     )
     return permissions
 
@@ -228,4 +230,4 @@ def serialize_for_user(db, sample, permissions, **kwargs):
             approval["can_sign"] = approval["key"] in allowed and (
                 not sample.confirmed_test or resolution["can_plan"]
             )
-    return result
+    return redaction.redact_sample_payload(result, permissions)
