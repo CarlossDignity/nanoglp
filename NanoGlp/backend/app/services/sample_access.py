@@ -90,12 +90,12 @@ def permissions_for_sample(db, sample, permissions):
             result["workflow_steps"] = [n for n in permissions["workflow_steps"] if n not in (2, 3, 9)]
             result["approval_roles"] = [key for key in permissions["approval_roles"] if key != "CY"]
             result["can_edit_draft_report_dates"] = bool(result.get("can_assign_planning")) or (9 in result["workflow_steps"])
-            if not result.get("can_assign_planning") and not permissions.get("scoped_qa_id"):
-                result["can_confirm_sd_qa_delivery"] = False
+        if not result.get("can_assign_planning") and "KG" not in signatures:
+            result["can_confirm_sd_qa_delivery"] = False
     if study is not None and study.qa_officer_id not in (None, actor):
         if "KG" in signatures:
             signatures.remove("KG")
-        if permissions.get("scoped_qa_id") is not None and not owns_sd:
+        if not result.get("can_assign_planning") and not ("CY" in signatures and owns_sd):
             result["can_confirm_sd_qa_delivery"] = False
     return result
 

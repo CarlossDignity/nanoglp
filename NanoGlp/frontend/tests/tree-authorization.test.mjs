@@ -166,6 +166,38 @@ test('authTreeHelpers prevents cyclic parent options, detects WRITE screen confl
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].children.length, 1);
   assert.equal(filtered[0].children[0].role_code, 'SALES');
+
+  // Smart screen promotion: visibility.audit_logs NEVER recommends 'users' when safer screens exist
+  const auditCap = {
+    key: 'visibility.audit_logs',
+    parent_screen: 'users',
+    parent_screens: ['users', 'samples', 'dashboard', 'studies'],
+    access_mode: 'READ',
+  };
+  const auditConflict = helpers.computeCapabilityScreenConflict(
+    auditCap,
+    { users: 'NONE', samples: 'NONE', dashboard: 'NONE', studies: 'NONE' },
+    'ALLOW',
+    [{ key: 'users', label: 'Kullanıcı Yönetimi' }, { key: 'samples', label: 'Numune & Çalışma Takip' }],
+    ['QA'],
+  );
+  assert.equal(auditConflict.screenKey, 'samples');
+
+  // Smart screen promotion: bench TECHNICIAN on studies.raw_data_entry gets 'my_tasks' (not 'studies')
+  const rawEntryCap = {
+    key: 'studies.raw_data_entry',
+    parent_screen: 'studies',
+    parent_screens: ['studies', 'my_tasks'],
+    access_mode: 'WRITE',
+  };
+  const techConflict = helpers.computeCapabilityScreenConflict(
+    rawEntryCap,
+    { studies: 'NONE', my_tasks: 'READ' },
+    'ALLOW',
+    [{ key: 'studies', label: 'GLP Çalışmaları' }, { key: 'my_tasks', label: 'Bugünkü Görevlerim' }],
+    ['TECHNICIAN'],
+  );
+  assert.equal(techConflict.screenKey, 'my_tasks');
 });
 
 test('AuthUserOverrideEditor renders dynamic catalog, flags screen conflict, promotes screen in 1 click, and saves payload', async t => {

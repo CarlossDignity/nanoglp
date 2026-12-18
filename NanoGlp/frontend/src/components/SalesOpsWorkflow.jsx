@@ -903,17 +903,26 @@ export default function SalesOpsWorkflow({
                                     type="button"
                                     disabled={isBusy}
                                     className={btnCls}
-                                    onClick={() =>
+                                    onClick={() => {
+                                      const s02Payload = {
+                                        revision: state.revision,
+                                        sponsor_name: s02Form.sponsor_name,
+                                        requested_analysis: s02Form.requested_analysis,
+                                        test_item_name: s02Form.test_item_name,
+                                        ...(!contactHidden ? {
+                                          sponsor_address: s02Form.sponsor_address,
+                                          billing_company: s02Form.billing_company,
+                                          contacts: s02Form.contacts,
+                                        } : {}),
+                                        ...(!notesHidden ? { supporting_note: s02Form.supporting_note } : {}),
+                                        complete: false,
+                                      };
                                       runAction(
                                         's02-draft',
-                                        () => client.submitSalesOpsStep(sample.id, '02', {
-                                          revision: state.revision,
-                                          ...s02Form,
-                                          complete: false,
-                                        }),
+                                        () => client.submitSalesOpsStep(sample.id, '02', s02Payload),
                                         '02. adım taslak olarak kaydedildi.',
-                                      )
-                                    }
+                                      );
+                                    }}
                                   >
                                     Taslak Kaydet
                                   </button>
@@ -923,17 +932,26 @@ export default function SalesOpsWorkflow({
                                   data-testid="sales-ops-complete-02"
                                   disabled={isBusy || !(state.ocr_documents?.length > 0)}
                                   className={primaryCls}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    const s02Payload = {
+                                      revision: state.revision,
+                                      sponsor_name: s02Form.sponsor_name,
+                                      requested_analysis: s02Form.requested_analysis,
+                                      test_item_name: s02Form.test_item_name,
+                                      ...(!contactHidden ? {
+                                        sponsor_address: s02Form.sponsor_address,
+                                        billing_company: s02Form.billing_company,
+                                        contacts: s02Form.contacts,
+                                      } : {}),
+                                      ...(!notesHidden ? { supporting_note: s02Form.supporting_note } : {}),
+                                      complete: true,
+                                    };
                                     runAction(
                                       's02-done',
-                                      () => client.submitSalesOpsStep(sample.id, '02', {
-                                        revision: state.revision,
-                                        ...s02Form,
-                                        complete: true,
-                                      }),
+                                      () => client.submitSalesOpsStep(sample.id, '02', s02Payload),
                                       '02. adım tamamlandı; 03. adım (GLP TBY incelemesi) açıldı.',
-                                    )
-                                  }
+                                    );
+                                  }}
                                 >
                                   Kaydet ve TBY İncelemesine Gönder →
                                 </button>
@@ -944,17 +962,26 @@ export default function SalesOpsWorkflow({
                                 data-testid="sales-ops-complete-02"
                                 disabled={isBusy}
                                 className={primaryCls}
-                                onClick={() =>
+                                onClick={() => {
+                                  const s02Payload = {
+                                    revision: state.revision,
+                                    sponsor_name: s02Form.sponsor_name,
+                                    requested_analysis: s02Form.requested_analysis,
+                                    test_item_name: s02Form.test_item_name,
+                                    ...(!contactHidden ? {
+                                      sponsor_address: s02Form.sponsor_address,
+                                      billing_company: s02Form.billing_company,
+                                      contacts: s02Form.contacts,
+                                    } : {}),
+                                    ...(!notesHidden ? { supporting_note: s02Form.supporting_note } : {}),
+                                    complete: false,
+                                  };
                                   runAction(
                                     's02-update',
-                                    () => client.submitSalesOpsStep(sample.id, '02', {
-                                      revision: state.revision,
-                                      ...s02Form,
-                                      complete: false,
-                                    }),
+                                    () => client.submitSalesOpsStep(sample.id, '02', s02Payload),
                                     '02. adım bilgileri güncellendi.',
-                                  )
-                                }
+                                  );
+                                }}
                               >
                                 Değişiklikleri Kaydet
                               </button>

@@ -29,8 +29,10 @@ import {
 
 function ConflictsPage({ conflicts, onRefresh }) {
   const { t } = usePreferences();
-  const { isReadOnly, hasRole, allowedMenus, canWriteScreen } = useAuth();
-  const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
+  const { isReadOnly, hasRole, hasCapability, allowedMenus, canWriteScreen } = useAuth();
+  const canResolveConflicts = typeof hasCapability === 'function'
+    ? !isReadOnly && hasCapability('conflicts.resolve')
+    : !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const canOpenPlanning = allowedMenus.includes('planning');
   const canEditSamples = canWriteScreen('samples');
   const [activeTab, setActiveTab] = useState('CONFIRMED');

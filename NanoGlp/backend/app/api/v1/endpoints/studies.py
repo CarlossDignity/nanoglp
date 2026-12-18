@@ -102,7 +102,7 @@ def create_study(
     db.add(study)
     db.commit()
     db.refresh(study)
-    return study
+    return redaction.redact_study_out(StudyOut.model_validate(study), current_user)
 
 
 @router.get("/{study_id}", response_model=StudyOut)
@@ -126,6 +126,8 @@ def export_study_plan_docx(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
+    if not has_capability(current_user, "studies.report_export", require_screen=False):
+        raise HTTPException(status_code=403, detail="Çalışma planı / rapor Word belgesi indirme yetkiniz bulunmamaktadır.")
     study = db.query(Study).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP Çalışması bulunamadı.")

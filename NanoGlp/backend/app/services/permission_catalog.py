@@ -163,7 +163,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "parent_screen": "samples",
         "access_mode": "WRITE",
         "kind": "action",
-        "default_roles": frozenset({"SYSADMIN", "ADMIN", "TRM_KABUL", "TRM_ACCEPTANCE", "TFM"}),
+        "default_roles": frozenset({"SYSADMIN", "ADMIN", "TRM_KABUL", "TRM_ACCEPTANCE"}),
     },
     {
         "key": "sample.assign_study_code",
@@ -406,7 +406,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "kind": "visibility",
         "default_roles": frozenset({
             "SYSADMIN", "ADMIN", "EXECUTIVE", "TFM", "SALES_MANAGER",
-            "SALES", "SALES_SUPPORT", "GLP_LAB_MANAGER", "PLANNING_COORDINATOR", "QA",
+            "SALES", "SALES_SUPPORT", "GLP_LAB_MANAGER", "PLANNING_COORDINATOR", "PLAN_PREPARER", "QA",
         }),
     },
     {
@@ -419,7 +419,8 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "kind": "visibility",
         "default_roles": frozenset({
             "SYSADMIN", "ADMIN", "EXECUTIVE", "TFM", "SALES_MANAGER",
-            "SALES", "SALES_SUPPORT", "GLP_LAB_MANAGER", "PLANNING_COORDINATOR", "STUDY_DIRECTOR", "QA",
+            "SALES", "SALES_SUPPORT", "GLP_LAB_MANAGER", "PLANNING_COORDINATOR",
+            "PLAN_PREPARER", "TRM_KABUL", "TRM_ACCEPTANCE", "STUDY_DIRECTOR", "QA",
         }),
     },
     {

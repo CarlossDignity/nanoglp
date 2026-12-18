@@ -190,7 +190,7 @@ class RolePermissionUpdate(BaseModel):
 
 
 class RolePermissionOut(BaseModel):
-    id: int
+    id: Optional[int] = None
     role_code: str
     role_label: str
     parent_role_code: Optional[str] = None

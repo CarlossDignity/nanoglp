@@ -40,6 +40,7 @@ export default function AuthNodeEditor({
   const [capQuery, setCapQuery] = useState('');
   const [addingUserId, setAddingUserId] = useState('');
 
+  // Reset draft only when switching nodes or after server persists node changes (not on member toggle)
   useEffect(() => {
     if (!node) return;
     setLabel(node.role_label || '');
@@ -47,7 +48,8 @@ export default function AuthNodeEditor({
     setScreenPerms({ ...(node.screen_permissions || {}) });
     setCapPerms({ ...(node.capability_permissions || {}) });
     setAddingUserId('');
-  }, [node]);
+    setCapQuery('');
+  }, [node?.role_code, node?.updated_at]);
 
   const safeParents = useMemo(
     () => getCycleSafeParentOptions(tree, node?.role_code),

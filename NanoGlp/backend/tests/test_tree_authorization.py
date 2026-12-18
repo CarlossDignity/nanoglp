@@ -754,6 +754,220 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
         self.assertNotIn("95000", str(fin_item.get("changes") or ""))
         self.assertNotIn("95000", str(fin_item.get("summary") or ""))
 
+    def test_08_security_audit_fixes_escalation_redaction_and_non_wipe(self):
+        from datetime import date, timedelta
+        from app.models.document import Document
+        from app.models.sample import SampleRecord, SampleShipment
+        from app.services.scheduling_engine import is_eligible_lab_personnel
+
+        hr_h = _auth_header(self.delegated_hr)
+        admin_h = _auth_header(self.legacy_admin)
+
+        # C1: Non-SYSADMIN users:WRITE cannot escalate roles or set custom_screen_permissions
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/users/{self.delegated_hr.id}",
+                headers=hr_h,
+                json={"roles": ["TFM"]},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/users/{self.umut.id}",
+                headers=hr_h,
+                json={"custom_screen_permissions": {"settings": "WRITE"}},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/users/{self.umut.id}",
+                headers=admin_h,
+                json={"custom_screen_permissions": {"settings": "WRITE"}},
+            ).status_code,
+            403,
+        )
+
+        # Seed rich sample + shipment + commercial doc + audit log for C2, C3, C4, C5, I1
+        with self.Session() as db:
+            pw = get_password_hash("Test1234!")
+            eda_mgr = User(username="eda.mgr.audit", full_name="Eda Manager", role="SALES_MANAGER", hashed_password=pw, is_active=True)
+            sales_redacted = User(
+                username="sales.redacted.t8",
+                full_name="Sales Redacted",
+                role="SALES",
+                custom_capability_permissions={
+                    "visibility.financials": "DENY",
+                    "visibility.customer_contact": "DENY",
+                    "visibility.commercial_docs": "DENY",
+                    "visibility.sales_notes": "DENY",
+                },
+                hashed_password=pw,
+                is_active=True,
+            )
+            qa_audit_strict = User(
+                username="qa.audit.strict",
+                full_name="QA Audit Strict",
+                role="QA",
+                custom_capability_permissions={
+                    "visibility.audit_logs": "ALLOW",
+                    "visibility.financials": "DENY",
+                    "visibility.commercial_docs": "DENY",
+                },
+                hashed_password=pw,
+                is_active=True,
+            )
+            past_deadline = date.today() - timedelta(days=5)
+            sample = SampleRecord(
+                study_code="GLP2026-SEC8",
+                official_study_code="GLP2026-SEC8",
+                glp_type="GLP",
+                sponsor_name="Sec8 Sponsor",
+                sponsor_address="Gizli Cadde No: 88, İstanbul",
+                billing_company="Gizli Fatura A.Ş.",
+                contacts=[{"name": "Ayşe Gizli", "email": "ayse@sec8.com", "phone": "+90 555 999 8877"}],
+                payment_status="Ödeme yapılmadı (88500 EUR)",
+                study_note="Gizli satış notu 88",
+                test_item_name="İlk Ürün",
+                requested_analysis="Sensitizasyon Testi",
+                study_agreement_date=past_deadline,
+                workflow={
+                    "report_tracking": {
+                        "sales_confirmation": "draft_sent_payment_hold",
+                        "final_payment_hold": True,
+                        "final_payment_hold_note": "88500 EUR ödeme bekleniyor",
+                    }
+                },
+            )
+            db.add_all([eda_mgr, sales_redacted, qa_audit_strict, sample])
+            db.flush()
+            ship = SampleShipment(
+                sample_id=sample.id,
+                data={
+                    "rev01": {
+                        "version": 1,
+                        "steps": {
+                            "01": {"done": True},
+                            "02": {"done": False},
+                            "04": {"done": False, "payment_amount": "88500", "payment_currency": "EUR"},
+                        },
+                        "files": {
+                            "quote_pdf": {"stored_name": "q8.pdf", "filename": "secret_quote_88.pdf"},
+                        },
+                    }
+                },
+            )
+            q_doc = Document(
+                original_filename="secret_quote_88.pdf",
+                stored_filename="q8.pdf",
+                content_type="application/pdf",
+                size_bytes=20,
+                sha256="b" * 64,
+                dossier_key="GLP2026-SEC8",
+                doc_category="QUOTE_PDF",
+                status="PARSED",
+                extracted_data={"sponsor_address": "Gizli Cadde No: 88", "customer_email": "ayse@sec8.com"},
+            )
+            aud_fin = AuditLog(
+                user_id=self.sysadmin.id,
+                entity_name="SampleRecord",
+                entity_id=sample.id,
+                action="UPDATE_SAMPLE",
+                study_code="GLP2026-SEC8",
+                new_values={"payment_amount": "88500", "payment_status": "Ödeme bekleniyor 88500"},
+                reason="Ödeme tutarı 88500 EUR güncellendi",
+            )
+            aud_doc = AuditLog(
+                user_id=self.sysadmin.id,
+                entity_name="SampleRecord",
+                entity_id=sample.id,
+                action="SALES_OPS_FILE_UPLOAD",
+                study_code="GLP2026-SEC8",
+                new_values={"kind": "quote_pdf", "filename": "secret_quote_88.pdf"},
+                reason="Teklif PDF yüklendi: secret_quote_88.pdf",
+            )
+            db.add_all([ship, q_doc, aud_fin, aud_doc])
+            db.commit()
+            for u in (eda_mgr, sales_redacted, qa_audit_strict):
+                db.refresh(u)
+            db.refresh(sample)
+
+        # I1: SALES_MANAGER excluded from lab workload, included in sales_managers dropdown
+        self.assertFalse(is_eligible_lab_personnel(eda_mgr))
+        sa_list = self.client.get("/api/v1/samples", headers=_auth_header(self.sysadmin)).json()
+        self.assertIn("Eda Manager", sa_list["sales_managers"])
+
+        h_red = _auth_header(sales_redacted)
+
+        # C3: report_status payment hold & summary counter scrubbed for financials=DENY
+        red_list = self.client.get("/api/v1/samples", headers=h_red).json()
+        self.assertEqual(red_list["summary"]["contract_passed_awaiting_payment"], 0)
+        red_row = next(it for it in red_list["items"] if it["id"] == sample.id)
+        self.assertFalse(red_row["report_status"]["final_payment_hold"])
+        self.assertIsNone(red_row["report_status"].get("final_payment_hold_note"))
+        self.assertFalse(red_row.get("contract_deadline_passed_while_payment_hold"))
+        self.assertNotEqual(red_row.get("contract_deadline_status"), "PASSED_WHILE_AWAITING_PAYMENT")
+
+        # C4: Step 06 fm060_defaults & /samples/{id}/documents redact contact & commercial docs
+        wf = self.client.get(f"/api/v1/samples/{sample.id}/sales-ops", headers=h_red).json()
+        s06 = next(st["data"] for st in wf["steps"] if st["key"] == "06")
+        fm_def = s06.get("fm060_defaults") or {}
+        self.assertFalse(fm_def.get("authorized_person"))
+        self.assertFalse(fm_def.get("email"))
+        self.assertFalse(fm_def.get("phone"))
+        self.assertFalse(fm_def.get("agreement_note"))
+
+        s_docs = self.client.get(f"/api/v1/samples/{sample.id}/documents", headers=h_red).json()
+        self.assertNotIn("secret_quote_88.pdf", [d.get("filename") or d.get("original_filename") for d in s_docs.get("documents", [])])
+
+        # C2: Saving sample or Step 02 under redacted visibility MUST NOT wipe DB payment/contact fields
+        put_res = self.client.put(
+            f"/api/v1/samples/{sample.id}",
+            headers=h_red,
+            json={
+                "test_item_name": "Güncel Ürün",
+                "payment_status": None,
+                "billing_company": "",
+                "sponsor_address": "",
+                "contacts": [],
+                "study_note": "",
+            },
+        )
+        self.assertEqual(put_res.status_code, 200, put_res.text)
+        s02_res = self.client.post(
+            f"/api/v1/samples/{sample.id}/sales-ops/step/02",
+            headers=h_red,
+            json={
+                "revision": wf["revision"],
+                "sponsor_name": "Sec8 Sponsor",
+                "sponsor_address": "",
+                "billing_company": "",
+                "contacts": [],
+                "complete": False,
+            },
+        )
+        self.assertEqual(s02_res.status_code, 200, s02_res.text)
+        with self.Session() as db:
+            fresh = db.get(SampleRecord, sample.id)
+            self.assertEqual(fresh.test_item_name, "Güncel Ürün")
+            self.assertEqual(fresh.payment_status, "Ödeme yapılmadı (88500 EUR)")
+            self.assertEqual(fresh.billing_company, "Gizli Fatura A.Ş.")
+            self.assertEqual(fresh.sponsor_address, "Gizli Cadde No: 88, İstanbul")
+            self.assertEqual(len(fresh.contacts or []), 1)
+            self.assertEqual(fresh.study_note, "Gizli satış notu 88")
+
+        # C5: Audit log SQL ?q= oracle blocked AND commercial_docs filenames masked
+        h_aud = _auth_header(qa_audit_strict)
+        oracle_res = self.client.get("/api/v1/audit-logs", params={"q": "88500"}, headers=h_aud)
+        self.assertEqual(oracle_res.status_code, 200, oracle_res.text)
+        self.assertEqual(oracle_res.json()["total"], 0)
+        aud_list = self.client.get("/api/v1/audit-logs", params={"study_code": "GLP2026-SEC8"}, headers=h_aud).json()["items"]
+        doc_log = next(it for it in aud_list if it["action"] == "SALES_OPS_FILE_UPLOAD")
+        self.assertNotIn("secret_quote_88.pdf", str(doc_log.get("raw_new_values") or ""))
+        self.assertNotIn("secret_quote_88.pdf", str(doc_log.get("summary") or ""))
+        self.assertNotIn("secret_quote_88.pdf", str(doc_log.get("reason") or ""))
+
 
 if __name__ == "__main__":
     unittest.main()

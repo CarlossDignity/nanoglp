@@ -191,9 +191,12 @@ def list_dossier_packages(
         .order_by(Document.uploaded_at.desc(), Document.id.desc())
         .all()
     )
+    vis_flags = redaction.visibility_flags(current_user)
     buckets: Dict[str, List[Document]] = {}
     labels: Dict[str, str] = {}
     for d in docs:
+        if redaction.is_doc_blocked(d.doc_category, vis_flags):
+            continue
         key = d.dossier_key or DEFAULT_DOSSIER_KEY
         if key == DEFAULT_DOSSIER_KEY:
             continue
@@ -238,13 +241,17 @@ def get_dossier_summary(
         q = q.filter(Document.dossier_key == dossier_key)
     else:
         q = q.filter((Document.dossier_key == None) | (~Document.dossier_key.like("RAW-%")))  # noqa: E711
-    docs = q.order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
+    vis_flags = redaction.visibility_flags(current_user)
+    docs = [
+        d for d in q.order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
+        if not redaction.is_doc_blocked(d.doc_category, vis_flags)
+    ]
     active_sds = _get_active_sds(db)
     summary = aggregate_dossier(docs, active_sds=active_sds, dossier_key=dossier_key)
     codes = compute_next_study_codes(db)
     summary["next_glp_code"] = codes["next_glp_code"]
     summary["next_non_glp_code"] = codes["next_non_glp_code"]
-    return summary
+    return redaction.redact_dossier_payload(summary, current_user)
 
 
 def _resync_sample_after_document_change(db: Session, dossier_key: Optional[str]) -> None:
@@ -362,7 +369,10 @@ def reparse_document(
     _resync_sample_after_document_change(db, doc.dossier_key)
     db.commit()
     db.refresh(doc)
-    return _to_out(doc)
+    out = redaction.redact_document_out(_to_out(doc), current_user)
+    if out is None:
+        raise HTTPException(status_code=403, detail="Bu belge kategorisini görüntüleme yetkiniz kapalıdır.")
+    return out
 
 
 @router.post("/reparse-all", summary="Yüklü Tüm Belgeleri Vision OCR ile Yeniden Analiz Et")
@@ -409,13 +419,18 @@ def reparse_all_documents(
     for dk in {d.dossier_key for d in docs if d.dossier_key}:
         _resync_sample_after_document_change(db, dk)
     db.commit()
-    all_docs = db.query(Document).order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
+    vis_flags = redaction.visibility_flags(current_user)
+    all_docs = [
+        d for d in db.query(Document).order_by(Document.uploaded_at.desc(), Document.id.desc()).all()
+        if not redaction.is_doc_blocked(d.doc_category, vis_flags)
+    ]
     active_sds = _get_active_sds(db)
+    redacted_outs = [o for o in (redaction.redact_document_out(_to_out(d), current_user) for d in all_docs) if o is not None]
     return {
         "reparsed_count": reparsed_count,
         "errors": errors,
-        "documents": [_to_out(d) for d in all_docs],
-        "dossier": aggregate_dossier(all_docs, active_sds=active_sds),
+        "documents": redacted_outs,
+        "dossier": redaction.redact_dossier_payload(aggregate_dossier(all_docs, active_sds=active_sds), current_user),
     }
 
 

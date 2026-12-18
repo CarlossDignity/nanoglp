@@ -158,10 +158,16 @@ function awaitingPlanning(sample) {
 export default function Planning({ onScheduled, mode = 'all' }) {
   const isPlanningOnly = mode === 'planning';
   const isCalendarOnly = mode === 'calendar';
-  const { user, isReadOnly, hasRole } = useAuth();
-  const canPreviewPlan = hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'TFM', 'STUDY_DIRECTOR');
-  const canDraftPlan = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER');
-  const canResolveConflicts = !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
+  const { user, isReadOnly, hasRole, hasCapability } = useAuth();
+  const canPreviewPlan = typeof hasCapability === 'function'
+    ? (hasCapability('planning.preview_plan') || hasCapability('planning.prepare_schedule'))
+    : hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'TFM', 'STUDY_DIRECTOR');
+  const canDraftPlan = typeof hasCapability === 'function'
+    ? !isReadOnly && hasCapability('planning.prepare_schedule')
+    : !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER');
+  const canResolveConflicts = typeof hasCapability === 'function'
+    ? !isReadOnly && hasCapability('conflicts.resolve')
+    : !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
   const { t, tr, lang, formatStatusBadge } = usePreferences();
   const location = useLocation();
   const navigate = useNavigate();

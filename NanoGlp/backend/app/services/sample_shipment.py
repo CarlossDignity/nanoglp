@@ -44,12 +44,23 @@ REQUIRED_PACKAGE = {"sample_photo", "sponsor_agreement", "signed_agreement", "sh
 
 def permissions_for(user, sample_permissions):
     can_write = not sample_permissions["is_read_only"]
+    custom_caps = getattr(user, "custom_capability_permissions", None) or {}
+    # GLP dual-signoff invariant: ADMIN/SYSADMIN cannot sign shipment approvals unless holding
+    # the dedicated signer role or an explicit ALLOW override (while explicit DENY still blocks).
+    prep_allowed = (
+        has_role(user, "PLAN_PREPARER")
+        or custom_caps.get("planning.prepare_schedule") == "ALLOW"
+    ) and has_capability(user, "planning.prepare_schedule", require_screen=False)
+    recv_allowed = (
+        has_role(user, "TRM_KABUL", "TRM_ACCEPTANCE")
+        or custom_caps.get("workflow.step_08_receiving") == "ALLOW"
+    ) and has_capability(user, "workflow.step_08_receiving")
     return {
         "sales": bool(sample_permissions["can_edit_sales"]),
         "preparer": bool(sample_permissions["can_assign_planning"]),
         "receiving": bool(sample_permissions["can_edit_trm"]),
-        "preparer_sign": can_write and has_capability(user, "planning.prepare_schedule", require_screen=False),
-        "receiving_sign": can_write and has_capability(user, "workflow.step_08_receiving"),
+        "preparer_sign": bool(can_write and prep_allowed),
+        "receiving_sign": bool(can_write and recv_allowed),
     }
 
 

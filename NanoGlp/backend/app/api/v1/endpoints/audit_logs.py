@@ -162,18 +162,30 @@ def list_audit_logs(
 
     if q and q.strip():
         pat = f"%{_escape_like(q.strip())}%"
-        query = query.filter(
-            or_(
-                AuditLog.study_code.ilike(pat, escape="\\"),
-                AuditLog.request_code.ilike(pat, escape="\\"),
-                AuditLog.actor_name.ilike(pat, escape="\\"),
-                AuditLog.actor_username.ilike(pat, escape="\\"),
-                AuditLog.action.ilike(pat, escape="\\"),
-                AuditLog.reason.ilike(pat, escape="\\"),
-                cast(AuditLog.old_values, String).ilike(pat, escape="\\"),
-                cast(AuditLog.new_values, String).ilike(pat, escape="\\"),
+        if redaction.has_any_content_redaction(current_user):
+            # C5: Prevent SQL ?q= side-channel probing of redacted financials/contact/docs/notes
+            query = query.filter(
+                or_(
+                    AuditLog.study_code.ilike(pat, escape="\\"),
+                    AuditLog.request_code.ilike(pat, escape="\\"),
+                    AuditLog.actor_name.ilike(pat, escape="\\"),
+                    AuditLog.actor_username.ilike(pat, escape="\\"),
+                    AuditLog.action.ilike(pat, escape="\\"),
+                )
             )
-        )
+        else:
+            query = query.filter(
+                or_(
+                    AuditLog.study_code.ilike(pat, escape="\\"),
+                    AuditLog.request_code.ilike(pat, escape="\\"),
+                    AuditLog.actor_name.ilike(pat, escape="\\"),
+                    AuditLog.actor_username.ilike(pat, escape="\\"),
+                    AuditLog.action.ilike(pat, escape="\\"),
+                    AuditLog.reason.ilike(pat, escape="\\"),
+                    cast(AuditLog.old_values, String).ilike(pat, escape="\\"),
+                    cast(AuditLog.new_values, String).ilike(pat, escape="\\"),
+                )
+            )
 
     total = query.count()
     rows = (
@@ -197,6 +209,10 @@ def get_audit_log_filters(
     current_user: User = Depends(require_capability("visibility.audit_logs")),
 ):
     # Users: all existing users + any deleted historical actors from audit_logs
+    from app.models.user import has_role as _has_role
+    can_see_user_emails = _has_role(current_user, "SYSADMIN") or (
+        (getattr(current_user, "screen_permissions", {}) or {}).get("users", "NONE") != "NONE"
+    )
     users_out: List[Dict[str, Optional[object]]] = []
     seen_usernames: Set[str] = set()
     for u in db.query(User).order_by(User.full_name.asc()).all():
@@ -208,7 +224,7 @@ def get_audit_log_filters(
                 "id": u.id,
                 "username": u.username,
                 "full_name": u.full_name or u.username,
-                "email": u.email,
+                "email": u.email if can_see_user_emails else None,
                 "is_active": bool(u.is_active),
             }
         )
@@ -225,7 +241,7 @@ def get_audit_log_filters(
                     "id": None,
                     "username": uname,
                     "full_name": full_name or uname,
-                    "email": email,
+                    "email": email if can_see_user_emails else None,
                     "is_active": False,
                 }
             )

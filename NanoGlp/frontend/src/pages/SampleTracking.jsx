@@ -696,6 +696,7 @@ export default function SampleTracking() {
   const canOpenPlanning = allowedMenus.includes('planning');
   const isStrictSysAdmin = Boolean(user && getUserRoles(user).includes('SYSADMIN'));
   const canSeeFinancials = typeof hasCapability === 'function' ? hasCapability('visibility.financials') : true;
+  const canSeeContact = typeof hasCapability === 'function' ? hasCapability('visibility.customer_contact') : true;
   const canSeeSalesNotes = typeof hasCapability === 'function' ? hasCapability('visibility.sales_notes') : true;
   const canSeeAuditLogs = typeof hasCapability === 'function' ? hasCapability('visibility.audit_logs') : isStrictSysAdmin;
   const canExportExcel = typeof hasCapability === 'function' ? hasCapability('sample.export_excel') : true;
@@ -1325,15 +1326,19 @@ export default function SampleTracking() {
         payload = {
           requested_analysis: form.requested_analysis,
           test_item_name: form.test_item_name,
-          billing_company: form.billing_company,
           sponsor_name: form.sponsor_name,
-          ...(form.sponsor_address !== undefined ? { sponsor_address: form.sponsor_address } : {}),
-          contacts: cleanedContacts,
           quote_no: form.quote_no,
           sales_manager: form.sales_manager,
           study_agreement_date: blankToNull(form.study_agreement_date),
-          payment_status: blankToNull(form.payment_status),
           expected_arrival_date: blankToNull(form.expected_arrival_date),
+          ...(canSeeContact
+            ? {
+                billing_company: form.billing_company,
+                ...(form.sponsor_address !== undefined ? { sponsor_address: form.sponsor_address } : {}),
+                contacts: cleanedContacts,
+              }
+            : {}),
+          ...(canSeeFinancials ? { payment_status: blankToNull(form.payment_status) } : {}),
         };
       } else if (editing === 'trm') {
         payload = {

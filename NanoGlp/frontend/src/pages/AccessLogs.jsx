@@ -76,7 +76,8 @@ export function AccessPresence({ userFilter }) {
 }
 
 export default function AccessLogs() {
-  const { isStrictSysAdmin: allowed } = useAuth();
+  const { isStrictSysAdmin, hasCapability } = useAuth();
+  const allowed = typeof hasCapability === 'function' ? hasCapability('visibility.audit_logs') : Boolean(isStrictSysAdmin);
   const [form, setForm] = useState(() => ({ user: '', event_type: '', date_from: localDate(), date_to: localDate() }));
   const [query, setQuery] = useState(() => ({ ...form, page: 1, page_size: 50 }));
   const [data, setData] = useState({ items: [], total: 0 });

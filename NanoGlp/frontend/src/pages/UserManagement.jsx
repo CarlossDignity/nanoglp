@@ -201,7 +201,7 @@ export default function UserManagement({ onChanged }) {
           return firstChild ? { type: 'node', roleCode: firstChild.role_code } : null;
         });
         setTreeInitialized((wasInit) => {
-          if (!wasInit) setActiveTab('tree');
+          if (!wasInit) setActiveTab(treeRes.data.can_edit_tree ? 'tree' : 'users');
           return true;
         });
       }
@@ -572,7 +572,7 @@ export default function UserManagement({ onChanged }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isSysAdmin && (
+          {(isSysAdmin || authTree.length > 0) && (
             <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1 shadow-xs">
               {authTree.length > 0 && (
                 <button
@@ -602,31 +602,35 @@ export default function UserManagement({ onChanged }) {
                 <UserCog className="w-3.5 h-3.5" />
                 <span>Kullanıcı Listesi ({users.length})</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('roles')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                  activeTab === 'roles'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Ekran Matrisi ({roleOptions.length})</span>
-              </button>
-              <button
-                type="button"
-                data-testid="tab-notification-recipients"
-                onClick={() => setActiveTab('notifications')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                  activeTab === 'notifications'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                <span>Bildirimler</span>
-              </button>
+              {canEditTree && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('roles')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    activeTab === 'roles'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Ekran Matrisi ({roleOptions.length})</span>
+                </button>
+              )}
+              {isSysAdmin && (
+                <button
+                  type="button"
+                  data-testid="tab-notification-recipients"
+                  onClick={() => setActiveTab('notifications')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    activeTab === 'notifications'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>Bildirimler</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -883,7 +887,7 @@ export default function UserManagement({ onChanged }) {
       )}
 
 
-      {isSysAdmin && activeTab === 'roles' && (
+      {canEditTree && activeTab === 'roles' && (
         <div className="bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>

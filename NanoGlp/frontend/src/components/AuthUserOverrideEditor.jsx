@@ -42,7 +42,9 @@ export default function AuthUserOverrideEditor({
     setSelectedRoles(Array.isArray(user.roles) && user.roles.length ? [...user.roles] : [user.role].filter(Boolean));
     setCustomScreens({ ...(user.custom_screen_permissions || {}) });
     setCustomCaps({ ...(user.custom_capability_permissions || {}) });
-  }, [user]);
+    setFilterMode('all');
+    setQuery('');
+  }, [user?.id, user?.updated_at]);
 
   const flatNodes = useMemo(() => flattenTreeNodes(tree), [tree]);
   const nodeByCode = useMemo(() => {
@@ -74,13 +76,19 @@ export default function AuthUserOverrideEditor({
 
   const effectiveScreens = useMemo(() => {
     const res = { ...inheritedScreens };
+    if (selectedRoles.includes('TFM') && !customScreens.my_tasks) {
+      res.my_tasks = 'NONE';
+    }
     Object.entries(customScreens || {}).forEach(([k, v]) => {
       if (v === 'NONE' || v === 'READ' || v === 'WRITE') {
         res[k] = v;
       }
     });
+    if (selectedRoles.includes('SYSADMIN')) {
+      res.users = 'WRITE';
+    }
     return res;
-  }, [inheritedScreens, customScreens]);
+  }, [inheritedScreens, customScreens, selectedRoles]);
 
   const inheritedCaps = useMemo(() => {
     const res = {};
@@ -378,12 +386,16 @@ export default function AuthUserOverrideEditor({
                 {cat.capabilities.map((cap) => {
                   const inh = Boolean(inheritedCaps[cap.key]);
                   const ov = customCaps[cap.key] || 'INHERIT';
-                  const effective = ov === 'INHERIT' ? inh : ov === 'ALLOW';
+                  const isSysAdminLockedCap =
+                    selectedRoles.includes('SYSADMIN')
+                    && (cap.key === 'visibility.audit_logs' || cap.key === 'sample.delete');
+                  const effective = isSysAdminLockedCap ? true : (ov === 'INHERIT' ? inh : ov === 'ALLOW');
                   const conflict = computeCapabilityScreenConflict(
                     cap,
                     effectiveScreens,
                     effective ? 'ALLOW' : 'DENY',
-                    catalog?.screens
+                    catalog?.screens,
+                    selectedRoles,
                   );
                   const rowTint =
                     ov === 'ALLOW'

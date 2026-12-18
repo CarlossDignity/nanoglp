@@ -40,6 +40,8 @@ FINANCIAL_KEYS = frozenset({
     "final_payment_amount",
     "invoice_file",
     "final_payment_hold",
+    "final_payment_hold_note",
+    "final_payment_hold_source",
 })
 CONTACT_KEYS = frozenset({
     "sponsor_address",
@@ -54,12 +56,23 @@ CONTACT_KEYS = frozenset({
     "sponsor_phone",
     "sponsor_representative",
 })
+FM060_CONTACT_KEYS = frozenset({
+    "authorized_person",
+    "phone",
+    "email",
+    "tax_office_no",
+    "agreement_note",
+})
 SALES_NOTE_KEYS = frozenset({
     "study_note",
     "sales_note",
     "supporting_note",
     "cargo_note",
 })
+COMMERCIAL_AUDIT_ACTIONS = frozenset({
+    "SALES_OPS_GENERATE_FM060",
+})
+PAYMENT_KEYWORDS = ("ödeme", "odeme", "fatura", "payment", "invoice", "eur", "usd", "tl", "try")
 
 
 def visibility_flags(user: Optional[User]) -> Dict[str, bool]:
@@ -70,6 +83,16 @@ def visibility_flags(user: Optional[User]) -> Dict[str, bool]:
         "sales_notes": has_capability(user, "visibility.sales_notes", require_screen=False),
         "audit_logs": has_capability(user, "visibility.audit_logs", require_screen=False),
     }
+
+
+def has_any_content_redaction(user: Optional[User]) -> bool:
+    flags = visibility_flags(user)
+    return not (
+        flags["financials"]
+        and flags["customer_contact"]
+        and flags["commercial_docs"]
+        and flags["sales_notes"]
+    )
 
 
 def _flags_from(user_or_perms: Any) -> Dict[str, bool]:
@@ -101,7 +124,8 @@ def _strip_keys(obj: Any, keys: frozenset[str]) -> None:
             obj[k] = [] if k == "contacts" else None
 
 
-def _is_doc_blocked(category: Optional[str], flags: Dict[str, bool]) -> bool:
+def is_doc_blocked(category: Optional[str], user_or_flags: Any) -> bool:
+    flags = user_or_flags if isinstance(user_or_flags, dict) and "commercial_docs" in user_or_flags else _flags_from(user_or_flags)
     cat = str(category or "").strip().upper()
     if not flags["commercial_docs"] and cat in COMMERCIAL_DOC_CATEGORIES:
         return True
@@ -125,6 +149,26 @@ def assert_file_download_allowed(
         raise HTTPException(403, "Teklif, onay beyanı ve sözleşme belgelerini görüntüleme/indirme yetkiniz kapalıdır.")
 
 
+def redact_quote_summary(qs: Optional[Dict[str, Any]], user_or_perms: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(qs, dict):
+        return qs
+    flags = _flags_from(user_or_perms)
+    out = copy.deepcopy(qs)
+    if not flags["customer_contact"]:
+        _strip_keys(out, CONTACT_KEYS)
+    if not flags["commercial_docs"]:
+        out["has_quote_pdf"] = False
+        out["has_customer_approval"] = False
+    return out
+
+
+def _looks_financial_text(text: Any) -> bool:
+    low = str(text or "").strip().lower()
+    if not low:
+        return False
+    return any(kw in low for kw in PAYMENT_KEYWORDS)
+
+
 def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[str, Any]:
     flags = _flags_from(user_or_perms)
     redacted: List[str] = []
@@ -132,18 +176,34 @@ def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[s
     if not flags["financials"]:
         redacted.append("financials")
         _strip_keys(payload, FINANCIAL_KEYS)
-        rd = payload.get("report_delivery")
-        if isinstance(rd, dict):
-            rd["payment_status"] = None
-            rd["payment_hold"] = False
-            rd["payment_note"] = None
-            rd["final_payment_hold"] = False
+        # Scrub both report_status (live key) and report_delivery (legacy key if present)
+        for rep_key in ("report_status", "report_delivery"):
+            rep = payload.get(rep_key)
+            if isinstance(rep, dict):
+                had_hold = bool(rep.get("final_payment_hold"))
+                rep["payment_status"] = None
+                rep["payment_hold"] = False
+                rep["payment_note"] = None
+                rep["final_payment_hold"] = False
+                rep["final_payment_hold_source"] = None
+                rep["final_payment_hold_note"] = None
+                if had_hold or _looks_financial_text(rep.get("delivery_note_conflict_reason")):
+                    rep["delivery_note_conflict_reason"] = None
+                if had_hold or _looks_financial_text(rep.get("source_note_excerpt")):
+                    rep["source_note_excerpt"] = None
+        payload["contract_deadline_passed_while_payment_hold"] = False
+        if payload.get("contract_deadline_status") == "PASSED_WHILE_AWAITING_PAYMENT":
+            payload["contract_deadline_status"] = (
+                "EXCEEDED" if payload.get("is_contract_deadline_exceeded") else None
+            )
         so = payload.get("sales_ops_summary")
         if isinstance(so, dict):
             so["invoice_reminder_due"] = False
         af = payload.get("document_autofill")
         if isinstance(af, dict):
             _strip_keys(af, FINANCIAL_KEYS)
+            if isinstance(af.get("fields"), dict):
+                _strip_keys(af["fields"], FINANCIAL_KEYS)
 
     if not flags["customer_contact"]:
         redacted.append("customer_contact")
@@ -154,6 +214,8 @@ def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[s
         af = payload.get("document_autofill")
         if isinstance(af, dict):
             _strip_keys(af, CONTACT_KEYS)
+            if isinstance(af.get("fields"), dict):
+                _strip_keys(af["fields"], CONTACT_KEYS)
 
     if not flags["commercial_docs"]:
         redacted.append("commercial_docs")
@@ -161,7 +223,25 @@ def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[s
         if isinstance(docs, list):
             payload["documents"] = [
                 d for d in docs
-                if not (isinstance(d, dict) and _is_doc_blocked(d.get("doc_category"), flags))
+                if not (isinstance(d, dict) and is_doc_blocked(d.get("doc_category") or d.get("category"), flags))
+            ]
+        qs = payload.get("quote_summary")
+        if isinstance(qs, dict):
+            qs["has_quote_pdf"] = False
+            qs["has_customer_approval"] = False
+        af = payload.get("document_autofill")
+        if isinstance(af, dict) and isinstance(af.get("source_documents"), list):
+            af["source_documents"] = [
+                d for d in af["source_documents"]
+                if not (isinstance(d, dict) and is_doc_blocked(d.get("doc_category") or d.get("category"), flags))
+            ]
+
+    if not flags["financials"]:
+        docs = payload.get("documents")
+        if isinstance(docs, list):
+            payload["documents"] = [
+                d for d in docs
+                if not (isinstance(d, dict) and is_doc_blocked(d.get("doc_category") or d.get("category"), flags))
             ]
 
     if not flags["sales_notes"]:
@@ -174,14 +254,18 @@ def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[s
             if isinstance(child, dict):
                 redact_sample_payload(child, user_or_perms)
 
-    # Also redact nested extracted_data on remaining documents if contact/financials hidden
-    if isinstance(payload.get("documents"), list) and (not flags["financials"] or not flags["customer_contact"]):
+    # Also redact nested extracted_data on remaining documents if contact/financials/notes hidden
+    if isinstance(payload.get("documents"), list) and (
+        not flags["financials"] or not flags["customer_contact"] or not flags["sales_notes"]
+    ):
         for d in payload["documents"]:
             if isinstance(d, dict) and isinstance(d.get("extracted_data"), dict):
                 if not flags["financials"]:
                     _strip_keys(d["extracted_data"], FINANCIAL_KEYS)
                 if not flags["customer_contact"]:
                     _strip_keys(d["extracted_data"], CONTACT_KEYS)
+                if not flags["sales_notes"]:
+                    _strip_keys(d["extracted_data"], SALES_NOTE_KEYS)
 
     payload["redacted_groups"] = redacted
     return payload
@@ -225,9 +309,11 @@ def redact_workflow_payload(payload: Dict[str, Any], user: Optional[User]) -> Di
                 sdata = st.get("data")
                 if isinstance(sdata, dict):
                     _strip_keys(sdata, CONTACT_KEYS)
+                    if st.get("key") == "06":
+                        _strip_keys(sdata, FM060_CONTACT_KEYS)
                     fm060_def = sdata.get("fm060_defaults")
                     if isinstance(fm060_def, dict):
-                        _strip_keys(fm060_def, CONTACT_KEYS)
+                        _strip_keys(fm060_def, CONTACT_KEYS | FM060_CONTACT_KEYS)
 
     if not flags["commercial_docs"]:
         redacted.append("commercial_docs")
@@ -238,12 +324,14 @@ def redact_workflow_payload(payload: Dict[str, Any], user: Optional[User]) -> Di
         if isinstance(payload.get("ocr_documents"), list):
             payload["ocr_documents"] = [
                 d for d in payload["ocr_documents"]
-                if not (isinstance(d, dict) and _is_doc_blocked(d.get("doc_category"), flags))
+                if not (isinstance(d, dict) and is_doc_blocked(d.get("doc_category"), flags))
             ]
         if isinstance(steps, list):
             for st in steps:
                 if isinstance(st, dict) and st.get("key") in ("06", "07"):
                     st["can_act"] = False
+                    if st.get("key") == "06" and isinstance(st.get("data"), dict):
+                        st["data"]["fm060_defaults"] = {}
 
     if not flags["sales_notes"]:
         redacted.append("sales_notes")
@@ -270,13 +358,18 @@ def redact_shipment_payload(payload: Dict[str, Any], user: Optional[User]) -> Di
             for k in list(atts.keys()):
                 if k in COMMERCIAL_FILE_KINDS:
                     atts.pop(k, None)
+    if isinstance(payload.get("customer_documents"), list):
+        payload["customer_documents"] = [
+            d for d in payload["customer_documents"]
+            if not (isinstance(d, dict) and is_doc_blocked(d.get("category") or d.get("doc_category"), flags))
+        ]
     return payload
 
 
 def redact_document_out(doc_out: Any, user: Optional[User]) -> Any:
     """Return None if document itself is hidden by visibility.*, else return redacted copy."""
     flags = visibility_flags(user)
-    if _is_doc_blocked(getattr(doc_out, "doc_category", None), flags):
+    if is_doc_blocked(getattr(doc_out, "doc_category", None), flags):
         return None
     ed = getattr(doc_out, "extracted_data", None)
     if isinstance(ed, dict) and (not flags["financials"] or not flags["customer_contact"] or not flags["sales_notes"]):
@@ -284,11 +377,48 @@ def redact_document_out(doc_out: Any, user: Optional[User]) -> Any:
         if not flags["financials"]:
             _strip_keys(ed_copy, FINANCIAL_KEYS)
         if not flags["customer_contact"]:
-            _strip_keys(ed_copy, CONTACT_KEYS)
+            _strip_keys(ed_copy, CONTACT_KEYS | FM060_CONTACT_KEYS)
         if not flags["sales_notes"]:
             _strip_keys(ed_copy, SALES_NOTE_KEYS)
         doc_out.extracted_data = ed_copy
     return doc_out
+
+
+def redact_dossier_payload(summary: Dict[str, Any], user: Optional[User]) -> Dict[str, Any]:
+    flags = visibility_flags(user)
+    if not has_any_content_redaction(user):
+        return summary
+    out = copy.deepcopy(summary)
+    if not flags["financials"]:
+        _strip_keys(out, FINANCIAL_KEYS)
+    if not flags["customer_contact"]:
+        _strip_keys(out, CONTACT_KEYS | FM060_CONTACT_KEYS)
+    if not flags["sales_notes"]:
+        _strip_keys(out, SALES_NOTE_KEYS)
+    for nested_key in ("merged_profile", "profile", "fields", "extracted_data"):
+        sub = out.get(nested_key)
+        if isinstance(sub, dict):
+            if not flags["financials"]:
+                _strip_keys(sub, FINANCIAL_KEYS)
+            if not flags["customer_contact"]:
+                _strip_keys(sub, CONTACT_KEYS | FM060_CONTACT_KEYS)
+            if not flags["sales_notes"]:
+                _strip_keys(sub, SALES_NOTE_KEYS)
+    if isinstance(out.get("documents"), list):
+        filtered_docs = []
+        for d in out["documents"]:
+            if isinstance(d, dict) and is_doc_blocked(d.get("doc_category") or d.get("category"), flags):
+                continue
+            if isinstance(d, dict) and isinstance(d.get("extracted_data"), dict):
+                if not flags["financials"]:
+                    _strip_keys(d["extracted_data"], FINANCIAL_KEYS)
+                if not flags["customer_contact"]:
+                    _strip_keys(d["extracted_data"], CONTACT_KEYS | FM060_CONTACT_KEYS)
+                if not flags["sales_notes"]:
+                    _strip_keys(d["extracted_data"], SALES_NOTE_KEYS)
+            filtered_docs.append(d)
+        out["documents"] = filtered_docs
+    return out
 
 
 def redact_study_out(study_out: Any, user: Optional[User]) -> Any:
@@ -302,10 +432,14 @@ def _sensitive_key_set(flags: Dict[str, bool]) -> frozenset[str]:
     blocked: set[str] = set()
     if not flags["financials"]:
         blocked.update(FINANCIAL_KEYS)
+        blocked.update(FINANCIAL_FILE_KINDS)
     if not flags["customer_contact"]:
         blocked.update(CONTACT_KEYS)
+        blocked.update(FM060_CONTACT_KEYS)
     if not flags["sales_notes"]:
         blocked.update(SALES_NOTE_KEYS)
+    if not flags["commercial_docs"]:
+        blocked.update(COMMERCIAL_FILE_KINDS)
     return frozenset(blocked)
 
 
@@ -319,6 +453,20 @@ def _is_sensitive_key(key: str, blocked: frozenset[str]) -> bool:
     return any(b in low for b in blocked if len(b) >= 6)
 
 
+def _mask_value(val: Any, blocked: frozenset[str]) -> tuple[Any, bool]:
+    if isinstance(val, dict):
+        return _mask_dict(val, blocked)
+    if isinstance(val, list):
+        masked_any = False
+        out_list = []
+        for el in val:
+            new_el, el_masked = _mask_value(el, blocked)
+            out_list.append(new_el)
+            masked_any = masked_any or el_masked
+        return out_list, masked_any
+    return val, False
+
+
 def _mask_dict(obj: Any, blocked: frozenset[str]) -> tuple[Any, bool]:
     if not isinstance(obj, dict):
         return obj, False
@@ -328,24 +476,53 @@ def _mask_dict(obj: Any, blocked: frozenset[str]) -> tuple[Any, bool]:
         if _is_sensitive_key(k, blocked):
             out[k] = "[Gizli]"
             masked_any = True
-        elif isinstance(v, dict):
-            sub, sub_masked = _mask_dict(v, blocked)
+        else:
+            sub, sub_masked = _mask_value(v, blocked)
             out[k] = sub
             masked_any = masked_any or sub_masked
-        else:
-            out[k] = v
     return out, masked_any
+
+
+def _is_blocked_doc_audit_entry(item: Dict[str, Any], flags: Dict[str, bool]) -> bool:
+    action = str(item.get("action") or "").strip().upper()
+    if not flags["commercial_docs"] and action in COMMERCIAL_AUDIT_ACTIONS:
+        return True
+    raw_new = item.get("raw_new_values") if isinstance(item.get("raw_new_values"), dict) else {}
+    raw_old = item.get("raw_old_values") if isinstance(item.get("raw_old_values"), dict) else {}
+    for blob in (raw_new, raw_old):
+        kind = str(blob.get("kind") or "").strip().lower()
+        cat = str(blob.get("doc_category") or blob.get("category") or "").strip().upper()
+        if not flags["commercial_docs"] and (kind in COMMERCIAL_FILE_KINDS or cat in COMMERCIAL_DOC_CATEGORIES):
+            return True
+        if not flags["financials"] and (kind in FINANCIAL_FILE_KINDS or cat in FINANCIAL_DOC_CATEGORIES):
+            return True
+    return False
 
 
 def redact_audit_items(items: List[Dict[str, Any]], user: Optional[User]) -> List[Dict[str, Any]]:
     flags = visibility_flags(user)
     blocked = _sensitive_key_set(flags)
-    if not blocked and flags["commercial_docs"]:
+    if not blocked and flags["commercial_docs"] and flags["financials"]:
         return items
     cleaned: List[Dict[str, Any]] = []
     for item in items:
         copy_item = copy.deepcopy(item)
         masked_any = False
+
+        if _is_blocked_doc_audit_entry(copy_item, flags):
+            masked_any = True
+            for raw_key in ("raw_old_values", "raw_new_values"):
+                blob = copy_item.get(raw_key)
+                if isinstance(blob, dict):
+                    for k in ("filename", "original_filename", "stored_name", "kind", "doc_category"):
+                        if k in blob:
+                            blob[k] = "[Gizli]"
+            if isinstance(copy_item.get("changes"), list):
+                copy_item["changes"] = [
+                    {**ch, "old": "[Gizli]", "new": "[Gizli]"} if isinstance(ch, dict) else ch
+                    for ch in copy_item["changes"]
+                ]
+
         if blocked:
             if isinstance(copy_item.get("raw_old_values"), dict):
                 copy_item["raw_old_values"], m1 = _mask_dict(copy_item["raw_old_values"], blocked)
@@ -362,12 +539,13 @@ def redact_audit_items(items: List[Dict[str, Any]], user: Optional[User]) -> Lis
                     else:
                         new_changes.append(ch)
                 copy_item["changes"] = new_changes
-            if masked_any:
-                copy_item["reason"] = "Gizli alan güncellemesi (yetki kapsamında maskelendi)"
-                act = copy_item.get("action_label") or copy_item.get("action") or "Güncelleme"
-                actor_name = (copy_item.get("actor") or {}).get("full_name") or "Kullanıcı"
-                sc = copy_item.get("study_code") or copy_item.get("request_code") or ""
-                prefix = f"{actor_name} · {sc}: " if sc else f"{actor_name}: "
-                copy_item["summary"] = f"{prefix}{act} (gizli alanlar maskelendi)"
+
+        if masked_any:
+            copy_item["reason"] = "Gizli alan/belge işlemi (yetki kapsamında maskelendi)"
+            act = copy_item.get("action_label") or copy_item.get("action") or "Güncelleme"
+            actor_name = (copy_item.get("actor") or {}).get("full_name") or "Kullanıcı"
+            sc = copy_item.get("study_code") or copy_item.get("request_code") or ""
+            prefix = f"{actor_name} · {sc}: " if sc else f"{actor_name}: "
+            copy_item["summary"] = f"{prefix}{act} (gizli alanlar maskelendi)"
         cleaned.append(copy_item)
     return cleaned

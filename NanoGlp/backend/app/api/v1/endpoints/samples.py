@@ -558,7 +558,7 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
         .order_by(User.full_name).all()
     )
     sales_users = (
-        db.query(User).filter(User.with_role("SALES"), User.is_active == True)  # noqa: E712
+        db.query(User).filter(or_(User.with_role("SALES"), User.with_role("SALES_MANAGER")), User.is_active == True)  # noqa: E712
         .order_by(User.full_name).all()
     )
     all_catalog = list_catalog_protocols(db=db, include_unready=True)
@@ -588,9 +588,12 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
                 "readiness_status": "PROTOCOL_NOT_READY",
             }
         )
+    summary_data = ss.build_summary(items)
+    if not (perms.get("visibility") or {}).get("financials", True):
+        summary_data["contract_passed_awaiting_payment"] = 0
     return {
         "items": items,
-        "summary": ss.build_summary(items),
+        "summary": summary_data,
         "reference_today": today.isoformat(),
         "permissions": perms,
         "study_directors": [u.full_name for u in sds],
@@ -637,12 +640,20 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _assert_samples_view_allowed(user: User) -> None:
+    screens = getattr(user, "screen_permissions", None) or {}
+    custom_sp = getattr(user, "custom_screen_permissions", None) or {}
+    explicit_none = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE"
+    if explicit_none:
+        raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
+    if screens.get("samples", "NONE") == "NONE" and not has_role(user, "TECHNICIAN", "TECH", "ANALYST", "VET"):
+        raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
+
+
 @router.get("", summary="Numune ve Çalışma Takip Listesi (özet şeridi dahil)")
 @router.get("/", include_in_schema=False)
 def list_samples(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    custom_sp = getattr(current_user, "custom_screen_permissions", None) or {}
-    if isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE":
-        raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
+    _assert_samples_view_allowed(current_user)
     return _list_payload(db, sample_access.tracking_permissions(current_user))
 
 
@@ -1071,7 +1082,10 @@ def update_quote(
             reason=f"{current_user.full_name} ({current_user.username}): '{quote.quote_no or f'Teklif #{quote.id}'}' teklif bilgileri güncellendi.",
         )
     db.commit()
-    return quote_service.build_quote_summaries_bulk(db, [quote.id]).get(quote.id)
+    return redaction.redact_quote_summary(
+        quote_service.build_quote_summaries_bulk(db, [quote.id]).get(quote.id),
+        current_user,
+    )
 
 
 @router.post("/{sample_id}/quote-samples", status_code=status.HTTP_201_CREATED, summary="Kaydın Teklifine Yeni Numune Ekle (Eski Kayıtları Otomatik Bağlar)")
@@ -1275,9 +1289,7 @@ def add_requested_test(
 
 @router.get("/{sample_id}", summary="Numune / Çalışma Detayı (11 adımlı iş akışı dahil)")
 def get_sample(sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    custom_sp = getattr(current_user, "custom_screen_permissions", None) or {}
-    if isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE":
-        raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
+    _assert_samples_view_allowed(current_user)
     sample = _get_or_404(db, sample_id)
     perms = sample_access.tracking_permissions(current_user)
     return sample_access.serialize_for_user(db, sample, perms)
@@ -1416,7 +1428,11 @@ def get_sample_shipment(
     sample = _shipment_sample(db, sample_id)
     permissions = sample_access.tracking_permissions(current_user)
     state = shipment.public_state(sample, db.get(SampleShipment, sample.id), current_user, permissions)
-    state["customer_documents"] = [_doc_row(doc) for doc in _dossier_docs(db, sample)]
+    vis_flags = redaction.visibility_flags(current_user)
+    state["customer_documents"] = [
+        _doc_row(doc) for doc in _dossier_docs(db, sample)
+        if not redaction.is_doc_blocked(doc.doc_category, vis_flags)
+    ]
     if sample.id != sample_id:
         state["permissions"] = dict.fromkeys(state["permissions"], False)
     return state
@@ -1737,6 +1753,23 @@ def update_sample(
         raise HTTPException(status_code=403, detail="Numune kaydı düzenleme yetkiniz bulunmamaktadır.")
     data = _payload_dict(payload)
     data.pop("study_code", None)
+    # C2: Prevent silent DB wipe when saving from a form hydrated with redacted fields
+    vis_flags = redaction.visibility_flags(current_user)
+    if not vis_flags["financials"]:
+        for k in list(data.keys()):
+            if k in redaction.FINANCIAL_KEYS:
+                data.pop(k, None)
+    if not vis_flags["customer_contact"]:
+        for k in list(data.keys()):
+            if k in redaction.CONTACT_KEYS:
+                data.pop(k, None)
+    if not vis_flags["sales_notes"]:
+        had_note_keys = any(k in redaction.SALES_NOTE_KEYS for k in data.keys())
+        for k in list(data.keys()):
+            if k in redaction.SALES_NOTE_KEYS:
+                data.pop(k, None)
+        if had_note_keys and not data and not has_draft_entry and not has_sales_confirm:
+            raise HTTPException(status_code=403, detail="Satış / çalışma notlarını görüntüleme ve düzenleme yetkiniz kapalıdır.")
     raw_quote_analyses = data.pop("quote_analyses", None)
     clean_quote_analyses = quote_service.clean_quote_analyses(raw_quote_analyses)
     if clean_quote_analyses and not data.get("requested_analysis"):
@@ -1746,6 +1779,8 @@ def update_sample(
     sales_confirmation = data.pop("sales_delivery_confirmation", None)
     final_payment_hold = data.pop("final_payment_hold", None)
     final_payment_hold_note = data.pop("final_payment_hold_note", None)
+    if not vis_flags["financials"] and (final_payment_hold is not None or final_payment_hold_note is not None):
+        raise HTTPException(status_code=403, detail="Ödeme / fatura bilgileri görünürlüğünüz kapalı olduğu için ödeme bekleme durumu değiştirilemez.")
     if sample.parent_sample_id and (set(data) & (set(ss.REQUEST_SHARED_FIELDS) | {"requested_analysis", "template_code"})):
         raise HTTPException(409, "Ortak numune bilgilerini ana kayıttan düzenleyin. Onaylanan test değiştirilemez.")
     if sample.confirmed_test and "template_code" in data:
@@ -2599,7 +2634,14 @@ def list_sample_documents(
     sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
     sample = _get_or_404(db, sample_id)
-    return {"dossier_key": sample.study_code, "documents": [_doc_row(d) for d in _dossier_docs(db, sample)]}
+    vis_flags = redaction.visibility_flags(current_user)
+    return {
+        "dossier_key": sample.study_code,
+        "documents": [
+            _doc_row(d) for d in _dossier_docs(db, sample)
+            if not redaction.is_doc_blocked(d.doc_category, vis_flags)
+        ],
+    }
 
 
 @router.get("/{sample_id}/documents/{document_id}/source", summary="Test teyidi için kaynak belgeyi indir")
@@ -2803,6 +2845,8 @@ def upload_sample_documents(
 def download_study_plan(
     sample_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)
 ):
+    if not has_capability(current_user, "studies.report_export", require_screen=False):
+        raise HTTPException(status_code=403, detail="Çalışma planı / rapor Word belgesi indirme yetkiniz bulunmamaktadır.")
     sample = _get_or_404(db, sample_id)
     if sample.study_code_pending:
         raise HTTPException(409, "Önce Test Birim Yöneticisi çalışma kodunu atamalıdır.")

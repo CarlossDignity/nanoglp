@@ -21,7 +21,8 @@ import { fmtDateTime, ROLE_SHORT, ROLE_LABEL } from '../utils/format';
 const MIN_REASON = 3;
 
 export default function Settings() {
-  const { user, isReadOnly, isSysAdmin, canWriteManagement } = useAuth();
+  const { user, isReadOnly, isSysAdmin, canWriteManagement, hasCapability } = useAuth();
+  const canManageFacility = typeof hasCapability === 'function' ? hasCapability('settings.facility_manage') : isSysAdmin;
   const { t, tr, lang } = usePreferences();
 
   const [steps, setSteps] = useState([]);
@@ -404,7 +405,7 @@ export default function Settings() {
       </div>
 
 
-      {isSysAdmin && <RestrictionManager canEdit={isSysAdmin} />}
+      {(isSysAdmin || canManageFacility) && <RestrictionManager canEdit={Boolean((isSysAdmin || canManageFacility) && !isReadOnly)} />}
 
 
       <CapacitySettings canEdit={Boolean(canWriteManagement && !isReadOnly)} />

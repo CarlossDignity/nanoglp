@@ -30,7 +30,13 @@ export function getCycleSafeParentOptions(tree, nodeCode) {
   );
 }
 
-export function computeCapabilityScreenConflict(capDef, effectiveScreenMap, nextValue, screenDefs = []) {
+export function computeCapabilityScreenConflict(
+  capDef,
+  effectiveScreenMap,
+  nextValue,
+  screenDefs = [],
+  userRoles = [],
+) {
   if (!capDef) return null;
   const isEnabled = nextValue === 'ALLOW' || nextValue === true;
   if (!isEnabled) return null;
@@ -42,7 +48,22 @@ export function computeCapabilityScreenConflict(capDef, effectiveScreenMap, next
   if (!parentScreens.length) return null;
 
   const mode = capDef.access_mode || 'WRITE';
-  const primaryKey = parentScreens[0];
+  // Choose least-privileged / role-appropriate recommended screen:
+  // 1) Never recommend 'users' if a safer non-admin screen (e.g. 'samples'/'dashboard') satisfies the capability.
+  // 2) For bench roles (TECHNICIAN/TECH/ANALYST) on raw_data_entry, prefer 'my_tasks' over 'studies'.
+  const roleSet = new Set(Array.isArray(userRoles) ? userRoles : []);
+  let primaryKey = parentScreens[0];
+  if (primaryKey === 'users' && parentScreens.length > 1) {
+    primaryKey = parentScreens.find((k) => k !== 'users') || primaryKey;
+  }
+  if (
+    parentScreens.includes('my_tasks')
+    && (roleSet.has('TECHNICIAN') || roleSet.has('TECH') || roleSet.has('ANALYST'))
+    && !roleSet.has('STUDY_DIRECTOR')
+    && !roleSet.has('TFM')
+  ) {
+    primaryKey = 'my_tasks';
+  }
   const screenMeta = (screenDefs || []).find((s) => s.key === primaryKey);
   const screenLabel = screenMeta?.label || primaryKey;
 

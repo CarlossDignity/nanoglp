@@ -135,7 +135,7 @@ def authorize_approval_view(db: Session, study: Study, user: User) -> None:
     from app.services import raw_data_verification as raw_svc
 
     roles = set(user_role_codes(user))
-    if roles & {"SYSADMIN", "ADMIN", "TFM", "PLANNING_COORDINATOR", "PLAN_PREPARER", "SALES", "EXECUTIVE"}:
+    if roles & {"SYSADMIN", "ADMIN", "TFM", "PLANNING_COORDINATOR", "PLAN_PREPARER", "SALES", "SALES_MANAGER", "EXECUTIVE"}:
         return
     if "STUDY_DIRECTOR" in roles and study.study_director_id is not None and int(study.study_director_id) == int(user.id):
         return
@@ -180,7 +180,7 @@ def _can_user_act_on_step(study: Study, user: User, role_code: str) -> Tuple[boo
         return False, "Harici Sponsor teyit kaydını yalnızca yetkili dahili çalışma rolleri (ÇY, QA, Yönetim, SYSADMIN) işleyebilir."
 
     if role_code == "CUSTOMER_DISPATCH":
-        if is_super or is_assigned_sd or "TFM" in roles or "SALES" in roles:
+        if is_super or is_assigned_sd or "TFM" in roles or "SALES" in roles or "SALES_MANAGER" in roles:
             return True, None
         return False, "Müşteriye gönderim kaydını ÇY, TFM, Satış veya SYSADMIN girebilir."
 

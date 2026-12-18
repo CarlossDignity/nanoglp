@@ -13,6 +13,7 @@ from app.models.role_permission import (
     build_screen_permissions,
     derive_menus_from_screen_permissions,
     ensure_default_role_permissions,
+    get_role_permission_map,
 )
 from app.models.study import Study
 from app.models.user import User, has_role, role_code
@@ -53,10 +54,11 @@ def _check_role_selection(
     if unknown_codes:
         raise HTTPException(422, f"Tanımsız roller: {', '.join(sorted(unknown_codes))}")
     changed = set(codes) ^ old_codes
-    if "SYSADMIN" in changed and not has_role(actor, "SYSADMIN"):
-        raise HTTPException(403, "SYSADMIN rolü yalnızca Sistem Proje Yöneticisi (SYSADMIN) tarafından atanabilir veya kaldırılabilir.")
-    if changed & USER_ADMIN_ROLES and not has_role(actor, *USER_ADMIN_ROLES):
-        raise HTTPException(403, "Yönetici rolleri yalnızca yetkili sistem yöneticisi tarafından atanabilir veya kaldırılabilir.")
+    if changed and not has_role(actor, "SYSADMIN"):
+        raise HTTPException(
+            403,
+            "Kullanıcı grup / rol atamaları yalnızca Sistem Proje Yöneticisi (SYSADMIN) tarafından değiştirilebilir.",
+        )
 
 
 def _protect_admin_account(target: User, actor: User) -> None:
@@ -97,7 +99,10 @@ def get_auth_tree(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user_admin),
 ):
-    rows = ensure_default_role_permissions(db)
+    rows = sorted(
+        get_role_permission_map(db).values(),
+        key=lambda r: (r.sort_order if r.sort_order is not None else 100, (r.role_label or r.role_code).lower()),
+    )
     users = db.query(User).order_by(User.full_name.asc(), User.id.asc()).all()
     user_outs: List[Dict[str, Any]] = []
     members_by_role: Dict[str, List[Dict[str, Any]]] = {}
@@ -195,7 +200,10 @@ def list_roles(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return ensure_default_role_permissions(db)
+    return sorted(
+        get_role_permission_map(db).values(),
+        key=lambda r: (r.sort_order if r.sort_order is not None else 100, (r.role_label or r.role_code).lower()),
+    )
 
 
 @router.post(
@@ -456,6 +464,11 @@ def create_user(
             lvl = str(v or "").strip().upper()
             if k in VALID_MENU_KEYS and lvl in VALID_ACCESS_LEVELS:
                 clean_custom_sp[k] = lvl
+    if clean_custom_sp and not has_role(current_user, "SYSADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Kişi bazlı özel ekran yetkileri yalnızca Sistem Proje Yöneticisi (SYSADMIN) tarafından tanımlanabilir.",
+        )
 
     clean_custom_caps = normalize_custom_capabilities(user_in.custom_capability_permissions)
     if clean_custom_caps and not has_role(current_user, "SYSADMIN"):
@@ -575,6 +588,11 @@ def update_user(
                 lvl = str(v or "").strip().upper()
                 if k in VALID_MENU_KEYS and lvl in VALID_ACCESS_LEVELS:
                     clean_custom_sp[k] = lvl
+        if clean_custom_sp != previous_custom_sp and not has_role(current_user, "SYSADMIN"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Kişi bazlı özel ekran yetkilerini yalnızca Sistem Proje Yöneticisi (SYSADMIN) değiştirebilir.",
+            )
         user.custom_screen_permissions = clean_custom_sp
     if "custom_capability_permissions" in user_in.model_fields_set:
         clean_custom_caps = normalize_custom_capabilities(user_in.custom_capability_permissions)

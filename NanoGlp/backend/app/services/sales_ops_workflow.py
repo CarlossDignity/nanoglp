@@ -864,9 +864,14 @@ def execute_step(
 
     if step_key == "01":
         _assert_role(flags, "step_01", "Adım 01 (Satış)")
+        vis_flags = redaction.visibility_flags(user)
+        can_edit_contact = vis_flags["customer_contact"]
         s01 = steps["01"]
         s01_synced: set[str] = set()
-        for f_name in ("glp_type", "sponsor_name", "sponsor_address", "billing_company", "requested_analysis", "test_item_name", "quote_no", "sales_manager"):
+        s01_fields = ("glp_type", "sponsor_name", "requested_analysis", "test_item_name", "quote_no", "sales_manager")
+        if can_edit_contact:
+            s01_fields = (*s01_fields, "sponsor_address", "billing_company")
+        for f_name in s01_fields:
             val = getattr(payload, f_name)
             if val is not None:
                 clean = val.strip().upper() if f_name == "glp_type" else val.strip()
@@ -879,7 +884,7 @@ def execute_step(
             sample.template_code = ss.infer_template_code(sample.requested_analysis)
         if payload.quote_date is not None:
             s01["quote_date"] = payload.quote_date.isoformat()
-        if payload.contacts is not None:
+        if payload.contacts is not None and can_edit_contact:
             cleaned_contacts = []
             for c in payload.contacts:
                 if not isinstance(c, dict):
@@ -908,9 +913,9 @@ def execute_step(
                 glp_type=sample.glp_type,
                 sales_manager=sample.sales_manager,
                 sponsor_name=sample.sponsor_name,
-                sponsor_address=sample.sponsor_address,
-                billing_company=sample.billing_company,
-                contacts=sample.contacts,
+                sponsor_address=sample.sponsor_address if can_edit_contact else None,
+                billing_company=sample.billing_company if can_edit_contact else None,
+                contacts=sample.contacts if can_edit_contact else None,
             )
         s01["updated"] = _stamp(user)
         if payload.complete or s01.get("done"):
@@ -926,9 +931,14 @@ def execute_step(
 
     elif step_key == "02":
         _assert_role(flags, "step_02", "Adım 02 (Satış / Belge Yükleme)")
+        vis_flags = redaction.visibility_flags(user)
+        can_edit_contact = vis_flags["customer_contact"]
         s02 = steps["02"]
         s02_synced: set[str] = set()
-        for f_name in ("sponsor_name", "sponsor_address", "billing_company", "requested_analysis", "test_item_name"):
+        s02_fields = ("sponsor_name", "requested_analysis", "test_item_name")
+        if can_edit_contact:
+            s02_fields = (*s02_fields, "sponsor_address", "billing_company")
+        for f_name in s02_fields:
             val = getattr(payload, f_name)
             if val is not None:
                 clean = val.strip()
@@ -937,7 +947,7 @@ def execute_step(
                 s02_synced.add(f_name)
         if payload.requested_analysis is not None and not sample.confirmed_test and ss.find_study(db, sample.study_code) is None:
             sample.template_code = ss.infer_template_code(sample.requested_analysis)
-        if payload.contacts is not None:
+        if payload.contacts is not None and can_edit_contact:
             cleaned_contacts = []
             for c in payload.contacts:
                 if not isinstance(c, dict):
@@ -962,9 +972,9 @@ def execute_step(
                     db,
                     sample,
                     sponsor_name=sample.sponsor_name,
-                    sponsor_address=sample.sponsor_address,
-                    billing_company=sample.billing_company,
-                    contacts=sample.contacts,
+                    sponsor_address=sample.sponsor_address if can_edit_contact else None,
+                    billing_company=sample.billing_company if can_edit_contact else None,
+                    contacts=sample.contacts if can_edit_contact else None,
                 )
         if payload.supporting_note is not None and redaction.visibility_flags(user)["sales_notes"]:
             s02["supporting_note"] = payload.supporting_note.strip()

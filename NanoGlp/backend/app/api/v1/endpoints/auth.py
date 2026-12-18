@@ -14,7 +14,7 @@ from app.services.access_log import record_access
 from app.services.user_activity import open_activity, heartbeat_activity, close_activity
 from app.models.audit_log import AuditLog
 from app.models.role_permission import derive_menus_from_screen_permissions
-from app.models.user import User
+from app.models.user import User, has_role
 from app.schemas.user import UserOut
 from app.utils.security import (
     create_access_token,
@@ -67,13 +67,14 @@ class ChangePasswordRequest(BaseModel):
 
 
 def _session_user(user: User) -> UserOut:
-    """Expose tracking in navigation without granting access to other management APIs,
-    unless the user has an explicit personal custom_screen_permissions['samples'] == 'NONE'."""
+    """Expose read-only tracking in navigation for legacy bench roles (TECHNICIAN/TECH/ANALYST/VET)
+    without granting access to management APIs or bypassing role/user samples=NONE restrictions."""
     result = UserOut.model_validate(user)
     screens = dict(result.screen_permissions or {})
     custom_sp = getattr(user, "custom_screen_permissions", None) or {}
     explicit_samples_none = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE"
-    if screens.get("samples", "NONE") == "NONE" and not explicit_samples_none:
+    is_bench_only = has_role(user, "TECHNICIAN", "TECH", "ANALYST", "VET")
+    if is_bench_only and screens.get("samples", "NONE") == "NONE" and not explicit_samples_none:
         screens["samples"] = "READ"
         result.screen_permissions = screens
         result.allowed_menus, result.read_only_menus, result.write_menus, result.is_read_only = (

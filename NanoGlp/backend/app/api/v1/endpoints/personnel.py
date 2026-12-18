@@ -14,7 +14,7 @@ from app.utils.security import get_password_hash, require_management_read, requi
 router = APIRouter(prefix="/personnel", tags=["Personel Yönetimi"])
 
 _TR_MAP = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
-EXCLUDED_PERSONNEL_ROLES = {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "TRM_KABUL", "TRM_ACCEPTANCE"}
+EXCLUDED_PERSONNEL_ROLES = {"SYSADMIN", "ADMIN", "EXECUTIVE", "SALES", "SALES_MANAGER", "SALES_SUPPORT", "TRM_KABUL", "TRM_ACCEPTANCE"}
 
 
 def _derive_unique_username(db: Session, full_name: str) -> str:

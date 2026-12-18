@@ -276,7 +276,8 @@ function AuditLogCard({ item, onPickStudy, onPickActor }) {
 }
 
 export default function AuditLogs() {
-  const { isStrictSysAdmin } = useAuth();
+  const { isStrictSysAdmin, hasCapability } = useAuth();
+  const canAccessAudit = typeof hasCapability === 'function' ? hasCapability('visibility.audit_logs') : Boolean(isStrictSysAdmin);
   const [searchParams, setSearchParams] = useSearchParams();
   const initialStudyFromUrl = (searchParams.get('study_code') || '').trim();
 
@@ -315,9 +316,9 @@ export default function AuditLogs() {
     }
   }, [urlStudyCode]);
 
-  // Load filter dropdown metadata once for SYSADMIN
+  // Load filter dropdown metadata once for authorized audit viewers
   useEffect(() => {
-    if (!isStrictSysAdmin) return;
+    if (!canAccessAudit) return;
     let active = true;
     getAuditLogFilters()
       .then((res) => {
@@ -329,11 +330,11 @@ export default function AuditLogs() {
     return () => {
       active = false;
     };
-  }, [isStrictSysAdmin, refreshTick]);
+  }, [canAccessAudit, refreshTick]);
 
   // Load audit logs whenever filters or page change
   useEffect(() => {
-    if (!isStrictSysAdmin) return;
+    if (!canAccessAudit) return;
     let active = true;
     setLoading(true);
     setError('');
@@ -535,7 +536,7 @@ export default function AuditLogs() {
             </h1>
             <span className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-300">
               <ShieldCheck className="w-3 h-3" />
-              Yalnızca Sistem Yöneticisi
+              {isStrictSysAdmin ? 'Yalnızca Sistem Yöneticisi' : 'Özel Denetim İzi Yetkisi'}
             </span>
             <span className="font-mono text-xs text-slate-500 tabular-nums">
               {data.total} kayıt

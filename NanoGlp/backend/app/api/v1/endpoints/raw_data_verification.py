@@ -583,6 +583,12 @@ def api_download_unified_draft_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from app.utils.security import has_capability
+    if not has_capability(current_user, "studies.report_export", require_screen=False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Taslak / Final Word raporu indirme yetkiniz bulunmamaktadır.",
+        )
     study = _get_study_or_404(db, study_id)
     try:
         svc.authorize_study_access(db, study, current_user, action="READ")

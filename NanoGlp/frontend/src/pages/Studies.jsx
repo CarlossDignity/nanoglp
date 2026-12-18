@@ -56,12 +56,14 @@ function fmtDateTR(iso) {
 }
 
 export default function Studies({ studies = [], personnel = [], onRefresh }) {
-  const { user, isReadOnly, canWriteScreen } = useAuth();
+  const { user, isReadOnly, canWriteScreen, hasCapability } = useAuth();
   const canOpenPlanning = !isReadOnly && (typeof canWriteScreen === 'function' ? canWriteScreen('planning') : true);
   const roles = getUserRoles(user);
   const canCreateStudy = !isReadOnly && (
-    roles.some(r => ['SYSADMIN', 'ADMIN'].includes(r)) ||
-    !roles.some(r => ['TFM', 'STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'PLAN_PREPARER'].includes(r))
+    typeof hasCapability === 'function'
+      ? hasCapability('studies.manage_direct')
+      : (roles.some(r => ['SYSADMIN', 'ADMIN'].includes(r)) ||
+         !roles.some(r => ['TFM', 'STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'PLAN_PREPARER'].includes(r)))
   );
   const isYigit =
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
