@@ -86,6 +86,7 @@ class User(Base):
     qualifications = Column(JSON, default=list)
 
     custom_screen_permissions = Column(JSON, default=dict, nullable=True)
+    custom_capability_permissions = Column(JSON, default=dict, nullable=True)
 
     max_daily_hours = Column(Integer, default=9)
 

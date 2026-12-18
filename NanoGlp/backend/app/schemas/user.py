@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from app.models.user import UserRole
 
@@ -77,6 +77,7 @@ class UserRoleSelection(BaseModel):
 class UserCreate(UserBase, UserRoleSelection):
     password: Optional[str] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
+    custom_capability_permissions: Optional[Dict[str, Literal["ALLOW", "DENY"]]] = None
 
 
 class PersonnelCreate(ContactFields):
@@ -107,6 +108,7 @@ class UserUpdate(ContactFields, UserRoleSelection):
     max_daily_hours: Optional[int] = None
     password: Optional[str] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
+    custom_capability_permissions: Optional[Dict[str, Literal["ALLOW", "DENY"]]] = None
 
     @field_validator("username")
     @classmethod
@@ -131,7 +133,11 @@ class UserOut(UserBase):
     read_only_menus: Optional[List[str]] = None
     write_menus: Optional[List[str]] = None
     screen_permissions: Optional[Dict[str, str]] = None
+    inherited_screen_permissions: Optional[Dict[str, str]] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
+    custom_capability_permissions: Optional[Dict[str, str]] = None
+    inherited_capabilities: Optional[Dict[str, bool]] = None
+    effective_capabilities: Optional[Dict[str, bool]] = None
     is_read_only: Optional[bool] = None
     created_at: datetime
     updated_at: datetime
@@ -143,8 +149,12 @@ class UserOut(UserBase):
 class RolePermissionCreate(BaseModel):
     role_code: str
     role_label: str
+    parent_role_code: Optional[str] = None
+    node_type: Literal["DEPARTMENT", "GROUP"] = "GROUP"
+    sort_order: Optional[int] = None
     allowed_menus: List[str] = []
     screen_permissions: Optional[Dict[str, str]] = None
+    capability_permissions: Optional[Dict[str, bool]] = None
     is_read_only: bool = False
 
     @field_validator("role_code")
@@ -152,20 +162,43 @@ class RolePermissionCreate(BaseModel):
     def _check_code(cls, v: str) -> str:
         return normalize_role_code(v)
 
+    @field_validator("parent_role_code", mode="before")
+    @classmethod
+    def _check_parent_code(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or str(v).strip() == "":
+            return None
+        return normalize_role_code(v)
+
 
 class RolePermissionUpdate(BaseModel):
     role_label: Optional[str] = None
+    parent_role_code: Optional[str] = None
+    clear_parent: bool = False
+    node_type: Optional[Literal["DEPARTMENT", "GROUP"]] = None
+    sort_order: Optional[int] = None
     allowed_menus: Optional[List[str]] = None
     screen_permissions: Optional[Dict[str, str]] = None
+    capability_permissions: Optional[Dict[str, bool]] = None
     is_read_only: Optional[bool] = None
+
+    @field_validator("parent_role_code", mode="before")
+    @classmethod
+    def _check_opt_parent(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or str(v).strip() == "":
+            return None
+        return normalize_role_code(v)
 
 
 class RolePermissionOut(BaseModel):
     id: int
     role_code: str
     role_label: str
+    parent_role_code: Optional[str] = None
+    node_type: Optional[str] = None
+    sort_order: Optional[int] = None
     allowed_menus: List[str]
     screen_permissions: Optional[Dict[str, str]] = None
+    capability_permissions: Optional[Dict[str, bool]] = None
     is_read_only: bool
     is_system: bool
     updated_at: Optional[datetime] = None

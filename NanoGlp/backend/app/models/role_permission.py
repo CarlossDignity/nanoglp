@@ -243,6 +243,20 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "is_system": True,
     },
     {
+        "role_code": "SALES_MANAGER",
+        "role_label": "Satış Müdürü",
+        "allowed_menus": ["dashboard", "samples", "planning", "studies", "conflicts"],
+        "screen_permissions": {
+            "dashboard": "READ",
+            "samples": "WRITE",
+            "planning": "READ",
+            "studies": "READ",
+            "conflicts": "READ",
+        },
+        "is_read_only": False,
+        "is_system": True,
+    },
+    {
         "role_code": "SALES",
         "role_label": "Satış Sorumlusu",
         "allowed_menus": ["samples"],
@@ -291,8 +305,12 @@ class RolePermission(Base):
     id = Column(Integer, primary_key=True, index=True)
     role_code = Column(String(64), unique=True, index=True, nullable=False)
     role_label = Column(String(255), nullable=False)
+    parent_role_code = Column(String(64), index=True, nullable=True)
+    node_type = Column(String(20), nullable=True)
+    sort_order = Column(Integer, nullable=True)
     allowed_menus = Column(JSON, default=list, nullable=False)
     screen_permissions = Column(JSON, default=dict, nullable=True)
+    capability_permissions = Column(JSON, default=dict, nullable=True)
     is_read_only = Column(Boolean, default=False, nullable=False)
     is_system = Column(Boolean, default=False, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -386,12 +404,56 @@ def clear_temporary_emine_eda_overrides(db: Session) -> None:
     db.flush()
 
 
+def _all_default_role_definitions() -> List[Dict[str, Any]]:
+    from app.services.permission_catalog import DEFAULT_DEPARTMENT_NODES
+
+    return [*DEFAULT_DEPARTMENT_NODES, *DEFAULT_ROLE_PERMISSIONS]
+
+
+def _normalize_role_snapshot(row: RolePermission) -> RolePermission:
+    """Return a non-persistent normalized snapshot so reading never dirties ORM state."""
+    from app.services.permission_catalog import (
+        default_tree_meta_for_role,
+        normalize_role_capabilities,
+    )
+
+    code = str(row.role_code or "").strip().upper()
+    meta = default_tree_meta_for_role(code)
+    sp = build_screen_permissions(row.screen_permissions, row.allowed_menus, bool(row.is_read_only))
+    derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
+    caps = normalize_role_capabilities(row.capability_permissions, code)
+    node_type = (row.node_type or "").strip().upper() or meta["node_type"]
+    parent_code = row.parent_role_code if row.parent_role_code is not None else meta["parent_role_code"]
+    sort_order = row.sort_order if row.sort_order is not None else meta["sort_order"]
+    return RolePermission(
+        id=row.id,
+        role_code=code,
+        role_label=row.role_label,
+        parent_role_code=parent_code,
+        node_type=node_type,
+        sort_order=sort_order,
+        allowed_menus=derived_menus,
+        screen_permissions=sp,
+        capability_permissions=caps,
+        is_read_only=derived_ro,
+        is_system=bool(row.is_system),
+        updated_at=row.updated_at,
+    )
+
+
 def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
-    """Eksik varsayılan rolleri ekler. Mevcut yetki matrisi ve kullanıcılar olduğu gibi kalır."""
+    """Eksik varsayılan departman/rolleri ekler; mevcut yetki matrisi ve kullanıcılar korunur."""
+    from app.services.permission_catalog import (
+        default_tree_meta_for_role,
+        normalize_role_capabilities,
+    )
+
     existing = {r.role_code: r for r in db.query(RolePermission).all()}
-    added = False
-    for item in DEFAULT_ROLE_PERMISSIONS:
-        if item["role_code"] not in existing:
+    changed = False
+    for item in _all_default_role_definitions():
+        code = item["role_code"]
+        meta = default_tree_meta_for_role(code)
+        if code not in existing:
             sp = build_screen_permissions(
                 item.get("screen_permissions"),
                 item["allowed_menus"],
@@ -399,24 +461,72 @@ def ensure_default_role_permissions(db: Session) -> List[RolePermission]:
             )
             derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
             row = RolePermission(
-                role_code=item["role_code"],
+                role_code=code,
                 role_label=item["role_label"],
+                parent_role_code=item.get("parent_role_code", meta["parent_role_code"]),
+                node_type=item.get("node_type", meta["node_type"]),
+                sort_order=item.get("sort_order", meta["sort_order"]),
                 allowed_menus=derived_menus,
                 screen_permissions=sp,
+                capability_permissions=normalize_role_capabilities(item.get("capability_permissions"), code),
                 is_read_only=derived_ro,
                 is_system=bool(item.get("is_system", False)),
             )
             db.add(row)
-            added = True
-    if added:
+            existing[code] = row
+            changed = True
+        else:
+            row = existing[code]
+            if row.node_type is None:
+                row.node_type = item.get("node_type", meta["node_type"])
+                changed = True
+            if row.parent_role_code is None and meta["parent_role_code"] is not None:
+                row.parent_role_code = meta["parent_role_code"]
+                changed = True
+            if row.sort_order is None:
+                row.sort_order = item.get("sort_order", meta["sort_order"])
+                changed = True
+            if row.capability_permissions is None:
+                row.capability_permissions = normalize_role_capabilities(None, code)
+                changed = True
+    if changed:
         db.commit()
-    return db.query(RolePermission).order_by(RolePermission.id.asc()).all()
+    rows = db.query(RolePermission).order_by(RolePermission.sort_order.asc(), RolePermission.id.asc()).all()
+    for row in rows:
+        row.capability_permissions = normalize_role_capabilities(row.capability_permissions, row.role_code)
+    return rows
 
 
 def get_role_permission_map(db: Session) -> Dict[str, RolePermission]:
-    permissions = {row.role_code: row for row in db.query(RolePermission).all()}
-    for default in DEFAULT_ROLE_PERMISSIONS:
-        role_code = default["role_code"]
-        if role_code not in permissions:
-            permissions[role_code] = RolePermission(**default)
+    """Return normalized role/department snapshots without writing to DB (safe for live startup)."""
+    from app.services.permission_catalog import (
+        default_tree_meta_for_role,
+        normalize_role_capabilities,
+    )
+
+    permissions: Dict[str, RolePermission] = {
+        row.role_code: _normalize_role_snapshot(row) for row in db.query(RolePermission).all()
+    }
+    for default in _all_default_role_definitions():
+        code = default["role_code"]
+        if code not in permissions:
+            meta = default_tree_meta_for_role(code)
+            sp = build_screen_permissions(
+                default.get("screen_permissions"),
+                default["allowed_menus"],
+                bool(default["is_read_only"]),
+            )
+            derived_menus, _, _, derived_ro = derive_menus_from_screen_permissions(sp)
+            permissions[code] = RolePermission(
+                role_code=code,
+                role_label=default["role_label"],
+                parent_role_code=default.get("parent_role_code", meta["parent_role_code"]),
+                node_type=default.get("node_type", meta["node_type"]),
+                sort_order=default.get("sort_order", meta["sort_order"]),
+                allowed_menus=derived_menus,
+                screen_permissions=sp,
+                capability_permissions=normalize_role_capabilities(default.get("capability_permissions"), code),
+                is_read_only=derived_ro,
+                is_system=bool(default.get("is_system", False)),
+            )
     return permissions
