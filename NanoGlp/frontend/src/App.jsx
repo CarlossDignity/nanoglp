@@ -287,8 +287,8 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route path="/audit-logs" element={<ProtectedRoute strictSysadminOnly><AuditLogs /></ProtectedRoute>} />
-      <Route path="/access-logs" element={<ProtectedRoute strictSysadminOnly><AccessLogs /></ProtectedRoute>} />
+      <Route path="/audit-logs" element={<ProtectedRoute requiredCapability="visibility.audit_logs"><AuditLogs /></ProtectedRoute>} />
+      <Route path="/access-logs" element={<ProtectedRoute requiredCapability="visibility.audit_logs"><AccessLogs /></ProtectedRoute>} />
       <Route
         path="/users"
         element={

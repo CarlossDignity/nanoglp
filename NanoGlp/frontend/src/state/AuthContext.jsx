@@ -19,10 +19,11 @@ const AuthContext = createContext(null);
 
 export const USER_ADMIN_ROLES = ['SYSADMIN', 'ADMIN'];
 export const MANAGEMENT_WRITE_ROLES = ['SYSADMIN', 'TFM', 'STUDY_DIRECTOR', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'ADMIN'];
-export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'PLANNING_COORDINATOR', 'QA', 'EXECUTIVE'];
+export const MANAGEMENT_VIEW_ROLES = [...MANAGEMENT_WRITE_ROLES, 'PLANNING_COORDINATOR', 'QA', 'EXECUTIVE', 'SALES_MANAGER'];
 
 export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   EXECUTIVE: ['dashboard', 'samples', 'planning', 'personnel', 'studies', 'conflicts'],
+  SALES_MANAGER: ['dashboard', 'samples', 'planning', 'studies', 'conflicts'],
   SALES: ['samples'],
   SALES_SUPPORT: ['samples'],
   GLPTOTLP: ['samples'],
@@ -72,6 +73,22 @@ export function getUserRoles(user) {
   return user?.roles?.length ? user.roles : [user?.role].filter(Boolean);
 }
 
+export function hasUserCapability(userObj, capKey) {
+  if (!userObj || !capKey) return false;
+  const eff = userObj.effective_capabilities;
+  if (eff && typeof eff === 'object' && Object.prototype.hasOwnProperty.call(eff, capKey)) {
+    return Boolean(eff[capKey]);
+  }
+  const roles = getUserRoles(userObj);
+  if (capKey === 'visibility.audit_logs' || capKey === 'sample.delete') {
+    return roles.includes('SYSADMIN');
+  }
+  if (capKey.startsWith('visibility.')) {
+    return true;
+  }
+  return roles.includes('SYSADMIN') || roles.includes('ADMIN');
+}
+
 export function buildClientScreenPermissions(userObj) {
   const role = userObj?.role || null;
   const fallbackMenus =
@@ -107,7 +124,7 @@ export function getDefaultRouteForRole(roleCode, allowedMenus = []) {
   if (['TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(r)) {
     return '/my-tasks';
   }
-  if (['STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'GLP_LAB_MANAGER', 'SALES', 'SALES_SUPPORT', 'GLPTOTLP', 'TRM_KABUL', 'TRM_ACCEPTANCE', 'QA'].includes(r)) {
+  if (['STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'GLP_LAB_MANAGER', 'SALES_MANAGER', 'SALES', 'SALES_SUPPORT', 'GLPTOTLP', 'TRM_KABUL', 'TRM_ACCEPTANCE', 'QA'].includes(r)) {
     return '/samples';
   }
   if (Array.isArray(allowedMenus) && allowedMenus.includes('dashboard')) return '/';
@@ -274,6 +291,11 @@ export function AuthProvider({ children }) {
     const isExecutive = hasRole('EXECUTIVE');
     const isSysAdmin = hasRole(...USER_ADMIN_ROLES);
     const isStrictSysAdmin = hasRole('SYSADMIN');
+    const effectiveCapabilities = (user?.effective_capabilities && typeof user.effective_capabilities === 'object')
+      ? user.effective_capabilities
+      : {};
+    const hasCapability = (capKey) => hasUserCapability(user, capKey);
+    const canViewAuditLogs = hasCapability('visibility.audit_logs');
     const isTechnician = (roles.length === 1 && hasRole('TECHNICIAN', 'TECH', 'VET', 'ANALYST'))
       || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
@@ -308,6 +330,9 @@ export function AuthProvider({ children }) {
       isExecutive,
       isSysAdmin,
       isStrictSysAdmin,
+      effectiveCapabilities,
+      hasCapability,
+      canViewAuditLogs,
       isTechnician,
       canWriteManagement,
       canViewManagement,

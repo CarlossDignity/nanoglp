@@ -35,8 +35,8 @@ export const ALL_NAV_SECTIONS = [
   {
     title: 'Yönetim',
     items: [
-      { to: '/audit-logs', strictSysadminOnly: true, label: 'Denetim İzi', icon: History, tint: 'bg-[#7F56D9]' },
-      { to: '/access-logs', strictSysadminOnly: true, label: 'Giriş / Çıkış Kayıtları', icon: Activity, tint: 'bg-[#5856D6]' },
+      { to: '/audit-logs', requiredCapability: 'visibility.audit_logs', label: 'Denetim İzi', icon: History, tint: 'bg-[#7F56D9]' },
+      { to: '/access-logs', requiredCapability: 'visibility.audit_logs', label: 'Giriş / Çıkış Kayıtları', icon: Activity, tint: 'bg-[#5856D6]' },
       { to: '/users', menuKey: 'users', label: 'Kullanıcı Yönetimi', icon: UserCog, tint: 'bg-[#007AFF]' },
       { to: '/settings', menuKey: 'settings', label: 'Sistem Ayarları', icon: SettingsIcon, tint: 'bg-[#8E8E93]' },
     ],
@@ -44,13 +44,15 @@ export const ALL_NAV_SECTIONS = [
 ];
 
 export default function Sidebar({ badges = {} }) {
-  const { allowedMenus, isReadOnly, isExecutive, isSysAdmin, isStrictSysAdmin, hasRole, getScreenAccess } = useAuth();
+  const { allowedMenus, isReadOnly, isExecutive, isSysAdmin, isStrictSysAdmin, hasRole, hasCapability, getScreenAccess } = useAuth();
   const { t } = usePreferences();
 
   const sections = ALL_NAV_SECTIONS.map((sec) => ({
     ...sec,
     items: sec.items.filter((item) =>
-      item.strictSysadminOnly
+      item.requiredCapability
+        ? hasCapability(item.requiredCapability)
+        : item.strictSysadminOnly
         ? isStrictSysAdmin
         : item.sysadminOnly
         ? isSysAdmin

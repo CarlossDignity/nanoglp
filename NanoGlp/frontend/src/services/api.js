@@ -62,6 +62,8 @@ export const createUser = (data) => api.post('/users', data);
 export const updateUser = (id, data) => api.put(`/users/${id}`, data);
 export const deleteUser = (id) => api.delete(`/users/${id}`);
 export const getRoles = () => api.get('/users/roles');
+export const getPermissionCatalog = () => api.get('/users/permission-catalog');
+export const getAuthTree = () => api.get('/users/auth-tree');
 export const createRole = (data) => api.post('/users/roles', data);
 export const updateRole = (roleCode, data) => api.put(`/users/roles/${roleCode}`, data);
 export const deleteRole = (roleCode) => api.delete(`/users/roles/${roleCode}`);

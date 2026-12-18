@@ -691,10 +691,14 @@ const LinkBtn = ({ onClick, children, disabled, strong }) => {
 export default function SampleTracking() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, allowedMenus, isReadOnly } = useAuth();
+  const { user, allowedMenus, isReadOnly, hasCapability } = useAuth();
   const { t } = usePreferences();
   const canOpenPlanning = allowedMenus.includes('planning');
   const isStrictSysAdmin = Boolean(user && getUserRoles(user).includes('SYSADMIN'));
+  const canSeeFinancials = typeof hasCapability === 'function' ? hasCapability('visibility.financials') : true;
+  const canSeeSalesNotes = typeof hasCapability === 'function' ? hasCapability('visibility.sales_notes') : true;
+  const canSeeAuditLogs = typeof hasCapability === 'function' ? hasCapability('visibility.audit_logs') : isStrictSysAdmin;
+  const canExportExcel = typeof hasCapability === 'function' ? hasCapability('sample.export_excel') : true;
   const isYigit =
     ['yigit', 'yigit.kadir'].includes(String(user?.username || '').trim().toLowerCase()) &&
     isStrictSysAdmin;
@@ -1906,9 +1910,9 @@ export default function SampleTracking() {
   const PENDING_ACTION_ROWS = [
     { key: 'STUDY_CODE_PENDING', label: t('Çalışma kodu bekleyen', 'Awaiting study code'), dot: 'bg-amber-400', count: pendingActionCounts.STUDY_CODE_PENDING },
     { key: 'SHIPMENT_APPROVAL', label: t('Sevkiyat onayı bekleyen', 'Awaiting shipment approval'), dot: 'bg-indigo-500', count: pendingActionCounts.SHIPMENT_APPROVAL },
-    { key: 'INVOICE_REMINDER', label: t('Fatura hatırlatması', 'Invoice reminder'), dot: 'bg-rose-500', count: pendingActionCounts.INVOICE_REMINDER },
+    ...(canSeeFinancials ? [{ key: 'INVOICE_REMINDER', label: t('Fatura hatırlatması', 'Invoice reminder'), dot: 'bg-rose-500', count: pendingActionCounts.INVOICE_REMINDER }] : []),
     { key: 'OVERDUE_DRAFT', label: t('Taslak raporu geciken', 'Overdue draft report'), dot: 'bg-red-600', count: pendingActionCounts.OVERDUE_DRAFT },
-    { key: 'FINAL_PAYMENT_HOLD', label: t('Final ödeme bekleyen', 'Final awaiting payment'), dot: 'bg-orange-500', count: pendingActionCounts.FINAL_PAYMENT_HOLD },
+    ...(canSeeFinancials ? [{ key: 'FINAL_PAYMENT_HOLD', label: t('Final ödeme bekleyen', 'Final awaiting payment'), dot: 'bg-orange-500', count: pendingActionCounts.FINAL_PAYMENT_HOLD }] : []),
   ];
 
   return (
@@ -1922,6 +1926,7 @@ export default function SampleTracking() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canExportExcel && perms.can_export_excel !== false && (
           <button
             type="button"
             className={ghostBtn}
@@ -1941,6 +1946,7 @@ export default function SampleTracking() {
             {busy['tracking-excel'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileDown className="w-3 h-3" />}
             {t('Tüm Çalışmaları Excel İndir')}
           </button>
+          )}
           {isYigit && (
             <button
               type="button"
@@ -3048,7 +3054,7 @@ export default function SampleTracking() {
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {isStrictSysAdmin && drawerId !== 'new' && detail && (
+                {canSeeAuditLogs && drawerId !== 'new' && detail && (
                   <button
                     type="button"
                     data-testid="drawer-audit-trail-btn"
@@ -3374,12 +3380,13 @@ export default function SampleTracking() {
                           }
                         />
                         )}
+                        {canSeeSalesNotes && !(detail?.redacted_groups || []).includes('sales_notes') && (
                         <Field
                           label={t('Çalışma Notu', 'Study Note')}
                           wide
                           value={
                             <div data-testid="study-note-section" className="mt-1">
-                              {perms.can_edit_sales && !isReadOnly ? (
+                              {(perms.can_edit_notes ?? perms.can_edit_sales) && !isReadOnly ? (
                                 <div className="space-y-1.5">
                                   <textarea
                                     data-testid="study-note-input"
@@ -3423,6 +3430,7 @@ export default function SampleTracking() {
                             </div>
                           }
                         />
+                        )}
                         {detail.document_conflicts?.length > 0 && (
                           <div
                             data-testid="sample-document-conflicts"

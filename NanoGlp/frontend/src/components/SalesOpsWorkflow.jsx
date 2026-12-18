@@ -391,6 +391,11 @@ export default function SalesOpsWorkflow({
   };
 
   const toggleExpand = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  const redactedGroups = Array.isArray(state?.redacted_groups) ? state.redacted_groups : [];
+  const financialsHidden = redactedGroups.includes('financials');
+  const contactHidden = redactedGroups.includes('customer_contact');
+  const commercialHidden = redactedGroups.includes('commercial_docs');
+  const notesHidden = redactedGroups.includes('sales_notes');
 
   return (
     <section className="border-b border-slate-200 px-6 py-5 space-y-4" data-testid="sales-ops-workflow">
@@ -596,11 +601,13 @@ export default function SalesOpsWorkflow({
                         </label>
                       </div>
 
+                      {!commercialHidden && (
                       <div className="space-y-2">
                         <p className="text-[11px] font-semibold text-slate-600">Teklif ve Müşteri Onay Beyanı</p>
                         {renderUploadSlot('01', 'quote_pdf', 'Teklif PDF’i *', step.can_act)}
                         {renderUploadSlot('01', 'customer_approval', 'Müşteri Onay Beyanı (Sözleşme / Mail Görüntüsü) *', step.can_act)}
                       </div>
+                      )}
 
                       {step.can_act && (
                         <div className="flex flex-wrap gap-2">
@@ -790,6 +797,8 @@ export default function SalesOpsWorkflow({
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.sponsor_name || ''}
                               onChange={(e) => setS02Form({ ...s02Form, sponsor_name: e.target.value })} />
                           </label>
+                          {!contactHidden && (
+                          <>
                           <label className="block">
                             <span className="block text-[11px] text-slate-500 mb-0.5">Fatura Edilecek Firma</span>
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.billing_company || ''}
@@ -800,11 +809,14 @@ export default function SalesOpsWorkflow({
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.sponsor_address || ''}
                               onChange={(e) => setS02Form({ ...s02Form, sponsor_address: e.target.value })} />
                           </label>
+                          </>
+                          )}
                           <label className="block sm:col-span-2">
                             <span className="block text-[11px] text-slate-500 mb-0.5">Talep Edilen Analizler *</span>
                             <input className={inputCls} disabled={!step.can_act} value={s02Form.requested_analysis || ''}
                               onChange={(e) => setS02Form({ ...s02Form, requested_analysis: e.target.value })} />
                           </label>
+                          {!contactHidden && (
                           <div className="sm:col-span-2 space-y-1.5">
                             <span className="block text-[11px] text-slate-500">İlgili Kişiler (yetkili, telefon, e-posta)</span>
                             {(s02Form.contacts || []).length === 0 && !step.can_act ? (
@@ -869,17 +881,20 @@ export default function SalesOpsWorkflow({
                               </button>
                             )}
                           </div>
+                          )}
                         </div>
                       )}
 
                       {step.can_act && (
                         <div className="space-y-2">
+                          {!notesHidden && (
                           <input
                             className={inputCls}
                             placeholder="Destekleyici belge notu (opsiyonel)"
                             value={s02Form.supporting_note || ''}
                             onChange={(e) => setS02Form({ ...s02Form, supporting_note: e.target.value })}
                           />
+                          )}
                           <div className="flex flex-wrap gap-2">
                             {!step.done ? (
                               <>
@@ -1037,7 +1052,8 @@ export default function SalesOpsWorkflow({
                   {/* ==================== STEP 04 (SATIŞ DESTEK) ==================== */}
                   {step.key === '04' && !step.locked && (
                     <div className="space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {!financialsHidden && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" data-testid="sales-ops-step-04-financials">
                         <label className="block">
                           <span className="block text-[11px] text-slate-500 mb-0.5">Ödeme Durumu *</span>
                           <select className={inputCls} disabled={!step.can_act} value={s04Form.payment_status}
@@ -1064,6 +1080,7 @@ export default function SalesOpsWorkflow({
                           </select>
                         </label>
                       </div>
+                      )}
 
                       <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
                         <span className="block text-xs font-semibold text-slate-800">Numune İstanbul’a geldi mi? *</span>
@@ -1104,14 +1121,19 @@ export default function SalesOpsWorkflow({
                         <button
                           type="button"
                           data-testid="sales-ops-submit-04"
-                          disabled={isBusy || !s04Form.payment_status || !s04Form.payment_amount.trim() || s04Form.arrived_istanbul === null}
+                          disabled={isBusy || (!financialsHidden && (!s04Form.payment_status || !s04Form.payment_amount.trim())) || s04Form.arrived_istanbul === null}
                           className={primaryCls}
                           onClick={() =>
                             runAction(
                               's04-save',
                               () => client.submitSalesOpsStep(sample.id, '04', {
                                 revision: state.revision,
-                                ...s04Form,
+                                ...(financialsHidden ? {} : {
+                                  payment_status: s04Form.payment_status,
+                                  payment_amount: s04Form.payment_amount,
+                                  payment_currency: s04Form.payment_currency,
+                                }),
+                                arrived_istanbul: s04Form.arrived_istanbul,
                                 istanbul_arrival_date: s04Form.arrived_istanbul ? (s04Form.istanbul_arrival_date || null) : null,
                               }),
                               s04Form.arrived_istanbul
@@ -1403,7 +1425,7 @@ export default function SalesOpsWorkflow({
                   {step.key === '09' && !step.locked && (
                     <div className="space-y-3">
                       {renderUploadSlot('09', 'shipment_photo', 'Kargo Fotoğrafı *', step.can_act)}
-                      {step.can_act && files.shipment_photo && (
+                      {step.can_act && files.shipment_photo && !notesHidden && (
                         <div className="flex flex-wrap items-center gap-2">
                           <input className={`${inputCls} flex-1`} placeholder="Kargo takip / paket notu (opsiyonel)"
                             value={s09Form.cargo_note} onChange={(e) => setS09Form({ ...s09Form, cargo_note: e.target.value })} />
@@ -1446,6 +1468,11 @@ export default function SalesOpsWorkflow({
 
                   {/* ==================== STEP 10 (INVOICE & FINAL PAYMENT) ==================== */}
                   {step.key === '10' && !step.locked && (
+                    financialsHidden ? (
+                      <p className="text-[11px] text-slate-500" data-testid="sales-ops-step-10-redacted">
+                        Ödeme ve fatura bilgileri yetki kapsamınız gereği gizlidir.
+                      </p>
+                    ) : (
                     <div className="space-y-3">
                       {step.data?.analysis_end_date && (
                         <p className="text-[11px] text-slate-600">
@@ -1497,6 +1524,7 @@ export default function SalesOpsWorkflow({
                         </button>
                       )}
                     </div>
+                    )
                   )}
                 </div>
               )}

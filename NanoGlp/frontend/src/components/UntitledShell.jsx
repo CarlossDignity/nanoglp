@@ -26,7 +26,7 @@ function getInitials(name = '') {
 }
 
 export default function UntitledShell({ badges = {}, children }) {
-  const { user, allowedMenus, isReadOnly, isExecutive, isSysAdmin, isStrictSysAdmin, role, roleLabel, getScreenAccess, logout } = useAuth();
+  const { user, allowedMenus, isReadOnly, isExecutive, isSysAdmin, isStrictSysAdmin, hasCapability, role, roleLabel, getScreenAccess, logout } = useAuth();
   const { theme, t, syncUserLanguagePreference } = usePreferences();
   const location = useLocation();
   const [navQuery, setNavQuery] = useState('');
@@ -50,7 +50,9 @@ export default function UntitledShell({ badges = {}, children }) {
     return ALL_NAV_SECTIONS.map((sec) => ({
       ...sec,
       items: sec.items.filter((item) => {
-        const permitted = item.strictSysadminOnly
+        const permitted = item.requiredCapability
+          ? hasCapability(item.requiredCapability)
+          : item.strictSysadminOnly
           ? isStrictSysAdmin
           : item.sysadminOnly
           ? isSysAdmin
@@ -60,7 +62,7 @@ export default function UntitledShell({ badges = {}, children }) {
         return t(item.label).toLowerCase().includes(q);
       }),
     })).filter((sec) => sec.items.length > 0);
-  }, [allowedMenus, isSysAdmin, isStrictSysAdmin, navQuery, t]);
+  }, [allowedMenus, isSysAdmin, isStrictSysAdmin, hasCapability, navQuery, t]);
 
   const activeNavMeta = useMemo(() => {
     const p = location.pathname;
