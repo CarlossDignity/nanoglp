@@ -1,13 +1,36 @@
 """TDD tests for Tree-Based Authorization & Per-User Capability Overrides."""
 from __future__ import annotations
 
+import atexit
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+TMP = tempfile.TemporaryDirectory(prefix="nanoglp_tree_auth_")
+os.environ["DATABASE_URL"] = f"sqlite:///{Path(TMP.name).as_posix()}/test_tree_auth.db"
+os.environ["UPLOAD_DIR"] = f"{Path(TMP.name).as_posix()}/uploads"
+os.environ["SEED_DEMO_SAMPLES"] = "false"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from app.database import Base, get_db  # noqa: E402
+from app.main import app as fastapi_app  # noqa: E402
+import app.models  # noqa: E402, F401
+from app.models.audit_log import AuditLog  # noqa: E402
+from app.models.role_permission import RolePermission, ensure_default_role_permissions  # noqa: E402
+from app.models.user import User  # noqa: E402
+from app.utils.security import create_access_token, get_password_hash  # noqa: E402
+
+
+def _auth_header(user: User) -> dict[str, str]:
+    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+    token = create_access_token({"sub": str(user.id), "username": user.username, "role": role_val})
+    return {"Authorization": f"Bearer {token}"}
 
 
 class TreeAuthorizationCatalogTests(unittest.TestCase):
@@ -153,6 +176,218 @@ class TreeAuthorizationCatalogTests(unittest.TestCase):
                     self.assertEqual(u.custom_capability_permissions, {"visibility.financials": "DENY"})
             finally:
                 eng.dispose()
+
+
+class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        db_url = f"sqlite:///{Path(TMP.name).as_posix()}/test_tree_api.db"
+        cls.engine = create_engine(db_url, connect_args={"check_same_thread": False})
+        cls.Session = sessionmaker(bind=cls.engine, autoflush=False, autocommit=False)
+        Base.metadata.create_all(bind=cls.engine)
+        atexit.register(cls.engine.dispose)
+
+        def _override_db():
+            db = cls.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        cls._prev_override = fastapi_app.dependency_overrides.get(get_db)
+        fastapi_app.dependency_overrides[get_db] = _override_db
+        cls.client = TestClient(fastapi_app)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls._prev_override is None:
+            fastapi_app.dependency_overrides.pop(get_db, None)
+        else:
+            fastapi_app.dependency_overrides[get_db] = cls._prev_override
+        cls.engine.dispose()
+
+    def setUp(self):
+        Base.metadata.drop_all(bind=self.engine)
+        Base.metadata.create_all(bind=self.engine)
+        with self.Session() as db:
+            ensure_default_role_permissions(db)
+            pw = get_password_hash("Test1234!")
+            self.sysadmin = User(username="yigit", full_name="Yiğit Kadir", role="SYSADMIN", hashed_password=pw, is_active=True)
+            self.legacy_admin = User(username="legacy.admin", full_name="Legacy Admin", role="ADMIN", hashed_password=pw, is_active=True)
+            self.delegated_hr = User(
+                username="hr.writer",
+                full_name="HR Writer",
+                role="SALES",
+                custom_screen_permissions={"users": "WRITE"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            self.umut = User(
+                username="umut.tby",
+                full_name="Umut TBY",
+                role="PLANNING_COORDINATOR",
+                custom_capability_permissions={"sample.assign_study_code": "ALLOW"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            self.anoop = User(
+                username="anoop.tby",
+                full_name="Anoop TBY",
+                role="PLANNING_COORDINATOR",
+                custom_screen_permissions={"planning": "WRITE"},
+                custom_capability_permissions={"planning.prepare_schedule": "ALLOW", "sample.assign_study_code": "DENY"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            self.selin = User(
+                username="selin.balcan",
+                full_name="Selin Balcan",
+                role="STUDY_DIRECTOR",
+                custom_capability_permissions={"sample.export_excel": "DENY"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            self.selin.replace_roles(["STUDY_DIRECTOR", "QA"])
+            self.closed_samples = User(
+                username="closed.samples",
+                full_name="Closed Samples User",
+                role="TECHNICIAN",
+                custom_screen_permissions={"samples": "NONE"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            db.add_all([self.sysadmin, self.legacy_admin, self.delegated_hr, self.umut, self.anoop, self.selin, self.closed_samples])
+            db.commit()
+            for u in (self.sysadmin, self.legacy_admin, self.delegated_hr, self.umut, self.anoop, self.selin, self.closed_samples):
+                db.refresh(u)
+
+    def test_03_multi_group_union_allow_and_deny_precedence(self):
+        from app.utils.security import enrich_user_with_permissions, has_capability
+
+        with self.Session() as db:
+            selin = enrich_user_with_permissions(db.get(User, self.selin.id), db)
+            # Selin inherits union of STUDY_DIRECTOR + QA
+            self.assertTrue(selin.inherited_capabilities["glp.sd_sign"])
+            self.assertTrue(selin.inherited_capabilities["glp.qa_sign"])
+            self.assertTrue(selin.inherited_capabilities["sample.export_excel"])
+            # Personal DENY beats both groups
+            self.assertFalse(selin.effective_capabilities["sample.export_excel"])
+            self.assertFalse(has_capability(selin, "sample.export_excel"))
+
+            # Umut vs Anoop in same PLANNING_COORDINATOR group
+            umut = enrich_user_with_permissions(db.get(User, self.umut.id), db)
+            anoop = enrich_user_with_permissions(db.get(User, self.anoop.id), db)
+            self.assertTrue(has_capability(umut, "sample.assign_study_code"))
+            self.assertFalse(has_capability(umut, "planning.prepare_schedule"))
+            self.assertFalse(has_capability(anoop, "sample.assign_study_code"))
+            self.assertTrue(has_capability(anoop, "planning.prepare_schedule"))
+
+            # SYSADMIN keeps users:WRITE & visibility.audit_logs without forcing glp.sd_sign/qa_sign
+            sa = enrich_user_with_permissions(db.get(User, self.sysadmin.id), db)
+            self.assertEqual(sa.screen_permissions["users"], "WRITE")
+            self.assertTrue(has_capability(sa, "visibility.audit_logs"))
+            self.assertFalse(sa.effective_capabilities["glp.sd_sign"])
+            self.assertFalse(sa.effective_capabilities["glp.qa_sign"])
+
+    def test_04_samples_none_override_not_clobbered_by_session_user(self):
+        res_me = self.client.get("/api/v1/auth/me", headers=_auth_header(self.closed_samples))
+        self.assertEqual(res_me.status_code, 200, res_me.text)
+        body = res_me.json()
+        self.assertEqual(body["screen_permissions"]["samples"], "NONE")
+        self.assertNotIn("samples", body["allowed_menus"])
+
+    def test_05_auth_tree_crud_cycle_guard_and_strict_sysadmin_boundary(self):
+        sa_h = _auth_header(self.sysadmin)
+        admin_h = _auth_header(self.legacy_admin)
+        hr_h = _auth_header(self.delegated_hr)
+
+        # Catalog endpoint open to authenticated users
+        cat_res = self.client.get("/api/v1/users/permission-catalog", headers=_auth_header(self.umut))
+        self.assertEqual(cat_res.status_code, 200, cat_res.text)
+        self.assertEqual(len(cat_res.json()["screens"]), 9)
+        self.assertEqual(sum(len(c["capabilities"]) for c in cat_res.json()["categories"]), 36)
+
+        # Auth tree endpoint returns departments -> groups -> users with Selin in two branches
+        tree_res = self.client.get("/api/v1/users/auth-tree", headers=sa_h)
+        self.assertEqual(tree_res.status_code, 200, tree_res.text)
+        tree_data = tree_res.json()
+        root_codes = [n["role_code"] for n in tree_data["tree"]]
+        self.assertIn("DEPT_MANAGEMENT", root_codes)
+        self.assertIn("DEPT_SALES", root_codes)
+        self.assertIn("DEPT_PLANNING_INTAKE", root_codes)
+        self.assertIn("DEPT_LAB", root_codes)
+        self.assertIn("DEPT_REPORTING", root_codes)
+
+        # Strict SYSADMIN boundary: legacy ADMIN and non-SYSADMIN users:WRITE blocked on role CRUD
+        for forbidden_h in (admin_h, hr_h):
+            r = self.client.post(
+                "/api/v1/users/roles",
+                headers=forbidden_h,
+                json={"role_code": "CUSTOM_SUB", "role_label": "Özel Alt Grup", "parent_role_code": "DEPT_SALES"},
+            )
+            self.assertEqual(r.status_code, 403, r.text)
+
+        # Non-SYSADMIN users:WRITE can update profile when custom_capability_permissions is omitted or unchanged
+        ok_profile = self.client.put(
+            f"/api/v1/users/{self.umut.id}",
+            headers=hr_h,
+            json={"full_name": "Umut TBY Güncel", "custom_capability_permissions": {"sample.assign_study_code": "ALLOW"}},
+        )
+        self.assertEqual(ok_profile.status_code, 200, ok_profile.text)
+        # ...but changing custom_capability_permissions is 403 for non-SYSADMIN!
+        deny_cap_edit = self.client.put(
+            f"/api/v1/users/{self.umut.id}",
+            headers=hr_h,
+            json={"custom_capability_permissions": {"sample.delete": "ALLOW"}},
+        )
+        self.assertEqual(deny_cap_edit.status_code, 403, deny_cap_edit.text)
+
+        # SYSADMIN creates nested custom groups and tests cycle & delete guards
+        c1 = self.client.post(
+            "/api/v1/users/roles",
+            headers=sa_h,
+            json={
+                "role_code": "CUSTOM_PARENT",
+                "role_label": "Özel Dal",
+                "parent_role_code": "DEPT_SALES",
+                "node_type": "GROUP",
+                "capability_permissions": {"workflow.step_01": True, "visibility.financials": False},
+            },
+        )
+        self.assertEqual(c1.status_code, 201, c1.text)
+        c2 = self.client.post(
+            "/api/v1/users/roles",
+            headers=sa_h,
+            json={"role_code": "CUSTOM_CHILD", "role_label": "Özel Alt", "parent_role_code": "CUSTOM_PARENT"},
+        )
+        self.assertEqual(c2.status_code, 201, c2.text)
+
+        # Self-parenting & descendant cycle both return 400
+        self.assertEqual(
+            self.client.put("/api/v1/users/roles/CUSTOM_PARENT", headers=sa_h, json={"parent_role_code": "CUSTOM_PARENT"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.put("/api/v1/users/roles/CUSTOM_PARENT", headers=sa_h, json={"parent_role_code": "CUSTOM_CHILD"}).status_code,
+            400,
+        )
+        # Deleting parent with children returns 400
+        self.assertEqual(self.client.delete("/api/v1/users/roles/CUSTOM_PARENT", headers=sa_h).status_code, 400)
+        # Deleting leaf then parent succeeds
+        self.assertEqual(self.client.delete("/api/v1/users/roles/CUSTOM_CHILD", headers=sa_h).status_code, 200)
+        self.assertEqual(self.client.delete("/api/v1/users/roles/CUSTOM_PARENT", headers=sa_h).status_code, 200)
+
+        # SYSADMIN updates user custom_capability_permissions and AuditLog captures old -> new diff
+        upd = self.client.put(
+            f"/api/v1/users/{self.umut.id}",
+            headers=sa_h,
+            json={"custom_capability_permissions": {"sample.assign_study_code": "ALLOW", "visibility.financials": "DENY"}},
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertEqual(upd.json()["custom_capability_permissions"], {"sample.assign_study_code": "ALLOW", "visibility.financials": "DENY"})
+        with self.Session() as db:
+            logs = db.query(AuditLog).filter(AuditLog.entity_name == "User", AuditLog.entity_id == self.umut.id, AuditLog.action == "UPDATE_USER").all()
+            self.assertTrue(any("custom_capability_permissions" in (log.new_values or {}) for log in logs))
 
 
 if __name__ == "__main__":

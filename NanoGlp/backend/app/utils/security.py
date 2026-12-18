@@ -43,6 +43,7 @@ MANAGEMENT_READ_ROLES = MANAGEMENT_WRITE_ROLES | {
     UserRole.EXECUTIVE,
     "QA",
     "EXECUTIVE",
+    "SALES_MANAGER",
     "SALES",
     "SALES_SUPPORT",
     "GLPTOTLP",
@@ -113,11 +114,19 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 
 def enrich_user_with_permissions(user: User, db: Session) -> User:
-    """Birden fazla rolün ekran erişimini birleştirir ve kullanıcıya özel ayarı uygular."""
+    """Birden fazla rolün ekran erişimini ve yetki anahtarlarını birleştirir; kişi özel istisnalarını uygular."""
+    from app.services.permission_catalog import (
+        CAPABILITY_DEFINITIONS,
+        default_capabilities_for_role,
+        normalize_custom_capabilities,
+        normalize_role_capabilities,
+    )
+
     levels = {"NONE": 0, "READ": 1, "WRITE": 2}
     codes = user_role_codes(user)
     perm_map = get_role_permission_map(db)
-    effective_sp = build_screen_permissions(None, [], False)
+    inherited_sp = build_screen_permissions(None, [], False)
+    inherited_caps = {c["key"]: False for c in CAPABILITY_DEFINITIONS}
     labels = []
     facility_tasks_access = None
     for code in codes:
@@ -125,6 +134,7 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
         if role is not None:
             labels.append(role.role_label)
             role_permissions = build_screen_permissions(role.screen_permissions, role.allowed_menus, bool(role.is_read_only))
+            role_caps = normalize_role_capabilities(getattr(role, "capability_permissions", None), code)
         else:
             labels.append(code)
             default_menus = (
@@ -133,14 +143,19 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
                 else ["dashboard", "samples", "planning", "personnel", "studies", "conflicts"]
             )
             role_permissions = build_screen_permissions(None, default_menus, code in ("QA", "EXECUTIVE"))
+            role_caps = default_capabilities_for_role(code)
         if code == "TFM":
             facility_tasks_access = role_permissions["my_tasks"]
         for menu, access in role_permissions.items():
-            effective_sp[menu] = max(effective_sp[menu], access, key=levels.__getitem__)
+            inherited_sp[menu] = max(inherited_sp[menu], access, key=levels.__getitem__)
+        for cap_key, allowed in role_caps.items():
+            if allowed:
+                inherited_caps[cap_key] = True
 
     if facility_tasks_access is not None:
-        effective_sp["my_tasks"] = facility_tasks_access
+        inherited_sp["my_tasks"] = facility_tasks_access
 
+    effective_sp = dict(inherited_sp)
     custom_sp = getattr(user, "custom_screen_permissions", None)
     if isinstance(custom_sp, dict):
         for menu, value in custom_sp.items():
@@ -148,17 +163,93 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
             if menu in effective_sp and access in VALID_ACCESS_LEVELS:
                 effective_sp[menu] = access
 
+    effective_caps = dict(inherited_caps)
+    custom_caps = normalize_custom_capabilities(getattr(user, "custom_capability_permissions", None))
+    for cap_key, override_val in custom_caps.items():
+        effective_caps[cap_key] = override_val == "ALLOW"
+
     if "SYSADMIN" in codes:
         effective_sp["users"] = "WRITE"
+        effective_caps["visibility.audit_logs"] = True
+        effective_caps["sample.delete"] = True
 
     allowed_menus, read_only_menus, write_menus, is_read_only = derive_menus_from_screen_permissions(effective_sp)
     user.role_label = " · ".join(labels)
+    user.inherited_screen_permissions = inherited_sp
     user.screen_permissions = effective_sp
+    user.inherited_capabilities = inherited_caps
+    user.effective_capabilities = effective_caps
     user.allowed_menus = allowed_menus
     user.read_only_menus = read_only_menus
     user.write_menus = write_menus
     user.is_read_only = is_read_only
     return user
+
+
+def has_capability(user: Optional[User], cap_key: str, *, require_screen: bool = True) -> bool:
+    """Merkezi yetki anahtarı ve üst ekran seviyesi kontrolü."""
+    from app.services.permission_catalog import (
+        CAPABILITY_BY_KEY,
+        default_capabilities_for_role,
+        normalize_custom_capabilities,
+    )
+
+    if user is None:
+        return False
+    cap_def = CAPABILITY_BY_KEY.get(cap_key)
+    if cap_def is None:
+        return False
+
+    eff = getattr(user, "effective_capabilities", None)
+    if isinstance(eff, dict) and cap_key in eff:
+        allowed = bool(eff[cap_key])
+    else:
+        # Lightweight SimpleNamespace / unenriched fallback for unit tests
+        codes = user_role_codes(user)
+        allowed = any(default_capabilities_for_role(code).get(cap_key, False) for code in codes)
+        custom_caps = normalize_custom_capabilities(getattr(user, "custom_capability_permissions", None))
+        if cap_key in custom_caps:
+            allowed = custom_caps[cap_key] == "ALLOW"
+        if "SYSADMIN" in codes and cap_key in ("visibility.audit_logs", "sample.delete"):
+            allowed = True
+
+    if not allowed:
+        return False
+
+    if not require_screen:
+        return True
+
+    screens = getattr(user, "screen_permissions", None)
+    if not isinstance(screens, dict) or not screens:
+        return True
+
+    parent_screens = cap_def.get("parent_screens") or (cap_def["parent_screen"],)
+    mode = cap_def["access_mode"]
+    is_sysadmin = has_role(user, "SYSADMIN")
+    if mode == "WRITE":
+        if is_sysadmin and any(screens.get(s) in ("WRITE", "READ") for s in parent_screens):
+            return True
+        return any(screens.get(s) == "WRITE" for s in parent_screens)
+    # READ or ANY_NON_NONE
+    if cap_key == "visibility.audit_logs" and is_sysadmin:
+        return True
+    return any(screens.get(s, "NONE") != "NONE" for s in parent_screens)
+
+
+def require_capability(cap_key: str, detail: Optional[str] = None):
+    """FastAPI dependency enforcing a capability from permission_catalog."""
+    from app.services.permission_catalog import CAPABILITY_BY_KEY
+
+    def _dep(current_user: User = Depends(get_current_user)) -> User:
+        if not has_capability(current_user, cap_key):
+            label = (CAPABILITY_BY_KEY.get(cap_key) or {}).get("label", cap_key)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=detail or f"Bu işlem için '{label}' yetkisi gereklidir.",
+            )
+        return current_user
+
+    return _dep
 
 
 def get_current_user(

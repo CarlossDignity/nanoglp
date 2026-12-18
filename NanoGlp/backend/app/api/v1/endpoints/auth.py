@@ -67,10 +67,13 @@ class ChangePasswordRequest(BaseModel):
 
 
 def _session_user(user: User) -> UserOut:
-    """Expose tracking in navigation without granting access to other management APIs."""
+    """Expose tracking in navigation without granting access to other management APIs,
+    unless the user has an explicit personal custom_screen_permissions['samples'] == 'NONE'."""
     result = UserOut.model_validate(user)
     screens = dict(result.screen_permissions or {})
-    if screens.get("samples", "NONE") == "NONE":
+    custom_sp = getattr(user, "custom_screen_permissions", None) or {}
+    explicit_samples_none = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE"
+    if screens.get("samples", "NONE") == "NONE" and not explicit_samples_none:
         screens["samples"] = "READ"
         result.screen_permissions = screens
         result.allowed_menus, result.read_only_menus, result.write_menus, result.is_read_only = (
