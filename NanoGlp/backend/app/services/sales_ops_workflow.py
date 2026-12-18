@@ -24,6 +24,7 @@ from app.services.audit_trail import record_audit_event
 from app.models.document import Document
 from app.models.sample import SampleRecord, SampleShipment
 from app.models.user import User, has_role
+from app.utils.security import has_capability
 from app.services import document_ingest as di
 from app.services import fm060_sponsor_agreement as fm060
 from app.services import sample_service as ss
@@ -99,12 +100,12 @@ STEP_META: Dict[str, Dict[str, str]] = {
 }
 
 FILE_STEP_AND_ROLES: Dict[str, Tuple[str, str]] = {
-    "quote_pdf": ("01", "sales"),
-    "customer_approval": ("01", "sales"),
-    "sample_photos": ("04", "sales_support"),
-    "signed_agreement": ("07", "sales_support"),
-    "shipment_photo": ("09", "sales_support"),
-    "invoice_file": ("10", "sales_support"),
+    "quote_pdf": ("01", "step_01"),
+    "customer_approval": ("01", "step_01"),
+    "sample_photos": ("04", "step_04"),
+    "signed_agreement": ("07", "step_07"),
+    "shipment_photo": ("09", "step_09_cargo"),
+    "invoice_file": ("10", "step_10"),
 }
 
 ALLOWED_UPLOAD_EXTENSIONS = set(SUPPORTED_EXTENSIONS) | {"jpg", "jpeg", "png", "pdf", "docx", "doc", "xlsx", "xls"}
@@ -191,17 +192,37 @@ def _stamp(user: User, **extra: Any) -> Dict[str, Any]:
 
 def role_flags(user: User, sample_permissions: Dict[str, Any]) -> Dict[str, bool]:
     admin = has_role(user, *ss.SUPER_ROLES)
-    screens = getattr(user, "screen_permissions", {}) or {}
-    samples_access = screens.get("samples", "WRITE")
-    can_write = samples_access == "WRITE" or admin
+    s01 = has_capability(user, "workflow.step_01")
+    s02 = has_capability(user, "workflow.step_02")
+    s03 = has_capability(user, "workflow.step_03")
+    s04 = has_capability(user, "workflow.step_04")
+    s05 = has_capability(user, "workflow.step_05")
+    s06 = has_capability(user, "workflow.step_06")
+    s07 = has_capability(user, "workflow.step_07")
+    s08_tby = has_capability(user, "workflow.step_08_tby")
+    s08_rec = has_capability(user, "workflow.step_08_receiving")
+    s09_cargo = has_capability(user, "workflow.step_09_cargo")
+    s10 = has_capability(user, "workflow.step_10")
     return {
         "admin": admin,
-        "sales": bool(can_write and (admin or has_role(user, "SALES"))),
-        "sales_support": bool(can_write and (admin or has_role(user, "SALES_SUPPORT"))),
-        "tby": bool(can_write and (admin or has_role(user, "PLANNING_COORDINATOR"))),
-        "lab_manager": bool(can_write and (admin or has_role(user, "GLP_LAB_MANAGER"))),
-        "receiving": bool(can_write and (admin or has_role(user, "TRM_KABUL", "TRM_ACCEPTANCE"))),
-        "glptotlp": bool(samples_access != "NONE" and (admin or has_role(user, "GLPTOTLP"))),
+        "sales": bool(s01 or s02),
+        "sales_support": bool(s04 or s06 or s07 or s09_cargo or s10),
+        "tby": bool(s03 or s08_tby),
+        "lab_manager": bool(s05),
+        "receiving": bool(s08_rec),
+        "glptotlp": bool(has_capability(user, "sample.assign_study_code")),
+        "cancel": bool(has_capability(user, "sample.cancel")),
+        "step_01": bool(s01),
+        "step_02": bool(s02),
+        "step_03": bool(s03),
+        "step_04": bool(s04),
+        "step_05": bool(s05),
+        "step_06": bool(s06),
+        "step_07": bool(s07),
+        "step_08_tby": bool(s08_tby),
+        "step_08_receiving": bool(s08_rec),
+        "step_09_cargo": bool(s09_cargo),
+        "step_10": bool(s10),
     }
 
 
@@ -512,16 +533,16 @@ def public_state(
     files_raw = rev.get("files") or {}
 
     step_role_map = {
-        "01": "sales",
-        "02": "sales",
-        "03": "tby",
-        "04": "sales_support",
-        "05": "lab_manager",
-        "06": "sales_support",
-        "07": "sales_support",
+        "01": "step_01",
+        "02": "step_02",
+        "03": "step_03",
+        "04": "step_04",
+        "05": "step_05",
+        "06": "step_06",
+        "07": "step_07",
         "08": "dual_08",
-        "09": "sales_support",
-        "10": "sales_support",
+        "09": "step_09_cargo",
+        "10": "step_10",
     }
 
     steps_out: List[Dict[str, Any]] = []
@@ -562,13 +583,13 @@ def public_state(
         if role_key == "dual_08":
             approvals = st.get("approvals") or {}
             already_signed = any(entry.get("actor_id") == user.id for entry in approvals.values() if isinstance(entry, dict))
-            can_sign_receiving = (not locked) and (not done) and flags["receiving"] and ("receiving" not in approvals) and (not already_signed)
-            can_sign_tby = (not locked) and (not done) and flags["tby"] and ("tby" not in approvals) and (not already_signed)
+            can_sign_receiving = (not locked) and (not done) and flags["step_08_receiving"] and ("receiving" not in approvals) and (not already_signed)
+            can_sign_tby = (not locked) and (not done) and flags["step_08_tby"] and ("tby" not in approvals) and (not already_signed)
             can_act = can_sign_receiving or can_sign_tby
             extra_perms = {
                 "can_sign_receiving": can_sign_receiving,
                 "can_sign_tby": can_sign_tby,
-                "can_return": (not locked) and (not done) and (flags["receiving"] or flags["tby"]),
+                "can_return": (not locked) and (not done) and (flags["step_08_receiving"] or flags["step_08_tby"]),
             }
         else:
             can_act = (not locked) and (not post_lock_reason) and bool(flags.get(role_key))
@@ -579,10 +600,10 @@ def public_state(
                     (not cancelled)
                     and (not has_08_act)
                     and bool(st.get("arrived_istanbul"))
-                    and bool(flags["sales_support"])
+                    and bool(flags["step_04"])
                 )
             elif key == "09":
-                extra_perms["can_record_edirne_receipt"] = _step_done(rev, "08") and (not cancelled) and bool(flags["receiving"])
+                extra_perms["can_record_edirne_receipt"] = _step_done(rev, "08") and (not cancelled) and bool(flags["step_08_receiving"])
 
         if key == "01":
             st["missing_items"] = _missing_step_01(sample, rev)
@@ -633,7 +654,7 @@ def public_state(
         (not cancelled)
         and (not has_08_activity)
         and (not is_child)
-        and bool(flags["sales"] or flags["sales_support"] or flags["admin"])
+        and bool(flags["cancel"])
     )
 
     return {
@@ -836,7 +857,7 @@ def execute_step(
     audit_reason = ""
 
     if step_key == "01":
-        _assert_role(flags, "sales", "Satış Sorumlusu")
+        _assert_role(flags, "step_01", "Adım 01 (Satış)")
         s01 = steps["01"]
         s01_synced: set[str] = set()
         for f_name in ("glp_type", "sponsor_name", "sponsor_address", "billing_company", "requested_analysis", "test_item_name", "quote_no", "sales_manager"):
@@ -898,7 +919,7 @@ def execute_step(
                 audit_reason = f"Adım 01 bilgileri güncellendi ({sample.sponsor_name})."
 
     elif step_key == "02":
-        _assert_role(flags, "sales", "Satış Sorumlusu")
+        _assert_role(flags, "step_02", "Adım 02 (Satış / Belge Yükleme)")
         s02 = steps["02"]
         s02_synced: set[str] = set()
         for f_name in ("sponsor_name", "sponsor_address", "billing_company", "requested_analysis", "test_item_name"):
@@ -960,7 +981,7 @@ def execute_step(
             audit_reason = f"Adım 02 bilgileri güncellendi ({sample.sponsor_name or sample.display_study_code})."
 
     elif step_key == "03":
-        _assert_role(flags, "tby", "GLP Test Birim Yöneticisi")
+        _assert_role(flags, "step_03", "GLP Test Birim Yöneticisi")
         s03 = steps["03"]
         decision = payload.decision or "APPROVE"
         if payload.area_calculation is not None:
@@ -997,7 +1018,7 @@ def execute_step(
             raise HTTPException(422, "03. adım için karar APPROVE veya REJECT olmalıdır.")
 
     elif step_key == "04":
-        _assert_role(flags, "sales_support", "Satış Destek Personeli")
+        _assert_role(flags, "step_04", "Adım 04 (Ödeme & İstanbul Geliş)")
         s04 = steps["04"]
         if payload.payment_status is not None:
             s04["payment_status"] = payload.payment_status.strip()
@@ -1037,7 +1058,7 @@ def execute_step(
             audit_reason = "Adım 04 kaydedildi; numune henüz İstanbul'a gelmediği için 05. adım kilitli."
 
     elif step_key == "05":
-        _assert_role(flags, "lab_manager", "GLP Laboratuvar Müdürü")
+        _assert_role(flags, "step_05", "GLP Laboratuvar Müdürü")
         s05 = steps["05"]
         start_dt = payload.analysis_start_date or ss.parse_date_any(s05.get("analysis_start_date"))
         if start_dt is None:
@@ -1073,7 +1094,7 @@ def execute_step(
         raise HTTPException(422, "06. adım için '/step/06/generate-agreement' üzerinden FM.060 Sponsor Sözleşmesini oluşturun.")
 
     elif step_key == "07":
-        _assert_role(flags, "sales_support", "Satış Destek Personeli")
+        _assert_role(flags, "step_07", "Adım 07 (İmzalı Sözleşme)")
         if not (rev.get("files") or {}).get("signed_agreement"):
             raise HTTPException(422, "07. adımı tamamlamak için imzalı sponsor sözleşmesini yükleyin.")
         steps["07"]["done"] = True
@@ -1085,7 +1106,7 @@ def execute_step(
         s08 = steps["08"]
         slot = payload.approval_slot
         if payload.decision == "RETURN":
-            if not (flags["receiving"] or flags["tby"]):
+            if not (flags["step_08_receiving"] or flags["step_08_tby"]):
                 raise HTTPException(403, "Sevkiyat dosyasını iade etmek için GLP Numune Kabul Sorumlusu veya GLP Test Birim Yöneticisi yetkisi gerekir.")
             if s08.get("done"):
                 raise HTTPException(409, "08. adım her iki yetkili tarafından onaylanıp tamamlandığı için artık iade edilemez.")
@@ -1104,9 +1125,9 @@ def execute_step(
             if slot not in ("receiving", "tby"):
                 raise HTTPException(422, "Onay rolü 'receiving' (Numune Kabul) veya 'tby' (Test Birim Yöneticisi) olmalıdır.")
             if slot == "receiving":
-                _assert_role(flags, "receiving", "GLP Numune Kabul Sorumlusu")
+                _assert_role(flags, "step_08_receiving", "GLP Numune Kabul Sorumlusu")
             else:
-                _assert_role(flags, "tby", "GLP Test Birim Yöneticisi")
+                _assert_role(flags, "step_08_tby", "GLP Test Birim Yöneticisi")
             approvals = s08.setdefault("approvals", {})
             if slot in approvals:
                 raise HTTPException(409, "Bu sevkiyat onay alanı zaten onaylanmış.")
@@ -1125,7 +1146,7 @@ def execute_step(
     elif step_key == "09":
         s09 = steps["09"]
         if payload.approval_slot == "edirne_receipt":
-            _assert_role(flags, "receiving", "GLP Numune Kabul Sorumlusu")
+            _assert_role(flags, "step_08_receiving", "GLP Numune Kabul Sorumlusu")
             if not _step_done(rev, "08"):
                 raise HTTPException(409, "Edirne teslim kaydı için önce 08. adımda her iki sevkiyat onayı tamamlanmalıdır.")
             r_date = payload.edirne_receipt_date or facility_today()
@@ -1138,7 +1159,7 @@ def execute_step(
                 sample.stored_status = "PLANNED"
             audit_reason = f"Adım 09: Numune Edirne'de teslim alındı ({r_date.isoformat()})."
         else:
-            _assert_role(flags, "sales_support", "Satış Destek Personeli")
+            _assert_role(flags, "step_09_cargo", "Adım 09 (Kargo Fotoğrafı)")
             if not (rev.get("files") or {}).get("shipment_photo"):
                 raise HTTPException(422, "09. adımı tamamlamak için kargo fotoğrafını yükleyin.")
             if payload.cargo_note is not None:
@@ -1148,7 +1169,7 @@ def execute_step(
             audit_reason = "Adım 09 tamamlandı (Kargo fotoğrafı ve notu kaydedildi)."
 
     elif step_key == "10":
-        _assert_role(flags, "sales_support", "Satış Destek Personeli")
+        _assert_role(flags, "step_10", "Adım 10 (Fatura & Final Ödeme)")
         s10 = steps["10"]
         if not (rev.get("files") or {}).get("invoice_file"):
             raise HTTPException(422, "10. adımı tamamlamak için fatura dosyasını yükleyin.")
@@ -1188,7 +1209,13 @@ def upload_step_file(
 
     flags = role_flags(user, sample_permissions)
     role_key = spec[1]
-    role_labels = {"sales": "Satış Sorumlusu", "sales_support": "Satış Destek Personeli"}
+    role_labels = {
+        "step_01": "Adım 01 (Teklif & Onay)",
+        "step_04": "Adım 04 (Numune Fotoğrafları)",
+        "step_07": "Adım 07 (İmzalı Sözleşme)",
+        "step_09_cargo": "Adım 09 (Kargo Fotoğrafı)",
+        "step_10": "Adım 10 (Fatura)",
+    }
     _assert_role(flags, role_key, role_labels[role_key])
 
     row = db.get(SampleShipment, sample.id)
@@ -1269,7 +1296,7 @@ def generate_step_06_agreement(
     if sample.parent_sample_id:
         raise HTTPException(409, "Sponsor sözleşmesi ana numune kaydı üzerinden oluşturulur.")
     flags = role_flags(user, sample_permissions)
-    _assert_role(flags, "sales_support", "Satış Destek Personeli")
+    _assert_role(flags, "step_06", "Adım 06 (FM.060 Sözleşme)")
 
     row = db.get(SampleShipment, sample.id)
     _assert_revision(row, payload.revision)
@@ -1332,10 +1359,10 @@ def early_cancel(
     if sample.parent_sample_id:
         raise HTTPException(409, "İptal işlemi ana numune kaydı üzerinden yapılır.")
     flags = role_flags(user, sample_permissions)
-    if not (flags["sales"] or flags["sales_support"] or flags["admin"]):
+    if not flags["cancel"]:
         raise HTTPException(
             403,
-            "Bu işlem için 'Satış Sorumlusu', 'Satış Destek Personeli' veya Sistem Yöneticisi yetkisi gereklidir.",
+            "Bu işlem için 'Çalışmayı İptal Etme' yetkisi gereklidir.",
         )
 
     row = db.get(SampleShipment, sample.id)

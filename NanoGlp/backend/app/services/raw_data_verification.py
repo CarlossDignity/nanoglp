@@ -690,9 +690,14 @@ def authorize_study_access(
     step_id: int | None = None,
 ) -> None:
     """Rolün yanında kullanıcının ilgili çalışma ve göreve yetkisini sunucuda doğrular."""
+    from app.utils.security import has_capability
+
     roles = set(user_role_codes(user))
     operator_roles = roles - NON_OPERATOR_ROLES
     is_mgmt = bool(roles & MANAGEMENT_WIDE_ROLES)
+    custom_caps = getattr(user, "custom_capability_permissions", None) or {}
+    explicit_entry_allow = isinstance(custom_caps, dict) and custom_caps.get("studies.raw_data_entry") == "ALLOW"
+    explicit_verify_allow = isinstance(custom_caps, dict) and custom_caps.get("studies.raw_data_verify") == "ALLOW"
 
     user_assigned_steps = (
         db.query(StudyStep)
@@ -704,7 +709,7 @@ def authorize_study_access(
     is_assigned_sd = "STUDY_DIRECTOR" in roles and study.study_director_id == user.id
     if not is_assigned_sd:
         operator_roles.discard("STUDY_DIRECTOR")
-    assigned_operator_only = operator_roles <= {"TECHNICIAN", "ANALYST", "TECH", "VET"}
+    assigned_operator_only = (not is_mgmt) and (not is_assigned_sd) and (not explicit_entry_allow) and (operator_roles <= {"TECHNICIAN", "ANALYST", "TECH", "VET"})
     is_assigned_qa = (
         "QA" in roles
         and (study.qa_officer_id is None or int(study.qa_officer_id) == int(user.id))
@@ -712,7 +717,7 @@ def authorize_study_access(
 
     if action == "READ" and "PLANNING_COORDINATOR" in roles:
         return
-    has_study_membership = is_mgmt or is_assigned_sd or is_assigned_qa or bool(assigned_step_ids)
+    has_study_membership = is_mgmt or is_assigned_sd or is_assigned_qa or bool(assigned_step_ids) or explicit_entry_allow or explicit_verify_allow
     if not has_study_membership:
         raise VerificationServiceError(
             "Bu çalışmaya erişim yetkiniz bulunmuyor (çalışmaya atanmamış kullanıcı).",
@@ -721,11 +726,14 @@ def authorize_study_access(
 
     if action == "READ":
         return
-    if roles <= {"PLANNING_COORDINATOR", "PLAN_PREPARER", "EXECUTIVE"}:
+    if roles <= {"PLANNING_COORDINATOR", "PLAN_PREPARER", "EXECUTIVE"} and not (explicit_entry_allow or explicit_verify_allow):
         raise VerificationServiceError("Bu rol ham verileri yalnızca görüntüleyebilir.", status_code=403)
 
     if action == "MANUAL_ENTRY":
-        if not operator_roles or getattr(user, "is_read_only", False):
+        can_entry = has_capability(user, "studies.raw_data_entry", require_screen=False) and (
+            bool(operator_roles) or explicit_entry_allow
+        )
+        if not can_entry or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol manuel ham veri girişi veya düzeltmesi yapamaz.", status_code=403)
         if assigned_operator_only:
             if step_id is not None and step_id not in assigned_step_ids:
@@ -736,12 +744,18 @@ def authorize_study_access(
             if step_id is None and not assigned_step_ids:
                 raise VerificationServiceError("Bu çalışmada size atanmış bir görev bulunmuyor.", status_code=403)
     elif action in ("SCAN_UPLOAD", "SOURCE_DRAFT"):
-        if not operator_roles or getattr(user, "is_read_only", False):
+        can_entry = has_capability(user, "studies.raw_data_entry", require_screen=False) and (
+            bool(operator_roles) or explicit_entry_allow
+        )
+        if not can_entry or getattr(user, "is_read_only", False):
             raise VerificationServiceError("Bu rol tarama yükleyemez.", status_code=403)
         if assigned_operator_only and not assigned_step_ids:
             raise VerificationServiceError("Yalnızca görevli olduğunuz çalışmalara tarama yükleyebilirsiniz.", status_code=403)
     elif action == "REVIEW":
-        if not roles.difference(NON_REVIEWER_ROLES):
+        can_verify = has_capability(user, "studies.raw_data_verify", require_screen=False) and (
+            bool(roles.difference(NON_REVIEWER_ROLES)) or explicit_verify_allow
+        )
+        if not can_verify:
             raise VerificationServiceError("Bu rol ikinci kişi veri doğrulama veya inceleme yapamaz.", status_code=403)
     elif action in ("LINK_SHARED", "DATE_AMEND"):
         if not (is_mgmt or is_assigned_sd):

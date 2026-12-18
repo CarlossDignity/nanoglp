@@ -9,6 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.models.audit_log import AuditLog
 from app.models.sample import SampleShipment
 from app.models.user import has_role
+from app.utils.security import has_capability
 from app.utils.facility_time import facility_today
 
 
@@ -46,8 +47,8 @@ def permissions_for(user, sample_permissions):
         "sales": bool(sample_permissions["can_edit_sales"]),
         "preparer": bool(sample_permissions["can_assign_planning"]),
         "receiving": bool(sample_permissions["can_edit_trm"]),
-        "preparer_sign": can_write and has_role(user, "PLAN_PREPARER"),
-        "receiving_sign": can_write and has_role(user, "TRM_KABUL", "TRM_ACCEPTANCE"),
+        "preparer_sign": can_write and has_capability(user, "planning.prepare_schedule", require_screen=False),
+        "receiving_sign": can_write and has_capability(user, "workflow.step_08_receiving"),
     }
 
 

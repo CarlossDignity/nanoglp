@@ -16,7 +16,7 @@ from app.models.room_capacity import (
 from app.models.user import User
 from app.seed import LONG_DURATION_EQUIPMENT, seed_default_equipment
 from app.services.capacity_service import room_capacity_overview
-from app.utils.security import require_management_read, require_management_write
+from app.utils.security import require_capability, require_management_read
 
 router = APIRouter(tags=["Kafes Kapasitesi ve Uzun Süreli Cihazlar (FAZ 8.1)"])
 
@@ -51,7 +51,7 @@ def update_room_capacity(
     room_code: str,
     payload: RoomCapacityUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_management_write),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     ensure_default_room_capacities(db)
     row = db.query(AnimalRoomCapacity).filter(AnimalRoomCapacity.room_code == room_code.strip().upper()).first()
@@ -113,7 +113,7 @@ def update_long_equipment(
     code: str,
     payload: LongEquipmentUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_management_write),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     seed_default_equipment(db)
     code = code.strip().upper()

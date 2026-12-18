@@ -223,7 +223,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "parent_screen": "samples",
         "access_mode": "WRITE",
         "kind": "action",
-        "default_roles": frozenset({"SYSADMIN", "ADMIN", "SALES_MANAGER", "SALES", "SALES_SUPPORT", "PLANNING_COORDINATOR", "GLP_LAB_MANAGER"}),
+        "default_roles": frozenset({"SYSADMIN", "ADMIN", "SALES_MANAGER", "SALES", "SALES_SUPPORT"}),
     },
     {
         "key": "sample.delete",
@@ -262,15 +262,13 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "key": "planning.preview_plan",
         "category": "planning_lab",
-        "label": "Çalışma Planı Önizleme & Word Plan (.docx) İndirme",
-        "description": "Takvim önizlemesi alma ve Study Plan Word / Excel takvim dosyalarını indirme",
+        "label": "Çalışma Planı Önizleme & Takvim Hesaplama",
+        "description": "Planlama ekranında deney başlangıç tarihine göre takvim ve çakışma önizlemesi alma",
         "parent_screen": "planning",
-        "parent_screens": ("planning", "samples", "studies"),
         "access_mode": "READ",
         "kind": "action",
         "default_roles": frozenset({
-            "SYSADMIN", "ADMIN", "PLAN_PREPARER", "GLP_LAB_MANAGER", "TFM",
-            "STUDY_DIRECTOR", "EXECUTIVE", "QA", "PLANNING_COORDINATOR",
+            "SYSADMIN", "ADMIN", "PLAN_PREPARER", "GLP_LAB_MANAGER", "TFM", "STUDY_DIRECTOR",
         }),
     },
     {

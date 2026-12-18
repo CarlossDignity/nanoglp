@@ -11,7 +11,7 @@ from app.models.test_restriction import TestRestriction
 from app.models.user import User
 from app.services.capacity_service import apply_restriction_shift
 from app.services.templates import TEMPLATES, resolve_template_code
-from app.utils.security import require_management_read, require_sysadmin
+from app.utils.security import require_capability, require_management_read
 
 router = APIRouter(prefix="/restrictions", tags=["Test Kısıtlama ve Uygunluk Takvimi (FAZ 8.1)"])
 
@@ -100,7 +100,7 @@ def list_restrictions(
 def create_restriction(
     payload: RestrictionIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_sysadmin),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     row = TestRestriction(
         template_code=payload.template_code,
@@ -133,7 +133,7 @@ def update_restriction(
     restriction_id: int,
     payload: RestrictionUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_sysadmin),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     row = db.query(TestRestriction).filter(TestRestriction.id == restriction_id).first()
     if not row:
@@ -171,7 +171,7 @@ def update_restriction(
 def delete_restriction(
     restriction_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_sysadmin),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     row = db.query(TestRestriction).filter(TestRestriction.id == restriction_id).first()
     if not row:

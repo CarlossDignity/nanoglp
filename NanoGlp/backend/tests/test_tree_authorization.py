@@ -389,6 +389,124 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
             logs = db.query(AuditLog).filter(AuditLog.entity_name == "User", AuditLog.entity_id == self.umut.id, AuditLog.action == "UPDATE_USER").all()
             self.assertTrue(any("custom_capability_permissions" in (log.new_values or {}) for log in logs))
 
+    def test_06_per_user_capability_allow_and_deny_enforced_end_to_end(self):
+        from app.models.sample import SampleRecord
+
+        with self.Session() as db:
+            pw = get_password_hash("Test1234!")
+            esra = User(
+                username="esra.sales",
+                full_name="Esra Satış",
+                role="SALES",
+                custom_capability_permissions={
+                    "sample.cancel": "DENY",
+                    "sample.export_excel": "DENY",
+                    "sample.edit_notes": "DENY",
+                },
+                hashed_password=pw,
+                is_active=True,
+            )
+            ilknur = User(username="ilknur.sales", full_name="İlknur Satış", role="SALES", hashed_password=pw, is_active=True)
+            support = User(username="busra.support", full_name="Büşra Destek", role="SALES_SUPPORT", hashed_password=pw, is_active=True)
+            other_sa = User(username="other.sysadmin", full_name="Other Sysadmin", role="SYSADMIN", hashed_password=pw, is_active=True)
+            qa_audit = User(
+                username="selin.qa.audit",
+                full_name="Selin QA Audit",
+                role="QA",
+                custom_capability_permissions={"visibility.audit_logs": "ALLOW"},
+                hashed_password=pw,
+                is_active=True,
+            )
+            sample1 = SampleRecord(
+                study_code="TLP2026-901",
+                intake_request_code="TLP2026-901",
+                needs_official_code=True,
+                glp_type="GLP",
+                sponsor_name="Acme Med",
+                requested_analysis="Intracutaneous Reactivity Test",
+                template_code="ISO_10993_23_IC",
+                stored_status="EXPECTED",
+                workflow={},
+            )
+            sample2 = SampleRecord(
+                study_code="TLP2026-902",
+                intake_request_code="TLP2026-902",
+                needs_official_code=True,
+                glp_type="GLP",
+                sponsor_name="Beta Med",
+                requested_analysis="Intracutaneous Reactivity Test",
+                template_code="ISO_10993_23_IC",
+                stored_status="EXPECTED",
+                workflow={},
+            )
+            db.add_all([esra, ilknur, support, other_sa, qa_audit, sample1, sample2])
+            db.commit()
+            for obj in (esra, ilknur, support, other_sa, qa_audit, sample1, sample2):
+                db.refresh(obj)
+
+        # 1. Umut (ALLOW sample.assign_study_code) can assign code; sibling Anoop in same PLANNING_COORDINATOR gets 403
+        r_anoop_code = self.client.put(
+            f"/api/v1/samples/{sample1.id}/study-code",
+            headers=_auth_header(self.anoop),
+            json={"study_code": "GLP2026-901"},
+        )
+        self.assertEqual(r_anoop_code.status_code, 403, r_anoop_code.text)
+        r_umut_code = self.client.put(
+            f"/api/v1/samples/{sample1.id}/study-code",
+            headers=_auth_header(self.umut),
+            json={"study_code": "GLP2026-901"},
+        )
+        self.assertEqual(r_umut_code.status_code, 200, r_umut_code.text)
+
+        # 2. Anoop (ALLOW planning.prepare_schedule + planning:WRITE) can preview schedule; sibling Umut gets 403
+        preview_body = {"study_code": "GLP2026-901", "acclimatization_start_date": "2026-12-21", "template_code": "ISO_10993_23_IC"}
+        r_umut_prev = self.client.post("/api/v1/planning/preview-schedule", headers=_auth_header(self.umut), json=preview_body)
+        self.assertEqual(r_umut_prev.status_code, 403, r_umut_prev.text)
+        r_anoop_prev = self.client.post("/api/v1/planning/preview-schedule", headers=_auth_header(self.anoop), json=preview_body)
+        self.assertEqual(r_anoop_prev.status_code, 200, r_anoop_prev.text)
+
+        # 3. Esra (SALES + DENY sample.cancel) blocked; Ilknur (SALES) succeeds
+        r_esra_cancel = self.client.post(
+            f"/api/v1/samples/{sample2.id}/sales-ops/cancel",
+            headers=_auth_header(esra),
+            json={"revision": 0, "cancel_reason": "Müşteri talebi ile iptal"},
+        )
+        self.assertEqual(r_esra_cancel.status_code, 403, r_esra_cancel.text)
+        r_ilknur_cancel = self.client.post(
+            f"/api/v1/samples/{sample2.id}/sales-ops/cancel",
+            headers=_auth_header(ilknur),
+            json={"revision": 0, "cancel_reason": "Müşteri talebi ile iptal"},
+        )
+        self.assertEqual(r_ilknur_cancel.status_code, 200, r_ilknur_cancel.text)
+
+        # 4. study_note split from SALES_FIELDS: SALES_SUPPORT can edit; Esra (DENY sample.edit_notes) blocked
+        r_esra_note = self.client.put(
+            f"/api/v1/samples/{sample1.id}",
+            headers=_auth_header(esra),
+            json={"study_note": "Deneme not"},
+        )
+        self.assertEqual(r_esra_note.status_code, 403, r_esra_note.text)
+        r_sup_note = self.client.put(
+            f"/api/v1/samples/{sample1.id}",
+            headers=_auth_header(support),
+            json={"study_note": "Destek notu eklendi"},
+        )
+        self.assertEqual(r_sup_note.status_code, 200, r_sup_note.text)
+        self.assertEqual(r_sup_note.json()["study_note"], "Destek notu eklendi")
+
+        # 5. Excel export gated by sample.export_excel
+        self.assertEqual(self.client.get("/api/v1/samples/export-study-status", headers=_auth_header(esra)).status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/samples/export-study-status", headers=_auth_header(ilknur)).status_code, 200)
+
+        # 6. Delegated visibility.audit_logs opens /audit-logs & /access-logs, while require_yigit_kadir stays intact
+        self.assertEqual(self.client.get("/api/v1/audit-logs", headers=_auth_header(ilknur)).status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/audit-logs", headers=_auth_header(qa_audit)).status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/access-logs", headers=_auth_header(qa_audit)).status_code, 200)
+        self.assertEqual(
+            self.client.post("/api/v1/studies/reset-all-data", headers=_auth_header(other_sa)).status_code,
+            403,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,7 +54,7 @@ from app.services.protocol_registry import (
     resolve_protocol,
 )
 from app.utils.file_security import validate_and_sanitize_upload
-from app.utils.security import get_current_user
+from app.utils.security import get_current_user, has_capability
 
 router = APIRouter(prefix="/samples", tags=["Numune ve Çalışma Takip (FAZ 8.1)"])
 
@@ -162,9 +162,7 @@ class DigestBody(BaseModel):
 
 
 def _can_verify_sample_raw_data(db: Session, sample: SampleRecord, user: User) -> bool:
-    if not has_role(user, "QA", "STUDY_DIRECTOR", "TFM", *ss.SUPER_ROLES):
-        return False
-    if getattr(user, "is_read_only", False) and not has_role(user, "QA"):
+    if not has_capability(user, "studies.raw_data_verify", require_screen=False):
         return False
     study = ss.find_study(db, sample.study_code) or (
         ss.find_study(db, sample.official_study_code) if sample.official_study_code else None
@@ -178,7 +176,9 @@ def _can_verify_sample_raw_data(db: Session, sample: SampleRecord, user: User) -
         return True
     if has_role(user, *ss.SUPER_ROLES, "TFM", "QA"):
         return True
-    return has_role(user, "STUDY_DIRECTOR") and sample_access._owns_director_assignment(db, sample, None, user.id)
+    if has_role(user, "STUDY_DIRECTOR"):
+        return sample_access._owns_director_assignment(db, sample, None, user.id)
+    return True
 
 
 def _scoped_sample_for_verify(db: Session, sample_id: int, user: User, *, protocol_code: str):
@@ -485,8 +485,10 @@ def _payload_dict(payload: SampleIn) -> Dict[str, Any]:
 
 
 def _check_edit_perms(data: Dict[str, Any], perms: Dict[str, Any]) -> None:
-    if any(f in data for f in ss.SALES_FIELDS) and not perms["can_edit_sales"]:
-        raise HTTPException(status_code=403, detail="Bölüm A (Satış Bilgileri) alanlarını yalnızca Satış rolü (veya SYSADMIN) düzenleyebilir.")
+    if any(f in data for f in ss.SALES_CORE_FIELDS) and not perms["can_edit_sales"]:
+        raise HTTPException(status_code=403, detail="Bölüm A (Satış Bilgileri) alanlarını yalnızca yetkili Satış rolü (veya SYSADMIN) düzenleyebilir.")
+    if any(f in data for f in ss.NOTE_FIELDS) and not perms.get("can_edit_notes"):
+        raise HTTPException(status_code=403, detail="Çalışma / Satış Notu alanını düzenleme yetkiniz yok.")
     if any(f in data for f in ss.TRM_FIELDS) and not perms["can_edit_trm"]:
         raise HTTPException(status_code=403, detail="Bölüm B (Numune Kabul) alanlarını yalnızca Numune Kabul rolü (veya SYSADMIN) düzenleyebilir.")
     if any(f in data for f in ss.PLANNING_FIELDS) and not perms["can_assign_planning"]:
@@ -637,6 +639,9 @@ def _list_payload(db: Session, perms: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("", summary="Numune ve Çalışma Takip Listesi (özet şeridi dahil)")
 @router.get("/", include_in_schema=False)
 def list_samples(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    custom_sp = getattr(current_user, "custom_screen_permissions", None) or {}
+    if isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE":
+        raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
     return _list_payload(db, sample_access.tracking_permissions(current_user))
 
 
@@ -769,6 +774,8 @@ def get_next_study_code(db: Session = Depends(get_db), current_user: User = Depe
 
 @router.get("/export-study-status", summary="Tüm numune ve çalışma kayıtlarını Excel olarak indir")
 def export_sample_tracking(db: Session = Depends(get_db), current_user: User = Depends(require_samples_access)):
+    if not has_capability(current_user, "sample.export_excel"):
+        raise HTTPException(status_code=403, detail="Tüm çalışmaları Excel olarak dışa aktarma yetkiniz bulunmamaktadır.")
     today = ss.facility_today()
     items = _tracking_items(db, sample_access.tracking_permissions(current_user), today, for_export=True)
     filename = f"study-status-{today.isoformat()}.xlsx"
@@ -1012,8 +1019,8 @@ def update_quote(
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
-    if not (perms["can_edit_sales"] or perms["can_delete"]):
-        raise HTTPException(403, "Teklif bilgilerini yalnızca Satış veya Sistem Yöneticisi düzenleyebilir.")
+    if not (perms["can_edit_sales"] or perms.get("can_add_quote_sample") or perms["can_delete"]):
+        raise HTTPException(403, "Teklif bilgilerini yalnızca yetkili Satış veya Sistem Yöneticisi düzenleyebilir.")
     quote = db.get(Quote, quote_id)
     if quote is None:
         raise HTTPException(404, "Teklif kaydı bulunamadı.")
@@ -1716,6 +1723,7 @@ def update_sample(
         perms["can_edit_sales"]
         or perms["can_edit_trm"]
         or perms["can_assign_planning"]
+        or perms.get("can_edit_notes")
         or (has_draft_entry and perms.get("can_edit_draft_report_dates"))
         or (has_sales_confirm and can_confirm_conflict)
     ):

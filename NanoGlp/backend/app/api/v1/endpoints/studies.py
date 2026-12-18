@@ -33,7 +33,7 @@ from app.services.protocol_registry import (
     require_protocol_capability,
     resolve_protocol,
 )
-from app.utils.security import require_management_read, require_management_write, require_yigit_kadir
+from app.utils.security import has_capability, require_management_read, require_management_write, require_yigit_kadir
 
 router = APIRouter(prefix="/studies", tags=["GLP Çalışmaları (Studies)"])
 
@@ -54,8 +54,8 @@ def create_study(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if has_role(current_user, "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "PLAN_PREPARER", "SALES_SUPPORT", "GLPTOTLP", "GLP_LAB_MANAGER") and not has_role(current_user, "SYSADMIN", "ADMIN"):
-        raise HTTPException(403, "Taslak planı Numune & Çalışma Takip kaydından Plan Hazırlayan açabilir.")
+    if not has_capability(current_user, "studies.manage_direct"):
+        raise HTTPException(403, "Doğrudan çalışma açma yetkiniz bulunmamaktadır; taslak planı Numune & Çalışma Takip üzerinden oluşturabilirsiniz.")
     from app.services.sample_requested_tests import children_for
     from app.services import sales_ops_workflow as _sales_ops
 

@@ -7,7 +7,7 @@ from app.models.room import Room
 from app.models.user import User
 from app.schemas.equipment import EquipmentOut, EquipmentCreate
 from app.schemas.room import RoomOut, RoomCreate
-from app.utils.security import require_management_read, require_management_write
+from app.utils.security import require_capability, require_management_read
 from app.services.audit_trail import record_audit_event
 
 router = APIRouter(tags=["Envanter ve Laboratuvar Alanları"])
@@ -25,7 +25,7 @@ def get_all_equipment(
 def create_equipment(
     eq_in: EquipmentCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_management_write),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     existing = db.query(Equipment).filter(Equipment.code == eq_in.code).first()
     if existing:
@@ -62,7 +62,7 @@ def get_all_rooms(
 def create_room(
     room_in: RoomCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_management_write),
+    current_user: User = Depends(require_capability("settings.facility_manage")),
 ):
     existing = db.query(Room).filter(Room.code == room_in.code).first()
     if existing:

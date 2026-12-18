@@ -3,6 +3,7 @@
 from app.models.sample import PLAN_SIGNERS, SampleRecord, SampleShipment
 from app.models.role_permission import RolePolicyUpdate
 from app.models.user import User, UserRole, has_role
+from app.utils.security import has_capability
 from app.services import sample_service as samples
 from app.services import sales_ops_workflow as sales_ops
 from app.services import quote_service
@@ -17,44 +18,42 @@ def tracking_permissions(user):
     permissions = samples.sample_permissions(user)
     screens = getattr(user, "screen_permissions", {}) or {}
     samples_access = screens.get("samples", "WRITE")
-    planning = screens.get("planning", "WRITE")
     admin = has_role(user, *samples.SUPER_ROLES)
     can_write_samples = samples_access == "WRITE" or (admin and samples_access == "READ")
-    prepares = not permissions["is_read_only"] and (admin or has_role(user, "PLAN_PREPARER", "GLP_LAB_MANAGER"))
-    is_qa = has_role(user, "QA")
-    can_confirm_sd_qa = bool(
-        admin
-        or (samples_access == "WRITE" and has_role(user, "STUDY_DIRECTOR"))
-        or (samples_access != "NONE" and is_qa)
-    )
+    prepares = not permissions["is_read_only"] and has_capability(user, "planning.prepare_schedule", require_screen=False)
+    has_sd_sign = has_capability(user, "glp.sd_sign")
+    has_qa_sign = has_capability(user, "glp.qa_sign")
+    can_confirm_sd_qa = bool(admin or has_sd_sign or has_qa_sign)
+    plan_sigs = []
+    if has_sd_sign and not has_role(user, "TFM"):
+        plan_sigs.append("CY")
+    if has_qa_sign:
+        plan_sigs.append("KG")
     permissions.update(
-        can_assign_study_code=samples_access != "NONE" and (admin or has_role(user, "GLPTOTLP")),
-        can_edit_request_code=samples_access != "NONE" and (admin or has_role(user, "GLPTOTLP")),
-        can_edit_sales_support=can_write_samples and (admin or has_role(user, "SALES_SUPPORT")),
-        can_edit_tby=can_write_samples and (admin or has_role(user, "PLANNING_COORDINATOR")),
-        can_edit_lab_manager=can_write_samples and (admin or has_role(user, "GLP_LAB_MANAGER")),
+        can_assign_study_code=has_capability(user, "sample.assign_study_code"),
+        can_edit_request_code=has_capability(user, "sample.assign_study_code"),
+        can_edit_sales_support=can_write_samples and any(
+            has_capability(user, k)
+            for k in ("workflow.step_04", "workflow.step_06", "workflow.step_07", "workflow.step_09_cargo", "workflow.step_10")
+        ),
+        can_edit_tby=can_write_samples and (has_capability(user, "workflow.step_03") or has_capability(user, "workflow.step_08_tby")),
+        can_edit_lab_manager=can_write_samples and has_capability(user, "workflow.step_05"),
         can_withdraw_test=bool(
-            permissions["can_edit_sales"]
-            or (can_write_samples and has_role(user, "SALES_SUPPORT"))
-            or permissions["can_delete"]
+            has_capability(user, "sample.manage_tests") or permissions["can_delete"]
         ),
         can_add_quote_sample=bool(
-            permissions["can_create"]
-            or (can_write_samples and has_role(user, "SALES_SUPPORT"))
+            has_capability(user, "sample.add_quote_sample") or permissions["can_create"]
         ),
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
-        can_confirm_sales_delivery=bool(permissions["can_edit_sales"] or (can_write_samples and has_role(user, "SALES_SUPPORT"))),
+        can_confirm_sales_delivery=has_capability(user, "sample.confirm_sales_delivery"),
         can_confirm_sd_qa_delivery=can_confirm_sd_qa,
-        can_plan=prepares and planning == "WRITE",
-        can_preview=planning != "NONE" and (admin or has_role(user, "PLAN_PREPARER", "GLP_LAB_MANAGER", "TFM", "STUDY_DIRECTOR")),
+        can_plan=has_capability(user, "planning.prepare_schedule"),
+        can_preview=has_capability(user, "planning.preview_plan") or has_capability(user, "planning.prepare_schedule"),
         scoped_sd_id=user.id if not admin and has_role(user, "STUDY_DIRECTOR") else None,
-        scoped_qa_id=user.id if not admin and is_qa and not has_role(user, "STUDY_DIRECTOR") else None,
+        scoped_qa_id=user.id if not admin and has_role(user, "QA") and not has_role(user, "STUDY_DIRECTOR") else None,
         actor_id=user.id,
-        plan_signature_roles=[
-            key for key, role in (("CY", "STUDY_DIRECTOR"), ("KG", "QA"))
-            if key in permissions["approval_roles"] and has_role(user, role) and not has_role(user, "TFM")
-        ],
+        plan_signature_roles=plan_sigs,
     )
     return permissions
 
@@ -199,6 +198,9 @@ def serialize_for_user(db, sample, permissions, **kwargs):
             "can_edit_draft_report_dates": bool(permissions.get("can_edit_draft_report_dates")),
             "can_confirm_sales_delivery": bool(permissions.get("can_confirm_sales_delivery")),
             "can_confirm_sd_qa_delivery": bool(permissions.get("can_confirm_sd_qa_delivery")),
+            "can_edit_notes": bool(permissions.get("can_edit_notes")),
+            "can_cancel": bool(permissions.get("can_cancel")),
+            "can_export_excel": bool(permissions.get("can_export_excel")),
             "can_withdraw_test": withdraw_ok,
             "withdraw_test_blocked_reason": withdraw_reason,
             "can_add_quote_sample": bool(permissions.get("can_add_quote_sample")) and not sample.parent_sample_id,

@@ -21,7 +21,7 @@ from app.services.document_parser import DocumentParsingError
 from app.services.study_schedule import INTRACUTANEOUS_CODE
 from app.services.templates import PILOT_TEMPLATE_UNAVAILABLE, is_pilot_template
 from app.utils.file_security import validate_and_sanitize_upload
-from app.utils.security import require_management_read, require_management_write
+from app.utils.security import has_capability, require_management_read, require_management_write
 
 
 router = APIRouter(prefix="/studies/{study_id}/fm084", tags=["FM.084 & Ham Veri Formları"])
@@ -392,8 +392,10 @@ def save_study_sd_workspace(
 def export_study_draft_report(
     study_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(require_management_write),
+    user: User = Depends(require_management_read),
 ):
+    if not has_capability(user, "studies.report_export"):
+        raise HTTPException(403, "Taslak rapor üretme veya indirme yetkiniz bulunmamaktadır.")
     study = get_study(db, study_id)
     from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
 
@@ -616,8 +618,10 @@ def export_fm084(
     document_id: int,
     review: ReviewInput | None = Body(default=None),
     db: Session = Depends(get_db),
-    user: User = Depends(require_management_write),
+    user: User = Depends(require_management_read),
 ):
+    if not has_capability(user, "studies.report_export"):
+        raise HTTPException(403, "Taslak rapor üretme veya indirme yetkiniz bulunmamaktadır.")
     study = get_study(db, study_id)
     from app.services.protocol_registry import ProtocolReadinessError, require_protocol_capability
 

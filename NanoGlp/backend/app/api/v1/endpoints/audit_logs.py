@@ -15,7 +15,7 @@ from app.models.study import Study
 from app.models.user import User
 from app.services.audit_presenter import CATEGORY_LABELS, MODULE_LABELS, present_audit_logs
 from app.utils.facility_time import FACILITY_TZ
-from app.utils.security import require_strict_sysadmin
+from app.utils.security import require_capability
 
 router = APIRouter(prefix="/audit-logs", tags=["Sistem Yöneticisi Denetim İzi"])
 
@@ -111,7 +111,7 @@ def list_audit_logs(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_strict_sysadmin),
+    current_user: User = Depends(require_capability("visibility.audit_logs")),
 ):
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, "Başlangıç tarihi bitiş tarihinden sonra olamaz.")
@@ -193,7 +193,7 @@ def list_audit_logs(
 @router.get("/filters", summary="Denetim izi filtre seçenekleri (Kişiler, Çalışmalar, Kategoriler, Modüller)")
 def get_audit_log_filters(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_strict_sysadmin),
+    current_user: User = Depends(require_capability("visibility.audit_logs")),
 ):
     # Users: all existing users + any deleted historical actors from audit_logs
     users_out: List[Dict[str, Optional[object]]] = []

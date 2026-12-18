@@ -12,7 +12,7 @@ from app.models.sample import APPROVAL_ROLES, WORKFLOW_STEPS, SampleRecord
 from app.models.study import Study, StudyStatus
 from app.models.study_step import StepStatus, StudyStep
 from app.models.user import User, UserRole, user_role_codes
-from app.utils.security import is_yigit_kadir
+from app.utils.security import has_capability, is_yigit_kadir
 from app.utils.facility_time import FACILITY_TZ, facility_today
 from app.services.capacity_service import get_auto_schedule_notice, require_available_manual_start
 from app.services.templates import (
@@ -28,6 +28,7 @@ SUPER_ROLES = {"SYSADMIN", "ADMIN"}
 PLAN_ROLES = {"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "PLANNING_COORDINATOR", "GLP_LAB_MANAGER"}
 TRM_ROLES = {"TRM_KABUL", "TRM_ACCEPTANCE"}
 SAMPLE_ACCESS_ROLES = SUPER_ROLES | {
+    "SALES_MANAGER",
     "SALES",
     "SALES_SUPPORT",
     "GLP_LAB_MANAGER",
@@ -50,10 +51,12 @@ STATUS_LABELS = {
     "CANCELLED": "İptal",
 }
 
-SALES_FIELDS = (
+SALES_CORE_FIELDS = (
     "requested_analysis", "test_item_name", "billing_company", "sponsor_name", "sponsor_address", "contacts",
-    "quote_no", "sales_manager", "study_note", "expected_arrival_date", "payment_status", "study_agreement_date",
+    "quote_no", "sales_manager", "expected_arrival_date", "payment_status", "study_agreement_date",
 )
+NOTE_FIELDS = ("study_note",)
+SALES_FIELDS = SALES_CORE_FIELDS + NOTE_FIELDS
 TRM_FIELDS = (
     "sample_status", "test_item_code", "istanbul_arrival_date", "lab_arrival_date", "received_quantity",
     "lot_no", "expiry_date", "storage_condition", "sample_note",
@@ -82,15 +85,27 @@ def role_of(user: User) -> str:
 
 
 def sample_permissions(user: User) -> Dict[str, Any]:
-    """Everyone can read tracking. Edits require the section role and screen write access."""
+    """Compute tracking permissions from the single-source capability engine + screen access."""
     roles = set(user_role_codes(user))
     is_super = bool(roles & SUPER_ROLES)
     screens = getattr(user, "screen_permissions", None) or {}
     access = screens.get("samples", "WRITE")
     can_write = access == "WRITE" or (is_super and access == "READ")
-    can_edit_sales = can_write and (is_super or "SALES" in roles)
-    can_edit_trm = can_write and (is_super or bool(roles & TRM_ROLES))
-    can_edit_planning = can_write and (is_super or "PLANNING_COORDINATOR" in roles)
+    can_edit_sales = can_write and (
+        has_capability(user, "workflow.step_01") or has_capability(user, "workflow.step_02")
+    )
+    can_edit_trm = can_write and (
+        has_capability(user, "sample.trm_edit") or has_capability(user, "workflow.step_08_receiving")
+    )
+    can_edit_planning = can_write and (
+        has_capability(user, "planning.prepare_schedule", require_screen=False)
+        or has_capability(user, "workflow.step_03")
+    )
+    can_edit_notes = can_write and (
+        has_capability(user, "sample.edit_notes") and has_capability(user, "visibility.sales_notes")
+    )
+    can_cancel = can_write and has_capability(user, "sample.cancel")
+    can_export_excel = has_capability(user, "sample.export_excel")
     steps = [
         step["no"] for step in WORKFLOW_STEPS
         if can_write and step["kind"] in ("manual", "auto_or_manual")
@@ -98,8 +113,11 @@ def sample_permissions(user: User) -> Dict[str, Any]:
     ]
     approvals = [
         key for key, approval in APPROVAL_ROLES.items()
-        if (can_write and (is_super or roles.intersection(approval["roles"])))
-        or (access == "READ" and "QA" in roles and "QA" in approval["roles"])
+        if (
+            (key == "CY" and has_capability(user, "glp.sd_sign"))
+            or (key == "KG" and has_capability(user, "glp.qa_sign"))
+            or (key not in ("CY", "KG") and can_write and (is_super or roles.intersection(approval["roles"])))
+        )
     ]
     return {
         "role": role_of(user).upper(),
@@ -112,9 +130,17 @@ def sample_permissions(user: User) -> Dict[str, Any]:
         "can_assign_planning": can_edit_planning,
         "can_edit_draft_report_dates": can_edit_planning or (9 in steps),
         "can_plan": can_edit_planning,
-        "can_create": can_edit_sales,
-        "can_delete": can_write and ("SYSADMIN" in roles),
-        "can_upload_documents": can_write and (is_super or bool(roles & (TRM_ROLES | {"SALES", "TFM"}))),
+        "can_create": can_write and has_capability(user, "workflow.step_01"),
+        "can_delete": can_write and has_capability(user, "sample.delete"),
+        "can_edit_notes": can_edit_notes,
+        "can_cancel": can_cancel,
+        "can_export_excel": can_export_excel,
+        "can_upload_documents": can_write and (
+            has_capability(user, "workflow.step_01")
+            or has_capability(user, "workflow.step_02")
+            or has_capability(user, "sample.trm_edit")
+            or has_capability(user, "workflow.step_08_receiving")
+        ),
         "can_export_study_plan": access != "NONE",
         "workflow_steps": steps,
         "approval_roles": approvals,

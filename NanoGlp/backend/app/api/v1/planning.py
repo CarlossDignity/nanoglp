@@ -62,7 +62,7 @@ from app.services.templates import (
     get_template,
     resolve_template_code,
 )
-from app.utils.security import get_current_user, require_management_read, require_management_write
+from app.utils.security import get_current_user, has_capability, require_management_read, require_management_write
 from app.utils.facility_time import FACILITY_TZ, facility_now, facility_today
 
 router = APIRouter(prefix="/planning", tags=["Operasyonel Planlama ve Çakışma Yönetimi"])
@@ -521,9 +521,10 @@ def api_preview_schedule(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_read),
 ):
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER", "GLP_LAB_MANAGER", "TFM", "STUDY_DIRECTOR") or (
-        getattr(current_user, "screen_permissions", {}) or {}
-    ).get("planning", "READ") == "NONE":
+    if not (
+        has_capability(current_user, "planning.preview_plan")
+        or has_capability(current_user, "planning.prepare_schedule")
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Çalışma planı önizleme yetkiniz bulunmuyor.",
@@ -631,17 +632,15 @@ def api_schedule_new_study(
     yeni çalışmanın adımlarını ve çakışmalarını (9 saat iş yükü, biyolojik kilitler, kaynak çakışmaları)
     tespit eder ve Conflict tablosuna kaydeder.
     """
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "PLAN_PREPARER", "GLP_LAB_MANAGER") or (
-        getattr(current_user, "screen_permissions", {}) or {}
-    ).get("planning", "WRITE") != "WRITE":
+    if not has_capability(current_user, "planning.prepare_schedule"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Taslak kaydetmek için Plan Hazırlayan rolü ve planlama yazma yetkisi gerekir.",
+            detail="Taslak kaydetmek için Planlama / Takvim Hazırlama yetkisi ve planlama ekranı yazma yetkisi gerekir.",
         )
-    if payload.auto_approve and not has_role(current_user, "SYSADMIN", "ADMIN"):
+    if payload.auto_approve and not has_capability(current_user, "planning.auto_approve"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Plan Hazırlayan çalışmayı yalnızca taslak olarak kaydedebilir; onay yetkisi Çalışma Yöneticisi (SD) rolündedir.",
+            detail="Otomatik onay yetkiniz bulunmamaktadır; çalışmayı taslak olarak kaydedebilirsiniz.",
         )
 
     if db.get_bind().dialect.name == "sqlite":
@@ -1996,10 +1995,10 @@ def api_recompute_all_conflicts(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "TFM"):
+    if not has_capability(current_user, "conflicts.resolve"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Çakışma yeniden hesaplama yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
+            detail="Çakışma yeniden hesaplama yetkiniz bulunmamaktadır.",
         )
     return recompute_all_conflicts(db=db, user=current_user)
 
@@ -2011,10 +2010,10 @@ def api_resolve_conflict(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "TFM"):
+    if not has_capability(current_user, "conflicts.resolve"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Çakışma çözme yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
+            detail="Çakışma çözme yetkiniz bulunmamaktadır.",
         )
     conflict = db.query(Conflict).filter(Conflict.id == conflict_id).first()
     if not conflict:
@@ -2049,10 +2048,10 @@ def api_apply_conflict_resolution(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_management_write),
 ):
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "TFM"):
+    if not has_capability(current_user, "conflicts.resolve"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Çakışma çözme yetkisi yalnızca Tesis Yöneticisi (TY) ve Sistem Proje Yöneticisi rollerindedir.",
+            detail="Çakışma çözme yetkiniz bulunmamaktadır.",
         )
     try:
         return apply_conflict_resolution(
