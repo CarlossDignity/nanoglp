@@ -21,6 +21,7 @@ Başlamadan önce [proje bağlamını ve kabul planını](NanoGlp/docs/PROJECT_C
 - Tam commit, çalıştırılan kontroller, başarısız/atlanan/çalıştırılmayan durum ve sonraki somut adımı PROJECT_CONTEXT.md'ye veya oradan bağlantılı kanıta kaydedin.
 - Müşteri taramaları, gizli anahtarlar veya gerçek DB'yi dokümantasyon için Git'e eklemeyin.
 - Repo erişimi sunucu erişimi değildir. Kullanıcı yalnız kendisinin SSH erişimi olduğunu belirtti; sunucuda işlem yaptığınızı veya deploy yapıldığını doğrulamadan söylemeyin.
+- Yeni bir ekran, kritik aksiyon/buton, iş akışı adımı veya gizlenebilir hassas alan eklendiğinde `NanoGlp/backend/app/services/permission_catalog.py` tek kaynak kataloğuna da kaydedilmelidir; böylece `Yetki Ağacı` ekranı (grup ve kişi bazlı özel yetki/gizleme kontrolleri) kullanıcı ayrıca istemeden otomatik güncellenir.
 
 ## Adaptif Superpowers Çalışma Metodolojisi
 
