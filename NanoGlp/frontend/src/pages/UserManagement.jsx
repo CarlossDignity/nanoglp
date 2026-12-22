@@ -22,7 +22,7 @@ import NotificationSettingsPanel from '../components/NotificationSettingsPanel';
 import AuthTreeSidebar from '../components/AuthTreeSidebar';
 import AuthNodeEditor from '../components/AuthNodeEditor';
 import AuthUserOverrideEditor from '../components/AuthUserOverrideEditor';
-import { flattenTreeNodes } from '../utils/authTreeHelpers';
+import { flattenTreeNodes, getCycleSafeManagerOptions } from '../utils/authTreeHelpers';
 import { translateText } from '../i18n/translations';
 import * as apiModule from '../services/api';
 import {
@@ -61,6 +61,7 @@ const DEFAULT_ROLE_OPTIONS = [
   { role_code: 'PLAN_PREPARER', role_label: 'Plan Hazırlayan' },
   { role_code: 'QA', role_label: 'Kalite Güvence (QA)' },
   { role_code: 'TECHNICIAN', role_label: 'Teknisyen' },
+  { role_code: 'EXTRACTION_TECHNICIAN', role_label: 'Teknisyen (Ekstraksiyon)' },
   { role_code: 'ANALYST', role_label: 'Analist' },
   { role_code: 'SALES_MANAGER', role_label: 'Satış Müdürü' },
   { role_code: 'SALES', role_label: 'Satış Sorumlusu' },
@@ -118,6 +119,7 @@ const EMPTY_FORM = {
   email: '',
   phone: '',
   roles: ['TECHNICIAN'],
+  manager_id: '',
   password: '',
   max_daily_hours: 9,
   is_active: true,
@@ -243,6 +245,7 @@ export default function UserManagement({ onChanged }) {
       email: u.email || '',
       phone: u.phone || '',
       roles: getUserRoles(u),
+      manager_id: u.manager_id != null ? String(u.manager_id) : '',
       password: '',
       max_daily_hours: u.max_daily_hours ?? 9,
       is_active: u.is_active !== false,
@@ -292,6 +295,7 @@ export default function UserManagement({ onChanged }) {
         email: form.email.trim() || null,
         phone: form.phone.trim() || null,
         roles: form.roles,
+        ...(isSysAdmin ? { manager_id: form.manager_id === '' ? null : Number(form.manager_id) } : {}),
         max_daily_hours: Number(form.max_daily_hours) || 9,
         is_active: Boolean(form.is_active),
         custom_screen_permissions: cleanCustomPerms,
@@ -714,6 +718,7 @@ export default function UserManagement({ onChanged }) {
             {selectedTreeUser ? (
               <AuthUserOverrideEditor
                 user={selectedTreeUser}
+                allUsers={users}
                 tree={authTree}
                 catalog={permissionCatalog}
                 canEditTree={canEditTree}
@@ -802,6 +807,11 @@ export default function UserManagement({ onChanged }) {
                           </button>
                           {u.email && <p className="text-xs text-slate-400 font-normal">{u.email}</p>}
                           {u.phone && <p className="text-xs text-slate-400 font-normal">{u.phone}</p>}
+                          {u.manager_name && (
+                            <p className="text-[11px] text-purple-700 font-normal mt-0.5">
+                              ↳ Bağlı: {u.manager_name}
+                            </p>
+                          )}
                         </td>
                         <td className="px-5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1126,18 +1136,40 @@ export default function UserManagement({ onChanged }) {
                 </div>
               </fieldset>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Günlük Maks. Saat
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={form.max_daily_hours}
-                  onChange={(e) => setForm({ ...form, max_daily_hours: e.target.value })}
-                  className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Günlük Maks. Saat
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={form.max_daily_hours}
+                    onChange={(e) => setForm({ ...form, max_daily_hours: e.target.value })}
+                    className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                {isSysAdmin && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Bağlı Olduğu Yönetici (Üst Amiri)
+                    </label>
+                    <select
+                      data-testid="user-modal-manager-select"
+                      value={form.manager_id ?? ''}
+                      onChange={(e) => setForm({ ...form, manager_id: e.target.value })}
+                      className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">Bağlı yönetici yok</option>
+                      {getCycleSafeManagerOptions(users, editingUser?.id).map((m) => (
+                        <option key={m.id} value={String(m.id)}>
+                          {m.full_name} {m.role_label ? `· ${m.role_label}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 

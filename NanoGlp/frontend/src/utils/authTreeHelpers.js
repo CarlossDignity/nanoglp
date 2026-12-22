@@ -121,3 +121,87 @@ export function filterTreeByQuery(tree, rawQuery) {
 
   return (tree || []).map(filterNode).filter(Boolean);
 }
+
+export function getCycleSafeManagerOptions(users = [], targetUserId = null) {
+  const list = Array.isArray(users) ? users : [];
+  const byId = new Map(list.map((u) => [u.id, u]));
+  const target = targetUserId != null ? byId.get(Number(targetUserId)) : null;
+  const currentManagerId = target?.manager_id ?? null;
+
+  const reportsToTarget = (candidateId) => {
+    if (targetUserId == null) return false;
+    const tId = Number(targetUserId);
+    if (Number(candidateId) === tId) return true;
+    const visited = new Set([Number(candidateId)]);
+    let cursor = byId.get(Number(candidateId))?.manager_id ?? null;
+    while (cursor != null) {
+      if (Number(cursor) === tId) return true;
+      if (visited.has(Number(cursor))) break;
+      visited.add(Number(cursor));
+      cursor = byId.get(Number(cursor))?.manager_id ?? null;
+    }
+    return false;
+  };
+
+  return list
+    .filter((u) => {
+      if (u.id == null) return false;
+      if (reportsToTarget(u.id)) return false;
+      if (u.is_active === false && u.id !== currentManagerId) return false;
+      return true;
+    })
+    .sort((a, b) => String(a.full_name || a.username || '').localeCompare(String(b.full_name || b.username || ''), 'tr'));
+}
+
+export function buildLocalEscalationChain(user, selectedManagerId, users = [], roleLabelMap = {}) {
+  if (!user) return [];
+  const list = Array.isArray(users) ? users : [];
+  const byId = new Map(list.map((u) => [u.id, u]));
+  const chain = [];
+  const visited = new Set([user.id]);
+  let cursorId = selectedManagerId !== '' && selectedManagerId != null ? Number(selectedManagerId) : null;
+
+  const getRoles = (u) => (Array.isArray(u?.roles) && u.roles.length ? u.roles : [u?.role].filter(Boolean));
+  const formatRoles = (u) =>
+    getRoles(u)
+      .map((c) => roleLabelMap[c] || c)
+      .join(' · ');
+
+  while (cursorId != null && !visited.has(cursorId) && chain.length < 20) {
+    visited.add(cursorId);
+    const mgr = byId.get(cursorId);
+    if (!mgr) break;
+    const roles = getRoles(mgr);
+    chain.push({
+      id: mgr.id,
+      username: mgr.username,
+      full_name: mgr.full_name,
+      role_label: mgr.role_label || formatRoles(mgr),
+      is_active: mgr.is_active !== false,
+      is_sysadmin: roles.includes('SYSADMIN'),
+      is_auto_fallback: false,
+    });
+    cursorId = mgr.manager_id ?? null;
+  }
+
+  const userIsSysAdmin = getRoles(user).includes('SYSADMIN');
+  const alreadyHasSysAdmin = chain.some((s) => s.is_sysadmin);
+  if (!userIsSysAdmin && !alreadyHasSysAdmin) {
+    const activeSysAdmins = list.filter((u) => u.is_active !== false && getRoles(u).includes('SYSADMIN'));
+    const primarySa =
+      activeSysAdmins.find((u) => ['yigit', 'yigit.kadir'].includes(String(u.username || '').trim().toLowerCase())) ||
+      activeSysAdmins[0];
+    if (primarySa && primarySa.id !== user.id) {
+      chain.push({
+        id: primarySa.id,
+        username: primarySa.username,
+        full_name: primarySa.full_name,
+        role_label: primarySa.role_label || formatRoles(primarySa) || 'Sistem Proje Yöneticisi',
+        is_active: true,
+        is_sysadmin: true,
+        is_auto_fallback: true,
+      });
+    }
+  }
+  return chain;
+}

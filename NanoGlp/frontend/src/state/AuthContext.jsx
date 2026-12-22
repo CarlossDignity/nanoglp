@@ -38,6 +38,7 @@ export const DEFAULT_ALLOWED_MENUS_BY_ROLE = {
   PLAN_PREPARER: ['samples', 'planning'],
   QA: ['samples', 'planning', 'studies', 'conflicts'],
   TECHNICIAN: ['my_tasks'],
+  EXTRACTION_TECHNICIAN: ['my_tasks'],
   TECH: ['my_tasks'],
   VET: ['my_tasks', 'studies'],
   ANALYST: ['my_tasks'],

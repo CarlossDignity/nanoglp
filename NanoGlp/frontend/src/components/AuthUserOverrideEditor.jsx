@@ -9,12 +9,17 @@ import {
   X,
   User as UserIcon,
   Shield,
+  GitBranch,
+  ArrowRight,
 } from 'lucide-react';
 import {
+  buildLocalEscalationChain,
   computeCapabilityScreenConflict,
   flattenTreeNodes,
+  getCycleSafeManagerOptions,
   normalizeTrSearch,
 } from '../utils/authTreeHelpers';
+import { ROLE_LABEL } from '../utils/format';
 
 const SCREEN_LABEL_SHORT = {
   NONE: 'Gizli',
@@ -24,6 +29,7 @@ const SCREEN_LABEL_SHORT = {
 
 export default function AuthUserOverrideEditor({
   user,
+  allUsers = [],
   tree = [],
   catalog = { screens: [], categories: [] },
   canEditTree = false,
@@ -32,6 +38,7 @@ export default function AuthUserOverrideEditor({
   onOpenProfileEdit,
 }) {
   const [selectedRoles, setSelectedRoles] = useState([]);
+  const [managerId, setManagerId] = useState('');
   const [customScreens, setCustomScreens] = useState({});
   const [customCaps, setCustomCaps] = useState({});
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'overrides'
@@ -40,6 +47,7 @@ export default function AuthUserOverrideEditor({
   useEffect(() => {
     if (!user) return;
     setSelectedRoles(Array.isArray(user.roles) && user.roles.length ? [...user.roles] : [user.role].filter(Boolean));
+    setManagerId(user.manager_id != null ? String(user.manager_id) : '');
     setCustomScreens({ ...(user.custom_screen_permissions || {}) });
     setCustomCaps({ ...(user.custom_capability_permissions || {}) });
     setFilterMode('all');
@@ -54,6 +62,24 @@ export default function AuthUserOverrideEditor({
     });
     return map;
   }, [flatNodes]);
+
+  const roleLabelLookup = useMemo(() => {
+    const map = { ...ROLE_LABEL };
+    flatNodes.forEach((n) => {
+      if (n.role_code && n.role_label) map[n.role_code] = n.role_label;
+    });
+    return map;
+  }, [flatNodes]);
+
+  const managerOptions = useMemo(
+    () => getCycleSafeManagerOptions(allUsers, user?.id),
+    [allUsers, user?.id],
+  );
+
+  const liveEscalationChain = useMemo(
+    () => buildLocalEscalationChain(user, managerId, allUsers, roleLabelLookup),
+    [user, managerId, allUsers, roleLabelLookup],
+  );
 
   // Live preview of inherited screens & capabilities based on currently checked groups
   const inheritedScreens = useMemo(() => {
@@ -181,6 +207,7 @@ export default function AuthUserOverrideEditor({
   const handleSave = () => {
     onSaveUserOverrides(user.id, {
       roles: selectedRoles,
+      manager_id: managerId === '' ? null : Number(managerId),
       custom_screen_permissions: customScreens,
       custom_capability_permissions: customCaps,
     });
@@ -278,6 +305,66 @@ export default function AuthUserOverrideEditor({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Bağlı Olduğu Yönetici & Bildirim Eskalasyon Zinciri */}
+        <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/40">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <GitBranch className="w-4 h-4 text-purple-700" />
+              <h4 className="text-xs font-semibold text-slate-800">
+                Bağlı Olduğu Yönetici (Üst Amiri) &amp; Eskalasyon Zinciri
+              </h4>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              İleride 24 saatlik bildirim eskalasyonunda kullanılır
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+            <select
+              data-testid="auth-user-manager-select"
+              disabled={!canEditTree}
+              value={managerId}
+              onChange={(e) => setManagerId(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-purple-400 focus:outline-none disabled:bg-slate-100 disabled:opacity-60"
+            >
+              <option value="">Bağlı yönetici seçilmedi (Üst amir yok)</option>
+              {managerOptions.map((m) => (
+                <option key={m.id} value={String(m.id)}>
+                  {m.full_name} {m.role_label ? `· ${m.role_label}` : ''}
+                </option>
+              ))}
+            </select>
+
+            <div
+              data-testid="auth-user-escalation-chain"
+              className="flex flex-wrap items-center gap-1 text-[11px] text-slate-600"
+            >
+              <span className="rounded-md bg-slate-900 px-2 py-0.5 font-semibold text-white">
+                {user.full_name}
+              </span>
+              {liveEscalationChain.map((step) => (
+                <React.Fragment key={`${step.id}-${step.is_auto_fallback ? 'fb' : 'dir'}`}>
+                  <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                  <span
+                    title={step.role_label || ''}
+                    className={`rounded-md px-2 py-0.5 font-medium border ${
+                      step.is_auto_fallback
+                        ? 'bg-purple-50 text-purple-800 border-purple-200 border-dashed'
+                        : 'bg-white text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    {step.full_name}
+                    {step.is_auto_fallback ? ' (Otomatik Son Basamak)' : ''}
+                  </span>
+                </React.Fragment>
+              ))}
+              {liveEscalationChain.length === 0 && (
+                <span className="text-[11px] text-slate-400 ml-1">En üst yönetici basamağı</span>
+              )}
+            </div>
           </div>
         </div>
 

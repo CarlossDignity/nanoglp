@@ -522,7 +522,7 @@ export default function Personnel({ onChanged }) {
                 className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white"
               >
                 {Object.entries(ROLE_LABEL)
-                  .filter(([v]) => !EXCLUDED_WORKLOAD_ROLES.has(String(v).toUpperCase()))
+                  .filter(([v]) => !EXCLUDED_WORKLOAD_ROLES.has(String(v).toUpperCase()) && !String(v).toUpperCase().startsWith('DEPT_'))
                   .map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}

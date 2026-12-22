@@ -85,6 +85,7 @@ export const ROLE_LABEL = {
   QA: 'Kalite Güvence (QA)',
   ANALYST: 'Analist',
   TECHNICIAN: 'Teknisyen',
+  EXTRACTION_TECHNICIAN: 'Teknisyen (Ekstraksiyon)',
   ADMIN: 'Sistem Yöneticisi',
   DEPT_MANAGEMENT: 'Yönetim',
   DEPT_SALES: 'Satış',
@@ -112,5 +113,6 @@ export const ROLE_SHORT = {
   QA: 'QA',
   ANALYST: 'Analist',
   TECHNICIAN: 'Teknisyen',
+  EXTRACTION_TECHNICIAN: 'Ekstr. Tek.',
   ADMIN: 'Admin',
 };

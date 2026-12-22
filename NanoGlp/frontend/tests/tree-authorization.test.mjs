@@ -340,6 +340,7 @@ test('AuthUserOverrideEditor renders dynamic catalog, flags screen conflict, pro
       id: 10,
       payload: {
         roles: ['PLANNING_COORDINATOR'],
+        manager_id: null,
         custom_screen_permissions: { planning: 'WRITE' },
         custom_capability_permissions: {
           'planning.prepare_schedule': 'ALLOW',
@@ -348,5 +349,107 @@ test('AuthUserOverrideEditor renders dynamic catalog, flags screen conflict, pro
       },
     },
   ]);
+});
+
+test('manager hierarchy helpers prevent cycles and AuthUserOverrideEditor saves manager_id with live escalation preview', async t => {
+  const helperBundle = join(temporary, 'auth-tree-helpers-mgr.mjs');
+  await build({
+    stdin: {
+      contents: "export * from '../src/utils/authTreeHelpers.js';",
+      resolveDir: root,
+    },
+    outfile: helperBundle,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+  });
+  const helpers = await import(pathToFileURL(helperBundle));
+  assert.equal(typeof helpers.getCycleSafeManagerOptions, 'function');
+  assert.equal(typeof helpers.buildLocalEscalationChain, 'function');
+
+  const users = [
+    { id: 1, username: 'yigit', full_name: 'Yiğit Kadir', role: 'SYSADMIN', roles: ['SYSADMIN'], is_active: true, manager_id: null },
+    { id: 2, username: 'emine', full_name: 'Emine', role: 'GLP_LAB_MANAGER', roles: ['GLP_LAB_MANAGER'], is_active: true, manager_id: null },
+    { id: 3, username: 'ezgi', full_name: 'Ezgi Nur Akın', role: 'STUDY_DIRECTOR', roles: ['STUDY_DIRECTOR'], is_active: true, manager_id: 2 },
+    { id: 4, username: 'tek1', full_name: 'Teknisyen 1', role: 'TECHNICIAN', roles: ['TECHNICIAN'], is_active: true, manager_id: 3 },
+    { id: 5, username: 'pasif', full_name: 'Pasif Personel', role: 'TECHNICIAN', roles: ['TECHNICIAN'], is_active: false, manager_id: null },
+  ];
+
+  // Emine (2) cannot pick herself (2), Ezgi (3), Teknisyen 1 (4), or inactive (5); can pick Yiğit (1)
+  const emineOpts = helpers.getCycleSafeManagerOptions(users, 2).map(u => u.id);
+  assert.deepEqual(emineOpts, [1]);
+
+  // Live chain for Teknisyen 1 (4) reporting to Ezgi (3) -> [Ezgi, Emine, Yiğit (auto fallback)]
+  const chain = helpers.buildLocalEscalationChain(users[3], 3, users);
+  assert.deepEqual(chain.map(c => c.full_name), ['Ezgi Nur Akın', 'Emine', 'Yiğit Kadir']);
+  assert.equal(chain[2].is_auto_fallback, true);
+
+  // Component test: selecting manager updates live escalation preview and submits manager_id
+  const editorBundle = join(temporary, 'auth-user-override-editor-mgr.mjs');
+  await build({
+    stdin: {
+      contents: "export { default } from '../src/components/AuthUserOverrideEditor.jsx';",
+      resolveDir: root,
+    },
+    outfile: editorBundle,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+  });
+  const { default: AuthUserOverrideEditor } = await import(pathToFileURL(editorBundle));
+
+  const saved = [];
+  let view;
+  t.after(async () => {
+    await act(async () => { view?.unmount(); });
+  });
+  await act(async () => {
+    view = create(
+      React.createElement(AuthUserOverrideEditor, {
+        user: { ...users[3], manager_id: null, custom_screen_permissions: {}, custom_capability_permissions: {} },
+        allUsers: users,
+        tree: [
+          {
+            role_code: 'DEPT_LAB',
+            role_label: 'Laboratuvar',
+            node_type: 'DEPARTMENT',
+            screen_permissions: {},
+            capability_permissions: {},
+            members: [],
+            children: [
+              {
+                role_code: 'TECHNICIAN',
+                role_label: 'Teknisyen',
+                node_type: 'GROUP',
+                screen_permissions: { my_tasks: 'WRITE' },
+                capability_permissions: {},
+                members: [users[3]],
+                children: [],
+              },
+            ],
+          },
+        ],
+        catalog: { screens: [], categories: [] },
+        canEditTree: true,
+        saving: false,
+        onSaveUserOverrides: (id, payload) => saved.push({ id, payload }),
+        onOpenProfileEdit: () => {},
+      }),
+    );
+  });
+
+  const mgrSelect = view.root.findByProps({ 'data-testid': 'auth-user-manager-select' });
+  await act(async () => {
+    mgrSelect.props.onChange({ target: { value: '3' } });
+  });
+  const preview = view.root.findByProps({ 'data-testid': 'auth-user-escalation-chain' });
+  assert.ok(preview);
+
+  await act(async () => {
+    view.root.findByProps({ 'data-testid': 'auth-user-save-overrides-btn' }).props.onClick();
+  });
+  assert.equal(saved[0].payload.manager_id, 3);
 });
 

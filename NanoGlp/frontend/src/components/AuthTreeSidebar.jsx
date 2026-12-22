@@ -108,8 +108,13 @@ export default function AuthTreeSidebar({
                     }`}
                   />
                   <UserIcon className={`w-3.5 h-3.5 shrink-0 ${memberSelected ? 'text-purple-300' : 'text-slate-400'}`} />
-                  <span className={`text-xs truncate flex-1 ${member.is_active ? '' : 'line-through opacity-60'}`}>
+                  <span className={`text-xs truncate flex-1 ${member.is_active ? '' : 'line-through opacity-60'}`} title={member.manager_name ? `Bağlı olduğu yönetici: ${member.manager_name}` : undefined}>
                     {member.full_name}
+                    {member.manager_name && (
+                      <span className={`ml-1 text-[10px] font-normal ${memberSelected ? 'text-slate-300' : 'text-slate-400'}`}>
+                        ↳ {member.manager_name.split(' ')[0]}
+                      </span>
+                    )}
                   </span>
 
                   <div className="flex items-center gap-1 shrink-0">
