@@ -73,7 +73,7 @@ def _session_user(user: User) -> UserOut:
     screens = dict(result.screen_permissions or {})
     custom_sp = getattr(user, "custom_screen_permissions", None) or {}
     explicit_samples_none = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE"
-    is_bench_only = has_role(user, "TECHNICIAN", "TECH", "ANALYST", "VET")
+    is_bench_only = has_role(user, "TECHNICIAN", "EXTRACTION_TECHNICIAN", "TECH", "ANALYST", "VET")
     if is_bench_only and screens.get("samples", "NONE") == "NONE" and not explicit_samples_none:
         screens["samples"] = "READ"
         result.screen_permissions = screens

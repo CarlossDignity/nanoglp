@@ -219,6 +219,14 @@ DEFAULT_ROLE_PERMISSIONS: List[Dict[str, Any]] = [
         "is_system": True,
     },
     {
+        "role_code": "EXTRACTION_TECHNICIAN",
+        "role_label": "Teknisyen (Ekstraksiyon)",
+        "allowed_menus": ["my_tasks"],
+        "screen_permissions": {"my_tasks": "WRITE"},
+        "is_read_only": False,
+        "is_system": True,
+    },
+    {
         "role_code": "TECH",
         "role_label": "In Vivo Teknisyeni (TECH)",
         "allowed_menus": ["my_tasks"],

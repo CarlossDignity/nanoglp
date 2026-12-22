@@ -320,7 +320,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "parent_screens": ("studies", "my_tasks"),
         "access_mode": "WRITE",
         "kind": "action",
-        "default_roles": frozenset({"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "VET", "TECHNICIAN", "TECH", "ANALYST"}),
+        "default_roles": frozenset({"SYSADMIN", "ADMIN", "TFM", "STUDY_DIRECTOR", "VET", "TECHNICIAN", "EXTRACTION_TECHNICIAN", "TECH", "ANALYST"}),
     },
     {
         "key": "studies.raw_data_verify",
@@ -535,8 +535,9 @@ DEFAULT_ROLE_TREE_META: Dict[str, Dict[str, Any]] = {
     # Laboratuvar
     "STUDY_DIRECTOR": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 41},
     "TECHNICIAN": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 42},
-    "VET": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 43},
-    "ANALYST": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 44},
+    "EXTRACTION_TECHNICIAN": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 43},
+    "VET": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 44},
+    "ANALYST": {"parent_role_code": "DEPT_LAB", "node_type": "GROUP", "sort_order": 45},
     # Raporlama
     "QA": {"parent_role_code": "DEPT_REPORTING", "node_type": "GROUP", "sort_order": 51},
     # Sistem Yönetimi

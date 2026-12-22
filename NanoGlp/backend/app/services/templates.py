@@ -117,7 +117,7 @@ ISO_10993_23_IC = StudyTemplate(
             name="72 Saatlik Ekstraksiyon Kurulumu",
             step_type="Ekstraksiyon",
             start=time(8, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=120,
             note="Ekstraksiyon kurulum bitiminde başlar; 72 saat sonra, deney başlangıcından 5 gün sonraki uygulama öncesinde tamamlanır (±2 saat tolerans).",
         ),
@@ -212,7 +212,7 @@ ISO_10993_10_SENS = StudyTemplate(
             name="1. Ekstraksiyon Kurulumu — İntradermal İndüksiyon 72s / 37°C (Gün -3)",
             step_type="Ekstraksiyon",
             start=time(8, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=30,
         ),
         TemplateStep(
@@ -250,7 +250,7 @@ ISO_10993_10_SENS = StudyTemplate(
             name="2. Ekstraksiyon Kurulumu — Topikal İndüksiyon 72s / 37°C (Gün 4)",
             step_type="Ekstraksiyon",
             start=time(8, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=30,
         ),
         TemplateStep(
@@ -282,7 +282,7 @@ ISO_10993_10_SENS = StudyTemplate(
             name="3. Ekstraksiyon Kurulumu — Challenge Fazı 72s / 37°C (Gün 18)",
             step_type="Ekstraksiyon",
             start=time(8, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=30,
         ),
         TemplateStep(
@@ -331,7 +331,7 @@ ISO_10993_11_ACUTE = StudyTemplate(
             name="72 Saatlik Polar & Apolar Ekstraksiyon Kurulumu — 37°C (Gün -3)",
             step_type="Ekstraksiyon",
             start=time(8, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=30,
         ),
         TemplateStep(
@@ -494,7 +494,7 @@ ISO_10993_11_PYRO = StudyTemplate(
             name="Pirojensiz Cam Malzeme ve Ekstraksiyon Kurulumu",
             step_type="Ekstraksiyon",
             start=time(8, 30), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=60,
         ),
         TemplateStep(
@@ -527,7 +527,7 @@ ISO_10993_4_HEMO = StudyTemplate(
             name="Donör Tavşan Veteriner Kontrolü ve Ekstraksiyon Hazırlığı",
             step_type="Hazırlık",
             start=time(9, 0), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
         ),
         TemplateStep(
             order=2, day=1,
@@ -558,7 +558,7 @@ ISO_10993_11_SUBACUTE = StudyTemplate(
             name="Ekstraksiyon Kurulumu ve Doz Hazırlığı",
             step_type="Ekstraksiyon",
             start=time(8, 30), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
             is_biological_fixed_time=True, tolerance_minutes=60,
         ),
         TemplateStep(
@@ -612,7 +612,7 @@ ISO_10993_11_SUBCHRONIC = StudyTemplate(
             name="Test Maddesi / Ekstrakt Hazırlığı",
             step_type="Ekstraksiyon",
             start=time(8, 30), duration_minutes=90,
-            roles=(UserRole.TECHNICIAN,),
+            roles=(UserRole.EXTRACTION_TECHNICIAN,),
         ),
         TemplateStep(
             order=3, day=7,

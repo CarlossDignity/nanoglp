@@ -1038,6 +1038,105 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
             refreshed_tek = db.get(User, tek.id)
             self.assertIsNone(refreshed_tek.manager_id)
 
+    def test_10_extraction_technician_role_scheduling_and_dual_role_koray_isolation(self):
+        from app.services.scheduling_engine import is_eligible_lab_personnel
+        from app.services.templates import TEMPLATES
+
+        sa_h = _auth_header(self.sysadmin)
+
+        # 1. EXTRACTION_TECHNICIAN exists under DEPT_LAB in /auth-tree
+        tree_res = self.client.get("/api/v1/users/auth-tree", headers=sa_h)
+        self.assertEqual(tree_res.status_code, 200, tree_res.text)
+        dept_lab = next(n for n in tree_res.json()["tree"] if n["role_code"] == "DEPT_LAB")
+        lab_child_codes = [c["role_code"] for c in dept_lab["children"]]
+        self.assertIn("EXTRACTION_TECHNICIAN", lab_child_codes)
+        ext_node = next(c for c in dept_lab["children"] if c["role_code"] == "EXTRACTION_TECHNICIAN")
+        self.assertEqual(ext_node["screen_permissions"]["my_tasks"], "WRITE")
+        self.assertTrue(ext_node["capability_permissions"]["studies.raw_data_entry"])
+
+        # 2. All extraction steps across templates (including HEMO step 1) require EXTRACTION_TECHNICIAN
+        for tpl_code in ("ISO_10993_23_IC", "ISO_10993_10_SENS", "ISO_10993_11_ACUTE", "ISO_10993_11_PYRO", "ISO_10993_11_SUBACUTE", "ISO_10993_11_SUBCHRONIC"):
+            ext_steps = [st for st in TEMPLATES[tpl_code].steps if st.step_type == "Ekstraksiyon"]
+            self.assertTrue(len(ext_steps) >= 1, tpl_code)
+            for st in ext_steps:
+                self.assertEqual([r.value for r in st.roles], ["EXTRACTION_TECHNICIAN"], f"{tpl_code} step {st.order}")
+        hemo_step1 = TEMPLATES["ISO_10993_4_HEMO"].steps[0]
+        self.assertEqual([r.value for r in hemo_step1.roles], ["EXTRACTION_TECHNICIAN"])
+
+        # 3. Seed dual-role Koray (TRM_KABUL + EXTRACTION_TECHNICIAN), Teknisyen A, Vet, SD
+        with self.Session() as db:
+            # Deactivate setUp's fixture TECHNICIAN so Teknisyen A is the sole active regular TECHNICIAN
+            db.query(User).filter(User.role == "TECHNICIAN").update({"is_active": False}, synchronize_session=False)
+            pw = get_password_hash("Test1234!")
+            koray = User(username="koray.ext10", full_name="Koray Ekstraksiyon", role="TRM_KABUL", hashed_password=pw, is_active=True)
+            koray.replace_roles(["TRM_KABUL", "EXTRACTION_TECHNICIAN"])
+            tek_a = User(username="tek_a.ext10", full_name="Teknisyen A", role="TECHNICIAN", hashed_password=pw, is_active=True)
+            vet = User(username="vet.ext10", full_name="Veteriner Hekim", role="VET", hashed_password=pw, is_active=True)
+            sd = User(username="sd.ext10", full_name="Ezgi SD", role="STUDY_DIRECTOR", hashed_password=pw, is_active=True)
+            db.add_all([koray, tek_a, vet, sd])
+            db.commit()
+            for u in (koray, tek_a, vet, sd):
+                db.refresh(u)
+            self.assertTrue(is_eligible_lab_personnel(koray))
+            sd_id = sd.id
+
+        # Preview IC, SENS (3 extractions), and ACUTE via live API
+        for code in ("ISO_10993_23_IC", "ISO_10993_10_SENS", "ISO_10993_11_ACUTE"):
+            resp = self.client.post(
+                "/api/v1/planning/preview-schedule",
+                headers=sa_h,
+                json={
+                    "study_code": f"EXT-{code}",
+                    "template_code": code,
+                    "acclimatization_start_date": "2027-02-01",
+                    "study_director_id": sd_id,
+                    "find_clean_suggestion": False,
+                },
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            prev = resp.json()
+            ext_preview = [s for s in prev["steps"] if s["step_type"] == "Ekstraksiyon"]
+            non_ext_tech = [s for s in prev["steps"] if s["step_type"] in ("Uygulama", "Gözlem", "Gözlem / Terminasyon")]
+            self.assertTrue(len(ext_preview) >= 1)
+            for s in ext_preview:
+                self.assertIn("Koray Ekstraksiyon", s["assignee_names"], f"{code} {s['step_name']}")
+                self.assertNotIn("Teknisyen A", s["assignee_names"], f"{code} {s['step_name']}")
+            for s in non_ext_tech:
+                self.assertIn("Teknisyen A", s["assignee_names"], f"{code} {s['step_name']}")
+                self.assertNotIn("Koray Ekstraksiyon", s["assignee_names"], f"{code} {s['step_name']}")
+
+        # 4. Fallback: when 0 active EXTRACTION_TECHNICIAN exist, scheduling falls back cleanly to TECHNICIAN
+        with self.Session() as db:
+            k_row = db.query(User).filter_by(username="koray.ext10").first()
+            k_row.is_active = False
+            db.commit()
+        resp_fb = self.client.post(
+            "/api/v1/planning/preview-schedule",
+            headers=sa_h,
+            json={
+                "study_code": "EXT-FALLBACK",
+                "template_code": "ISO_10993_23_IC",
+                "acclimatization_start_date": "2027-02-01",
+                "study_director_id": sd_id,
+                "find_clean_suggestion": False,
+            },
+        )
+        self.assertEqual(resp_fb.status_code, 200, resp_fb.text)
+        prev_fb = resp_fb.json()
+        ext_fb = next(s for s in prev_fb["steps"] if s["step_type"] == "Ekstraksiyon")
+        self.assertIn("Teknisyen A", ext_fb["assignee_names"])
+        qual_conflicts = [c for c in prev_fb.get("conflicts", []) if c.get("conflict_type") == "QUALIFICATION_MISMATCH"]
+        self.assertEqual(qual_conflicts, [])
+
+        # 5. Koray (when active) appears in /api/v1/personnel
+        with self.Session() as db:
+            k_row = db.query(User).filter_by(username="koray.ext10").first()
+            k_row.is_active = True
+            db.commit()
+        pers_res = self.client.get("/api/v1/personnel", headers=sa_h)
+        self.assertEqual(pers_res.status_code, 200, pers_res.text)
+        self.assertIn("Koray Ekstraksiyon", [p["full_name"] for p in pers_res.json()])
+
 
 if __name__ == "__main__":
     unittest.main()

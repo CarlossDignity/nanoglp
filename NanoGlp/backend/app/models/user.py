@@ -15,6 +15,7 @@ class UserRole(str, enum.Enum):
     QA = "QA"
     ANALYST = "ANALYST"
     TECHNICIAN = "TECHNICIAN"
+    EXTRACTION_TECHNICIAN = "EXTRACTION_TECHNICIAN"
     ADMIN = "ADMIN"
 
 

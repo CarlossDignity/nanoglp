@@ -646,7 +646,7 @@ def _assert_samples_view_allowed(user: User) -> None:
     explicit_none = isinstance(custom_sp, dict) and str(custom_sp.get("samples", "")).strip().upper() == "NONE"
     if explicit_none:
         raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
-    if screens.get("samples", "NONE") == "NONE" and not has_role(user, "TECHNICIAN", "TECH", "ANALYST", "VET"):
+    if screens.get("samples", "NONE") == "NONE" and not has_role(user, "TECHNICIAN", "EXTRACTION_TECHNICIAN", "TECH", "ANALYST", "VET"):
         raise HTTPException(status_code=403, detail="Numune & Çalışma Takip ekranına erişiminiz kapatılmıştır.")
 
 

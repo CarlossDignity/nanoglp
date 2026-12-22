@@ -418,6 +418,13 @@ def _assign_roles(
             u for u in db.query(User).filter(User.with_role(role), User.is_active == True).order_by(User.id).all()  # noqa: E712
             if is_eligible_lab_personnel(u)
         ]
+        # Safe rollout fallback: if ZERO active EXTRACTION_TECHNICIAN exist yet, fall back to TECHNICIAN.
+        # Once >=1 active EXTRACTION_TECHNICIAN exists (e.g. Koray), extraction steps lock strictly to that pool.
+        if not candidates and role == UserRole.EXTRACTION_TECHNICIAN:
+            candidates = [
+                u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id).all()  # noqa: E712
+                if is_eligible_lab_personnel(u)
+            ]
         if not candidates:
             unfilled.append(role)
             continue
@@ -695,14 +702,34 @@ def build_conflict_resolutions(
         current_assignee_ids = set(step.assignee_ids) if step else set()
         target_day = step.planned_start.date() if step else date.today()
 
-        techs = (
-            active_techs
-            if active_techs is not None
-            else [
-                u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+        is_extraction_step = bool(
+            step and (
+                str(getattr(step, "step_type", "") or "").strip().lower() == "ekstraksiyon"
+                or any(has_role(u, UserRole.EXTRACTION_TECHNICIAN) and not has_role(u, UserRole.TECHNICIAN) for u in (step.assignees or []))
+            )
+        )
+        if is_extraction_step:
+            ext_pool = [
+                u for u in db.query(User).filter(User.with_role(UserRole.EXTRACTION_TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
                 if is_eligible_lab_personnel(u)
             ]
-        )
+            techs = ext_pool if ext_pool else (
+                active_techs
+                if active_techs is not None
+                else [
+                    u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                    if is_eligible_lab_personnel(u)
+                ]
+            )
+        else:
+            techs = (
+                active_techs
+                if active_techs is not None
+                else [
+                    u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                    if is_eligible_lab_personnel(u)
+                ]
+            )
         backup_candidates = [u for u in techs if u.id not in current_assignee_ids] or techs
         best_backup = None
         if backup_candidates:
@@ -1310,7 +1337,10 @@ def evaluate_study_conflicts(
                 has_valid_role_assignee = any(
                     getattr(u, "is_active", True)
                     and is_eligible_lab_personnel(u)
-                    and has_role(u, req_role)
+                    and (
+                        has_role(u, req_role)
+                        or (req_role == UserRole.EXTRACTION_TECHNICIAN and has_role(u, UserRole.TECHNICIAN))
+                    )
                     for u in s.assignees
                 )
                 if not has_valid_role_assignee:
@@ -1318,16 +1348,32 @@ def evaluate_study_conflicts(
                     if s.id not in bucket:
                         bucket.append(s.id)
 
+    # When both EXTRACTION_TECHNICIAN and TECHNICIAN pools are missing, merge extraction fallback
+    # steps under TECHNICIAN so a single unified unfilled-technician conflict is reported.
+    if (
+        UserRole.EXTRACTION_TECHNICIAN in missing_role_steps
+        and UserRole.TECHNICIAN in missing_role_steps
+    ):
+        ext_missing = missing_role_steps.pop(UserRole.EXTRACTION_TECHNICIAN)
+        tech_bucket = missing_role_steps[UserRole.TECHNICIAN]
+        for sid in ext_missing:
+            if sid not in tech_bucket:
+                tech_bucket.append(sid)
+
+    _unfilled_role_tr = {
+        UserRole.EXTRACTION_TECHNICIAN: "Teknisyen (Ekstraksiyon) (EXTRACTION_TECHNICIAN)",
+    }
     for role, affected in missing_role_steps.items():
         if not affected:
             continue
+        role_display = _unfilled_role_tr.get(role, role.value)
         record(
             Conflict(
                 conflict_type=ConflictType.QUALIFICATION_MISMATCH,
                 severity=ConflictSeverity.CRITICAL,
-                title=f"Atanacak aktif personel yok: {role.value}",
+                title=f"Atanacak aktif personel yok: {role_display}",
                 description=(
-                    f"Şablon '{role.value}' rolünde personel gerektiriyor ancak ilgili {len(affected)} adımda "
+                    f"Şablon '{role_display}' rolünde personel gerektiriyor ancak ilgili {len(affected)} adımda "
                     f"aktif ve yetkin personel ataması bulunmuyor."
                 ),
                 study_id=study.id,
@@ -3680,15 +3726,32 @@ def apply_conflict_resolution(
         target_day = step.planned_start.date() if step else base_day0
         current_ids = set(step.assignee_ids) if step else set()
 
+        ts_by_order = {ts.order: ts for ts in template.steps}
+        step_ts = ts_by_order.get(step.step_order) if step else None
+        target_is_extraction = bool(
+            (step_ts and UserRole.EXTRACTION_TECHNICIAN in step_ts.roles)
+            or (step and str(getattr(step, "step_type", "") or "").strip().lower() == "ekstraksiyon")
+        )
+        swap_role = UserRole.EXTRACTION_TECHNICIAN if target_is_extraction else UserRole.TECHNICIAN
+
         if target_user_id:
             backup = db.query(User).filter(User.id == target_user_id, User.is_active == True).first()  # noqa: E712
-            if backup and not (has_role(backup, UserRole.TECHNICIAN) and is_eligible_lab_personnel(backup)):
+            valid_backup = backup and is_eligible_lab_personnel(backup) and (
+                has_role(backup, swap_role)
+                or (swap_role == UserRole.EXTRACTION_TECHNICIAN and has_role(backup, UserRole.TECHNICIAN))
+            )
+            if backup and not valid_backup:
                 raise ValueError("Bu görev için aktif ve atamaya uygun bir teknisyen seçilmelidir.")
         else:
             techs = [
-                u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                u for u in db.query(User).filter(User.with_role(swap_role), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
                 if is_eligible_lab_personnel(u)
             ]
+            if not techs and swap_role == UserRole.EXTRACTION_TECHNICIAN:
+                techs = [
+                    u for u in db.query(User).filter(User.with_role(UserRole.TECHNICIAN), User.is_active == True).order_by(User.id.asc()).all()  # noqa: E712
+                    if is_eligible_lab_personnel(u)
+                ]
             candidates = [u for u in techs if u.id not in current_ids] or techs
             backup = (
                 min(candidates, key=lambda u: (calculate_personnel_workload(db, u.id, target_day)["total_minutes"], u.id))
@@ -3699,7 +3762,6 @@ def apply_conflict_resolution(
         if not backup:
             raise ValueError("Devredilecek aktif yedek teknisyen bulunamadı.")
 
-        ts_by_order = {ts.order: ts for ts in template.steps}
         steps_to_update = (
             [step]
             if step
@@ -3719,15 +3781,22 @@ def apply_conflict_resolution(
 
         for st in steps_to_update:
             ts_def = ts_by_order.get(st.step_order)
-            requires_tech = (ts_def and UserRole.TECHNICIAN in ts_def.roles) or any(
-                has_role(u, UserRole.TECHNICIAN) for u in st.assignees
+            step_role_target = (
+                UserRole.EXTRACTION_TECHNICIAN
+                if (ts_def and UserRole.EXTRACTION_TECHNICIAN in ts_def.roles)
+                else UserRole.TECHNICIAN
+            )
+            if step is None and step_role_target != swap_role:
+                continue
+            requires_tech = (ts_def and step_role_target in ts_def.roles) or any(
+                has_role(u, step_role_target) for u in st.assignees
             )
             if requires_tech:
                 retained = [
                     u for u in st.assignees
-                    if not has_role(u, UserRole.TECHNICIAN)
+                    if not has_role(u, step_role_target)
                     or (ts_def and any(
-                        role != UserRole.TECHNICIAN and has_role(u, role) for role in ts_def.roles
+                        role != step_role_target and has_role(u, role) for role in ts_def.roles
                     ))
                 ]
                 st.assignees = list({u.id: u for u in [*retained, backup]}.values())
