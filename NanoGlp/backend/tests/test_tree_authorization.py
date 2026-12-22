@@ -968,6 +968,76 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
         self.assertNotIn("secret_quote_88.pdf", str(doc_log.get("summary") or ""))
         self.assertNotIn("secret_quote_88.pdf", str(doc_log.get("reason") or ""))
 
+    def test_09_manager_hierarchy_cycle_guard_delete_cleanup_and_audit(self):
+        sa_h = _auth_header(self.sysadmin)
+        hr_h = _auth_header(self.delegated_hr)
+        admin_h = _auth_header(self.legacy_admin)
+
+        with self.Session() as db:
+            pw = get_password_hash("Test1234!")
+            emine = User(username="emine.m9", full_name="Emine Müdür", role="GLP_LAB_MANAGER", hashed_password=pw, is_active=True)
+            ezgi = User(username="ezgi.m9", full_name="Ezgi Nur Akın", role="STUDY_DIRECTOR", hashed_password=pw, is_active=True)
+            tek = User(username="tek.m9", full_name="Teknisyen A", role="TECHNICIAN", hashed_password=pw, is_active=True)
+            inactive_u = User(username="pasif.m9", full_name="Pasif Kişi", role="STUDY_DIRECTOR", hashed_password=pw, is_active=False)
+            db.add_all([emine, ezgi, tek, inactive_u])
+            db.commit()
+            for u in (emine, ezgi, tek, inactive_u):
+                db.refresh(u)
+
+        # Non-SYSADMIN cannot change manager_id (403)
+        for forbidden_h in (hr_h, admin_h):
+            self.assertEqual(
+                self.client.put(f"/api/v1/users/{tek.id}", headers=forbidden_h, json={"manager_id": ezgi.id}).status_code,
+                403,
+            )
+
+        # SYSADMIN sets Ezgi -> Emine and Teknisyen A -> Ezgi
+        r1 = self.client.put(f"/api/v1/users/{ezgi.id}", headers=sa_h, json={"manager_id": emine.id})
+        self.assertEqual(r1.status_code, 200, r1.text)
+        self.assertEqual(r1.json()["manager_id"], emine.id)
+        self.assertEqual(r1.json()["manager_name"], "Emine Müdür")
+
+        r2 = self.client.put(f"/api/v1/users/{tek.id}", headers=sa_h, json={"manager_id": ezgi.id})
+        self.assertEqual(r2.status_code, 200, r2.text)
+        body2 = r2.json()
+        self.assertEqual(body2["manager_id"], ezgi.id)
+        self.assertEqual(body2["manager_name"], "Ezgi Nur Akın")
+        chain_names = [step["full_name"] for step in body2["escalation_chain"]]
+        self.assertEqual(chain_names[:2], ["Ezgi Nur Akın", "Emine Müdür"])
+        # Auto SYSADMIN fallback at top of escalation chain
+        self.assertTrue(body2["escalation_chain"][-1]["is_sysadmin"])
+        self.assertTrue(body2["escalation_chain"][-1]["is_auto_fallback"])
+
+        # /auth-tree exposes manager_id, manager_name, and escalation_chain on users and member summaries
+        tree_res = self.client.get("/api/v1/users/auth-tree", headers=sa_h)
+        self.assertEqual(tree_res.status_code, 200, tree_res.text)
+        tek_out = next(u for u in tree_res.json()["users"] if u["id"] == tek.id)
+        self.assertEqual(tek_out["manager_id"], ezgi.id)
+        self.assertEqual(tek_out["manager_name"], "Ezgi Nur Akın")
+        self.assertGreaterEqual(len(tek_out["escalation_chain"]), 3)
+
+        # Cycle guards: self-manager -> 400, 3-hop cycle Emine -> Teknisyen A -> 400, inactive manager -> 400
+        self.assertEqual(self.client.put(f"/api/v1/users/{tek.id}", headers=sa_h, json={"manager_id": tek.id}).status_code, 400)
+        self.assertEqual(self.client.put(f"/api/v1/users/{emine.id}", headers=sa_h, json={"manager_id": tek.id}).status_code, 400)
+        self.assertEqual(self.client.put(f"/api/v1/users/{tek.id}", headers=sa_h, json={"manager_id": inactive_u.id}).status_code, 400)
+
+        # AuditLog recorded manager_id diff
+        with self.Session() as db:
+            logs = db.query(AuditLog).filter(AuditLog.entity_name == "User", AuditLog.entity_id == tek.id, AuditLog.action == "UPDATE_USER").all()
+            self.assertTrue(any((log.new_values or {}).get("manager_id") == ezgi.id for log in logs))
+
+        # Non-SYSADMIN profile edit WITHOUT changing manager_id remains allowed (200)
+        ok_prof = self.client.put(f"/api/v1/users/{tek.id}", headers=hr_h, json={"full_name": "Teknisyen A Rev", "manager_id": ezgi.id})
+        self.assertEqual(ok_prof.status_code, 200, ok_prof.text)
+        self.assertEqual(ok_prof.json()["manager_id"], ezgi.id)
+
+        # Deleting manager Ezgi clears Teknisyen A's manager_id cleanly (no orphan FK)
+        del_r = self.client.delete(f"/api/v1/users/{ezgi.id}", headers=sa_h)
+        self.assertEqual(del_r.status_code, 200, del_r.text)
+        with self.Session() as db:
+            refreshed_tek = db.get(User, tek.id)
+            self.assertIsNone(refreshed_tek.manager_id)
+
 
 if __name__ == "__main__":
     unittest.main()

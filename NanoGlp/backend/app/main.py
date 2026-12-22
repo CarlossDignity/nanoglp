@@ -88,6 +88,7 @@ def _initialize_database() -> None:
                 "CREATE INDEX IF NOT EXISTS ix_audit_logs_module ON audit_logs (module)",
                 "CREATE INDEX IF NOT EXISTS ix_sample_records_quote_id ON sample_records (quote_id)",
                 "CREATE INDEX IF NOT EXISTS ix_quotes_quote_no ON quotes (quote_no)",
+                "CREATE INDEX IF NOT EXISTS ix_users_manager_id ON users (manager_id)",
             ):
                 connection.exec_driver_sql(idx_sql)
             if migrate_request_codes:

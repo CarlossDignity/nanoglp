@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
@@ -184,6 +184,69 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
     user.write_menus = write_menus
     user.is_read_only = is_read_only
     return user
+
+
+def attach_manager_hierarchy(
+    users: list[User],
+    db: Session,
+    *,
+    role_map: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Attach manager_name and full cycle-safe escalation_chain (ending in SYSADMIN fallback) in 1 query."""
+    if not users:
+        return
+    all_users = db.query(User).order_by(User.id.asc()).all()
+    by_id = {u.id: u for u in all_users}
+    if role_map is None:
+        from app.models.role_permission import get_role_permission_map
+        role_map = get_role_permission_map(db)
+    sysadmins = [u for u in all_users if u.is_active and has_role(u, "SYSADMIN")]
+    primary_sysadmin = next(
+        (u for u in sysadmins if (u.username or "").strip().lower() in YIGIT_USERNAMES),
+        sysadmins[0] if sysadmins else None,
+    )
+    for target in users:
+        mgr_id = getattr(target, "manager_id", None)
+        mgr = by_id.get(mgr_id) if mgr_id else None
+        target.manager_name = mgr.full_name if mgr else None
+        chain: list[dict[str, Any]] = []
+        visited = {target.id}
+        cursor_id = mgr_id
+        while cursor_id and cursor_id not in visited and len(chain) < 20:
+            visited.add(cursor_id)
+            m = by_id.get(cursor_id)
+            if m is None:
+                break
+            m_codes = user_role_codes(m)
+            m_labels = [role_map[c].role_label if c in role_map else c for c in m_codes]
+            chain.append({
+                "id": m.id,
+                "username": m.username,
+                "full_name": m.full_name,
+                "is_active": bool(m.is_active),
+                "role_label": " · ".join(m_labels),
+                "is_sysadmin": "SYSADMIN" in m_codes,
+                "is_auto_fallback": False,
+            })
+            cursor_id = getattr(m, "manager_id", None)
+        if (
+            primary_sysadmin is not None
+            and primary_sysadmin.id != target.id
+            and not has_role(target, "SYSADMIN")
+            and not any(step["is_sysadmin"] for step in chain)
+        ):
+            sa_codes = user_role_codes(primary_sysadmin)
+            sa_labels = [role_map[c].role_label if c in role_map else c for c in sa_codes]
+            chain.append({
+                "id": primary_sysadmin.id,
+                "username": primary_sysadmin.username,
+                "full_name": primary_sysadmin.full_name,
+                "is_active": True,
+                "role_label": " · ".join(sa_labels) or "Sistem Proje Yöneticisi",
+                "is_sysadmin": True,
+                "is_auto_fallback": True,
+            })
+        target.escalation_chain = chain
 
 
 def has_capability(user: Optional[User], cap_key: str, *, require_screen: bool = True) -> bool:

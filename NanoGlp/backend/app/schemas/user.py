@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from app.models.user import UserRole
 
@@ -76,6 +76,7 @@ class UserRoleSelection(BaseModel):
 
 class UserCreate(UserBase, UserRoleSelection):
     password: Optional[str] = None
+    manager_id: Optional[int] = None
     custom_screen_permissions: Optional[Dict[str, str]] = None
     custom_capability_permissions: Optional[Dict[str, Literal["ALLOW", "DENY"]]] = None
 
@@ -103,6 +104,7 @@ class UserUpdate(ContactFields, UserRoleSelection):
     full_name: Optional[str] = None
     role: Optional[Union[UserRole, str]] = None
     department: Optional[str] = None
+    manager_id: Optional[int] = None
     is_active: Optional[bool] = None
     qualifications: Optional[List[str]] = None
     max_daily_hours: Optional[int] = None
@@ -129,6 +131,9 @@ class UserOut(UserBase):
     id: int
     roles: List[str] = Field(default_factory=list)
     role_label: Optional[str] = None
+    manager_id: Optional[int] = None
+    manager_name: Optional[str] = None
+    escalation_chain: List[Dict[str, Any]] = Field(default_factory=list)
     allowed_menus: Optional[List[str]] = None
     read_only_menus: Optional[List[str]] = None
     write_menus: Optional[List[str]] = None

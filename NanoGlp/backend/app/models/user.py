@@ -81,6 +81,7 @@ class User(Base):
     full_name = Column(String(255), nullable=False)
     role = Column(FlexibleRoleType(), default=UserRole.ANALYST, nullable=False)
     department = Column(String(120), nullable=True)
+    manager_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     is_active = Column(Boolean, default=True)
 
     qualifications = Column(JSON, default=list)

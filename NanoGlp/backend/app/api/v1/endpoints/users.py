@@ -33,6 +33,7 @@ from app.services.permission_catalog import (
 )
 from app.utils.security import (
     USER_ADMIN_ROLES,
+    attach_manager_hierarchy,
     enrich_user_with_permissions,
     get_current_user,
     get_password_hash,
@@ -89,6 +90,32 @@ def _validate_parent_no_cycle(
         cursor = parent_row.parent_role_code if parent_row is not None else None
 
 
+def _validate_manager_no_cycle(
+    db: Session,
+    target_user_id: Optional[int],
+    manager_id: Optional[int],
+) -> Optional[User]:
+    if manager_id is None:
+        return None
+    if target_user_id is not None and int(manager_id) == int(target_user_id):
+        raise HTTPException(400, "Bir kullanıcı kendi kendisine bağlı olamaz.")
+    manager = db.query(User).filter(User.id == manager_id).first()
+    if manager is None:
+        raise HTTPException(400, "Seçilen üst yönetici bulunamadı.")
+    if not manager.is_active:
+        raise HTTPException(400, "Pasif durumdaki bir kullanıcı üst yönetici olarak seçilemez.")
+    if target_user_id is not None:
+        visited = {int(target_user_id)}
+        cursor: Optional[int] = manager.id
+        while cursor is not None:
+            if cursor in visited:
+                raise HTTPException(400, "Döngüsel yönetici bağlantısı oluşturulamaz; seçilen kişi bu kullanıcıya bağlı.")
+            visited.add(cursor)
+            row = db.query(User.manager_id).filter(User.id == cursor).first()
+            cursor = row[0] if row else None
+    return manager
+
+
 @router.get("/permission-catalog", summary="Merkezi Yetki ve Ekran Kataloğu")
 def get_permission_catalog(current_user: User = Depends(get_current_user)):
     return get_permission_catalog_payload()
@@ -99,11 +126,13 @@ def get_auth_tree(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user_admin),
 ):
+    role_map_snap = get_role_permission_map(db)
     rows = sorted(
-        get_role_permission_map(db).values(),
+        role_map_snap.values(),
         key=lambda r: (r.sort_order if r.sort_order is not None else 100, (r.role_label or r.role_code).lower()),
     )
     users = db.query(User).order_by(User.full_name.asc(), User.id.asc()).all()
+    attach_manager_hierarchy(users, db, role_map=role_map_snap)
     user_outs: List[Dict[str, Any]] = []
     members_by_role: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -120,6 +149,8 @@ def get_auth_tree(
             "email": u.email,
             "is_active": bool(u.is_active),
             "roles": list(u.roles),
+            "manager_id": u.manager_id,
+            "manager_name": getattr(u, "manager_name", None),
             "group_count": len(u.roles),
             "allow_override_count": sum(1 for v in custom_caps.values() if v == "ALLOW"),
             "deny_override_count": sum(1 for v in custom_caps.values() if v == "DENY"),
@@ -431,6 +462,7 @@ def list_users(
     current_user: User = Depends(require_user_admin),
 ):
     users = db.query(User).order_by(User.id).all()
+    attach_manager_hierarchy(users, db)
     for u in users:
         enrich_user_with_permissions(u, db)
     return users
@@ -477,6 +509,15 @@ def create_user(
             detail="Kişi bazlı özel alan/işlem yetkileri yalnızca Sistem Proje Yöneticisi (SYSADMIN) tarafından tanımlanabilir.",
         )
 
+    manager_obj = None
+    if user_in.manager_id is not None:
+        if not has_role(current_user, "SYSADMIN"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bağlı yönetici ataması yalnızca Sistem Proje Yöneticisi (SYSADMIN) tarafından yapılabilir.",
+            )
+        manager_obj = _validate_manager_no_cycle(db, None, user_in.manager_id)
+
     raw_password = (user_in.password or "").strip() or DEFAULT_PASSWORD
     user = User(
         username=user_in.username,
@@ -484,6 +525,7 @@ def create_user(
         phone=user_in.phone,
         full_name=user_in.full_name.strip(),
         department=user_in.department,
+        manager_id=manager_obj.id if manager_obj else None,
         is_active=user_in.is_active,
         qualifications=user_in.qualifications or [],
         custom_screen_permissions=clean_custom_sp,
@@ -504,6 +546,7 @@ def create_user(
                 new_values={
                     "username": user.username, "full_name": user.full_name,
                     "role": roles[0], "roles": roles,
+                    **({"manager_id": manager_obj.id, "manager_name": manager_obj.full_name} if manager_obj else {}),
                     **({"custom_screen_permissions": clean_custom_sp} if clean_custom_sp else {}),
                     **({"custom_capability_permissions": clean_custom_caps} if clean_custom_caps else {}),
                 },
@@ -516,6 +559,7 @@ def create_user(
         raise HTTPException(400, "Kullanıcı adı veya e-posta başka bir kullanıcıda kayıtlı.")
     db.refresh(user)
     enrich_user_with_permissions(user, db)
+    attach_manager_hierarchy([user], db)
     return user
 
 
@@ -580,6 +624,20 @@ def update_user(
         user.qualifications = user_in.qualifications
     previous_custom_sp = dict(user.custom_screen_permissions or {})
     previous_custom_caps = normalize_custom_capabilities(user.custom_capability_permissions)
+    previous_manager_id = user.manager_id
+    previous_manager_obj = db.get(User, previous_manager_id) if previous_manager_id else None
+    previous_manager_name = previous_manager_obj.full_name if previous_manager_obj else None
+
+    if "manager_id" in user_in.model_fields_set:
+        new_mgr_id = user_in.manager_id
+        if new_mgr_id != previous_manager_id:
+            if not has_role(current_user, "SYSADMIN"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Bağlı yönetici bilgisini yalnızca Sistem Proje Yöneticisi (SYSADMIN) değiştirebilir.",
+                )
+            _validate_manager_no_cycle(db, user.id, new_mgr_id)
+            user.manager_id = new_mgr_id
 
     if "custom_screen_permissions" in user_in.model_fields_set:
         clean_custom_sp = {}
@@ -609,6 +667,9 @@ def update_user(
 
     current_custom_sp = dict(user.custom_screen_permissions or {})
     current_custom_caps = normalize_custom_capabilities(user.custom_capability_permissions)
+    current_manager_obj = db.get(User, user.manager_id) if user.manager_id else None
+    current_manager_name = current_manager_obj.full_name if current_manager_obj else None
+    manager_changed = user.manager_id != previous_manager_id
     db.add(
         AuditLog(
             user_id=current_user.id,
@@ -617,6 +678,7 @@ def update_user(
             action="UPDATE_USER",
             old_values={
                 **({"roles": previous_roles} if user.roles != previous_roles else {}),
+                **({"manager_id": previous_manager_id, "manager_name": previous_manager_name} if manager_changed else {}),
                 **({"custom_screen_permissions": previous_custom_sp} if current_custom_sp != previous_custom_sp else {}),
                 **({"custom_capability_permissions": previous_custom_caps} if current_custom_caps != previous_custom_caps else {}),
                 **{key: value for key, value in contact_before.items() if getattr(user, key) != value},
@@ -624,6 +686,7 @@ def update_user(
             new_values={
                 "username": user.username, "full_name": user.full_name,
                 "role": role_code(user.role), "roles": user.roles, "is_active": user.is_active,
+                **({"manager_id": user.manager_id, "manager_name": current_manager_name} if manager_changed else {}),
                 **({"custom_screen_permissions": current_custom_sp} if current_custom_sp != previous_custom_sp else {}),
                 **({"custom_capability_permissions": current_custom_caps} if current_custom_caps != previous_custom_caps else {}),
                 **{
@@ -641,6 +704,7 @@ def update_user(
         raise HTTPException(400, "Kullanıcı adı veya e-posta başka bir kullanıcıda kayıtlı.")
     db.refresh(user)
     enrich_user_with_permissions(user, db)
+    attach_manager_hierarchy([user], db)
     return user
 
 
@@ -669,6 +733,7 @@ def delete_user(
     deleted_username = user.username
     deleted_fullname = user.full_name
     deleted_email = user.email
+    db.query(User).filter(User.manager_id == user.id).update({"manager_id": None}, synchronize_session=False)
     for arow in db.query(AuditLog).filter(AuditLog.user_id == user_id).all():
         if not arow.actor_username:
             arow.actor_username = deleted_username
