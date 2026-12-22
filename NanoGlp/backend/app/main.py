@@ -106,6 +106,7 @@ def _initialize_database() -> None:
                 )
         from sqlalchemy.orm import Session
         from app.models.role_permission import (
+            apply_lab_rev02_role_update,
             apply_planning_role_update,
             apply_sales_ops_role_update,
             clear_temporary_emine_eda_overrides,
@@ -116,6 +117,7 @@ def _initialize_database() -> None:
         with Session(bind=connection) as db:
             apply_planning_role_update(db)
             apply_sales_ops_role_update(db)
+            apply_lab_rev02_role_update(db)
             clear_temporary_emine_eda_overrides(db)
             upgrade_plan_signature_progress(db)
             backfill_audit_log_metadata(db)

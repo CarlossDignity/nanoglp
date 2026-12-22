@@ -412,6 +412,63 @@ def clear_temporary_emine_eda_overrides(db: Session) -> None:
     db.flush()
 
 
+def apply_lab_rev02_role_update(db: Session) -> None:
+    """Apply one-time idempotent Rev.02 capability updates to existing persisted RolePermission rows.
+
+    Enables:
+      - STUDY_DIRECTOR.planning.prepare_schedule (SD drafts operational schedule)
+      - TRM_KABUL & TRM_ACCEPTANCE.visibility.financials (Koray sees payment/invoice status)
+      - GLP_LAB_MANAGER.lab.animal_order_manage, planning.lab_manager_approve, workflow.step_05_assign_sd
+    Never runs more than once per DB and never touches per-user custom overrides.
+    """
+    from app.services.permission_catalog import normalize_role_capabilities
+
+    revision = "lab-rev02-roles-v1"
+    if db.get(RolePolicyUpdate, revision):
+        return
+
+    role_grants: Dict[str, Dict[str, bool]] = {
+        "STUDY_DIRECTOR": {
+            "planning.prepare_schedule": True,
+            "workflow.step_05_sd_dates": True,
+            "lab.ethics_approval": True,
+        },
+        "TRM_KABUL": {
+            "visibility.financials": True,
+            "report.koray_draft_dispatch": True,
+            "report.koray_draft_customer_approval": True,
+            "report.koray_final_dispatch": True,
+        },
+        "TRM_ACCEPTANCE": {
+            "visibility.financials": True,
+            "report.koray_draft_dispatch": True,
+            "report.koray_draft_customer_approval": True,
+            "report.koray_final_dispatch": True,
+        },
+        "GLP_LAB_MANAGER": {
+            "workflow.step_05_assign_sd": True,
+            "lab.animal_order_manage": True,
+            "planning.lab_manager_approve": True,
+        },
+        "PLANNING_COORDINATOR": {
+            "report.tby_final_sign": True,
+        },
+        "TFM": {
+            "report.tby_final_sign": True,
+        },
+    }
+    for role_code, grants in role_grants.items():
+        row = db.query(RolePermission).filter_by(role_code=role_code).first()
+        if row is None:
+            continue
+        caps = normalize_role_capabilities(row.capability_permissions, role_code)
+        caps.update(grants)
+        row.capability_permissions = caps
+
+    db.add(RolePolicyUpdate(name=revision))
+    db.flush()
+
+
 def _all_default_role_definitions() -> List[Dict[str, Any]]:
     from app.services.permission_catalog import DEFAULT_DEPARTMENT_NODES
 

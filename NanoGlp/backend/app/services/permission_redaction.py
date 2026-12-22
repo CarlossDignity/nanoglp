@@ -30,6 +30,37 @@ COMMERCIAL_FILE_KINDS = frozenset({
 FINANCIAL_FILE_KINDS = frozenset({
     "invoice_file",
 })
+ANIMAL_FILE_KINDS = frozenset({
+    "animal_delivery_doc",
+    "animal_suitability_doc",
+    "animal_disinfection_doc",
+    "animal_issue_report_doc",
+})
+ANIMAL_KEYS = frozenset({
+    "animal_consumable_status",
+    "animal_procurement_date",
+    "animal_status_code",
+    "animal_status_badge",
+    "animal_order_date",
+    "animal_received_date",
+    "animal_issue_status",
+    "issue_note",
+    "animal_order_rev02",
+    "animal_delivery_doc",
+    "animal_suitability_doc",
+    "animal_disinfection_doc",
+    "animal_issue_report_doc",
+})
+ANIMAL_AUDIT_ACTIONS = frozenset({
+    "LAB_OPS_STEP_13_ANIMAL_ORDER",
+    "LAB_OPS_STEP_13_ANIMAL_RECEIVE",
+    "LAB_OPS_STEP_13_UNDO",
+    "LAB_OPS_STEP_13",
+    "LAB_OPS_UPLOAD_ANIMAL_DELIVERY_DOC",
+    "LAB_OPS_UPLOAD_ANIMAL_SUITABILITY_DOC",
+    "LAB_OPS_UPLOAD_ANIMAL_DISINFECTION_DOC",
+    "LAB_OPS_UPLOAD_ANIMAL_ISSUE_REPORT_DOC",
+})
 
 FINANCIAL_KEYS = frozenset({
     "payment_status",
@@ -82,6 +113,7 @@ def visibility_flags(user: Optional[User]) -> Dict[str, bool]:
         "commercial_docs": has_capability(user, "visibility.commercial_docs", require_screen=False),
         "sales_notes": has_capability(user, "visibility.sales_notes", require_screen=False),
         "audit_logs": has_capability(user, "visibility.audit_logs", require_screen=False),
+        "animal_order": has_capability(user, "lab.animal_order_manage", require_screen=False),
     }
 
 
@@ -92,6 +124,7 @@ def has_any_content_redaction(user: Optional[User]) -> bool:
         and flags["customer_contact"]
         and flags["commercial_docs"]
         and flags["sales_notes"]
+        and flags["animal_order"]
     )
 
 
@@ -105,6 +138,7 @@ def _flags_from(user_or_perms: Any) -> Dict[str, bool]:
                 "commercial_docs": bool(vis.get("commercial_docs", True)),
                 "sales_notes": bool(vis.get("sales_notes", True)),
                 "audit_logs": bool(vis.get("audit_logs", False)),
+                "animal_order": bool(vis.get("animal_order", False)),
             }
         return {
             "financials": True,
@@ -112,6 +146,7 @@ def _flags_from(user_or_perms: Any) -> Dict[str, bool]:
             "commercial_docs": True,
             "sales_notes": True,
             "audit_logs": False,
+            "animal_order": False,
         }
     return visibility_flags(user_or_perms)
 
@@ -147,6 +182,8 @@ def assert_file_download_allowed(
         raise HTTPException(403, "Ödeme ve fatura belgelerini görüntüleme/indirme yetkiniz kapalıdır.")
     if (k in COMMERCIAL_FILE_KINDS or cat in COMMERCIAL_DOC_CATEGORIES) and not flags["commercial_docs"]:
         raise HTTPException(403, "Teklif, onay beyanı ve sözleşme belgelerini görüntüleme/indirme yetkiniz kapalıdır.")
+    if k in ANIMAL_FILE_KINDS and not flags["animal_order"]:
+        raise HTTPException(403, "Hayvan siparişi ve kabul belgelerini yalnızca GLP Laboratuvar Müdürü ve Sistem Yöneticisi görüntüleyebilir.")
 
 
 def redact_quote_summary(qs: Optional[Dict[str, Any]], user_or_perms: Any) -> Optional[Dict[str, Any]]:
@@ -247,6 +284,20 @@ def redact_sample_payload(payload: Dict[str, Any], user_or_perms: Any) -> Dict[s
     if not flags["sales_notes"]:
         redacted.append("sales_notes")
         _strip_keys(payload, SALES_NOTE_KEYS)
+
+    if not flags["animal_order"]:
+        redacted.append("animal_order")
+        _strip_keys(payload, ANIMAL_KEYS)
+        wf_list = payload.get("workflow")
+        if isinstance(wf_list, list):
+            payload["workflow"] = [
+                st for st in wf_list
+                if not (isinstance(st, dict) and st.get("no") == 3)
+            ]
+        elif isinstance(wf_list, dict):
+            wf_list.pop("3", None)
+            if isinstance(wf_list.get("lab_rev02"), dict):
+                wf_list["lab_rev02"].pop("animal", None)
 
     # Recursively redact child test records
     if isinstance(payload.get("test_records"), list):
@@ -440,6 +491,9 @@ def _sensitive_key_set(flags: Dict[str, bool]) -> frozenset[str]:
         blocked.update(SALES_NOTE_KEYS)
     if not flags["commercial_docs"]:
         blocked.update(COMMERCIAL_FILE_KINDS)
+    if not flags["animal_order"]:
+        blocked.update(ANIMAL_KEYS)
+        blocked.update(ANIMAL_FILE_KINDS)
     return frozenset(blocked)
 
 
@@ -487,6 +541,8 @@ def _is_blocked_doc_audit_entry(item: Dict[str, Any], flags: Dict[str, bool]) ->
     action = str(item.get("action") or "").strip().upper()
     if not flags["commercial_docs"] and action in COMMERCIAL_AUDIT_ACTIONS:
         return True
+    if not flags["animal_order"] and action in ANIMAL_AUDIT_ACTIONS:
+        return True
     raw_new = item.get("raw_new_values") if isinstance(item.get("raw_new_values"), dict) else {}
     raw_old = item.get("raw_old_values") if isinstance(item.get("raw_old_values"), dict) else {}
     for blob in (raw_new, raw_old):
@@ -496,13 +552,15 @@ def _is_blocked_doc_audit_entry(item: Dict[str, Any], flags: Dict[str, bool]) ->
             return True
         if not flags["financials"] and (kind in FINANCIAL_FILE_KINDS or cat in FINANCIAL_DOC_CATEGORIES):
             return True
+        if not flags["animal_order"] and (kind in ANIMAL_FILE_KINDS or blob.get("step") == 3):
+            return True
     return False
 
 
 def redact_audit_items(items: List[Dict[str, Any]], user: Optional[User]) -> List[Dict[str, Any]]:
     flags = visibility_flags(user)
     blocked = _sensitive_key_set(flags)
-    if not blocked and flags["commercial_docs"] and flags["financials"]:
+    if not blocked and flags["commercial_docs"] and flags["financials"] and flags["animal_order"]:
         return items
     cleaned: List[Dict[str, Any]] = []
     for item in items:

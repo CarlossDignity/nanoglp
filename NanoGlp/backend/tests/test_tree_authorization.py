@@ -49,11 +49,11 @@ class TreeAuthorizationCatalogTests(unittest.TestCase):
             normalize_role_capabilities,
         )
 
-        # 3 categories, 36 unique capabilities
+        # 3 categories, 45 unique capabilities
         self.assertEqual([c["key"] for c in CAPABILITY_CATEGORIES], ["sales_workflow", "planning_lab", "data_visibility"])
-        self.assertEqual(len(CAPABILITY_DEFINITIONS), 36)
-        self.assertEqual(len(VALID_CAPABILITY_KEYS), 36)
-        self.assertEqual(len(CAPABILITY_BY_KEY), 36)
+        self.assertEqual(len(CAPABILITY_DEFINITIONS), 45)
+        self.assertEqual(len(VALID_CAPABILITY_KEYS), 45)
+        self.assertEqual(len(CAPABILITY_BY_KEY), 45)
 
         valid_screens = {m["key"] for m in ALL_MENU_KEYS}
         for cap in CAPABILITY_DEFINITIONS:
@@ -117,7 +117,7 @@ class TreeAuthorizationCatalogTests(unittest.TestCase):
         payload = get_permission_catalog_payload()
         self.assertEqual(len(payload["screens"]), 9)
         self.assertEqual(len(payload["categories"]), 3)
-        self.assertEqual(sum(len(c["capabilities"]) for c in payload["categories"]), 36)
+        self.assertEqual(sum(len(c["capabilities"]) for c in payload["categories"]), 45)
 
     def test_02_legacy_null_columns_upgrade_and_non_seeding_prod_map(self):
         from app.database import Base
@@ -305,7 +305,7 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
         cat_res = self.client.get("/api/v1/users/permission-catalog", headers=_auth_header(self.umut))
         self.assertEqual(cat_res.status_code, 200, cat_res.text)
         self.assertEqual(len(cat_res.json()["screens"]), 9)
-        self.assertEqual(sum(len(c["capabilities"]) for c in cat_res.json()["categories"]), 36)
+        self.assertEqual(sum(len(c["capabilities"]) for c in cat_res.json()["categories"]), 45)
 
         # Auth tree endpoint returns departments -> groups -> users with Selin in two branches
         tree_res = self.client.get("/api/v1/users/auth-tree", headers=sa_h)
