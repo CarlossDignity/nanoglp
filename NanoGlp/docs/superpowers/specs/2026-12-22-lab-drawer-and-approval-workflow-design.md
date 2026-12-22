@@ -1,7 +1,7 @@
 # Tasarım Dokümanı: Edirne Laboratuvar Sağ Çekmecesi, İki Sekmeli İş Akışı ve Çok Aşamalı Onay Zinciri (Rev.02)
 
 **Tarih:** 22.12.2026  
-**Durum:** Son Taslak — Kullanıcı Onayı Bekliyor *(Bağımsız Teknik İnceleme / Builder Check Tamamlandı)*  
+**Durum:** ONAYLANDI (Kullanıcı Onaylı · 22.12.2026 — Seçenek 1 + `REPORTING` statüsü + Otomatik Edirne Teslim Tarihi)  
 **Dal:** `feat/tree-authorization` (mevcut Yetki Ağacı + Yönetici Hiyerarşisi + `EXTRACTION_TECHNICIAN` üzerine)  
 **Seçilen Yaklaşım:** **Yaklaşım B** — Tek Sağ Çekmece İçinde Rol-Duyarlı 2 Sekme (`[Satış & Sevkiyat]` | `[Laboratuvar & Raporlama]`)
 
@@ -134,7 +134,7 @@ Mevcut Numune & Çalışma Takip sağ çekmecesi (`SalesOpsWorkflow` 01–10 + a
   - `shipment_photo_inside`: **Kargo İç Görsel**
   - `shipment_photo_outside`: **Kargo Dış Görsel**
 - Rev.02 kayıtlarında kargo adımı (`s09["done"] = True`) ancak **her iki görsel de yüklendiğinde** tamamlanır (eski kayıtlardaki tek `shipment_photo` okuma/önizleme uyumluluğu korunur).
-- **Mühendislik Kararı (Adım 09 vs Adım 11 ayrımı):** Koray Adım 09'da `edirne_receipt_date` girdiğinde `sample.lab_arrival_date` kaydedilir ve `sample.sample_status = "Edirne'de teslim alındı"` yapılır (eski kodda olduğu gibi otomatik `"Kabul edildi"` **yapılmaz**!). Böylece `effective_status()` bozulmadan çalışırken Adım 11 (`TRM Teknik Kabul`) otomatik kapanmaz; Koray Adım 11'de teknik alanları girip onaylayınca Adım 11 tamamlanır ve Adım 12 açılır.
+- **Edirne Teslimi (Otomatik Tarih) & Adım 11 Ayrımı (Kullanıcı Onaylı — Seçenek 1):** Koray Adım 09'da **`Edirne'de Teslim Aldım`** butonuna bastığında tarih giriş kutusu gösterilmez; sistem tesisin bugünkü tarihini (`facility_today()`) otomatik çeker, `sample.lab_arrival_date` olarak kaydeder ve `sample.sample_status = "Edirne'de teslim alındı"` yapar (otomatik `"Kabul edildi"` **yapılmaz**). Bunun üzerine Laboratuvar sekmesinde **Adım 11 (`TRM Teknik Kabul`)** açılır; TIIS/CoA'dan otomatik dolmuş Lot/SKT/Saklama/Çözücü alanları hazır görünür, Koray kontrol edip **Test Madde Kodunu (`TI-2026-xxx`)** girer ve **`TRM Kabulünü Onayla`** dediğinde `sample_status = "Kabul edildi"` olur ve Adım 12 açılır.
 
 #### Adım 10 — Fatura Yükleme & "Ödeme Tamamlandı" (Kullanıcı Kararı #3)
 - **Zamanlama:** Rev.02'de Adım 10 **Adım 04 tamamlandıktan sonra her an** erişilebilir olur (Adım 09 kargo beklenmez; müşteri peşin ödediyse fatura hemen yüklenebilir).
@@ -217,10 +217,14 @@ Mevcut Numune & Çalışma Takip sağ çekmecesi (`SalesOpsWorkflow` 01–10 + a
   - 3 onay tamamlanınca durum **`Final Rapor Gönderime Hazır (Koray Bekleniyor)`** olur — kayıt **henüz `COMPLETED` olmaz!**
 - **16B — Final Rapor Gönderildi (`report.koray_final_dispatch`, varsayılan `TRM_KABUL`, `TRM_ACCEPTANCE`, `SYSADMIN`):**
   - Ön koşul: 16A'da 3 onayın tamamı imzalanmış olmalı (`HTTP 409`).
-  - Koray `sent_date` (≤ bugün) seçip **`Final Rapor Gönderildi`** tıklar → `sample.final_report_date = sent_date`, `sample.stored_status = "COMPLETED"`, `AuditLog` (`LAB_OPS_FINAL_REPORT_SENT`) kaydedilir ve çalışma kapanır.
-- **Mühendislik Kararı (`Study.status` vs `SampleRecord.stored_status` & Bypass Kilidi):**
-  - Laboratuvar deney/ham veri aşamasını kapatan `POST /api/v1/studies/{study_id}/complete` mevcut işlevini (`Study.status = COMPLETED`, oda/cihaz kapasitesini serbest bırakma ve deney bitiş tarihini yazma) korur; ancak numune/çalışma yaşam döngüsü (`SampleRecord.stored_status`) Koray Adım 16B'ye basana kadar `ONGOING` kalır.
+  - Koray `sent_date` (≤ bugün) seçip **`Final Rapor Gönderildi`** tıklar → `sample.final_report_date = sent_date`, `sample.stored_status = "COMPLETED"`, bağlı `Study` varsa `Study.status = StudyStatus.COMPLETED`, `AuditLog` (`LAB_OPS_FINAL_REPORT_SENT`) kaydedilir ve çalışma **`Biten`** olarak kapanır.
+- **Durum Yaşam Döngüsü (`Rapor Aşamasında` → `Biten`, Kullanıcı Onaylı) & Bypass Kilidi:**
+  - Laboratuvar deney/ham veri aşamasını kapatan `POST /api/v1/studies/{study_id}/complete`, Rev.02 çalışmalarında `Study.status = StudyStatus.REPORTING` (**`Rapor Aşamasında`**) statüsüne geçirir (oda/cihaz/personel kapasitesi `scheduling_engine.py`'de serbest kalır; `quote_service.py` geri çekmeyi engeller; Numune Takip'te `Devam Eden · Rapor Aşamasında` görünür).
+  - Hem `Study.status` hem `SampleRecord.stored_status` yalnızca Koray **Adım 16B ("Final Rapor Gönderildi")** butonuna bastığında **`COMPLETED` (`Biten`)** olur. (Eski/legacy non-Rev.02 çalışmalarda `complete_study` geriye dönük `COMPLETED` davranışını korur.)
   - Rev.02 yeni kayıtlarında eski `/samples/{id}/workflow/3`, `/workflow/9`, `/workflow/11` ve `PUT /samples/{id}` (korumalı `payment_status` / `draft_report_entry_type="actual"` / `animal_*`) yolları aynı Rev.02 kapılarını zorunlu tutar (atlatmaya izin vermez).
+
+### 6.3 Sonradan Tekrar Değerlendirilecek Açık Konu (Kullanıcı Hatırlatma Notu)
+- **Koray Taslak Rapor Onayı (`Adım 15`) ↔ Dijital Ham Veri Doğrulaması (`RawDraftApproval`) ilişkisi:** Şimdilik dijital ham veri girişi şart koşulmadan Koray tüm çalışmalarda Adım 15A/15B'yi yürütebilecek ve dijital ham veri hazırsa arka planda otomatik eşlenecek. Kullanıcı bu kuralı ileride detaylı düşünüp yeniden ele almak istediğini belirtti — teslimde ve `PROJECT_CONTEXT.md`'de mutlaka hatırlatılacak.
 
 ---
 
