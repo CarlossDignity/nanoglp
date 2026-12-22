@@ -46,10 +46,23 @@ class AnimalOrderTests(unittest.TestCase):
         self.db = SessionLocal()
         self.addCleanup(self.db.close)
         self.people = {u.username: u for u in seed_personnel(self.db)}
+        from app.models.user import User
+        from app.utils.security import get_password_hash
+        emine = User(
+            username="emine_lab",
+            full_name="Emine Lab Müdürü",
+            email="emine_lab@nanolab.com.tr",
+            hashed_password=get_password_hash(DEFAULT_PASSWORD),
+            is_active=True,
+        )
+        emine.replace_roles(["GLP_LAB_MANAGER"])
+        self.db.add(emine)
+        self.db.commit()
+        self.people["emine_lab"] = emine
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         self.h = {}
-        for name in ("ezgi", "admin", "qa_user"):
+        for name in ("emine_lab", "ezgi", "admin", "qa_user"):
             r = self.client.post(
                 "/api/v1/auth/login",
                 json={"username": name, "password": DEFAULT_PASSWORD},
@@ -81,7 +94,7 @@ class AnimalOrderTests(unittest.TestCase):
         )
         self.db.commit()
 
-    def call(self, body, user="ezgi", code=200):
+    def call(self, body, user="emine_lab", code=200):
         r = self.client.post(
             f"/api/v1/samples/{self.sample.id}/workflow/3",
             headers=self.h[user],
@@ -110,7 +123,7 @@ class AnimalOrderTests(unittest.TestCase):
             {"action": "receive", "received_date": "2026-11-06"}, user="admin"
         )
         state = self.state()
-        self.assertEqual(state["ordered_by_id"], self.people["ezgi"].id)
+        self.assertEqual(state["ordered_by_id"], self.people["emine_lab"].id)
         self.assertEqual(state["received_by_id"], self.people["admin"].id)
         row = next(s for s in r.json()["workflow"] if s["no"] == 3)
         self.assertTrue(row["done"])
@@ -139,6 +152,7 @@ class AnimalOrderTests(unittest.TestCase):
         self.call({"action": "order", "estimated_delivery_days": -1}, code=422)
         self.call({"action": "order", "order_date": "2026-11-07"}, code=422)
         self.call({"action": "order"}, user="qa_user", code=403)
+        self.call({"action": "order"}, user="ezgi", code=403)
         self.call({"action": "order", "order_date": "2026-11-05"})
         for d in ("2026-11-04", "2026-11-07", "invalid"):
             self.call({"action": "receive", "received_date": d}, code=422)

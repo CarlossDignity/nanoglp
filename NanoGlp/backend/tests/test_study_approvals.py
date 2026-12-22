@@ -90,6 +90,12 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         assignment = self.client.put(f"/api/v1/samples/{self.cyto_sample_id}/study-code", headers=self.h_mgmt,
                                      json={"study_code": "SYNTH-AP-CYTO-01"})
         self.assertEqual(assignment.status_code, 200, assignment.text)
+        from app.models.sample import SampleRecord as _SR
+        cyto_s = self.db.get(_SR, self.cyto_sample_id)
+        cyto_wf = dict(cyto_s.workflow or {})
+        cyto_wf["lab_rev02"] = {**dict(cyto_wf.get("lab_rev02") or {}), "enforced": True, "trm_acceptance": {"done": True}}
+        cyto_s.workflow = cyto_wf
+        self.db.commit()
         self.cyto_study_id = self.client.post(
             f"/api/v1/samples/{self.cyto_sample_id}/plan",
             headers=self.h_admin,
@@ -270,6 +276,12 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         assignment = self.client.put(f"/api/v1/samples/{ic_sid}/study-code", headers=self.h_mgmt,
                                      json={"study_code": "SYNTH-AP-IC-01"})
         self.assertEqual(assignment.status_code, 200, assignment.text)
+        from app.models.sample import SampleRecord as _SR
+        ic_s = self.db.get(_SR, ic_sid)
+        ic_wf = dict(ic_s.workflow or {})
+        ic_wf["lab_rev02"] = {**dict(ic_wf.get("lab_rev02") or {}), "enforced": True, "trm_acceptance": {"done": True}, "ethics": {"done": True}}
+        ic_s.workflow = ic_wf
+        self.db.commit()
         ic_study_id = self.client.post(
             f"/api/v1/samples/{ic_sid}/plan",
             headers=self.h_admin,

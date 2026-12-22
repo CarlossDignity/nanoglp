@@ -779,6 +779,12 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
             s_obj.extraction_polar_solvent = "0.9% NaCl"
             s_obj.extraction_non_polar = True
             s_obj.extraction_non_polar_solvent = "Sesame Oil"
+            wf_p = dict(s_obj.workflow or {})
+            lab_p = dict(wf_p.get("lab_rev02") or {"version": 2, "enforced": True, "revision": 0})
+            lab_p["trm_acceptance"] = {"done": True, "test_item_code": "TM-PLN05"}
+            lab_p["ethics"] = {"done": True, "study_title": "Akut Planlama Çalışması 05"}
+            wf_p["lab_rev02"] = lab_p
+            s_obj.workflow = wf_p
             db.commit()
 
         # 1. Another SD (ayse) CANNOT schedule Ezgi's sample -> 403
@@ -955,6 +961,12 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
             s2_obj.extraction_polar_solvent = "0.9% NaCl"
             s2_obj.extraction_non_polar = True
             s2_obj.extraction_non_polar_solvent = "Sesame Oil"
+            wf_p2 = dict(s2_obj.workflow or {})
+            lab_p2 = dict(wf_p2.get("lab_rev02") or {"version": 2, "enforced": True, "revision": 0})
+            lab_p2["trm_acceptance"] = {"done": True, "test_item_code": "TM-PLN06"}
+            lab_p2["ethics"] = {"done": True, "study_title": "Akut Planlama Çalışması 06"}
+            wf_p2["lab_rev02"] = lab_p2
+            s2_obj.workflow = wf_p2
             db.commit()
 
         r_draft2 = self.client.post(
@@ -975,6 +987,568 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
             f"REPORTING study wrongly blocked capacity: {r_draft2.json().get('conflicts')}",
         )
         self.assertNotIn("GLP2026-PLN05", r_draft2.json().get("untouched_approved_studies", []))
+
+    def test_06_full_lab_chain_steps_11_to_16_and_gates(self):
+        import io
+        import pymupdf
+        from app.models.study import Study, StudyStatus
+        from app.services.templates import ensure_default_calibrations
+        from app.seed import seed_default_equipment
+        from app.utils.facility_time import facility_today
+
+        with self.SessionLocal() as db:
+            ensure_default_calibrations(db)
+            seed_default_equipment(db)
+            db.commit()
+
+        doc_p = pymupdf.open()
+        doc_p.new_page().insert_text((72, 72), "Rev02 Lab Ops PDF Proof")
+        valid_pdf = doc_p.tobytes()
+        doc_p.close()
+        valid_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00"
+            b"\x00\x02\x00\x01\xe2!\xbc3\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+
+        # Create multi-test sample (In Vivo IC + In Vitro Cytotoxicity) through Step 04
+        d1 = self.client.post(
+            "/api/v1/samples/draft-documents",
+            headers=self._hdr("esra"),
+            data={"run_ocr": "false", "doc_role": "quote_pdf"},
+            files={"files": ("Teklif.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        )
+        token = d1.json()["draft_token"]
+        self.client.post(
+            "/api/v1/samples/draft-documents",
+            headers=self._hdr("esra"),
+            data={"draft_token": token, "run_ocr": "false", "doc_role": "customer_approval"},
+            files={"files": ("Onay.png", io.BytesIO(valid_png), "image/png")},
+        )
+        created = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "GLP",
+                "quote_no": "T26-LAB-16",
+                "quote_date": "2026-12-15",
+                "sponsor_name": "Edirne BioMed A.Ş.",
+                "billing_company": "Edirne BioMed A.Ş.",
+                "quote_analyses": [
+                    {"analysis": "İntrakütanöz Reaktivite Testi", "method": "ISO 10993-23"},
+                    {"analysis": "Sitotoksisite Testi", "method": "ISO 10993-5"},
+                ],
+                "draft_token": token,
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        root_id = created.json()["id"]
+        detail = self.client.get(f"/api/v1/samples/{root_id}", headers=self._hdr("yigit")).json()
+        children = detail["test_records"]
+        ic_id = next(c["id"] for c in children if "10993-23" in (c.get("requested_test_label") or ""))
+        cyto_id = next(c["id"] for c in children if "10993-5" in (c.get("requested_test_label") or ""))
+
+        # Assign official GLP codes to both children
+        self.assertEqual(
+            self.client.put(f"/api/v1/samples/{ic_id}/study-code", headers=self._hdr("umut"), json={"study_code": "GLP2026-L16A"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.put(f"/api/v1/samples/{cyto_id}/study-code", headers=self._hdr("umut"), json={"study_code": "GLP2026-L16B"}).status_code,
+            200,
+        )
+
+        # Also create a NON-GLP sample to verify auto-skip on Steps 12 & 13
+        non_glp = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "NON-GLP",
+                "sponsor_name": "NonGLP Firma",
+                "billing_company": "NonGLP Firma",
+                "requested_analysis": "Fiziksel Kimyasal Analiz",
+                "test_item_name": "Örnek Numune",
+            },
+        ).json()
+        non_glp_id = non_glp["id"]
+
+        # Advance root through Steps 01 -> 08 (BEFORE Step 09 Edirne receipt)
+        st = self.client.get(f"/api/v1/samples/{root_id}/sales-ops", headers=self._hdr("yigit")).json()
+        rev = st["revision"]
+        rev = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/01",
+            headers=self._hdr("esra"),
+            json={"revision": rev, "glp_type": "GLP", "quote_no": "T26-LAB-16", "complete": True},
+        ).json()["revision"]
+        with self.SessionLocal() as db:
+            from app.models.document import Document
+            doc = Document(
+                original_filename="TIIS_16.pdf",
+                stored_filename="tiis_16.pdf",
+                content_type="application/pdf",
+                size_bytes=len(valid_pdf),
+                sha256="a" * 64,
+                doc_category="TIIS",
+                dossier_key=detail["study_code"],
+                primary_study_code=detail["study_code"],
+                uploaded_by_id=self.users["esra"],
+            )
+            db.add(doc)
+            db.commit()
+        rev = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/02",
+            headers=self._hdr("esra"),
+            json={"revision": rev, "sponsor_name": "Edirne BioMed A.Ş.", "billing_company": "Edirne BioMed A.Ş.", "test_item_name": "BioMed Kateter", "complete": True},
+        ).json()["revision"]
+        rev = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/03",
+            headers=self._hdr("umut"),
+            json={"revision": rev, "decision": "APPROVE", "area_calculation": "60 cm2", "required_quantity": "12 adet"},
+        ).json()["revision"]
+        r04 = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/04",
+            headers=self._hdr("yigit"),
+            json={"revision": rev, "payment_status": "Ön ödeme alındı", "payment_amount": "5000", "payment_currency": "EUR", "arrived_istanbul": True, "istanbul_arrival_date": facility_today().isoformat()},
+        )
+        self.assertEqual(r04.status_code, 200, r04.text)
+        rev = r04.json()["revision"]
+        for payload, actor in [
+            ({"step05_action": "assign_sd", "target_sample_id": ic_id, "assigned_sd_id": self.users["ezgi"]}, "emine"),
+            ({"step05_action": "assign_sd", "target_sample_id": cyto_id, "assigned_sd_id": self.users["ayse"]}, "emine"),
+            ({"step05_action": "submit_months", "target_sample_id": ic_id, "tentative_start_month": "2027-05", "tentative_end_month": "2027-06"}, "ezgi"),
+            ({"step05_action": "submit_months", "target_sample_id": cyto_id, "tentative_start_month": "2027-05", "tentative_end_month": "2027-05"}, "ayse"),
+            ({"step05_action": "approve", "target_sample_id": ic_id}, "emine"),
+            ({"step05_action": "approve", "target_sample_id": cyto_id}, "emine"),
+        ]:
+            r = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/05", headers=self._hdr(actor), json={"revision": rev, **payload})
+            self.assertEqual(r.status_code, 200, r.text)
+            rev = r.json()["revision"]
+
+        st06 = self.client.get(f"/api/v1/samples/{root_id}/sales-ops", headers=self._hdr("yigit")).json()
+        f06 = next(s["data"]["fm060_defaults"] for s in st06["steps"] if s["key"] == "06")
+        f06.update({"sponsor_address": "Edirne Cad. 1", "authorized_person": "Dr. Ali", "phone": "+90 284 111", "tax_office_no": "1234567890"})
+        rev = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/06/generate-agreement", headers=self._hdr("yigit"), json={"revision": rev, "fields": f06}).json()["revision"]
+        rev = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/07/files/signed_agreement",
+            headers=self._hdr("yigit"),
+            data={"revision": str(rev)},
+            files={"file": ("Signed.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        ).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/08", headers=self._hdr("koray"), json={"revision": rev, "approval_slot": "receiving"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/08", headers=self._hdr("umut"), json={"revision": rev, "approval_slot": "tby"}).json()["revision"]
+
+        # 1. Step 11 MUST be locked (409) BEFORE Step 09 Edirne receipt!
+        lab0 = self.client.get(f"/api/v1/samples/{ic_id}/lab-ops", headers=self._hdr("koray"))
+        self.assertEqual(lab0.status_code, 200, lab0.text)
+        lrev = lab0.json()["revision"]
+        r11_early = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/11",
+            headers=self._hdr("koray"),
+            json={"revision": lrev, "test_item_code": "TM-77", "complete": True},
+        )
+        self.assertEqual(r11_early.status_code, 409, r11_early.text)
+
+        # Complete Step 09 dual cargo + Koray Edirne receipt
+        rev = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/09/files/shipment_photo_inside", headers=self._hdr("yigit"), data={"revision": str(rev)}, files={"file": ("In.png", io.BytesIO(valid_png), "image/png")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/09/files/shipment_photo_outside", headers=self._hdr("yigit"), data={"revision": str(rev)}, files={"file": ("Out.png", io.BytesIO(valid_png), "image/png")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{root_id}/sales-ops/step/09", headers=self._hdr("koray"), json={"revision": rev, "approval_slot": "edirne_receipt"}).json()["revision"]
+
+        # 2. Step 11: missing test_item_code -> 422; valid -> 200 & sample_status="Kabul edildi"
+        lrev = self.client.get(f"/api/v1/samples/{ic_id}/lab-ops", headers=self._hdr("koray")).json()["revision"]
+        r11_bad = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/11",
+            headers=self._hdr("koray"),
+            json={"revision": lrev, "complete": True},
+        )
+        self.assertEqual(r11_bad.status_code, 422, r11_bad.text)
+
+        r11_ok = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/11",
+            headers=self._hdr("koray"),
+            json={
+                "revision": lrev,
+                "test_item_code": "TM-2026-77",
+                "lot_no": "LOT-77",
+                "storage_condition": "15-25 C",
+                "extraction_polar": True,
+                "extraction_polar_solvent": "0.9% NaCl",
+                "complete": True,
+            },
+        )
+        self.assertEqual(r11_ok.status_code, 200, r11_ok.text)
+        lrev = r11_ok.json()["revision"]
+        with self.SessionLocal() as db:
+            self.assertEqual(db.get(SampleRecord, ic_id).sample_status, "Kabul edildi")
+            self.assertEqual(db.get(SampleRecord, ic_id).test_item_code, "TM-2026-77")
+            self.assertEqual(db.get(SampleRecord, cyto_id).sample_status, "Kabul edildi")
+
+        # 3. Auto-skip Steps 12 & 13 on In Vitro CYTO and NON-GLP
+        for skip_id in (cyto_id, non_glp_id):
+            st_skip = self.client.get(f"/api/v1/samples/{skip_id}/lab-ops", headers=self._hdr("emine")).json()
+            s12_skip = next(x for x in st_skip["steps"] if x["key"] == "12")
+            s13_skip = next(x for x in st_skip["steps"] if x["key"] == "13")
+            self.assertTrue(s12_skip["not_applicable"])
+            self.assertTrue(s13_skip["not_applicable"])
+            r_skip_act = self.client.post(
+                f"/api/v1/samples/{skip_id}/lab-ops/step/12",
+                headers=self._hdr("yigit"),
+                json={"revision": st_skip["revision"], "study_title": "Test Title", "complete": True},
+            )
+            self.assertEqual(r_skip_act.status_code, 409, r_skip_act.text)
+
+        # 4. Step 12 (Ethics on In Vivo IC): another SD -> 403; missing file -> 422; stale revision -> 409; valid -> 200
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/12",
+                headers=self._hdr("ayse"),
+                json={"revision": lrev, "study_title": "Başka SD Denemesi", "complete": True},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/12",
+                headers=self._hdr("ezgi"),
+                json={"revision": lrev, "study_title": "MedTech Kateter İntrakütanöz Reaktivite Çalışması", "complete": True},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/12",
+                headers=self._hdr("ezgi"),
+                json={"revision": lrev + 99, "study_title": "Stale rev", "complete": False},
+            ).status_code,
+            409,
+        )
+        up12 = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=self._hdr("ezgi"),
+            data={"revision": str(lrev)},
+            files={"file": ("Etik_Kurul_Onay.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        )
+        self.assertEqual(up12.status_code, 200, up12.text)
+        lrev = up12.json()["revision"]
+
+        r12_ok = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/12",
+            headers=self._hdr("ezgi"),
+            json={"revision": lrev, "study_title": "MedTech Kateter İntrakütanöz Reaktivite GLP Çalışması", "complete": True},
+        )
+        self.assertEqual(r12_ok.status_code, 200, r12_ok.text)
+        lrev = r12_ok.json()["revision"]
+
+        # 5. Step 13 (Emine-ONLY Animal Order & 3+1 docs)
+        for non_emine in ("esra", "koray", "ezgi", "selin", "umut"):
+            g_ne = self.client.get(f"/api/v1/samples/{ic_id}/lab-ops", headers=self._hdr(non_emine)).json()
+            self.assertFalse(any(x["key"] == "13" for x in g_ne["steps"]), f"{non_emine} saw Step 13!")
+            self.assertNotIn("animal", g_ne)
+            self.assertEqual(
+                self.client.post(
+                    f"/api/v1/samples/{ic_id}/lab-ops/step/13",
+                    headers=self._hdr(non_emine),
+                    json={"revision": lrev, "phase": "order", "order_date": facility_today().isoformat(), "estimated_delivery_days": 10},
+                ).status_code,
+                403,
+            )
+
+        # Emine 13A order
+        r13a = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/13",
+            headers=self._hdr("emine"),
+            json={"revision": lrev, "phase": "order", "order_date": facility_today().isoformat(), "estimated_delivery_days": 14},
+        )
+        self.assertEqual(r13a.status_code, 200, r13a.text)
+        lrev = r13a.json()["revision"]
+
+        # Emine 13B before 3 docs -> 422
+        r13b_miss = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/13",
+            headers=self._hdr("emine"),
+            json={"revision": lrev, "phase": "delivery", "received_date": facility_today().isoformat(), "issue_status": "NO_ISSUE"},
+        )
+        self.assertEqual(r13b_miss.status_code, 422, r13b_miss.text)
+
+        # Upload the 3 mandatory docs
+        for kind in ("animal_delivery_doc", "animal_suitability_doc", "animal_disinfection_doc"):
+            up_a = self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/13/files/{kind}",
+                headers=self._hdr("emine"),
+                data={"revision": str(lrev)},
+                files={"file": (f"{kind}.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+            )
+            self.assertEqual(up_a.status_code, 200, up_a.text)
+            lrev = up_a.json()["revision"]
+
+        # Non-Emine CANNOT download animal files -> 403; Emine -> 200
+        self.assertEqual(
+            self.client.get(f"/api/v1/samples/{ic_id}/lab-ops/files/animal_delivery_doc", headers=self._hdr("ezgi")).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/v1/samples/{ic_id}/lab-ops/files/animal_delivery_doc", headers=self._hdr("emine")).status_code,
+            200,
+        )
+
+        # HAS_ISSUE without 4th doc -> 422 and Step 13 stays done=False!
+        r13b_issue_no_doc = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/13",
+            headers=self._hdr("emine"),
+            json={"revision": lrev, "phase": "delivery", "received_date": facility_today().isoformat(), "issue_status": "HAS_ISSUE", "issue_note": "Hasarlı kafes"},
+        )
+        self.assertEqual(r13b_issue_no_doc.status_code, 422, r13b_issue_no_doc.text)
+
+        # Upload 4th doc + complete 13B with HAS_ISSUE -> 200!
+        up_4 = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/13/files/animal_issue_report_doc",
+            headers=self._hdr("emine"),
+            data={"revision": str(lrev)},
+            files={"file": ("Hasar_Tutanagi.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        )
+        self.assertEqual(up_4.status_code, 200, up_4.text)
+        lrev = up_4.json()["revision"]
+
+        r13b_ok = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/13",
+            headers=self._hdr("emine"),
+            json={"revision": lrev, "phase": "delivery", "received_date": facility_today().isoformat(), "issue_status": "HAS_ISSUE", "issue_note": "1 tavşan kafesi hasarlı teslim alındı"},
+        )
+        self.assertEqual(r13b_ok.status_code, 200, r13b_ok.text)
+        self.assertTrue(next(x for x in r13b_ok.json()["steps"] if x["key"] == "13")["done"])
+        lrev = r13b_ok.json()["revision"]
+
+        # 6. Step 14: Ezgi creates DRAFT schedule (auto-uses Step 12 study_title) & Emine approves
+        r_sched = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ezgi"),
+            json={
+                "sample_id": ic_id,
+                "acclimatization_start_date": "2027-05-10",
+                "study_director_id": self.users["ezgi"],
+                "template_code": "ISO_10993_23_IC",
+            },
+        )
+        self.assertEqual(r_sched.status_code, 200, r_sched.text)
+        study_id = r_sched.json()["study_id"]
+        self.assertEqual(r_sched.json()["title"], "MedTech Kateter İntrakütanöz Reaktivite GLP Çalışması")
+        r_app14 = self.client.post(f"/api/v1/planning/studies/{study_id}/approve", headers=self._hdr("emine"))
+        self.assertEqual(r_app14.status_code, 200, r_app14.text)
+
+        # 7. Step 15 (Koray Draft Report): BLOCKED (409) until root Step 10 payment_completed == True!
+        lrev = self.client.get(f"/api/v1/samples/{ic_id}/lab-ops", headers=self._hdr("koray")).json()["revision"]
+        r15_unpaid = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/15",
+            headers=self._hdr("koray"),
+            json={"revision": lrev, "phase": "send", "sent_date": facility_today().isoformat()},
+        )
+        self.assertEqual(r15_unpaid.status_code, 409, r15_unpaid.text)
+
+        # Complete Step 10 on root (upload invoice + payment_completed=True)
+        rev = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/10/files/invoice_file",
+            headers=self._hdr("yigit"),
+            data={"revision": str(rev)},
+            files={"file": ("Fatura_16.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        ).json()["revision"]
+        r10_paid = self.client.post(
+            f"/api/v1/samples/{root_id}/sales-ops/step/10",
+            headers=self._hdr("yigit"),
+            json={"revision": rev, "invoice_no": "FTR-16", "payment_completed": True},
+        )
+        self.assertEqual(r10_paid.status_code, 200, r10_paid.text)
+
+        # Now Koray sends Draft Report (15A) -> 200 (NEVER blocked on online raw data!)
+        r15a = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/15",
+            headers=self._hdr("koray"),
+            json={"revision": lrev, "phase": "send", "sent_date": facility_today().isoformat()},
+        )
+        self.assertEqual(r15a.status_code, 200, r15a.text)
+        lrev = r15a.json()["revision"]
+
+        # Step 16 MUST be blocked (409) before 15B customer approval!
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/16",
+                headers=self._hdr("ezgi"),
+                json={"revision": lrev, "phase": "sign", "approver": "CY"},
+            ).status_code,
+            409,
+        )
+
+        # Step 15B without proof upload -> 422!
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/15",
+                headers=self._hdr("koray"),
+                json={"revision": lrev, "phase": "customer_approve", "customer_approver_name": "Dr. Ali"},
+            ).status_code,
+            422,
+        )
+        up15 = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/15/files/draft_customer_approval_doc",
+            headers=self._hdr("koray"),
+            data={"revision": str(lrev)},
+            files={"file": ("Musteri_Onay_Mail.png", io.BytesIO(valid_png), "image/png")},
+        )
+        self.assertEqual(up15.status_code, 200, up15.text)
+        lrev = up15.json()["revision"]
+
+        r15b = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/15",
+            headers=self._hdr("koray"),
+            json={"revision": lrev, "phase": "customer_approve", "customer_approver_name": "Dr. Ali", "customer_approval_ref": "MAIL-16"},
+        )
+        self.assertEqual(r15b.status_code, 200, r15b.text)
+        self.assertTrue(next(x for x in r15b.json()["steps"] if x["key"] == "15")["done"])
+        lrev = r15b.json()["revision"]
+
+        # 8. Step 16: SD + TBY + QA sign (distinct actors) -> READY_FOR_DISPATCH (NOT COMPLETED yet!)
+        for actor, slot in (("ezgi", "CY"), ("umut", "TBY"), ("selin", "KG")):
+            rs = self.client.post(
+                f"/api/v1/samples/{ic_id}/lab-ops/step/16",
+                headers=self._hdr(actor),
+                json={"revision": lrev, "phase": "sign", "approver": slot},
+            )
+            self.assertEqual(rs.status_code, 200, rs.text)
+            lrev = rs.json()["revision"]
+
+        with self.SessionLocal() as db:
+            self.assertNotEqual(db.get(SampleRecord, ic_id).stored_status, "COMPLETED")
+            self.assertNotEqual(db.get(Study, study_id).status, StudyStatus.COMPLETED)
+
+        # Koray clicks 16B Final Rapor Gönderildi -> BOTH SampleRecord AND Study become COMPLETED!
+        r16b = self.client.post(
+            f"/api/v1/samples/{ic_id}/lab-ops/step/16",
+            headers=self._hdr("koray"),
+            json={"revision": lrev, "phase": "dispatch", "sent_date": facility_today().isoformat()},
+        )
+        self.assertEqual(r16b.status_code, 200, r16b.text)
+        self.assertTrue(next(x for x in r16b.json()["steps"] if x["key"] == "16")["done"])
+        with self.SessionLocal() as db:
+            self.assertEqual(db.get(SampleRecord, ic_id).stored_status, "COMPLETED")
+            self.assertEqual(db.get(Study, study_id).status, StudyStatus.COMPLETED)
+
+    def test_07_legacy_bypass_guards_and_pre_rev02_grandfathering(self):
+        from app.services.templates import ensure_default_calibrations
+        from app.seed import seed_default_equipment
+        from app.utils.facility_time import facility_today
+
+        with self.SessionLocal() as db:
+            ensure_default_calibrations(db)
+            seed_default_equipment(db)
+            db.commit()
+
+        # A) Fresh Rev.02 (enforced=True) sample: legacy endpoints CANNOT bypass Rev.02 gates!
+        r_new = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Guard Firma",
+                "billing_company": "Guard Firma",
+                "requested_analysis": "İntrakütanöz Reaktivite — ISO 10993-23",
+                "test_item_name": "Guard Jel",
+            },
+        )
+        self.assertEqual(r_new.status_code, 201, r_new.text)
+        sid = r_new.json()["id"]
+        self.client.put(f"/api/v1/samples/{sid}/study-code", headers=self._hdr("umut"), json={"study_code": "GLP2026-GRD01"})
+        with self.SessionLocal() as db:
+            s_obj = db.get(SampleRecord, sid)
+            s_obj.study_director_name = "Ezgi Çalışma Yöneticisi"
+            db.commit()
+
+        # Legacy /workflow/3 -> 403 for SD, 409 for Emine/SYSADMIN on Rev.02
+        self.assertEqual(
+            self.client.post(f"/api/v1/samples/{sid}/workflow/3", headers=self._hdr("ezgi"), json={"action": "order", "order_date": facility_today().isoformat()}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(f"/api/v1/samples/{sid}/workflow/3", headers=self._hdr("emine"), json={"action": "order", "order_date": facility_today().isoformat()}).status_code,
+            409,
+        )
+        # Legacy /workflow/9 and /workflow/11 -> 409 on Rev.02
+        self.assertEqual(
+            self.client.post(f"/api/v1/samples/{sid}/workflow/9", headers=self._hdr("yigit"), json={"action": "complete"}).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.post(f"/api/v1/samples/{sid}/workflow/11", headers=self._hdr("ezgi"), json={"action": "sign", "approver": "CY"}).status_code,
+            409,
+        )
+        # Legacy PUT /samples/{id} protected fields -> 409 on Rev.02
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=self._hdr("yigit"),
+                json={"draft_report_entry_date": facility_today().isoformat(), "draft_report_entry_type": "actual"},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=self._hdr("yigit"),
+                json={"payment_status": "Ödeme yapıldı."},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=self._hdr("yigit"),
+                json={"animal_consumable_status": "Teslim alındı"},
+            ).status_code,
+            409,
+        )
+        # Legacy POST /samples/{id}/plan BEFORE Step 11 + Step 12 -> 409 on Rev.02!
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{sid}/plan",
+                headers=self._hdr("yigit"),
+                json={"start_date": "2027-06-07"},
+            ).status_code,
+            409,
+        )
+
+        # B) Pre-Rev.02 grandfathered sample (enforced=False): legacy endpoints KEEP working!
+        with self.SessionLocal() as db:
+            legacy = SampleRecord(
+                study_code="GLP2026-LEG07",
+                official_study_code="GLP2026-LEG07",
+                glp_type="GLP",
+                template_code="ISO_10993_23_IC",
+                sponsor_name="Eski Sponsor",
+                test_item_name="Eski Ürün",
+                requested_analysis="İntrakütanöz Reaktivite — ISO 10993-23",
+                study_director_name="Ezgi Çalışma Yöneticisi",
+                stored_status="PLANNED",
+                workflow={},
+            )
+            db.add(legacy)
+            db.commit()
+            leg_id = legacy.id
+
+        r_leg_plan = self.client.post(
+            f"/api/v1/samples/{leg_id}/plan",
+            headers=self._hdr("yigit"),
+            json={"start_date": "2027-06-07"},
+        )
+        self.assertEqual(r_leg_plan.status_code, 200, r_leg_plan.text)
+        r_leg_9 = self.client.post(
+            f"/api/v1/samples/{leg_id}/workflow/9",
+            headers=self._hdr("yigit"),
+            json={"action": "complete"},
+        )
+        self.assertEqual(r_leg_9.status_code, 200, r_leg_9.text)
+        r_leg_11 = self.client.post(
+            f"/api/v1/samples/{leg_id}/workflow/11",
+            headers=self._hdr("ezgi"),
+            json={"action": "sign", "approver": "CY"},
+        )
+        self.assertEqual(r_leg_11.status_code, 200, r_leg_11.text)
+
 
 
 

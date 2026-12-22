@@ -178,6 +178,12 @@ class CytotoxicityMttTests(unittest.TestCase):
         assignment = self.client.put(f"/api/v1/samples/{self.sample_id}/study-code", headers=_auth(self.manager),
                                      json={"study_code": "SYNTH-CYTO-035"})
         self.assertEqual(assignment.status_code, 200, assignment.text)
+        from app.models.sample import SampleRecord as _SR
+        s_cy = self.db.get(_SR, self.sample_id)
+        wf_cy = dict(s_cy.workflow or {})
+        wf_cy["lab_rev02"] = {**dict(wf_cy.get("lab_rev02") or {}), "enforced": True, "trm_acceptance": {"done": True}}
+        s_cy.workflow = wf_cy
+        self.db.commit()
         r_p = self.client.post(f"/api/v1/samples/{self.sample_id}/plan", headers=self.h_admin, json={"start_date": "2026-12-15"})
         self.assertEqual(r_p.status_code, 200, r_p.text)
         self.study_id = r_p.json()["plan"]["study_id"]

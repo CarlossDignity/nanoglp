@@ -695,6 +695,13 @@ def api_schedule_new_study(
         db, linked_sample, existing_study,
         payload.template_code if "template_code" in payload.model_fields_set else None,
     )
+    from app.services import lab_ops_workflow as _lab_ops
+
+    _lab_ops.ensure_lab_ops_prerequisites_for_planning(db, linked_sample)
+    if not payload.title:
+        step12_title = _lab_ops.get_step12_study_title(linked_sample)
+        if step12_title:
+            payload.title = step12_title
     if payload.auto_approve:
         try:
             require_protocol_capability(

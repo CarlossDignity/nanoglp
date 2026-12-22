@@ -57,7 +57,7 @@ def permissions_for(user, sample_permissions):
     ) and has_capability(user, "workflow.step_08_receiving")
     return {
         "sales": bool(sample_permissions["can_edit_sales"]),
-        "preparer": bool(sample_permissions["can_assign_planning"]),
+        "preparer": bool(can_write and (prep_allowed or has_role(user, "SYSADMIN", "ADMIN"))),
         "receiving": bool(sample_permissions["can_edit_trm"]),
         "preparer_sign": bool(can_write and prep_allowed),
         "receiving_sign": bool(can_write and recv_allowed),

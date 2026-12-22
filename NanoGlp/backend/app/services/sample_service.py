@@ -109,7 +109,11 @@ def sample_permissions(user: User) -> Dict[str, Any]:
     steps = [
         step["no"] for step in WORKFLOW_STEPS
         if can_write and step["kind"] in ("manual", "auto_or_manual")
-        and (is_super or roles.intersection(step["roles"]))
+        and (
+            has_capability(user, "lab.animal_order_manage")
+            if step["no"] == 3
+            else (is_super or roles.intersection(step["roles"]))
+        )
     ]
     approvals = [
         key for key, approval in APPROVAL_ROLES.items()

@@ -238,6 +238,11 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(assigned.status_code, 200, assigned.text)
         self.assertEqual(assigned.json()["request_code"], request_code)
         self.assertEqual(assigned.json()["official_study_code"], "TRACKED-INTAKE")
+        s_in = self.db.get(SampleRecord, sample_id)
+        wf_in = dict(s_in.workflow or {})
+        wf_in["lab_rev02"] = {**dict(wf_in.get("lab_rev02") or {}), "enforced": True, "trm_acceptance": {"done": True}, "ethics": {"done": True}}
+        s_in.workflow = wf_in
+        self.db.commit()
         self.user = self.planner
         draft = self.client.post("/api/v1/planning/schedule-study", json=plan_data)
         self.assertEqual(draft.status_code, 200, draft.text)

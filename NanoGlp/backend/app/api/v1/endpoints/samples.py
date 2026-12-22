@@ -42,6 +42,7 @@ from app.services import sample_access
 from app.services import permission_redaction as redaction, sample_requested_tests as requested_tests
 from app.services import sample_shipment as shipment
 from app.services import sales_ops_workflow as sales_ops
+from app.services import lab_ops_workflow as lab_ops
 from app.services import quote_service
 from app.services.audit_trail import record_audit_event, _json_safe as _audit_json_safe
 from app.services.document_parser import SUPPORTED_EXTENSIONS
@@ -1669,6 +1670,77 @@ def cancel_sample_sales_ops(
     return sales_ops.early_cancel(db, sample, current_user, perms, payload)
 
 
+# ==================== EDİRNE LABORATUVAR İŞ AKIŞI (REV.02 — ADIM 11–16) ====================
+
+
+@router.get("/{sample_id}/lab-ops", summary="Edirne Laboratuvar İş Akışı Durumu (Rev.02 — Adım 11–16)")
+def get_sample_lab_ops(
+    sample_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _get_or_404(db, sample_id)
+    perms = sample_access.permissions_for_sample(db, sample, sample_access.tracking_permissions(current_user))
+    return lab_ops.get_lab_ops_state(db, sample, current_user, perms)
+
+
+@router.post("/{sample_id}/lab-ops/step/{step_key}", summary="Rev.02 Laboratuvar Adımını Kaydet / Onayla / Gönder")
+def post_sample_lab_ops_step(
+    sample_id: int,
+    step_key: str,
+    payload: lab_ops.LabStepActionPayload,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _get_or_404(db, sample_id)
+    perms = sample_access.permissions_for_sample(db, sample, sample_access.tracking_permissions(current_user))
+    return lab_ops.execute_lab_step(db, sample_id, current_user, perms, step_key, payload)
+
+
+@router.post("/{sample_id}/lab-ops/step/{step_key}/files/{kind}", summary="Rev.02 Laboratuvar Adım Belgesi Yükle")
+def post_sample_lab_ops_file(
+    sample_id: int,
+    step_key: str,
+    kind: str,
+    revision: int = Form(ge=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _get_or_404(db, sample_id)
+    perms = sample_access.permissions_for_sample(db, sample, sample_access.tracking_permissions(current_user))
+    content = file.file.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    return lab_ops.upload_lab_file(
+        db, sample_id, current_user, perms, step_key, kind, revision, file.filename or "", content
+    )
+
+
+@router.get("/{sample_id}/lab-ops/files/{kind}", summary="Rev.02 Laboratuvar Belgesini Önizle / İndir")
+def get_sample_lab_ops_file(
+    sample_id: int,
+    kind: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _get_or_404(db, sample_id)
+    path, filename, media = lab_ops.get_lab_file(db, sample, current_user, kind)
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="EXPORT_DOCUMENT_DOWNLOAD",
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="EXPORT",
+        module="LAB_OPS",
+        new_values={"filename": filename, "kind": kind, "source": "lab_ops_file"},
+        reason=f"{current_user.full_name}: '{sample.display_study_code}' laboratuvar belgesi görüntülendi/indirildi ({filename}).",
+    )
+    db.commit()
+    return FileResponse(path, filename=filename, media_type=media, headers={"Cache-Control": "private, no-store"})
+
+
 class RequestedTestsConfirmationIn(BaseModel):
     confirmation_token: str = Field(min_length=64, max_length=64)
 
@@ -1781,6 +1853,37 @@ def update_sample(
     final_payment_hold_note = data.pop("final_payment_hold_note", None)
     if not vis_flags["financials"] and (final_payment_hold is not None or final_payment_hold_note is not None):
         raise HTTPException(status_code=403, detail="Ödeme / fatura bilgileri görünürlüğünüz kapalı olduğu için ödeme bekleme durumu değiştirilemez.")
+    # Rev.02 bypass guards on PUT /samples/{id}: protected fields must use Sales Ops / Lab Ops gates!
+    root_ship_for_put = db.get(SampleShipment, sample.parent_sample_id or sample.id)
+    if sales_ops.is_rev02_enforced(sample, root_ship_for_put):
+        if has_draft_entry and str(draft_entry_type or "").strip().lower() == "actual":
+            raise HTTPException(
+                status_code=409,
+                detail="Rev.02 kayıtlarında gerçekleşen taslak rapor gönderimi ödeme kontrolü ile Laboratuvar İş Akışı Adım 15 üzerinden kaydedilir.",
+            )
+        if "payment_status" in data and data.get("payment_status") != sample.payment_status:
+            raise HTTPException(
+                status_code=409,
+                detail="Rev.02 kayıtlarında ödeme durumu Satış & Sevkiyat Adım 04 ve Adım 10 üzerinden güncellenir.",
+            )
+        if any(k in data for k in ("animal_consumable_status", "animal_procurement_date")):
+            if not vis_flags["animal_order"]:
+                raise HTTPException(status_code=403, detail="Hayvan siparişi alanlarını yalnızca GLP Laboratuvar Müdürü (Emine) ve SYSADMIN düzenleyebilir.")
+            raise HTTPException(
+                status_code=409,
+                detail="Rev.02 kayıtlarında hayvan siparişi ve teslimatı Laboratuvar İş Akışı Adım 13 üzerinden yönetilir.",
+            )
+        if "sample_status" in data and "kabul" in str(data.get("sample_status") or "").lower():
+            trm_done_flag = bool(((sample.workflow or {}).get("lab_rev02") or {}).get("trm_acceptance", {}).get("done"))
+            if not trm_done_flag and str(data.get("sample_status") or "").strip().lower() != str(sample.sample_status or "").strip().lower():
+                raise HTTPException(
+                    status_code=409,
+                    detail="Rev.02 kayıtlarında teknik kabul Laboratuvar İş Akışı Adım 11 (TRM Teknik Kabul) üzerinden tamamlanır.",
+                )
+    if not vis_flags["animal_order"]:
+        for k in list(data.keys()):
+            if k in redaction.ANIMAL_KEYS:
+                data.pop(k, None)
     if sample.parent_sample_id and (set(data) & (set(ss.REQUEST_SHARED_FIELDS) | {"requested_analysis", "template_code"})):
         raise HTTPException(409, "Ortak numune bilgilerini ana kayıttan düzenleyin. Onaylanan test değiştirilemez.")
     if sample.confirmed_test and "template_code" in data:
@@ -2392,6 +2495,7 @@ def plan_one(
     from app.api.v1.planning import _validate_sample_template_for_planning
 
     code = _validate_sample_template_for_planning(db, sample, existing_study, None)
+    lab_ops.ensure_lab_ops_prerequisites_for_planning(db, sample)
     if existing_study is None:
         assign_sample_template(sample, code)
     try:
@@ -2487,6 +2591,31 @@ def workflow_action(
             )
         except ProtocolReadinessError as pre:
             raise pre.to_http_exception() from pre
+
+    # Rev.02 bypass guards on legacy workflow steps 3, 9, 11 (Emine-only animal RBAC enforced universally on step 3!)
+    root_ship_wf = db.get(SampleShipment, sample.parent_sample_id or sample.id)
+    rev02_enforced_wf = sales_ops.is_rev02_enforced(sample, root_ship_wf)
+    if step_no == 3:
+        if not has_capability(current_user, "lab.animal_order_manage"):
+            raise HTTPException(
+                status_code=403,
+                detail="Hayvan siparişi ve teslimatı yalnızca GLP Laboratuvar Müdürü (Emine) ve SYSADMIN yetkisindedir.",
+            )
+        if rev02_enforced_wf:
+            raise HTTPException(
+                status_code=409,
+                detail="Rev.02 kayıtlarında hayvan siparişi ve teslim belgeleri (3+1) Laboratuvar İş Akışı Adım 13 üzerinden yönetilir.",
+            )
+    if step_no == 9 and rev02_enforced_wf:
+        raise HTTPException(
+            status_code=409,
+            detail="Rev.02 kayıtlarında taslak rapor gönderimi ödeme kontrolü ile Laboratuvar İş Akışı Adım 15 üzerinden yürütülür.",
+        )
+    if step_no == 11 and rev02_enforced_wf:
+        raise HTTPException(
+            status_code=409,
+            detail="Rev.02 kayıtlarında final rapor onayları (SD+TBY+QA) ve gönderimi Laboratuvar İş Akışı Adım 16 üzerinden yürütülür.",
+        )
 
     wf = copy.deepcopy(sample.workflow or {})
     state = wf.get(str(step_no), {})

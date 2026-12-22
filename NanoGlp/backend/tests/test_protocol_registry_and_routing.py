@@ -101,6 +101,11 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
             headers=_auth(self.manager), json={"study_code": official_code},
         )
         self.assertEqual(assigned.status_code, 200, assigned.text)
+        s_row = self.db.get(SampleRecord, response.json()["id"])
+        wf_r = dict(s_row.workflow or {})
+        wf_r["lab_rev02"] = {**dict(wf_r.get("lab_rev02") or {}), "enforced": True, "trm_acceptance": {"done": True}, "ethics": {"done": True}}
+        s_row.workflow = wf_r
+        self.db.commit()
         return response
 
     def test_01_registry_resolves_versions_aliases_legacy_null_and_unknown(self):

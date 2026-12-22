@@ -6,7 +6,7 @@ from app.database import Base
 WORKFLOW_STEPS = [
     {"no": 1, "title": "Sponsor sözleşmesinin imzalanması", "owner": "Satış", "kind": "manual", "roles": ["SALES"]},
     {"no": 2, "title": "Etik kurul başvurusu", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
-    {"no": 3, "title": "Hayvan siparişi ve kabulü", "owner": "Çalışma yöneticisi", "kind": "manual", "roles": ["STUDY_DIRECTOR"]},
+    {"no": 3, "title": "Hayvan siparişi ve kabulü", "owner": "GLP Laboratuvar Müdürü", "kind": "manual", "roles": ["GLP_LAB_MANAGER"]},
     {"no": 4, "title": "Test maddesinin kabulü ve arşiv", "owner": "TRM kabul", "kind": "auto_or_manual", "roles": ["TRM_KABUL", "TRM_ACCEPTANCE"]},
     {"no": 5, "title": "Taslak çalışma planı", "owner": "Plan Hazırlayan", "kind": "auto", "roles": ["PLAN_PREPARER"]},
     {"no": 6, "title": "Resmî Study Plan Belge İmzaları (SD · QA)", "owner": "ÇY · KG", "kind": "approval", "roles": []},

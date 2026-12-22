@@ -39,6 +39,8 @@ def tracking_permissions(user):
         ),
         can_edit_tby=can_write_samples and (has_capability(user, "workflow.step_03") or has_capability(user, "workflow.step_08_tby")),
         can_edit_lab_manager=can_write_samples and has_capability(user, "workflow.step_05"),
+        can_manage_animal_order=has_capability(user, "lab.animal_order_manage"),
+        can_lab_manager_approve=has_capability(user, "planning.lab_manager_approve"),
         can_withdraw_test=bool(
             has_capability(user, "sample.manage_tests") or permissions["can_delete"]
         ),
@@ -139,6 +141,18 @@ def serialize_for_user(db, sample, permissions, **kwargs):
         result["sales_ops_summary"] = sales_ops.list_summary_flags(
             sample, shipment_row, today=kwargs.get("today"),
         )
+    if kwargs.get("detailed", True):
+        root_ship = (
+            shipment_row
+            if (not sample.parent_sample_id and shipment_row is not _UNSET)
+            else db.get(SampleShipment, sample.parent_sample_id or sample.id)
+        )
+        s05_root = (
+            ((root_ship.data.get("rev01") or {}).get("steps") or {}).get("05") or {}
+            if (root_ship is not None and isinstance(root_ship.data, dict))
+            else {}
+        )
+        result["tentative_period_summary"] = sales_ops._build_tentative_period_summary(s05_root)
     study_id = (result.get("study") or {}).get("id")
     study = db.get(samples.Study, study_id) if study_id is not None else None
     rows, resolution = resolve_sample_document_state(db, sample, study=study, dossier_docs=dossier_docs)
@@ -203,6 +217,8 @@ def serialize_for_user(db, sample, permissions, **kwargs):
             "can_edit_notes": bool(permissions.get("can_edit_notes")),
             "can_cancel": bool(permissions.get("can_cancel")),
             "can_export_excel": bool(permissions.get("can_export_excel")),
+            "can_manage_animal_order": bool(permissions.get("can_manage_animal_order")),
+            "can_lab_manager_approve": bool(permissions.get("can_lab_manager_approve")),
             "can_withdraw_test": withdraw_ok,
             "withdraw_test_blocked_reason": withdraw_reason,
             "can_add_quote_sample": bool(permissions.get("can_add_quote_sample")) and not sample.parent_sample_id,
