@@ -148,7 +148,8 @@ const USERNAME_REGEX = /^[a-zA-Z0-9_.-]+$/;
 const ROLE_CODE_REGEX = /^[A-Z0-9_]{2,40}$/;
 
 export default function UserManagement({ onChanged }) {
-  const { user: currentUser, isSysAdmin, refreshUser } = useAuth();
+  const { user: currentUser, isSysAdmin, isStrictSysAdmin, refreshUser } = useAuth();
+  const canManageManagerField = typeof isStrictSysAdmin === 'boolean' ? isStrictSysAdmin : false;
   const [activeTab, setActiveTab] = useState('users');
   const [treeInitialized, setTreeInitialized] = useState(false);
   const [users, setUsers] = useState([]);
@@ -295,7 +296,7 @@ export default function UserManagement({ onChanged }) {
         email: form.email.trim() || null,
         phone: form.phone.trim() || null,
         roles: form.roles,
-        ...(isSysAdmin ? { manager_id: form.manager_id === '' ? null : Number(form.manager_id) } : {}),
+        ...(canManageManagerField ? { manager_id: form.manager_id === '' ? null : Number(form.manager_id) } : {}),
         max_daily_hours: Number(form.max_daily_hours) || 9,
         is_active: Boolean(form.is_active),
         custom_screen_permissions: cleanCustomPerms,
@@ -1150,7 +1151,7 @@ export default function UserManagement({ onChanged }) {
                     className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
-                {isSysAdmin && (
+                {canManageManagerField && (
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
                       Bağlı Olduğu Yönetici (Üst Amiri)

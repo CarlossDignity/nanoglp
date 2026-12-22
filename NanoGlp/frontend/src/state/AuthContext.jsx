@@ -122,7 +122,7 @@ export function getDefaultRouteForRole(roleCode, allowedMenus = []) {
   if (['SYSADMIN', 'ADMIN', 'EXECUTIVE', 'TFM'].includes(r) && (!Array.isArray(allowedMenus) || allowedMenus.includes('dashboard'))) {
     return '/';
   }
-  if (['TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(r)) {
+  if (['TECHNICIAN', 'EXTRACTION_TECHNICIAN', 'TECH', 'VET', 'ANALYST'].includes(r)) {
     return '/my-tasks';
   }
   if (['STUDY_DIRECTOR', 'PLANNING_COORDINATOR', 'GLP_LAB_MANAGER', 'SALES_MANAGER', 'SALES', 'SALES_SUPPORT', 'GLPTOTLP', 'TRM_KABUL', 'TRM_ACCEPTANCE', 'QA'].includes(r)) {
@@ -297,7 +297,7 @@ export function AuthProvider({ children }) {
       : {};
     const hasCapability = (capKey) => hasUserCapability(user, capKey);
     const canViewAuditLogs = hasCapability('visibility.audit_logs');
-    const isTechnician = (roles.length === 1 && hasRole('TECHNICIAN', 'TECH', 'VET', 'ANALYST'))
+    const isTechnician = (roles.length === 1 && hasRole('TECHNICIAN', 'EXTRACTION_TECHNICIAN', 'TECH', 'VET', 'ANALYST'))
       || (allowedMenus.length === 1 && allowedMenus[0] === 'my_tasks');
     const defaultHomeRoute = getDefaultRouteForRole(role, allowedMenus);
     const hasManagementMenu = screenPermissions.samples === 'WRITE' || allowedMenus.some((m) =>

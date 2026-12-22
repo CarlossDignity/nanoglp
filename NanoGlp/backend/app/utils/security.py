@@ -139,7 +139,7 @@ def enrich_user_with_permissions(user: User, db: Session) -> User:
             labels.append(code)
             default_menus = (
                 ["my_tasks"]
-                if code in ("TECHNICIAN", "ANALYST")
+                if code in ("TECHNICIAN", "EXTRACTION_TECHNICIAN", "ANALYST")
                 else ["dashboard", "samples", "planning", "personnel", "studies", "conflicts"]
             )
             role_permissions = build_screen_permissions(None, default_menus, code in ("QA", "EXECUTIVE"))
@@ -233,7 +233,7 @@ def attach_manager_hierarchy(
             primary_sysadmin is not None
             and primary_sysadmin.id != target.id
             and not has_role(target, "SYSADMIN")
-            and not any(step["is_sysadmin"] for step in chain)
+            and not any(step["is_sysadmin"] and step.get("is_active", True) for step in chain)
         ):
             sa_codes = user_role_codes(primary_sysadmin)
             sa_labels = [role_map[c].role_label if c in role_map else c for c in sa_codes]

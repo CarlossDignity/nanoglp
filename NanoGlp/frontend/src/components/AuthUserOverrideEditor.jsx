@@ -52,7 +52,7 @@ export default function AuthUserOverrideEditor({
     setCustomCaps({ ...(user.custom_capability_permissions || {}) });
     setFilterMode('all');
     setQuery('');
-  }, [user?.id, user?.updated_at]);
+  }, [user?.id, user?.updated_at, user?.manager_id]);
 
   const flatNodes = useMemo(() => flattenTreeNodes(tree), [tree]);
   const nodeByCode = useMemo(() => {
@@ -357,6 +357,7 @@ export default function AuthUserOverrideEditor({
                     }`}
                   >
                     {step.full_name}
+                    {step.is_active === false ? ' (Pasif)' : ''}
                     {step.is_auto_fallback ? ' (Otomatik Son Basamak)' : ''}
                   </span>
                 </React.Fragment>

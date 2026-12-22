@@ -709,7 +709,12 @@ def authorize_study_access(
     is_assigned_sd = "STUDY_DIRECTOR" in roles and study.study_director_id == user.id
     if not is_assigned_sd:
         operator_roles.discard("STUDY_DIRECTOR")
-    assigned_operator_only = (not is_mgmt) and (not is_assigned_sd) and (not explicit_entry_allow) and (operator_roles <= {"TECHNICIAN", "ANALYST", "TECH", "VET"})
+    assigned_operator_only = (
+        (not is_mgmt)
+        and (not is_assigned_sd)
+        and (not explicit_entry_allow)
+        and (operator_roles <= {"TECHNICIAN", "EXTRACTION_TECHNICIAN", "ANALYST", "TECH", "VET"})
+    )
     is_assigned_qa = (
         "QA" in roles
         and (study.qa_officer_id is None or int(study.qa_officer_id) == int(user.id))

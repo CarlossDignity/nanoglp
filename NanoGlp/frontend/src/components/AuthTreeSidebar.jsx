@@ -112,7 +112,7 @@ export default function AuthTreeSidebar({
                     {member.full_name}
                     {member.manager_name && (
                       <span className={`ml-1 text-[10px] font-normal ${memberSelected ? 'text-slate-300' : 'text-slate-400'}`}>
-                        ↳ {member.manager_name.split(' ')[0]}
+                        ↳ {member.manager_name}
                       </span>
                     )}
                   </span>

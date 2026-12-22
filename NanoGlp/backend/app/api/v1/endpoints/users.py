@@ -733,7 +733,14 @@ def delete_user(
     deleted_username = user.username
     deleted_fullname = user.full_name
     deleted_email = user.email
-    db.query(User).filter(User.manager_id == user.id).update({"manager_id": None}, synchronize_session=False)
+    from datetime import datetime as _dt
+    sub_rows = db.query(User).filter(User.manager_id == user.id).all()
+    cleared_subordinate_ids = [s.id for s in sub_rows]
+    if cleared_subordinate_ids:
+        now_utc = _dt.utcnow()
+        for sub in sub_rows:
+            sub.manager_id = None
+            sub.updated_at = now_utc
     for arow in db.query(AuditLog).filter(AuditLog.user_id == user_id).all():
         if not arow.actor_username:
             arow.actor_username = deleted_username
@@ -751,7 +758,11 @@ def delete_user(
             entity_name="User",
             entity_id=user_id,
             action="DELETE_USER",
-            old_values={"username": deleted_username, "full_name": deleted_fullname},
+            old_values={
+                "username": deleted_username,
+                "full_name": deleted_fullname,
+                **({"cleared_subordinate_ids": cleared_subordinate_ids} if cleared_subordinate_ids else {}),
+            },
             reason=f"{current_user.username} tarafından '{deleted_username}' kullanıcısı silindi.",
         )
     )

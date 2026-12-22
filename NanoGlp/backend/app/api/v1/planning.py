@@ -1574,7 +1574,7 @@ def api_get_steps(
             StudyStep.planned_end >= start,
             StudyStep.planned_start <= end,
         )
-    if set(user_role_codes(current_user)) <= {"TECHNICIAN", "ANALYST", "TECH", "VET"}:
+    if set(user_role_codes(current_user)) <= {"TECHNICIAN", "EXTRACTION_TECHNICIAN", "ANALYST", "TECH", "VET"}:
         q = q.join(StudyStep.assignees).filter(User.id == current_user.id)
     if biological_only:
         q = q.filter(StudyStep.is_biological_fixed_time == True)  # noqa: E712
@@ -1690,9 +1690,14 @@ def api_update_step_status(
 
     if has_role(current_user, UserRole.STUDY_DIRECTOR) and not has_role(current_user, "SYSADMIN", "ADMIN") and step.study and step.study.study_director_id != current_user.id and current_user.id not in step.assignee_ids:
         raise HTTPException(403, "Başka çalışmanın görevini güncelleyemezsiniz.")
-    if set(user_role_codes(current_user)) <= {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE", "SALES", "SALES_SUPPORT", "GLPTOTLP", "GLP_LAB_MANAGER", "TRM_KABUL", "TRM_ACCEPTANCE"}:
+    role_set = set(user_role_codes(current_user))
+    non_step_roles = {"PLAN_PREPARER", "PLANNING_COORDINATOR", "EXECUTIVE", "SALES", "SALES_MANAGER", "SALES_SUPPORT", "GLPTOTLP", "GLP_LAB_MANAGER", "TRM_KABUL", "TRM_ACCEPTANCE"}
+    if role_set <= non_step_roles:
         raise HTTPException(403, "Bu rol görev durumunu güncelleyemez.")
-    if set(user_role_codes(current_user)) <= {"TECHNICIAN", "ANALYST", "TECH", "VET", "QA", "EXECUTIVE"} and current_user.id not in step.assignee_ids:
+    # Strip non-operator operational roles (e.g. TRM_KABUL on dual-role Koray) when enforcing
+    # bench-operator assignee isolation so dual-role EXTRACTION_TECHNICIAN cannot mutate others' steps.
+    eff_operator_roles = role_set - (non_step_roles - {"EXECUTIVE"})
+    if eff_operator_roles <= {"TECHNICIAN", "EXTRACTION_TECHNICIAN", "ANALYST", "TECH", "VET", "QA", "EXECUTIVE"} and current_user.id not in step.assignee_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Yalnızca kendinize atanmış görevlerin durumunu güncelleyebilirsiniz.",

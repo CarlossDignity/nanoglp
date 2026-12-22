@@ -185,7 +185,7 @@ export function buildLocalEscalationChain(user, selectedManagerId, users = [], r
   }
 
   const userIsSysAdmin = getRoles(user).includes('SYSADMIN');
-  const alreadyHasSysAdmin = chain.some((s) => s.is_sysadmin);
+  const alreadyHasSysAdmin = chain.some((s) => s.is_sysadmin && s.is_active !== false);
   if (!userIsSysAdmin && !alreadyHasSysAdmin) {
     const activeSysAdmins = list.filter((u) => u.is_active !== false && getRoles(u).includes('SYSADMIN'));
     const primarySa =

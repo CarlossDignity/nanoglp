@@ -1137,6 +1137,81 @@ class TreeAuthorizationEngineAndApiTests(unittest.TestCase):
         self.assertEqual(pers_res.status_code, 200, pers_res.text)
         self.assertIn("Koray Ekstraksiyon", [p["full_name"] for p in pers_res.json()])
 
+        # 6. C1/C2/C3 regression checks: step-level isolation for Koray (TRM_KABUL + EXTRACTION_TECHNICIAN)
+        #    and standalone EXTRACTION_TECHNICIAN across /planning/steps, PATCH status, and raw data MANUAL_ENTRY
+        from datetime import date as _date
+        from app.models.study import Study, StudyStatus
+        from app.models.study_step import StudyStep
+        from app.services.scheduling_engine import schedule_new_study
+        from app.services.raw_data_verification import VerificationServiceError, authorize_study_access
+
+        with self.Session() as db:
+            k_user = db.query(User).filter_by(username="koray.ext10").first()
+            standalone_ext = User(
+                username="ext_only.ext10",
+                full_name="Sadece Ekstraksiyon",
+                role="EXTRACTION_TECHNICIAN",
+                hashed_password=get_password_hash("Test1234!"),
+                is_active=True,
+            )
+            db.add(standalone_ext)
+            study = Study(
+                study_code="GLP2026-EXTISO",
+                title="İzolasyon Test Çalışması",
+                test_item_name="İzolasyon Numunesi",
+                template_code="ISO_10993_23_IC",
+                study_director_id=sd_id,
+                status=StudyStatus.DRAFT,
+                acclimatization_start_date=_date(2027, 3, 1),
+                target_start_date=_date(2027, 3, 1),
+            )
+            db.add(study)
+            db.commit()
+            db.refresh(study)
+            db.refresh(standalone_ext)
+            schedule_new_study(db, study.id, _date(2027, 3, 1))
+            study.status = StudyStatus.APPROVED
+            db.commit()
+            steps = db.query(StudyStep).filter(StudyStep.study_id == study.id).order_by(StudyStep.step_order).all()
+            ext_step = next(s for s in steps if s.step_type == "Ekstraksiyon")
+            obs_step = next(s for s in steps if s.step_type == "Gözlem")
+            ext_step_id = ext_step.id
+            obs_step_id = obs_step.id
+            assigned_ext_user = ext_step.assignees[0]
+
+            # C1: Extraction technician cannot enter MANUAL_ENTRY on non-assigned Gözlem step
+            with self.assertRaises(VerificationServiceError):
+                authorize_study_access(db, study, assigned_ext_user, action="MANUAL_ENTRY", step_id=obs_step_id)
+            # ...but CAN enter MANUAL_ENTRY on their assigned Ekstraksiyon step
+            authorize_study_access(db, study, assigned_ext_user, action="MANUAL_ENTRY", step_id=ext_step_id)
+            ext_assignee_id = assigned_ext_user.id
+            k_id = k_user.id
+            sa_ext_id = standalone_ext.id
+
+        # C2: Dual-role Koray (and standalone ext) get 403 updating status of non-assigned Gözlem step
+        with self.Session() as db:
+            actor_u = db.get(User, ext_assignee_id)
+            other_u = db.get(User, sa_ext_id if ext_assignee_id == k_id else k_id)
+            h_actor = _auth_header(actor_u)
+            h_other = _auth_header(other_u)
+
+        self.assertEqual(
+            self.client.patch(f"/api/v1/planning/steps/{obs_step_id}/status", headers=h_actor, json={"status": "IN_PROGRESS"}).status_code,
+            403,
+        )
+        # ...and CAN update status on their own assigned Ekstraksiyon step
+        ok_status = self.client.patch(f"/api/v1/planning/steps/{ext_step_id}/status", headers=h_actor, json={"status": "IN_PROGRESS"})
+        self.assertEqual(ok_status.status_code, 200, ok_status.text)
+
+        # C3: Standalone EXTRACTION_TECHNICIAN only receives their own assigned steps from GET /planning/steps
+        with self.Session() as db:
+            st_ext_u = db.get(User, sa_ext_id)
+            h_st_ext = _auth_header(st_ext_u)
+        steps_res = self.client.get("/api/v1/planning/steps", params={"include_all": "true"}, headers=h_st_ext)
+        self.assertEqual(steps_res.status_code, 200, steps_res.text)
+        for st_row in steps_res.json():
+            self.assertIn(sa_ext_id, st_row.get("assignee_ids", []))
+
 
 if __name__ == "__main__":
     unittest.main()

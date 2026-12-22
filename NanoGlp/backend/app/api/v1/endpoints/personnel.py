@@ -51,7 +51,7 @@ def create_personnel(
     if role_code in EXCLUDED_PERSONNEL_ROLES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Personel İş Yükü ekranından yalnızca laboratuvar ve çalışma personeli (STUDY_DIRECTOR, TECHNICIAN, ANALYST, VET, QA, TFM, PLANNING_COORDINATOR) eklenebilir.",
+            detail="Personel İş Yükü ekranından yalnızca laboratuvar ve çalışma personeli (STUDY_DIRECTOR, TECHNICIAN, EXTRACTION_TECHNICIAN, ANALYST, VET, QA, TFM, PLANNING_COORDINATOR) eklenebilir.",
         )
     if user_in.username:
         try:
