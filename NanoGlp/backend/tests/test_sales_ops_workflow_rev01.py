@@ -374,15 +374,30 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(len(photo_ok.json()["files"]["sample_photos"]), 1)
         rev = photo_ok.json()["revision"]
 
-        # Step 05: GLP_LAB_MANAGER auto-calculates end date from ISO_10993_11_ACUTE (8 days after start)
+        # Step 05 (Rev.02): GLP_LAB_MANAGER assigns SD -> SD submits monthly period -> GLP_LAB_MANAGER approves!
+        s05_a = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=_auth(self.lab_mgr),
+            json={"revision": rev, "step05_action": "assign_sd", "target_sample_id": sid, "assigned_sd_id": self.sd.id},
+        )
+        self.assertEqual(s05_a.status_code, 200, s05_a.text)
+        rev = s05_a.json()["revision"]
+        s05_b = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=_auth(self.sd),
+            json={"revision": rev, "step05_action": "submit_months", "target_sample_id": sid, "tentative_start_month": "2027-01", "tentative_end_month": "2027-02"},
+        )
+        self.assertEqual(s05_b.status_code, 200, s05_b.text)
+        rev = s05_b.json()["revision"]
         s05 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/05",
             headers=_auth(self.lab_mgr),
-            json={"revision": rev, "analysis_start_date": "2027-01-05", "auto_calculate_end": True},
+            json={"revision": rev, "step05_action": "approve", "target_sample_id": sid},
         )
         self.assertEqual(s05.status_code, 200, s05.text)
         d05 = next(s["data"] for s in s05.json()["steps"] if s["key"] == "05")
-        self.assertEqual(d05["analysis_end_date"], "2027-01-13")
+        self.assertEqual(d05["tentative_start_month"], "2027-01")
+        self.assertEqual(d05["tentative_end_month"], "2027-02")
         rev = s05.json()["revision"]
 
         # Step 06: Generate real FM.060 Sponsor Agreement DOCX!
@@ -421,8 +436,8 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
             "Bornova VD / 1234567890",
             "LOT-2026-PRO",
             "24 adet (yedek dahil)",
-            "05.01.2027",
-            "13.01.2027",
+            "01.2027",
+            "02.2027",
             "T26-DEMO-77",
             "10.12.2026",
             "Both English and Turkish",
@@ -472,23 +487,16 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         )
         self.assertEqual(self_dual.status_code, 409, self_dual.text)
 
-        # Cargo photo (Step 09) and Invoice (Step 10) still locked with only 1 of 2 approvals!
+        # Cargo photo (Step 09) still locked with only 1 of 2 approvals!
         premature09 = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo",
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo_inside",
             headers=_auth(self.support),
             data={"revision": str(rev)},
             files={"file": ("Kargo_Yarim.png", io.BytesIO(VALID_PNG), "image/png")},
         )
         self.assertEqual(premature09.status_code, 409, premature09.text)
-        premature10 = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
-            headers=_auth(self.support),
-            data={"revision": str(rev)},
-            files={"file": ("Fatura.pdf", io.BytesIO(_make_pdf("Invoice")), "application/pdf")},
-        )
-        self.assertEqual(premature10.status_code, 409, premature10.text)
 
-        # Distinct TBY user signs `tby` -> Step 08 completes -> unlocks Step 09 (Cargo Photo + Edirne Receipt)!
+        # Distinct TBY user signs `tby` -> Step 08 completes -> unlocks Step 09 (Dual Cargo Photos + Edirne Receipt)!
         s08_2 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/08",
             headers=_auth(self.tby),
@@ -497,26 +505,34 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         self.assertEqual(s08_2.status_code, 200, s08_2.text)
         rev = s08_2.json()["revision"]
 
-        # Step 09: Upload cargo photo AFTER Dual Shipment Approval -> 200!
-        up09 = self.client.post(
-            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo",
+        # Step 09: Upload BOTH inside & outside cargo photos AFTER Dual Shipment Approval -> 200!
+        up09_in = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo_inside",
             headers=_auth(self.support),
             data={"revision": str(rev)},
-            files={"file": ("Kargo.png", io.BytesIO(VALID_PNG), "image/png")},
+            files={"file": ("Kargo_Ic.png", io.BytesIO(VALID_PNG), "image/png")},
         )
-        self.assertEqual(up09.status_code, 200, up09.text)
-        rev = up09.json()["revision"]
+        self.assertEqual(up09_in.status_code, 200, up09_in.text)
+        rev = up09_in.json()["revision"]
+        up09_out = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo_outside",
+            headers=_auth(self.support),
+            data={"revision": str(rev)},
+            files={"file": ("Kargo_Dis.png", io.BytesIO(VALID_PNG), "image/png")},
+        )
+        self.assertEqual(up09_out.status_code, 200, up09_out.text)
+        rev = up09_out.json()["revision"]
 
-        # Optional Edirne receipt by TRM in Step 09
+        # Edirne receipt by TRM in Step 09 (auto-dated to facility_today on Rev.02)
         ed = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/09",
             headers=_auth(self.trm),
-            json={"revision": rev, "approval_slot": "edirne_receipt", "edirne_receipt_date": facility_today().isoformat()},
+            json={"revision": rev, "approval_slot": "edirne_receipt"},
         )
         self.assertEqual(ed.status_code, 200, ed.text)
         rev = ed.json()["revision"]
 
-        # Step 10: Free early upload of invoice + final payment status update -> COMPLETED (10/10)!
+        # Step 10: Upload invoice + explicit payment_completed=True -> COMPLETED (10/10)!
         up10 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
             headers=_auth(self.support),
@@ -529,7 +545,7 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         done10 = self.client.post(
             f"/api/v1/samples/{sid}/sales-ops/step/10",
             headers=_auth(self.support),
-            json={"revision": rev, "payment_status": "Ödeme yapıldı.", "invoice_no": "FTR-2026-77", "final_payment_amount": "5640 EUR"},
+            json={"revision": rev, "payment_status": "Ödeme yapıldı.", "invoice_no": "FTR-2026-77", "final_payment_amount": "5640 EUR", "payment_completed": True},
         )
         self.assertEqual(done10.status_code, 200, done10.text)
         self.assertEqual(done10.json()["overall_status"], "COMPLETED")
@@ -744,7 +760,9 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/02", headers=_auth(self.sales), json={"revision": cur["revision"], "complete": True}).json()["revision"]
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/03", headers=_auth(self.tby), json={"revision": rev, "decision": "APPROVE", "area_calculation": "50 cm2", "required_quantity": "10 adet"}).json()["revision"]
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/04", headers=_auth(self.support), json={"revision": rev, "payment_status": "Ön ödeme alındı", "payment_amount": "1000", "arrived_istanbul": True}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/05", headers=_auth(self.lab_mgr), json={"revision": rev, "analysis_start_date": "2026-12-20", "analysis_end_date": "2027-01-05"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/05", headers=_auth(self.lab_mgr), json={"revision": rev, "step05_action": "assign_sd", "target_sample_id": inc_id, "assigned_sd_id": self.sd.id}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/05", headers=_auth(self.sd), json={"revision": rev, "step05_action": "submit_months", "target_sample_id": inc_id, "tentative_start_month": "2026-12", "tentative_end_month": "2027-01"}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/05", headers=_auth(self.lab_mgr), json={"revision": rev, "step05_action": "approve", "target_sample_id": inc_id}).json()["revision"]
         st6 = self.client.get(f"/api/v1/samples/{inc_id}/sales-ops", headers=_auth(self.support)).json()
         defs = next(x["data"]["fm060_defaults"] for x in st6["steps"] if x["key"] == "06")
         defs.update(sponsor_address="İstanbul", authorized_person="Ali", phone="+90 212 555 0000", email="ali@eksik.com", tax_office_no="123", quote_no="Q-1", quote_date="01.12.2026", planned_send_date="18.12.2026")
@@ -765,7 +783,8 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/07", headers=_auth(self.support), json={"revision": rev}).json()["revision"]
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.trm), json={"revision": rev, "approval_slot": "receiving"}).json()["revision"]
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/08", headers=_auth(self.tby), json={"revision": rev, "approval_slot": "tby"}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09/files/shipment_photo", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("kargo.png", io.BytesIO(VALID_PNG), "image/png")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09/files/shipment_photo_inside", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("kargo_ic.png", io.BytesIO(VALID_PNG), "image/png")}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09/files/shipment_photo_outside", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("kargo_dis.png", io.BytesIO(VALID_PNG), "image/png")}).json()["revision"]
 
         # C1: After Step 08 completes, cancel, 08 RETURN, 01 edit, 06 regenerate, and 07 re-upload MUST ALL FAIL 409!
         self.assertEqual(self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/cancel", headers=_auth(self.sales), json={"revision": rev, "cancel_reason": "Onay sonrası iptal"}).status_code, 409)
@@ -777,7 +796,7 @@ class SalesOpsWorkflowRev01Tests(unittest.TestCase):
 
         # Edirne physical receipt in Step 09 remains allowed even after Step 10 early invoice upload!
         rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/10/files/invoice_file", headers=_auth(self.support), data={"revision": str(rev)}, files={"file": ("fatura.pdf", io.BytesIO(_make_pdf("INV")), "application/pdf")}).json()["revision"]
-        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/10", headers=_auth(self.support), json={"revision": rev, "payment_status": "Ödeme yapıldı."}).json()["revision"]
+        rev = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/10", headers=_auth(self.support), json={"revision": rev, "payment_status": "Ödeme yapıldı.", "payment_completed": True}).json()["revision"]
         ed_late = self.client.post(f"/api/v1/samples/{inc_id}/sales-ops/step/09", headers=_auth(self.trm), json={"revision": rev, "approval_slot": "edirne_receipt", "edirne_receipt_date": facility_today().isoformat()})
         self.assertEqual(ed_late.status_code, 200, ed_late.text)
 

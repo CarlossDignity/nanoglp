@@ -82,6 +82,8 @@ def confirm_requested_tests(db, parent, tests, actor_id):
         existing[test_identity(row)] = parent
 
     created = []
+    parent_lab_rev02 = (parent.workflow or {}).get("lab_rev02") if isinstance(parent.workflow, dict) else None
+    parent_enforced = isinstance(parent_lab_rev02, dict) and parent_lab_rev02.get("enforced") is True
     for row in tests:
         key = test_identity(row)
         if key in existing:
@@ -94,6 +96,7 @@ def confirm_requested_tests(db, parent, tests, actor_id):
             confirmed_test={**row, "confirmed_by_id": actor_id},
             requested_analysis=(row.get("display_label") or row.get("raw_label") or "")[:255],
             stored_status="PLANNED" if parent.lab_arrival_date else "EXPECTED",
+            workflow={"lab_rev02": {"version": 2, "enforced": True, "revision": 0}} if parent_enforced else None,
             **{field: getattr(parent, field) for field in ss.REQUEST_SHARED_FIELDS},
         )
         assign_sample_template(child, row.get("catalog_template_code"))

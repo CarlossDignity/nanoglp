@@ -610,6 +610,10 @@ def generate_study_plan_docx(db: Session, study: Study) -> bytes:
     init_date_str = "TBD"
     exp_start_str = date_text(g0_date)
     exp_end_str = date_text(exp_end_date)
+    from app.services.sales_ops_workflow import resolve_tentative_study_plan_months
+    tentative_months = resolve_tentative_study_plan_months(db, study)
+    if tentative_months is not None:
+        exp_start_str, exp_end_str = tentative_months
     study_comp_str = "TBD"
     assigned = {u.id: u for st in steps for u in st.assignees}
     personnel = [u for u in assigned.values() if u.id != study.study_director_id]

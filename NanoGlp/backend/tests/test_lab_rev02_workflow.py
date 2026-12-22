@@ -294,6 +294,461 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
             self.assertEqual(redacted_items[0]["changes"][0]["new"], "[Gizli]")
             self.assertIn("maskelendi", redacted_items[0]["reason"])
 
+    def _create_rev02_sample_through_step04(self, *, multi_test: bool = False):
+        """Helper: create a fresh Rev.02 sample via API and advance cleanly through Steps 01 -> 04."""
+        import io
+        from unittest.mock import patch
+        from app.services import document_parser
+        from app.utils.facility_time import facility_today
+
+        valid_pdf = (
+            b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj\n"
+            b"xref\n0 4\n0000000000 65535 f \ntrailer << /Size 4 /Root 1 0 R >>\nstartxref\n180\n%%EOF\n"
+        )
+        valid_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00"
+            b"\x00\x02\x00\x01\xe2!\xbc3\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        d1 = self.client.post(
+            "/api/v1/samples/draft-documents",
+            headers=self._hdr("esra"),
+            data={"run_ocr": "false", "doc_role": "quote_pdf"},
+            files={"files": ("Teklif.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        )
+        self.assertEqual(d1.status_code, 200, d1.text)
+        token = d1.json()["draft_token"]
+        d2 = self.client.post(
+            "/api/v1/samples/draft-documents",
+            headers=self._hdr("esra"),
+            data={"draft_token": token, "run_ocr": "false", "doc_role": "customer_approval"},
+            files={"files": ("Onay.png", io.BytesIO(valid_png), "image/png")},
+        )
+        self.assertEqual(d2.status_code, 200, d2.text)
+
+        analyses = (
+            [
+                {"analysis": "İntrakütanöz Reaktivite Testi", "method": "ISO 10993-23"},
+                {"analysis": "Sensitizasyon Testi", "method": "ISO 10993-10"},
+            ]
+            if multi_test
+            else [{"analysis": "İntrakütanöz Reaktivite Testi", "method": "ISO 10993-23"}]
+        )
+        created = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "GLP",
+                "quote_no": "T26-REV02-01",
+                "quote_date": "2026-12-15",
+                "sponsor_name": "MedTech Labs GmbH",
+                "billing_company": "MedTech Finance GmbH",
+                "quote_analyses": analyses,
+                "draft_token": token,
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        sid = created.json()["id"]
+
+        fake_tiis = {
+            "extraction_method": "VISION_OCR_MOCK",
+            "doc_category": "TIIS_FORM",
+            "doc_category_label": "Numune Bilgi Formu (TIIS)",
+            "sponsor_name": "MedTech Labs GmbH",
+            "test_item_name": "Steril Kateter X1",
+            "lot_batch_no": "LOT-X1-2026",
+            "manufacture_date": "01.11.2026",
+            "expiry_date": "01.11.2029",
+            "storage_conditions": "15-25 C",
+            "extraction_polar": True,
+            "extraction_polar_solvent": "0.9% NaCl",
+            "extraction_non_polar": True,
+            "extraction_non_polar_solvent": "Cottonseed Oil",
+        }
+        with patch.object(document_parser, "parse_document", return_value=fake_tiis):
+            r_doc = self.client.post(
+                f"/api/v1/samples/{sid}/documents?step_key=02",
+                headers=self._hdr("esra"),
+                files={"files": ("TIIS.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+            )
+            self.assertEqual(r_doc.status_code, 200, r_doc.text)
+
+        st = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("esra")).json()
+        r02 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/02",
+            headers=self._hdr("esra"),
+            json={"revision": st["revision"], "complete": True},
+        )
+        self.assertEqual(r02.status_code, 200, r02.text)
+        r03 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/03",
+            headers=self._hdr("umut"),
+            json={
+                "revision": r02.json()["revision"],
+                "decision": "APPROVE",
+                "area_calculation": "60 cm2",
+                "required_quantity": "15 adet",
+            },
+        )
+        self.assertEqual(r03.status_code, 200, r03.text)
+        # Need a sales_support or sysadmin for Step 04
+        r04 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/04",
+            headers=self._hdr("yigit"),
+            json={
+                "revision": r03.json()["revision"],
+                "payment_status": "Ön ödeme alındı",
+                "payment_amount": "12000",
+                "payment_currency": "EUR",
+                "arrived_istanbul": True,
+                "istanbul_arrival_date": facility_today().isoformat(),
+            },
+        )
+        self.assertEqual(r04.status_code, 200, r04.text)
+        return sid, r04.json()["revision"], valid_pdf, valid_png
+
+    def test_03_step05_per_test_months_fm060_and_draft_study_plan_isolation(self):
+        import io
+        from docx import Document as DocxDocument
+        from app.models.study import Study, StudyStatus
+        from app.services.study_plan_docx import generate_study_plan_docx
+        from app.services.sensitization_docx import build_sensitization_study_plan_docx
+
+        # Add a second SD so each child test has its own SD
+        with self.SessionLocal() as db:
+            sd2 = User(
+                username="ayse",
+                full_name="Ayşe Özgür",
+                email="ayse@nanolab.local",
+                hashed_password=self.pw_hash,
+                is_active=True,
+            )
+            sd2.replace_roles(["STUDY_DIRECTOR"])
+            db.add(sd2)
+            db.commit()
+            self.users["ayse"] = sd2.id
+
+        sid, rev, _, _ = self._create_rev02_sample_through_step04(multi_test=True)
+        detail = self.client.get(f"/api/v1/samples/{sid}", headers=self._hdr("yigit")).json()
+        children = detail.get("test_records") or []
+        self.assertEqual(len(children), 2)
+        ic_child = next(c for c in children if "10993-23" in (c.get("requested_test_label") or ""))
+        sens_child = next(c for c in children if "10993-10" in (c.get("requested_test_label") or ""))
+
+        # Sales (esra) MUST NOT see Step 05 as editable stepper step, only top read-only tentative_period_summary
+        sales_state = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("esra")).json()
+        step05_sales = next(s for s in sales_state["steps"] if s["key"] == "05")
+        self.assertFalse(step05_sales.get("visible_in_stepper", True))
+        self.assertIn("tentative_period_summary", sales_state)
+        self.assertEqual(sales_state["tentative_period_summary"]["status"], "PENDING")
+
+        # Emine sees Step 05 and assigns Ezgi to IC, Ayse to Sensitization
+        emine_state = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("emine")).json()
+        step05_emine = next(s for s in emine_state["steps"] if s["key"] == "05")
+        self.assertTrue(step05_emine.get("visible_in_stepper"))
+
+        r_a1 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={
+                "revision": rev,
+                "step05_action": "assign_sd",
+                "target_sample_id": ic_child["id"],
+                "assigned_sd_id": self.users["ezgi"],
+            },
+        )
+        self.assertEqual(r_a1.status_code, 200, r_a1.text)
+        rev = r_a1.json()["revision"]
+
+        r_a2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={
+                "revision": rev,
+                "step05_action": "assign_sd",
+                "target_sample_id": sens_child["id"],
+                "assigned_sd_id": self.users["ayse"],
+            },
+        )
+        self.assertEqual(r_a2.status_code, 200, r_a2.text)
+        rev = r_a2.json()["revision"]
+
+        # Ezgi cannot submit months for Ayse's Sensitization child -> 403
+        r_wrong_sd = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("ezgi"),
+            json={
+                "revision": rev,
+                "step05_action": "submit_months",
+                "target_sample_id": sens_child["id"],
+                "tentative_start_month": "2027-02",
+                "tentative_end_month": "2027-05",
+            },
+        )
+        self.assertEqual(r_wrong_sd.status_code, 403, r_wrong_sd.text)
+
+        # Ezgi submits 02.2027 -> 03.2027 for IC; Ayse submits 02.2027 -> 05.2027 for Sens
+        r_m1 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("ezgi"),
+            json={
+                "revision": rev,
+                "step05_action": "submit_months",
+                "target_sample_id": ic_child["id"],
+                "tentative_start_month": "2027-02",
+                "tentative_end_month": "2027-03",
+            },
+        )
+        self.assertEqual(r_m1.status_code, 200, r_m1.text)
+        rev = r_m1.json()["revision"]
+
+        r_m2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("ayse"),
+            json={
+                "revision": rev,
+                "step05_action": "submit_months",
+                "target_sample_id": sens_child["id"],
+                "tentative_start_month": "2027-02",
+                "tentative_end_month": "2027-05",
+            },
+        )
+        self.assertEqual(r_m2.status_code, 200, r_m2.text)
+        rev = r_m2.json()["revision"]
+        # Step 05 MUST NOT be done yet until Emine approves!
+        d05_pending = next(s for s in r_m2.json()["steps"] if s["key"] == "05")
+        self.assertFalse(d05_pending["done"])
+
+        # Emine returns IC with reason -> then Ezgi re-submits -> Emine approves both!
+        r_ret = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={
+                "revision": rev,
+                "step05_action": "return",
+                "target_sample_id": ic_child["id"],
+                "reason": "Mart yoğunluğu var, kontrol edelim",
+            },
+        )
+        self.assertEqual(r_ret.status_code, 200, r_ret.text)
+        rev = r_ret.json()["revision"]
+
+        r_m1_resub = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("ezgi"),
+            json={
+                "revision": rev,
+                "step05_action": "submit_months",
+                "target_sample_id": ic_child["id"],
+                "tentative_start_month": "2027-02",
+                "tentative_end_month": "2027-03",
+            },
+        )
+        self.assertEqual(r_m1_resub.status_code, 200, r_m1_resub.text)
+        rev = r_m1_resub.json()["revision"]
+
+        r_ap1 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={"revision": rev, "step05_action": "approve", "target_sample_id": ic_child["id"]},
+        )
+        self.assertEqual(r_ap1.status_code, 200, r_ap1.text)
+        self.assertFalse(next(s for s in r_ap1.json()["steps"] if s["key"] == "05")["done"])
+        rev = r_ap1.json()["revision"]
+
+        r_ap2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={"revision": rev, "step05_action": "approve", "target_sample_id": sens_child["id"]},
+        )
+        self.assertEqual(r_ap2.status_code, 200, r_ap2.text)
+        st_ap = r_ap2.json()
+        self.assertTrue(next(s for s in st_ap["steps"] if s["key"] == "05")["done"])
+
+        # FM.060 defaults MUST carry overall envelope 02.2027 -> 05.2027!
+        defaults06 = next(s["data"]["fm060_defaults"] for s in st_ap["steps"] if s["key"] == "06")
+        self.assertEqual(defaults06["tentative_start"], "02.2027")
+        self.assertEqual(defaults06["tentative_end"], "05.2027")
+        self.assertEqual(st_ap["tentative_period_summary"]["start_label"], "02.2027")
+        self.assertEqual(st_ap["tentative_period_summary"]["end_label"], "05.2027")
+        self.assertEqual(st_ap["tentative_period_summary"]["status"], "APPROVED")
+
+        # CRITICAL ISOLATION: planned_start / experiment_start_date / stored_status MUST remain untouched!
+        with self.SessionLocal() as db:
+            root_s = db.get(SampleRecord, sid)
+            ic_s = db.get(SampleRecord, ic_child["id"])
+            sens_s = db.get(SampleRecord, sens_child["id"])
+            for rec in (root_s, ic_s, sens_s):
+                self.assertIsNone(rec.planned_start)
+                self.assertIsNone(rec.planned_end)
+                self.assertIsNone(rec.experiment_start_date)
+                self.assertIsNone(rec.experiment_end_date)
+
+            # Verify Draft Study Plan DOCX uses EACH child's OWN approved monthly range!
+            ic_s.official_study_code = "GLP2026-IC-M1"
+            ic_s.needs_official_code = False
+            sens_s.official_study_code = "GLP2026-SENS-M1"
+            sens_s.needs_official_code = False
+            ic_study = Study(
+                study_code=ic_s.study_code,
+                official_study_code="GLP2026-IC-M1",
+                template_code="ISO_10993_23_IC",
+                title="IC Test",
+                test_item_name="Steril Kateter X1",
+                study_director_id=self.users["ezgi"],
+                status=StudyStatus.DRAFT,
+                acclimatization_start_date=date(2027, 2, 10),
+                target_end_date=date(2027, 2, 18),
+            )
+            sens_study = Study(
+                study_code=sens_s.study_code,
+                official_study_code="GLP2026-SENS-M1",
+                template_code="ISO_10993_10_SENS",
+                title="Sens Test",
+                test_item_name="Steril Kateter X1",
+                study_director_id=self.users["ayse"],
+                status=StudyStatus.DRAFT,
+                acclimatization_start_date=date(2027, 2, 10),
+                target_end_date=date(2027, 3, 13),
+            )
+            db.add_all([ic_study, sens_study])
+            db.commit()
+
+            ic_docx = DocxDocument(io.BytesIO(generate_study_plan_docx(db, ic_study)))
+            ic_sched = {r.cells[0].text.strip(): r.cells[2].text.strip() for r in ic_docx.tables[1].rows if len(r.cells) >= 3}
+            self.assertEqual(ic_sched["Experiment Start Date"], "02.2027")
+            self.assertEqual(ic_sched["Experiment Completion Date"], "03.2027")
+
+            sens_docx = DocxDocument(io.BytesIO(build_sensitization_study_plan_docx(db, sens_study)))
+            sens_kv = {r.cells[0].text.strip(): r.cells[1].text.strip() for r in sens_docx.tables[0].rows if len(r.cells) >= 2}
+            self.assertEqual(sens_kv["Experiment Start Date (Day -7 Acclimatization)"], "02.2027")
+            self.assertEqual(sens_kv["Experiment Completion Date (Day 24)"], "05.2027")
+
+    def test_04_step09_dual_cargo_photos_auto_edirne_date_and_step10_payment(self):
+        import io
+        from datetime import timedelta
+        from app.utils.facility_time import facility_today
+
+        sid, rev, valid_pdf, valid_png = self._create_rev02_sample_through_step04(multi_test=False)
+
+        # Step 10 MUST ALREADY BE ACCESSIBLE right after Step 04 (before Steps 05-09)!
+        # Partial payment without completing payment -> allowed, payment_completed=False
+        r10_partial = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10",
+            headers=self._hdr("yigit"),
+            json={"revision": rev, "payment_status": "Kısmi Ödeme (%50)", "payment_completed": False},
+        )
+        self.assertEqual(r10_partial.status_code, 200, r10_partial.text)
+        d10_part = next(s["data"] for s in r10_partial.json()["steps"] if s["key"] == "10")
+        self.assertFalse(d10_part.get("payment_completed"))
+        rev = r10_partial.json()["revision"]
+
+        # Clicking payment_completed=True WITHOUT invoice_file -> MUST fail 422!
+        r10_no_inv = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10",
+            headers=self._hdr("yigit"),
+            json={"revision": rev, "payment_status": "Ödeme Yapıldı", "payment_completed": True},
+        )
+        self.assertEqual(r10_no_inv.status_code, 422, r10_no_inv.text)
+
+        # Upload invoice_file + click payment_completed=True -> 200!
+        up_inv = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
+            headers=self._hdr("yigit"),
+            data={"revision": str(rev)},
+            files={"file": ("Fatura_01.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        )
+        self.assertEqual(up_inv.status_code, 200, up_inv.text)
+        rev = up_inv.json()["revision"]
+
+        r10_done = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/10",
+            headers=self._hdr("yigit"),
+            json={"revision": rev, "payment_status": "Ödeme Yapıldı", "payment_completed": True},
+        )
+        self.assertEqual(r10_done.status_code, 200, r10_done.text)
+        d10_ok = next(s["data"] for s in r10_done.json()["steps"] if s["key"] == "10")
+        self.assertTrue(d10_ok.get("payment_completed"))
+        rev = r10_done.json()["revision"]
+
+        # Complete Step 05 -> 06 -> 07 -> 08
+        for payload, actor in [
+            ({"step05_action": "assign_sd", "target_sample_id": sid, "assigned_sd_id": self.users["ezgi"]}, "emine"),
+            ({"step05_action": "submit_months", "target_sample_id": sid, "tentative_start_month": "2027-01", "tentative_end_month": "2027-02"}, "ezgi"),
+            ({"step05_action": "approve", "target_sample_id": sid}, "emine"),
+        ]:
+            r = self.client.post(f"/api/v1/samples/{sid}/sales-ops/step/05", headers=self._hdr(actor), json={"revision": rev, **payload})
+            self.assertEqual(r.status_code, 200, r.text)
+            rev = r.json()["revision"]
+
+        st06 = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("yigit")).json()
+        f06 = next(s["data"]["fm060_defaults"] for s in st06["steps"] if s["key"] == "06")
+        f06.update({
+            "sponsor_address": "Berlin Str. 1",
+            "authorized_person": "Dr. Max",
+            "phone": "+49 30 111",
+            "tax_office_no": "DE123456",
+        })
+        r06 = self.client.post(f"/api/v1/samples/{sid}/sales-ops/step/06/generate-agreement", headers=self._hdr("yigit"), json={"revision": rev, "fields": f06})
+        self.assertEqual(r06.status_code, 200, r06.text)
+        rev = r06.json()["revision"]
+
+        r07 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/07/files/signed_agreement",
+            headers=self._hdr("yigit"),
+            data={"revision": str(rev)},
+            files={"file": ("Signed.pdf", io.BytesIO(valid_pdf), "application/pdf")},
+        )
+        self.assertEqual(r07.status_code, 200, r07.text)
+        rev = r07.json()["revision"]
+
+        r08a = self.client.post(f"/api/v1/samples/{sid}/sales-ops/step/08", headers=self._hdr("koray"), json={"revision": rev, "approval_slot": "receiving"})
+        self.assertEqual(r08a.status_code, 200, r08a.text)
+        rev = r08a.json()["revision"]
+        r08b = self.client.post(f"/api/v1/samples/{sid}/sales-ops/step/08", headers=self._hdr("umut"), json={"revision": rev, "approval_slot": "tby"})
+        self.assertEqual(r08b.status_code, 200, r08b.text)
+        rev = r08b.json()["revision"]
+
+        # Step 09: Upload ONLY inside cargo photo -> Step 09 MUST remain done=False!
+        up_in = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo_inside",
+            headers=self._hdr("yigit"),
+            data={"revision": str(rev)},
+            files={"file": ("Kargo_Ic.png", io.BytesIO(valid_png), "image/png")},
+        )
+        self.assertEqual(up_in.status_code, 200, up_in.text)
+        self.assertFalse(next(s for s in up_in.json()["steps"] if s["key"] == "09")["done"])
+        rev = up_in.json()["revision"]
+
+        # Upload outside cargo photo -> now BOTH present -> Step 09 cargo done=True!
+        up_out = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09/files/shipment_photo_outside",
+            headers=self._hdr("yigit"),
+            data={"revision": str(rev)},
+            files={"file": ("Kargo_Dis.png", io.BytesIO(valid_png), "image/png")},
+        )
+        self.assertEqual(up_out.status_code, 200, up_out.text)
+        self.assertTrue(next(s for s in up_out.json()["steps"] if s["key"] == "09")["done"])
+        rev = up_out.json()["revision"]
+
+        # Koray clicks Edirne receipt: MUST automatically use facility_today() even if a past date is sent,
+        # and MUST set sample_status="Edirne'de teslim alındı" (NOT "Kabul edildi")!
+        past_fake = (facility_today() - timedelta(days=5)).isoformat()
+        r_ed = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=self._hdr("koray"),
+            json={"revision": rev, "approval_slot": "edirne_receipt", "edirne_receipt_date": past_fake},
+        )
+        self.assertEqual(r_ed.status_code, 200, r_ed.text)
+        d09 = next(s["data"] for s in r_ed.json()["steps"] if s["key"] == "09")
+        self.assertEqual(d09["edirne_receipt"]["date"], facility_today().isoformat())
+        with self.SessionLocal() as db:
+            s_db = db.get(SampleRecord, sid)
+            self.assertEqual(s_db.lab_arrival_date, facility_today())
+            self.assertEqual(s_db.sample_status, "Edirne'de teslim alındı")
+
 
 atexit.register(TMP.cleanup)
 if __name__ == "__main__":

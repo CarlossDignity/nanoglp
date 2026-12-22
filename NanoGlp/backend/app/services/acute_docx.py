@@ -310,13 +310,18 @@ def build_acute_study_plan_docx(db: Session, study: Study) -> bytes:
         f"potential of extracts of {item_name} in accordance with ISO 10993-11 and OECD Principles of GLP."
     )
 
+    from app.services.sales_ops_workflow import resolve_tentative_study_plan_months
+    tentative_months = resolve_tentative_study_plan_months(db, study)
+    summary_exp_start = tentative_months[0] if tentative_months else dates["experiment_start"]
+    summary_exp_end = tentative_months[1] if tentative_months else dates["experiment_completion"]
+
     doc.add_heading("4. STUDY SCHEDULE (TENTATIVE)", level=1)
     _add_kv_table(doc, [
         ("Study Initiation Date", init_date),
-        ("Experiment Start Date (Day -5)", dates["experiment_start"]),
+        ("Experiment Start Date (Day -5)", summary_exp_start),
         ("Extraction Setup (Day -3, 72h / 37°C)", dates["extraction_start"]),
         ("Administration of Test Item (Day 0)", dates["administration_date"]),
-        ("Experiment Completion Date (Day 3)", dates["experiment_completion"]),
+        ("Experiment Completion Date (Day 3)", summary_exp_end),
         ("Study Completion Date", "TBD"),
     ])
 

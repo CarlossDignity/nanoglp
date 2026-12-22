@@ -344,6 +344,11 @@ def build_sensitization_study_plan_docx(db: Session, study: Study) -> bytes:
     p_sub = doc.add_paragraph(f"Skin Sensitization Potential of {test_item} in Guinea Pigs (Guinea Pig Maximization Test — GPMT)")
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
+    from app.services.sales_ops_workflow import resolve_tentative_study_plan_months
+    tentative_months = resolve_tentative_study_plan_months(db, study)
+    summary_exp_start = tentative_months[0] if tentative_months else dates["experiment_start"]
+    summary_exp_end = tentative_months[1] if tentative_months else dates["experiment_completion"]
+
     _add_table(
         doc,
         ["Study Field", "Value"],
@@ -356,11 +361,11 @@ def build_sensitization_study_plan_docx(db: Session, study: Study) -> bytes:
             ["Test Facility", f"{FACILITY_NAME} — {FACILITY_ADDRESS}"],
             ["Study Director", sd_name],
             ["Study Initiation Date", _study_initiation_date(sample)],
-            ["Experiment Start Date (Day -7 Acclimatization)", dates["experiment_start"]],
+            ["Experiment Start Date (Day -7 Acclimatization)", summary_exp_start],
             ["Intradermal Induction Date (Day 0)", dates["intradermal_day0"]],
             ["Topical Induction Date (Day 7)", dates["topical_day7"]],
             ["Challenge Application Date (Day 21)", dates["challenge_day21"]],
-            ["Experiment Completion Date (Day 24)", dates["experiment_completion"]],
+            ["Experiment Completion Date (Day 24)", summary_exp_end],
             ["Polar Vehicle", polar_solv],
             ["Non-Polar Vehicle", nonpolar_solv],
             ["Test System / Species", ex_meta.get("species") or getattr(study, "animal_species_strain", None) or "TBD"],

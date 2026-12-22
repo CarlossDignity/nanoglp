@@ -64,6 +64,8 @@ def _fmt_date_tr(val: Any) -> str:
     if isinstance(val, date):
         return val.strftime("%d.%m.%Y")
     s = str(val).strip()
+    if len(s) == 7 and s[4:5] == "-" and s[:4].isdigit() and s[5:7].isdigit():
+        return f"{s[5:7]}.{s[:4]}"
     if len(s) >= 10 and s[4:5] == "-" and s[7:8] == "-":
         y, m, d = s[:10].split("-")
         return f"{d}.{m}.{y}"
@@ -90,8 +92,18 @@ def build_fm060_defaults(sample: Any, rev01: Optional[Dict[str, Any]] = None) ->
     analyses = str(getattr(sample, "requested_analysis", None) or s01.get("requested_analysis") or "").strip()
     default_studies = f"{study_label} ({glp_tag})" if study_label else ""
 
-    tentative_start = _fmt_date_tr(s05.get("analysis_start_date") or getattr(sample, "planned_start", None) or getattr(sample, "experiment_start_date", None))
-    tentative_end = _fmt_date_tr(s05.get("analysis_end_date") or getattr(sample, "planned_end", None) or getattr(sample, "experiment_end_date", None))
+    tentative_start = _fmt_date_tr(
+        s05.get("tentative_start_month")
+        or s05.get("analysis_start_date")
+        or getattr(sample, "planned_start", None)
+        or getattr(sample, "experiment_start_date", None)
+    )
+    tentative_end = _fmt_date_tr(
+        s05.get("tentative_end_month")
+        or s05.get("analysis_end_date")
+        or getattr(sample, "planned_end", None)
+        or getattr(sample, "experiment_end_date", None)
+    )
 
     defaults: Dict[str, Any] = {
         "sponsor_name": str(getattr(sample, "sponsor_name", None) or s01.get("sponsor_name") or "").strip(),
