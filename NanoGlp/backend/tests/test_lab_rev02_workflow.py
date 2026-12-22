@@ -274,11 +274,13 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
         glp_ws_em = wb_emine.worksheets[0]
         self.assertEqual(glp_ws_em.cell(8, 16).value, "Sipariş verildi (3 tavşan)")
 
-        # Audit log redaction masks Step 13 animal details for a delegated audit viewer lacking animal_order
+        # Audit log redaction STRICTLY OMITS Step 13 animal rows for a viewer lacking animal_order, while keeping for Emine
         with self.SessionLocal() as db:
             ezgi = db.get(User, self.users["ezgi"])
+            emine = db.get(User, self.users["emine"])
             from app.utils.security import enrich_user_with_permissions
             enrich_user_with_permissions(ezgi, db)
+            enrich_user_with_permissions(emine, db)
             raw_items = [
                 {
                     "action": "LAB_OPS_STEP_13_ANIMAL_ORDER",
@@ -292,9 +294,8 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
                     "summary": "Emine: hayvan siparişi",
                 }
             ]
-            redacted_items = redaction.redact_audit_items(raw_items, ezgi)
-            self.assertEqual(redacted_items[0]["changes"][0]["new"], "[Gizli]")
-            self.assertIn("maskelendi", redacted_items[0]["reason"])
+            self.assertEqual(redaction.redact_audit_items(raw_items, ezgi), [])
+            self.assertEqual(len(redaction.redact_audit_items(raw_items, emine)), 1)
 
     def _create_rev02_sample_through_step04(self, *, multi_test: bool = False):
         """Helper: create a fresh Rev.02 sample via API and advance cleanly through Steps 01 -> 04."""
@@ -619,6 +620,7 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
     def test_04_step09_dual_cargo_photos_auto_edirne_date_and_step10_payment(self):
         import io
         from datetime import timedelta
+        from app.models.sample import SampleShipment
         from app.utils.facility_time import facility_today
 
         sid, rev, valid_pdf, valid_png = self._create_rev02_sample_through_step04(multi_test=False)
@@ -1549,7 +1551,320 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
         )
         self.assertEqual(r_leg_11.status_code, 200, r_leg_11.text)
 
+    def test_08_code_review_regressions_step05_contract_audit_redaction_and_bypass_guards(self):
+        """Regression suite for all Critical & Important findings from the independent pro code review."""
+        from datetime import timedelta
+        from app.models.sample import SampleShipment
+        from app.utils.facility_time import facility_today
 
+        # 1. Create a Rev.02 sample and advance to Step 05
+        r_new = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "GLP",
+                "quote_no": "T26-CR08",
+                "sponsor_name": "CR08 Medikal",
+                "test_item_name": "CR08 İmplant",
+                "requested_analysis": "İntrakütanöz Reaktivite — ISO 10993-23",
+                "sales_manager": "Esra Satış",
+            },
+        )
+        self.assertEqual(r_new.status_code, 201, r_new.text)
+        sid = r_new.json()["id"]
+
+        # C3: PUT /samples/{id} MUST reject lab_arrival_date, Edirne sample_status, and sales_delivery_confirmation!
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=self._hdr("yigit"),
+                json={"lab_arrival_date": "2020-01-01"},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=self._hdr("yigit"),
+                json={"sample_status": "Edirne'de teslim alındı"},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}",
+                headers=self._hdr("yigit"),
+                json={"sales_delivery_confirmation": "draft_sent_no_payment_hold"},
+            ).status_code,
+            409,
+        )
+
+        # C6 & I11: SD-only planner MUST NOT plan an unassigned sample via /samples/{id}/plan or /planning/schedule-study!
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{sid}/plan",
+                headers=self._hdr("ezgi"),
+                json={"start_date": "2027-07-05"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/planning/schedule-study",
+                headers=self._hdr("ezgi"),
+                json={
+                    "sample_id": sid,
+                    "template_code": "ISO_10993_23_IC",
+                    "acclimatization_start_date": "2027-07-05",
+                    "study_director_id": self.users["ezgi"],
+                },
+            ).status_code,
+            403,
+        )
+
+        # Fast-forward Steps 01-04 so Step 05 is unlocked
+        with self.SessionLocal() as db:
+            ship = db.get(SampleShipment, sid)
+            data = dict(ship.data or {})
+            rev01 = dict(data.get("rev01") or {})
+            steps = dict(rev01.get("steps") or {})
+            for k in ("01", "02", "03", "04"):
+                steps[k] = {"done": True}
+            rev01["steps"] = steps
+            data["rev01"] = rev01
+            ship.data = data
+            db.commit()
+
+        # C1 & I2: Step 05 contract for Emine vs Sales vs Ezgi
+        st_emine = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("emine")).json()
+        self.assertTrue(len(st_emine.get("available_study_directors") or []) >= 2)
+        s05_emine = next(s for s in st_emine["steps"] if s["key"] == "05")
+        self.assertTrue(len(s05_emine["data"].get("available_study_directors") or []) >= 2)
+
+        st_esra = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("esra")).json()
+        self.assertNotIn("available_study_directors", st_esra)
+        s05_esra = next(s for s in st_esra["steps"] if s["key"] == "05")
+        self.assertFalse(s05_esra["visible_in_stepper"])
+        self.assertNotIn("test_periods", s05_esra["data"])
+        self.assertNotIn("available_study_directors", s05_esra["data"])
+
+        # Emine assigns Ezgi -> Ezgi sees can_submit_months=True & status=AWAITING_SD_DATES
+        rev = st_emine["revision"]
+        r_a = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={"revision": rev, "step05_action": "assign_sd", "target_sample_id": sid, "assigned_sd_id": self.users["ezgi"]},
+        )
+        self.assertEqual(r_a.status_code, 200, r_a.text)
+        rev = r_a.json()["revision"]
+
+        st_ezgi = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("ezgi")).json()
+        tp_ezgi = next(s for s in st_ezgi["steps"] if s["key"] == "05")["data"]["test_periods"][0]
+        self.assertEqual(tp_ezgi["status"], "AWAITING_SD_DATES")
+        self.assertTrue(tp_ezgi["can_submit_months"])
+        self.assertFalse(tp_ezgi["can_approve"])
+        # I1: Ezgi (no visibility.financials) sees payment_completed masked to None and invoice_reminder_due=False!
+        s10_ezgi = next(s for s in st_ezgi["steps"] if s["key"] == "10")
+        self.assertIsNone((s10_ezgi.get("data") or {}).get("payment_completed"))
+        self.assertIsNone((s10_ezgi.get("data") or {}).get("payment_completed_stamp"))
+        self.assertFalse((s10_ezgi.get("data") or {}).get("invoice_reminder_due"))
+
+        # Ezgi submits months -> Emine sees can_approve=True -> Emine approves -> Step 05 done=True
+        r_sub = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("ezgi"),
+            json={"revision": rev, "step05_action": "submit_months", "target_sample_id": sid, "tentative_start_month": "2027-03", "tentative_end_month": "2027-04"},
+        )
+        self.assertEqual(r_sub.status_code, 200, r_sub.text)
+        rev = r_sub.json()["revision"]
+        st_emine2 = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=self._hdr("emine")).json()
+        tp_emine2 = next(s for s in st_emine2["steps"] if s["key"] == "05")["data"]["test_periods"][0]
+        self.assertTrue(tp_emine2["can_approve"])
+        self.assertEqual(tp_emine2["tentative_start_month_tr"], "03.2027")
+
+        r_ok = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={"revision": rev, "step05_action": "approve", "target_sample_id": sid},
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.text)
+        self.assertTrue(next(s for s in r_ok.json()["steps"] if s["key"] == "05")["done"])
+        rev = r_ok.json()["revision"]
+
+        # I10: Reassigning an APPROVED test to Ayse MUST reset approval back to AWAITING_SD_DATES!
+        r_re = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={"revision": rev, "step05_action": "assign_sd", "target_sample_id": sid, "assigned_sd_id": self.users["ayse"]},
+        )
+        self.assertEqual(r_re.status_code, 200, r_re.text)
+        s05_re = next(s for s in r_re.json()["steps"] if s["key"] == "05")
+        self.assertFalse(s05_re["done"])
+        self.assertEqual(s05_re["data"]["test_periods"][0]["status"], "AWAITING_SD_DATES")
+        rev = r_re.json()["revision"]
+
+        # Re-approve Ayse, then C5: adding a second test persists Step 05 done=False on disk!
+        r_sub2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("ayse"),
+            json={"revision": rev, "step05_action": "submit_months", "target_sample_id": sid, "tentative_start_month": "2027-03", "tentative_end_month": "2027-04"},
+        )
+        rev = r_sub2.json()["revision"]
+        r_ok2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/05",
+            headers=self._hdr("emine"),
+            json={"revision": rev, "step05_action": "approve", "target_sample_id": sid},
+        )
+        self.assertTrue(next(s for s in r_ok2.json()["steps"] if s["key"] == "05")["done"])
+
+        r_add = self.client.post(
+            f"/api/v1/samples/{sid}/add-test",
+            headers=self._hdr("esra"),
+            json={"analysis": "Sitotoksisite Testi", "method": "EN ISO 10993-5"},
+        )
+        self.assertEqual(r_add.status_code, 200, r_add.text)
+        with self.SessionLocal() as db:
+            ship_after = db.get(SampleShipment, sid)
+            s05_disk = ship_after.data["rev01"]["steps"]["05"]
+            self.assertFalse(s05_disk["done"], "C5: Adding test MUST persist Step 05 done=False on disk")
+            self.assertEqual(len(s05_disk["test_periods"]), 2)
+
+        # Complete Step 08/09 -> C7: Re-triggering Edirne receipt returns 409; C5: add-test after Step 08 returns 409!
+        with self.SessionLocal() as db:
+            import copy as _cp
+            from sqlalchemy.orm.attributes import flag_modified as _fm
+            ship = db.get(SampleShipment, sid)
+            data = _cp.deepcopy(ship.data)
+            for k in ("05", "06", "07", "08"):
+                data["rev01"]["steps"][k] = {"done": True}
+            ship.data = data
+            _fm(ship, "data")
+            ship.revision = int(ship.revision or 0) + 1
+            db.commit()
+            rev_s09 = ship.revision
+
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{sid}/add-test",
+                headers=self._hdr("esra"),
+                json={"analysis": "Akut Sistemik Toksisite", "method": "ISO 10993-11"},
+            ).status_code,
+            409,
+        )
+        r_ed1 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=self._hdr("koray"),
+            json={"revision": rev_s09, "approval_slot": "edirne_receipt"},
+        )
+        self.assertEqual(r_ed1.status_code, 200, r_ed1.text)
+        rev_s09 = r_ed1.json()["revision"]
+        # Re-triggering Edirne receipt -> 409!
+        r_ed2 = self.client.post(
+            f"/api/v1/samples/{sid}/sales-ops/step/09",
+            headers=self._hdr("koray"),
+            json={"revision": rev_s09, "approval_slot": "edirne_receipt"},
+        )
+        self.assertEqual(r_ed2.status_code, 409)
+
+        # C2 + I4 + I6: Step 13 future date -> 422; no stored_name UUID leaked; AuditLog hides Step 13 from non-Emine!
+        child_ic = next(c for c in r_add.json()["test_records"] if "10993-23" in (c.get("requested_analysis") or ""))
+        cid = child_ic["id"]
+        with self.SessionLocal() as db:
+            ch_rec = db.get(SampleRecord, cid)
+            ch_rec.study_director_name = "Ezgi Çalışma Yöneticisi"
+            db.commit()
+
+        l_st = self.client.get(f"/api/v1/samples/{cid}/lab-ops", headers=self._hdr("koray")).json()
+        l_rev = l_st["revision"]
+        r_11 = self.client.post(
+            f"/api/v1/samples/{cid}/lab-ops/step/11",
+            headers=self._hdr("koray"),
+            json={"revision": l_rev, "test_item_code": "TIC-CR08", "complete": True},
+        )
+        self.assertEqual(r_11.status_code, 200, r_11.text)
+        l_rev = r_11.json()["revision"]
+
+        import pymupdf
+        doc = pymupdf.open()
+        doc.new_page()
+        pdf_bytes = doc.tobytes()
+        doc.close()
+
+        r_12f = self.client.post(
+            f"/api/v1/samples/{cid}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=self._hdr("ezgi"),
+            data={"revision": str(l_rev)},
+            files={"file": ("ethics.pdf", pdf_bytes, "application/pdf")},
+        )
+        self.assertEqual(r_12f.status_code, 200, r_12f.text)
+        l_rev = r_12f.json()["revision"]
+        # I6: stored_name MUST NOT be exposed in public file metadata!
+        s12_data = next(s for s in r_12f.json()["steps"] if s["key"] == "12")["data"]
+        self.assertNotIn("stored_name", s12_data["file"])
+
+        r_12 = self.client.post(
+            f"/api/v1/samples/{cid}/lab-ops/step/12",
+            headers=self._hdr("ezgi"),
+            json={"revision": l_rev, "study_title": "CR08 Etik Onaylı Çalışma", "committee_ref": "2026/CR-08", "complete": True},
+        )
+        self.assertEqual(r_12.status_code, 200, r_12.text)
+        l_rev = r_12.json()["revision"]
+        self.assertEqual(next(s for s in r_12.json()["steps"] if s["key"] == "12")["data"]["committee_ref"], "2026/CR-08")
+
+        # I5: Uploading ethics doc AFTER Step 12 done -> 409!
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{cid}/lab-ops/step/12/files/ethics_approval_doc",
+                headers=self._hdr("ezgi"),
+                data={"revision": str(l_rev)},
+                files={"file": ("ethics2.pdf", pdf_bytes, "application/pdf")},
+            ).status_code,
+            409,
+        )
+
+        # I4: Future animal order date -> 422!
+        tomorrow = (facility_today() + timedelta(days=1)).isoformat()
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{cid}/lab-ops/step/13",
+                headers=self._hdr("emine"),
+                json={"revision": l_rev, "phase": "order", "order_date": tomorrow, "estimated_delivery_days": 5},
+            ).status_code,
+            422,
+        )
+
+        # Valid Step 13A order -> creates LAB_OPS_STEP_13_ANIMAL_ORDER audit row
+        r_13a = self.client.post(
+            f"/api/v1/samples/{cid}/lab-ops/step/13",
+            headers=self._hdr("emine"),
+            json={"revision": l_rev, "phase": "order", "order_date": facility_today().isoformat(), "estimated_delivery_days": 5},
+        )
+        self.assertEqual(r_13a.status_code, 200, r_13a.text)
+
+        # C2: Grant ezgi temporary visibility.audit_logs override -> GET /audit-logs?q=ANIMAL MUST return 0 rows!
+        with self.SessionLocal() as db:
+            ez_u = db.get(User, self.users["ezgi"])
+            ez_u.custom_capability_permissions = {"visibility.audit_logs": "ALLOW"}
+            db.commit()
+        r_aud_ezgi = self.client.get("/api/v1/audit-logs?q=ANIMAL", headers=self._hdr("ezgi"))
+        self.assertEqual(r_aud_ezgi.status_code, 200, r_aud_ezgi.text)
+        self.assertEqual(r_aud_ezgi.json()["total"], 0)
+        self.assertEqual(r_aud_ezgi.json()["items"], [])
+
+        # SYSADMIN sees the animal audit row with Turkish label (I14)!
+        r_aud_admin = self.client.get("/api/v1/audit-logs?q=ANIMAL", headers=self._hdr("yigit"))
+        self.assertEqual(r_aud_admin.status_code, 200, r_aud_admin.text)
+        self.assertGreaterEqual(r_aud_admin.json()["total"], 1)
+        self.assertTrue(
+            any("Hayvan Siparişi" in (it.get("action_label") or "") for it in r_aud_admin.json()["items"]),
+            r_aud_admin.json()["items"],
+        )
+        # Unfiltered audit feed for Ezgi MUST also contain zero animal order / delivery rows or values
+        r_aud_ezgi_all = self.client.get("/api/v1/audit-logs?page_size=100", headers=self._hdr("ezgi"))
+        self.assertEqual(r_aud_ezgi_all.status_code, 200, r_aud_ezgi_all.text)
+        ezgi_feed_str = str(r_aud_ezgi_all.json()["items"])
+        self.assertNotIn("LAB_OPS_STEP_13", ezgi_feed_str)
+        self.assertNotIn("Hayvan siparişi", ezgi_feed_str)
 
 
 atexit.register(TMP.cleanup)

@@ -1221,7 +1221,10 @@ export default function SampleTracking() {
     clearDraftPreviews();
   };
 
+  const drawerReqRef = useRef(0);
+
   const openDrawer = async (id) => {
+    const reqId = ++drawerReqRef.current;
     discardPendingDraft();
     setPlanStartDate('');
     setDrawerId(id);
@@ -1231,7 +1234,11 @@ export default function SampleTracking() {
     setDocResult(null);
     setDocList([]);
     if (id !== 'new' && perms.can_upload_documents) {
-      getSampleDocuments(id).then((r) => setDocList(r.data?.documents || [])).catch(() => {});
+      getSampleDocuments(id)
+        .then((r) => {
+          if (drawerReqRef.current === reqId) setDocList(r.data?.documents || []);
+        })
+        .catch(() => {});
     }
     if (id === 'new') {
       setDetail({ contacts: [], related: [], workflow: [], dates: {}, status: 'EXPECTED' });
@@ -1248,20 +1255,33 @@ export default function SampleTracking() {
     setLabOpsMeta(null);
     try {
       const res = await getSample(id);
+      if (drawerReqRef.current !== reqId) return;
       setDetail(res.data);
       const baseTab = getDefaultDrawerTab({ user, sample: res.data });
       setDrawerTab(baseTab);
       const rootIdForSales = res.data?.parent_sample_id || res.data?.id;
       if (rootIdForSales && typeof sampleApi.getSampleSalesOps === 'function') {
-        sampleApi.getSampleSalesOps(rootIdForSales).then((r) => setSalesOpsMeta(r.data || null)).catch(() => {});
+        sampleApi.getSampleSalesOps(rootIdForSales)
+          .then((r) => {
+            if (drawerReqRef.current === reqId) setSalesOpsMeta(r.data || null);
+          })
+          .catch(() => {});
       }
       if (res.data?.id && typeof sampleApi.getSampleLabOps === 'function') {
-        sampleApi.getSampleLabOps(res.data.id).then((r) => setLabOpsMeta(r.data || null)).catch(() => {});
+        sampleApi.getSampleLabOps(res.data.id)
+          .then((r) => {
+            if (drawerReqRef.current === reqId) setLabOpsMeta(r.data || null);
+          })
+          .catch(() => {});
       }
     } catch (err) {
-      setDrawerError(extractError(err, 'Detay alınamadı.'));
+      if (drawerReqRef.current === reqId) {
+        setDrawerError(extractError(err, 'Detay alınamadı.'));
+      }
     } finally {
-      setDrawerLoading(false);
+      if (drawerReqRef.current === reqId) {
+        setDrawerLoading(false);
+      }
     }
   };
 
@@ -1771,15 +1791,17 @@ export default function SampleTracking() {
     }
   };
 
-  const doWorkflow = async (step, body) => {
+  const doWorkflow = async (step, body, { rethrow = false } = {}) => {
     setBusyKey(`wf-${step}`, true);
     setDrawerError(null);
     try {
       const res = await sampleWorkflowAction(drawerId, step, body);
       setDetail(res.data);
       await load();
+      return res;
     } catch (err) {
       setDrawerError(extractError(err, 'İş akışı adımı güncellenemedi.'));
+      if (rethrow) throw err;
     } finally {
       setBusyKey(`wf-${step}`, false);
     }
@@ -3639,7 +3661,7 @@ export default function SampleTracking() {
                         })
                       }
                       onLegacyWorkflowAction={async (stepNo, body) => {
-                        await doWorkflow(stepNo, body);
+                        await doWorkflow(stepNo, body, { rethrow: true });
                       }}
                       onSampleRefresh={async () => {
                         try {

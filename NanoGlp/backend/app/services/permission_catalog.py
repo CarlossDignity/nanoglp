@@ -42,9 +42,9 @@ CAPABILITY_CATEGORIES: List[Dict[str, str]] = [
     },
 ]
 
-# 45 capabilities across 3 categories (exact contract from design specs)
+# Capabilities across 3 categories (exact contract from design specs)
 CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
-    # --- A. Satış, Teklif & Numune İş Akışı (20) ---
+    # --- A. Satış, Teklif & Numune İş Akışı ---
     {
         "key": "workflow.step_01",
         "category": "sales_workflow",
@@ -268,7 +268,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
             "SALES_SUPPORT", "PLANNING_COORDINATOR", "GLP_LAB_MANAGER", "STUDY_DIRECTOR", "QA",
         }),
     },
-    # --- B. Planlama, Laboratuvar & GLP Onay (11) ---
+    # --- B. Planlama, Laboratuvar & GLP Onay ---
     {
         "key": "planning.prepare_schedule",
         "category": "planning_lab",
@@ -460,7 +460,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "kind": "workflow",
         "default_roles": frozenset({"SYSADMIN", "ADMIN", "TRM_KABUL", "TRM_ACCEPTANCE"}),
     },
-    # --- C. Hassas Veri & Alan Görünürlüğü — Gizleme Yetkileri (5) ---
+    # --- C. Hassas Veri & Alan Görünürlüğü — Gizleme Yetkileri ---
     {
         "key": "visibility.financials",
         "category": "data_visibility",

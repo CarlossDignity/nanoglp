@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Dict, List, Optional, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, cast, func, or_
+from sqlalchemy import String, and_, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -159,6 +159,39 @@ def list_audit_logs(
             query = query.filter(AuditLog.timestamp < _utc_midnight(date_to + timedelta(days=1)))
     except OverflowError as exc:
         raise HTTPException(422, "Tarih aralığı hesaplanamıyor.") from exc
+
+    vis_flags = redaction.visibility_flags(current_user)
+    if not vis_flags["animal_order"]:
+        # Strict SQL-level exclusion of Step 13 / animal-order rows before ?q= probing, total count, and pagination
+        query = query.filter(
+            or_(
+                AuditLog.action.is_(None),
+                ~AuditLog.action.in_(tuple(redaction.ANIMAL_AUDIT_ACTIONS)),
+            )
+        )
+        for akind in redaction.ANIMAL_FILE_KINDS:
+            query = query.filter(
+                or_(
+                    AuditLog.new_values.is_(None),
+                    ~cast(AuditLog.new_values, String).ilike(f"%{akind}%"),
+                )
+            )
+            query = query.filter(
+                or_(
+                    AuditLog.old_values.is_(None),
+                    ~cast(AuditLog.old_values, String).ilike(f"%{akind}%"),
+                )
+            )
+        query = query.filter(
+            or_(
+                AuditLog.action != "SAMPLE_WORKFLOW_STEP",
+                AuditLog.new_values.is_(None),
+                and_(
+                    ~cast(AuditLog.new_values, String).ilike('%"step": 3%'),
+                    ~cast(AuditLog.new_values, String).ilike('%"step":3%'),
+                ),
+            )
+        )
 
     if q and q.strip():
         pat = f"%{_escape_like(q.strip())}%"

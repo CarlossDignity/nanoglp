@@ -649,6 +649,22 @@ def api_record_customer_draft_approval(
         require_protocol_capability(study, "customer_draft_approval", action_label="Müşteri taslak onayı", status_code=409)
     except ProtocolReadinessError as pre:
         raise pre.to_http_exception() from pre
+    from app.models.sample import SampleRecord, SampleShipment
+    from app.services import sales_ops_workflow as _sales_ops
+
+    linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
+    if linked_sample is not None:
+        root_ship = db.get(SampleShipment, linked_sample.parent_sample_id or linked_sample.id)
+        if _sales_ops.is_rev02_enforced(linked_sample, root_ship):
+            pay_ok, pay_reason = _sales_ops.is_root_payment_completed(db, linked_sample)
+            if not pay_ok:
+                raise HTTPException(status_code=409, detail=pay_reason)
+            dr = (((linked_sample.workflow or {}).get("lab_rev02") or {}).get("draft_report") or {})
+            if not dr.get("sent") or not dr.get("file"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Rev.02 kayıtlarında müşteri taslak onayı, Adım 15A taslak gönderimi ve Adım 15B onay belgesi yüklemesi tamamlanmadan kaydedilemez.",
+                )
     try:
         rec = svc.record_customer_draft_approval(
             db,
@@ -687,6 +703,26 @@ def api_approve_final_report(
         require_protocol_capability(study, "final_report_release", action_label="Nihai rapor serbest bırakma", status_code=409)
     except ProtocolReadinessError as pre:
         raise pre.to_http_exception() from pre
+    from app.models.sample import SampleRecord, SampleShipment
+    from app.services import sales_ops_workflow as _sales_ops
+
+    linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
+    if linked_sample is not None:
+        root_ship = db.get(SampleShipment, linked_sample.parent_sample_id or linked_sample.id)
+        if _sales_ops.is_rev02_enforced(linked_sample, root_ship):
+            lab_r = (linked_sample.workflow or {}).get("lab_rev02") or {}
+            dr = lab_r.get("draft_report") or {}
+            if not (dr.get("sent") and dr.get("customer_approved")):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Rev.02 kayıtlarında nihai rapor onayı öncesinde Adım 15 (Taslak Rapor Gönderimi & Müşteri Onayı) tamamlanmalıdır.",
+                )
+            fr_sigs = (lab_r.get("final_report") or {}).get("signatures") or {}
+            if not all(bool(fr_sigs.get(k)) for k in ("CY", "TBY", "KG")):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Rev.02 kayıtlarında nihai rapor serbest bırakılmadan önce Adım 16A'da SD, TBY ve QA onaylarının tamamı tamamlanmalıdır.",
+                )
     try:
         approval = svc.approve_final_report(
             db,

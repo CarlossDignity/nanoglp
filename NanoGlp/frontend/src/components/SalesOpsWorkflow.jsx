@@ -1224,7 +1224,7 @@ export default function SalesOpsWorkflow({
                                 ? { cls: 'border-orange-300 bg-orange-50 text-orange-900', label: 'Revizyona İade Edildi' }
                                 : tp.status === 'PENDING_APPROVAL'
                                 ? { cls: 'border-blue-200 bg-blue-50 text-blue-800', label: 'Lab Müdürü Onayı Bekliyor' }
-                                : tp.status === 'PENDING_MONTHS'
+                                : (tp.status === 'AWAITING_SD_DATES' || tp.status === 'PENDING_MONTHS')
                                 ? { cls: 'border-amber-200 bg-amber-50 text-amber-900', label: 'ÇY Ay Girişi Bekliyor' }
                                 : { cls: 'border-slate-200 bg-slate-100 text-slate-600', label: 'ÇY Ataması Bekliyor' };
                             return (
@@ -1264,7 +1264,7 @@ export default function SalesOpsWorkflow({
                                         onChange={(e) => setDraft({ assigned_sd_id: e.target.value })}
                                       >
                                         <option value="">ÇY Seçiniz</option>
-                                        {(state.available_study_directors || []).map((sd) => (
+                                        {(step.data?.available_study_directors || state.available_study_directors || []).map((sd) => (
                                           <option key={sd.id} value={String(sd.id)}>
                                             {sd.full_name}
                                           </option>
@@ -1662,8 +1662,8 @@ export default function SalesOpsWorkflow({
                   {step.key === '09' && !step.locked && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {renderUploadSlot('09', 'shipment_photo_inside', 'Kargo İç Görsel *', step.can_act)}
-                        {renderUploadSlot('09', 'shipment_photo_outside', 'Kargo Dış Görsel *', step.can_act)}
+                        {renderUploadSlot('09', 'shipment_photo_inside', 'Kargo İç Görsel *', step.can_act && !step.done && !step.data?.edirne_receipt)}
+                        {renderUploadSlot('09', 'shipment_photo_outside', 'Kargo Dış Görsel *', step.can_act && !step.done && !step.data?.edirne_receipt)}
                       </div>
                       {files.shipment_photo && (
                         <div className="text-[11px] text-slate-500 flex items-center gap-2">

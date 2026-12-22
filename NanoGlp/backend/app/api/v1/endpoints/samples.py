@@ -1145,6 +1145,7 @@ def withdraw_requested_test(
     snap["deleted_linked_study"] = deleted_study
     db.flush()
     _sync_parent_after_child_delete(db, parent)
+    sales_ops.sync_and_persist_step05_for_root(db, parent)
 
     record_audit_event(
         db,
@@ -1179,6 +1180,9 @@ def add_requested_test(
         raise HTTPException(409, "Yeni test ana numune kaydı üzerinden eklenir.")
     if (sample.stored_status or "").upper() in ("CANCELLED", "COMPLETED"):
         raise HTTPException(409, "İptal edilmiş veya tamamlanmış numuneye yeni test eklenemez.")
+    s05_lock_err = sales_ops.is_step05_locked_for_test_mutation(db, sample)
+    if s05_lock_err:
+        raise HTTPException(409, f"Sevkiyat onayı sonrası bu numuneye yeni test eklenemez ({s05_lock_err})")
 
     aname = payload.analysis.strip()
     amethod = (payload.method or "").strip()
@@ -1266,6 +1270,9 @@ def add_requested_test(
         quote = db.get(Quote, sample.quote_id)
         if quote is not None:
             quote.quote_analyses = quote_service.clean_quote_analyses(list(quote.quote_analyses or []) + [new_item]) or None
+
+    db.flush()
+    sales_ops.sync_and_persist_step05_for_root(db, sample)
 
     record_audit_event(
         db,
@@ -1512,8 +1519,9 @@ def get_shipment_file(
     attachment = (row.data.get("attachments", {}) if row else {}).get(kind)
     if not attachment:
         raise HTTPException(404, "Sevkiyat dosyası bulunamadı.")
-    path = Path(settings.UPLOAD_DIR) / "shipment" / attachment["stored_name"]
-    if not path.is_file():
+    base_dir = (Path(settings.UPLOAD_DIR) / "shipment").resolve()
+    path = (base_dir / attachment["stored_name"]).resolve()
+    if not path.is_relative_to(base_dir) or not path.is_file():
         raise HTTPException(404, "Sevkiyat dosyası bulunamadı.")
     record_audit_event(
         db,
@@ -1763,6 +1771,9 @@ def confirm_sample_requested_tests(
         raise HTTPException(404, "Ana numune kaydı bulunamadı.")
     if (sample.stored_status or "").upper() in ("CANCELLED", "COMPLETED"):
         raise HTTPException(409, "Kapalı numune kaydına yeni test eklenemez.")
+    s05_lock_err = sales_ops.is_step05_locked_for_test_mutation(db, sample)
+    if s05_lock_err:
+        raise HTTPException(409, f"Sevkiyat onayı sonrası yeni test onayı yapılamaz ({s05_lock_err})")
     tests, _ = resolve_sample_document_state(db, sample)
     token = requested_tests.confirmation_token(db, sample, tests)
     if not token or token != payload.confirmation_token:
@@ -1775,6 +1786,8 @@ def confirm_sample_requested_tests(
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     if created or bool(sample.confirmed_test) != had_confirmed_test:
+        db.flush()
+        sales_ops.sync_and_persist_step05_for_root(db, sample)
         db.add(AuditLog(
             user_id=current_user.id, entity_name="SampleRecord", entity_id=sample.id,
             action="CONFIRM_REQUESTED_TESTS",
@@ -1856,10 +1869,20 @@ def update_sample(
     # Rev.02 bypass guards on PUT /samples/{id}: protected fields must use Sales Ops / Lab Ops gates!
     root_ship_for_put = db.get(SampleShipment, sample.parent_sample_id or sample.id)
     if sales_ops.is_rev02_enforced(sample, root_ship_for_put):
+        if sales_confirmation is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Rev.02 kayıtlarında taslak rapor teslim teyidi ödeme kontrolü ile Laboratuvar İş Akışı Adım 15 üzerinden kaydedilir.",
+            )
         if has_draft_entry and str(draft_entry_type or "").strip().lower() == "actual":
             raise HTTPException(
                 status_code=409,
                 detail="Rev.02 kayıtlarında gerçekleşen taslak rapor gönderimi ödeme kontrolü ile Laboratuvar İş Akışı Adım 15 üzerinden kaydedilir.",
+            )
+        if "lab_arrival_date" in data and data.get("lab_arrival_date") != sample.lab_arrival_date:
+            raise HTTPException(
+                status_code=409,
+                detail="Rev.02 kayıtlarında Edirne teslim tarihi Satış & Sevkiyat Adım 09 üzerinden sistemce otomatik kaydedilir.",
             )
         if "payment_status" in data and data.get("payment_status") != sample.payment_status:
             raise HTTPException(
@@ -1873,13 +1896,22 @@ def update_sample(
                 status_code=409,
                 detail="Rev.02 kayıtlarında hayvan siparişi ve teslimatı Laboratuvar İş Akışı Adım 13 üzerinden yönetilir.",
             )
-        if "sample_status" in data and "kabul" in str(data.get("sample_status") or "").lower():
-            trm_done_flag = bool(((sample.workflow or {}).get("lab_rev02") or {}).get("trm_acceptance", {}).get("done"))
-            if not trm_done_flag and str(data.get("sample_status") or "").strip().lower() != str(sample.sample_status or "").strip().lower():
-                raise HTTPException(
-                    status_code=409,
-                    detail="Rev.02 kayıtlarında teknik kabul Laboratuvar İş Akışı Adım 11 (TRM Teknik Kabul) üzerinden tamamlanır.",
-                )
+        if "sample_status" in data:
+            new_st_low = str(data.get("sample_status") or "").strip().lower()
+            cur_st_low = str(sample.sample_status or "").strip().lower()
+            if new_st_low != cur_st_low and any(tok in new_st_low for tok in ("kabul", "edirne", "teslim")):
+                if "kabul" in new_st_low:
+                    trm_done_flag = bool(((sample.workflow or {}).get("lab_rev02") or {}).get("trm_acceptance", {}).get("done"))
+                    if not trm_done_flag:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Rev.02 kayıtlarında teknik kabul Laboratuvar İş Akışı Adım 11 (TRM Teknik Kabul) üzerinden tamamlanır.",
+                        )
+                else:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Rev.02 kayıtlarında Edirne teslim durumu Satış & Sevkiyat Adım 09 üzerinden kaydedilir.",
+                    )
     if not vis_flags["animal_order"]:
         for k in list(data.keys()):
             if k in redaction.ANIMAL_KEYS:
@@ -2492,6 +2524,37 @@ def plan_one(
     if candidate is not None and has_role(candidate, UserRole.TFM):
         raise HTTPException(422, "Tesis Yöneticisi çalışmanın sorumlusu olarak atanamaz.")
     existing_study = ss.find_study(db, sample.study_code)
+    is_sd_only_planner = (
+        has_role(current_user, "STUDY_DIRECTOR")
+        and not has_role(
+            current_user,
+            "SYSADMIN",
+            "ADMIN",
+            "GLP_LAB_MANAGER",
+            "PLANNING_COORDINATOR",
+            "TFM",
+            "PLAN_PREPARER",
+        )
+    )
+    if is_sd_only_planner:
+        if existing_study is not None and existing_study.study_director_id and existing_study.study_director_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Çalışma Yöneticisi yalnızca kendisine atanmış çalışmalar için taslak plan oluşturabilir veya güncelleyebilir.",
+            )
+        if not (sample.study_director_name or "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bu numuneye henüz Çalışma Yöneticisi atanmamıştır; önce GLP Laboratuvar Müdürü atama yapmalıdır.",
+            )
+        matched_sd = ss.match_study_director(db, sample.study_director_name, include_inactive=True)
+        if (matched_sd is not None and matched_sd.id != current_user.id) or (
+            matched_sd is None and ss.norm_key(sample.study_director_name) != ss.norm_key(current_user.full_name)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bu numune başka bir Çalışma Yöneticisine atanmıştır; yalnızca atanan Çalışma Yöneticisi taslak plan hazırlayabilir.",
+            )
     from app.api.v1.planning import _validate_sample_template_for_planning
 
     code = _validate_sample_template_for_planning(db, sample, existing_study, None)

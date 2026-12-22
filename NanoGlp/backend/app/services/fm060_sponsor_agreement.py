@@ -128,7 +128,10 @@ def build_fm060_defaults(sample: Any, rev01: Optional[Dict[str, Any]] = None) ->
         "quote_no": str(getattr(sample, "quote_no", None) or s01.get("quote_no") or "").strip(),
         "quote_date": _fmt_date_tr(s01.get("quote_date")),
     }
+    has_step05_monthly = bool(s05.get("tentative_start_month") or s05.get("tentative_end_month"))
     for k, v in saved.items():
+        if k in ("tentative_start", "tentative_end") and has_step05_monthly:
+            continue
         if k in defaults and v is not None and str(v).strip() != "":
             defaults[k] = str(v).strip()
     if defaults["report_language"] not in LANGUAGE_NOTES:

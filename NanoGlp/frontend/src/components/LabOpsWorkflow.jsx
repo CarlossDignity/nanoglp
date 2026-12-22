@@ -68,6 +68,7 @@ export default function LabOpsWorkflow({
   const [s11Form, setS11Form] = useState({});
   // Step 12 (Ethics) form
   const [s12Title, setS12Title] = useState('');
+  const [s12CommitteeRef, setS12CommitteeRef] = useState('');
   // Step 13 (Animal Order & Delivery — Emine only)
   const [s13Order, setS13Order] = useState({ order_date: todayIsoLocal(), estimated_delivery_days: '14' });
   const [s13Delivery, setS13Delivery] = useState({
@@ -104,27 +105,29 @@ export default function LabOpsWorkflow({
       extraction_non_polar_solvent: d11.extraction_non_polar_solvent || '',
       sample_note: d11.sample_note || '',
     });
+    const serverToday = next?.facility_today || todayIsoLocal();
     const d12 = byKey['12']?.data || {};
     setS12Title(d12.study_title || '');
+    setS12CommitteeRef(d12.committee_ref || '');
     const d13 = byKey['13']?.data || {};
     setS13Order({
-      order_date: d13.order_date || todayIsoLocal(),
+      order_date: d13.order_date || serverToday,
       estimated_delivery_days: d13.estimated_delivery_days != null ? String(d13.estimated_delivery_days) : '14',
     });
     setS13Delivery({
-      received_date: d13.received_date || todayIsoLocal(),
+      received_date: d13.received_date || serverToday,
       issue_status: d13.issue_status || 'NO_ISSUE',
       issue_note: d13.issue_note || '',
     });
     const d15 = byKey['15']?.data || {};
-    setS15SendDate(d15.sent_date || todayIsoLocal());
+    setS15SendDate(d15.sent_date || serverToday);
     setS15Approve({
-      approved_date: d15.customer_approved_date || todayIsoLocal(),
+      approved_date: d15.customer_approved_date || serverToday,
       customer_approver_name: d15.customer_approver_name || sample?.sponsor_name || '',
       customer_approval_ref: d15.customer_approval_ref || '',
     });
     const d16 = byKey['16']?.data || {};
-    setS16SendDate(d16.sent_date || todayIsoLocal());
+    setS16SendDate(d16.sent_date || serverToday);
   };
 
   const loadState = async () => {
@@ -602,30 +605,43 @@ export default function LabOpsWorkflow({
                       {/* ==================== STEP 12: STUDY TITLE & ETHICS APPROVAL ==================== */}
                       {step.key === '12' && (
                         <div className="space-y-3">
-                          <label className="block">
-                            <span className="block text-[11px] text-slate-500 mb-0.5">Resmî Çalışma Adı *</span>
-                            <input
-                              data-testid="lab-ops-step-12-title"
-                              className={inputCls}
-                              disabled={!step.can_act}
-                              placeholder="Etik kurul belgesinde yer alan çalışma başlığı (en az 5 karakter)"
-                              value={s12Title}
-                              onChange={(e) => setS12Title(e.target.value)}
-                            />
-                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <label className="block sm:col-span-2">
+                              <span className="block text-[11px] text-slate-500 mb-0.5">Resmî Çalışma Adı *</span>
+                              <input
+                                data-testid="lab-ops-step-12-title"
+                                className={inputCls}
+                                disabled={!step.can_act || step.done}
+                                placeholder="Etik kurul belgesinde yer alan çalışma başlığı (en az 5 karakter)"
+                                value={s12Title}
+                                onChange={(e) => setS12Title(e.target.value)}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="block text-[11px] text-slate-500 mb-0.5">Etik Kurul Karar No (Opsiyonel)</span>
+                              <input
+                                data-testid="lab-ops-step-12-committee-ref"
+                                className={inputCls}
+                                disabled={!step.can_act || step.done}
+                                placeholder="Örn: 2026/14-03"
+                                value={s12CommitteeRef}
+                                onChange={(e) => setS12CommitteeRef(e.target.value)}
+                              />
+                            </label>
+                          </div>
                           {renderDocSlot(
                             '12',
                             'ethics_approval_doc',
                             'Islak İmzalı Etik Kurul Onay Belgesi (PDF / Görsel) *',
                             step.data?.file,
-                            step.can_act,
+                            step.can_act && !step.done,
                           )}
                           {step.data?.completed_at && (
                             <p className="text-[11px] text-emerald-800">
                               Tamamlandı · {step.data.completed_by} · {fmtDate(step.data.completed_at)}
                             </p>
                           )}
-                          {step.can_act && (
+                          {step.can_act && !step.done && (
                             <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
@@ -638,6 +654,7 @@ export default function LabOpsWorkflow({
                                       client.submitSampleLabOpsStep(sample.id, '12', {
                                         revision: state.revision,
                                         study_title: s12Title,
+                                        committee_ref: s12CommitteeRef || undefined,
                                         complete: false,
                                       }),
                                     'Çalışma adı taslak kaydedildi.',
@@ -658,6 +675,7 @@ export default function LabOpsWorkflow({
                                       client.submitSampleLabOpsStep(sample.id, '12', {
                                         revision: state.revision,
                                         study_title: s12Title,
+                                        committee_ref: s12CommitteeRef || undefined,
                                         complete: true,
                                       }),
                                     'Adım 12 (Etik Kurul Onayı) tamamlandı.',
@@ -684,7 +702,7 @@ export default function LabOpsWorkflow({
                                   type="date"
                                   data-testid="lab-ops-animal-order-date"
                                   className={inputCls}
-                                  disabled={!step.can_act}
+                                  disabled={!step.can_act || Boolean(step.data?.delivery_done)}
                                   value={s13Order.order_date}
                                   onChange={(e) => setS13Order({ ...s13Order, order_date: e.target.value })}
                                 />
@@ -696,7 +714,7 @@ export default function LabOpsWorkflow({
                                   min="0"
                                   max="365"
                                   className={inputCls}
-                                  disabled={!step.can_act}
+                                  disabled={!step.can_act || Boolean(step.data?.delivery_done)}
                                   value={s13Order.estimated_delivery_days}
                                   onChange={(e) => setS13Order({ ...s13Order, estimated_delivery_days: e.target.value })}
                                 />
@@ -708,7 +726,7 @@ export default function LabOpsWorkflow({
                                 {fmtDate(step.data.expected_delivery_date)} ({step.data.order_by})
                               </p>
                             )}
-                            {step.can_act && (
+                            {step.can_act && !step.data?.delivery_done && (
                               <button
                                 type="button"
                                 data-testid="lab-ops-animal-order-btn"
@@ -750,9 +768,9 @@ export default function LabOpsWorkflow({
                               </label>
 
                               <div className="space-y-1.5">
-                                {renderDocSlot('13', 'animal_delivery_doc', '1. Hayvan Teslim Belgesi *', step.data?.files?.animal_delivery_doc, step.can_act)}
-                                {renderDocSlot('13', 'animal_suitability_doc', '2. Hayvan Uygunluk Belgesi *', step.data?.files?.animal_suitability_doc, step.can_act)}
-                                {renderDocSlot('13', 'animal_disinfection_doc', '3. Dezenfeksiyon Belgesi *', step.data?.files?.animal_disinfection_doc, step.can_act)}
+                                {renderDocSlot('13', 'animal_delivery_doc', '1. Hayvan Teslim Belgesi *', step.data?.files?.animal_delivery_doc, step.can_act && !step.data?.delivery_done)}
+                                {renderDocSlot('13', 'animal_suitability_doc', '2. Hayvan Uygunluk Belgesi *', step.data?.files?.animal_suitability_doc, step.can_act && !step.data?.delivery_done)}
+                                {renderDocSlot('13', 'animal_disinfection_doc', '3. Dezenfeksiyon Belgesi *', step.data?.files?.animal_disinfection_doc, step.can_act && !step.data?.delivery_done)}
                               </div>
 
                               <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 space-y-2" data-testid="lab-ops-animal-issue-toggle">
@@ -789,7 +807,7 @@ export default function LabOpsWorkflow({
                                     'animal_issue_report_doc',
                                     '4. Sorun / Hasar Tutanağı (Zorunlu) *',
                                     step.data?.files?.animal_issue_report_doc,
-                                    step.can_act,
+                                    step.can_act && !step.data?.delivery_done,
                                   )}
                                   <label className="block">
                                     <span className="block text-[11px] text-red-900 mb-0.5">Sorun Açıklaması / Not</span>
@@ -812,7 +830,7 @@ export default function LabOpsWorkflow({
                                 </p>
                               )}
 
-                              {step.can_act && (
+                              {step.can_act && !step.data?.delivery_done && (
                                 <button
                                   type="button"
                                   data-testid="lab-ops-animal-delivery-btn"
@@ -963,6 +981,7 @@ export default function LabOpsWorkflow({
                               {['CY', 'KG'].map((sigKey) => {
                                 const sig = step.data?.official_plan_signatures?.[sigKey];
                                 const lbl = sigKey === 'CY' ? 'ÇY (SD)' : 'QA (KG)';
+                                const canSignSlot = sigKey === 'CY' ? Boolean(step.data?.can_sign_official_cy) : Boolean(step.data?.can_sign_official_kg);
                                 return (
                                   <span
                                     key={sigKey}
@@ -976,7 +995,7 @@ export default function LabOpsWorkflow({
                                     ) : (
                                       <>
                                         <span className="text-slate-400">Bekleniyor</span>
-                                        {onLegacyWorkflowAction && (
+                                        {onLegacyWorkflowAction && canSignSlot && (
                                           <button
                                             type="button"
                                             disabled={isBusy}
@@ -1062,7 +1081,7 @@ export default function LabOpsWorkflow({
                                 'draft_customer_approval_doc',
                                 'Müşteri Onay Maili / Beyan Görseli (Zorunlu) *',
                                 step.data?.file,
-                                step.can_approve_customer,
+                                step.can_approve_customer && !step.data?.customer_approved,
                               )}
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <label className="block">

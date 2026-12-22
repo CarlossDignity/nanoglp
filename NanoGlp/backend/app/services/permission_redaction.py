@@ -37,6 +37,7 @@ ANIMAL_FILE_KINDS = frozenset({
     "animal_issue_report_doc",
 })
 ANIMAL_KEYS = frozenset({
+    "animal",
     "animal_consumable_status",
     "animal_procurement_date",
     "animal_status_code",
@@ -50,9 +51,17 @@ ANIMAL_KEYS = frozenset({
     "animal_suitability_doc",
     "animal_disinfection_doc",
     "animal_issue_report_doc",
+    "estimated_delivery_days",
+    "expected_delivery_date",
+    "order_date",
+    "received_date",
+    "requires_quarantine",
+    "quarantine_days",
 })
 ANIMAL_AUDIT_ACTIONS = frozenset({
     "LAB_OPS_STEP_13_ANIMAL_ORDER",
+    "LAB_OPS_STEP_13_ANIMAL_DELIVERY",
+    "LAB_OPS_STEP_13_ANIMAL_FILE",
     "LAB_OPS_STEP_13_ANIMAL_RECEIVE",
     "LAB_OPS_STEP_13_UNDO",
     "LAB_OPS_STEP_13",
@@ -67,7 +76,10 @@ FINANCIAL_KEYS = frozenset({
     "payment_amount",
     "payment_currency",
     "payment_note",
+    "payment_completed",
+    "payment_completed_stamp",
     "invoice_no",
+    "invoice_reminder_due",
     "final_payment_amount",
     "invoice_file",
     "final_payment_hold",
@@ -537,11 +549,31 @@ def _mask_dict(obj: Any, blocked: frozenset[str]) -> tuple[Any, bool]:
     return out, masked_any
 
 
+def is_animal_audit_entry(item: Dict[str, Any]) -> bool:
+    action = str(item.get("action") or "").strip().upper()
+    if action in ANIMAL_AUDIT_ACTIONS:
+        return True
+    raw_new = item.get("raw_new_values") if isinstance(item.get("raw_new_values"), dict) else {}
+    raw_old = item.get("raw_old_values") if isinstance(item.get("raw_old_values"), dict) else {}
+    for blob in (raw_new, raw_old):
+        kind = str(blob.get("kind") or "").strip().lower()
+        if kind in ANIMAL_FILE_KINDS:
+            return True
+        if action == "SAMPLE_WORKFLOW_STEP" and blob.get("step") == 3:
+            return True
+    if action == "UPDATE":
+        touched_keys = set(raw_new.keys()) | set(raw_old.keys())
+        meaningful_keys = {k for k in touched_keys if k not in ("updated_at", "workflow")}
+        if meaningful_keys and meaningful_keys.issubset(ANIMAL_KEYS):
+            return True
+    return False
+
+
 def _is_blocked_doc_audit_entry(item: Dict[str, Any], flags: Dict[str, bool]) -> bool:
     action = str(item.get("action") or "").strip().upper()
     if not flags["commercial_docs"] and action in COMMERCIAL_AUDIT_ACTIONS:
         return True
-    if not flags["animal_order"] and action in ANIMAL_AUDIT_ACTIONS:
+    if not flags["animal_order"] and is_animal_audit_entry(item):
         return True
     raw_new = item.get("raw_new_values") if isinstance(item.get("raw_new_values"), dict) else {}
     raw_old = item.get("raw_old_values") if isinstance(item.get("raw_old_values"), dict) else {}
@@ -551,8 +583,6 @@ def _is_blocked_doc_audit_entry(item: Dict[str, Any], flags: Dict[str, bool]) ->
         if not flags["commercial_docs"] and (kind in COMMERCIAL_FILE_KINDS or cat in COMMERCIAL_DOC_CATEGORIES):
             return True
         if not flags["financials"] and (kind in FINANCIAL_FILE_KINDS or cat in FINANCIAL_DOC_CATEGORIES):
-            return True
-        if not flags["animal_order"] and (kind in ANIMAL_FILE_KINDS or blob.get("step") == 3):
             return True
     return False
 
@@ -564,6 +594,9 @@ def redact_audit_items(items: List[Dict[str, Any]], user: Optional[User]) -> Lis
         return items
     cleaned: List[Dict[str, Any]] = []
     for item in items:
+        # Strict Emine/SYSADMIN isolation: completely omit Step 13 / animal-order audit rows
+        if not flags["animal_order"] and is_animal_audit_entry(item):
+            continue
         copy_item = copy.deepcopy(item)
         masked_any = False
 

@@ -1279,9 +1279,13 @@ def build_stepper(
             extra["marker"] = marker
         if abroad:
             extra["abroad"] = True
-        if no in (2, 3) and is_in_vitro_no_animals:
+        if no in (2, 3) and (is_in_vitro_no_animals or (sample.glp_type or "").upper() == "NON-GLP"):
             extra["not_applicable"] = True
-            extra["status_note"] = "In Vitro çalışma — hayvan/etik kurul adımı uygulanmaz"
+            extra["status_note"] = (
+                "Non-GLP çalışma — hayvan/etik kurul adımı uygulanmaz"
+                if (sample.glp_type or "").upper() == "NON-GLP"
+                else "In Vitro çalışma — hayvan/etik kurul adımı uygulanmaz"
+            )
         if no == 3:
             is_bogus_excel_expected = bool(
                 st.get("source") == "excel"

@@ -1880,6 +1880,8 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                       ? 'bg-amber-50 text-amber-800 border-amber-300'
                       : result.study_status === 'REPORTING'
                       ? 'bg-purple-50 text-purple-800 border-purple-300'
+                      : result.study_status === 'CANCELLED'
+                      ? 'bg-red-50 text-red-800 border-red-300'
                       : 'bg-emerald-50 text-emerald-800 border-emerald-300'
                   }`}
                 >
@@ -1889,6 +1891,8 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                     ? 'RAPOR AŞAMASINDA (REPORTING)'
                     : result.study_status === 'COMPLETED'
                     ? 'BİTEN (COMPLETED)'
+                    : result.study_status === 'CANCELLED'
+                    ? 'İPTAL EDİLDİ (CANCELLED)'
                     : 'ONAYLI / AKTİF (APPROVED)'}
                 </span>
                 {(result.template_code || result.template?.code) && (

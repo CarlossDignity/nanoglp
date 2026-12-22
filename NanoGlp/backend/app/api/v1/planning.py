@@ -675,15 +675,19 @@ def api_schedule_new_study(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Çalışma Yöneticisi yalnızca kendisine atanmış çalışmalar için taslak plan oluşturabilir veya güncelleyebilir.",
             )
-        if linked_sample.study_director_name:
-            matched_sd = match_study_director(db, linked_sample.study_director_name, include_inactive=True)
-            if (matched_sd is not None and matched_sd.id != current_user.id) or (
-                matched_sd is None and norm_key(linked_sample.study_director_name) != norm_key(current_user.full_name)
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Bu numune başka bir Çalışma Yöneticisine atanmıştır; yalnızca atanan Çalışma Yöneticisi taslak plan hazırlayabilir.",
-                )
+        if not (linked_sample.study_director_name or "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bu numuneye henüz Çalışma Yöneticisi atanmamıştır; önce GLP Laboratuvar Müdürü atama yapmalıdır.",
+            )
+        matched_sd = match_study_director(db, linked_sample.study_director_name, include_inactive=True)
+        if (matched_sd is not None and matched_sd.id != current_user.id) or (
+            matched_sd is None and norm_key(linked_sample.study_director_name) != norm_key(current_user.full_name)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bu numune başka bir Çalışma Yöneticisine atanmıştır; yalnızca atanan Çalışma Yöneticisi taslak plan hazırlayabilir.",
+            )
         if payload.study_director_id is not None and payload.study_director_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -1701,7 +1705,7 @@ def api_get_steps(
     if active_only:
         q = q.filter(
             StudyStep.status != StepStatus.COMPLETED,
-            Study.status != StudyStatus.COMPLETED,
+            Study.status.notin_([StudyStatus.COMPLETED, StudyStatus.REPORTING, StudyStatus.CANCELLED]),
             StudyStep.planned_start >= datetime.combine(REFERENCE_DATE, time.min),
         )
     elif not include_all:
@@ -2034,12 +2038,18 @@ def api_get_summary(
     missing_info_conflicts = sum(1 for item in enriched_open if item["conflict_category"] == "MISSING_INFO")
     critical_conflicts = sum(1 for c in open_conflict_rows if c.severity == ConflictSeverity.CRITICAL)
     open_conflicts = len(open_conflict_rows)
-    todays_tasks = db.query(StudyStep).filter(
-        StudyStep.status != StepStatus.CANCELLED,
-        StudyStep.status != StepStatus.COMPLETED,
-        StudyStep.planned_start <= day_end,
-        StudyStep.planned_end >= day_start,
-    ).count()
+    todays_tasks = (
+        db.query(StudyStep)
+        .join(StudyStep.study)
+        .filter(
+            StudyStep.status != StepStatus.CANCELLED,
+            StudyStep.status != StepStatus.COMPLETED,
+            Study.status.notin_([StudyStatus.COMPLETED, StudyStatus.REPORTING, StudyStatus.CANCELLED]),
+            StudyStep.planned_start <= day_end,
+            StudyStep.planned_end >= day_start,
+        )
+        .count()
+    )
 
 
     samples_by_code = {
@@ -2076,7 +2086,7 @@ def api_get_summary(
             else:
                 historical_completed_tasks += 1
         else:
-            if st_parent and st_parent.status != StudyStatus.COMPLETED:
+            if st_parent and st_parent.status not in (StudyStatus.COMPLETED, StudyStatus.REPORTING, StudyStatus.CANCELLED):
                 if is_historical_unverified_step(st_step, st_parent, sr_row, REFERENCE_DATE):
                     historical_excluded_tasks += 1
                 else:

@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import settings
@@ -480,6 +481,55 @@ def _sync_step05_test_periods(db: Session, sample: SampleRecord, s05: Dict[str, 
     return synced
 
 
+def _any_trm_accepted(db: Session, root: SampleRecord) -> bool:
+    from app.services import sample_requested_tests as srt
+
+    for rec in [root] + list(srt.children_for(db, root)):
+        if (((rec.workflow or {}).get("lab_rev02") or {}).get("trm_acceptance") or {}).get("done"):
+            return True
+    return False
+
+
+def _any_draft_report_sent(db: Session, root: SampleRecord) -> bool:
+    from app.services import sample_requested_tests as srt
+
+    for rec in [root] + list(srt.children_for(db, root)):
+        if (((rec.workflow or {}).get("lab_rev02") or {}).get("draft_report") or {}).get("sent"):
+            return True
+    return False
+
+
+def is_step05_locked_for_test_mutation(db: Session, root: SampleRecord) -> Optional[str]:
+    row = db.get(SampleShipment, root.id)
+    if row is None or not isinstance(row.data, dict):
+        return None
+    rev = row.data.get("rev01")
+    if not isinstance(rev, dict):
+        return None
+    return _step_post_lock_error(rev, "05")
+
+
+def sync_and_persist_step05_for_root(db: Session, root: SampleRecord) -> None:
+    """Persist Step 05 test_periods & done status inside multi-test add/withdraw/confirm transactions."""
+    row = db.get(SampleShipment, root.id)
+    if row is None or not isinstance(row.data, dict):
+        return
+    if not isinstance(row.data.get("rev01"), dict):
+        return
+    data = copy.deepcopy(row.data)
+    rev = data["rev01"]
+    steps = rev.setdefault("steps", {})
+    s05 = steps.setdefault("05", {})
+    enforced = is_rev02_enforced(root, row)
+    prev_done = bool(s05.get("done"))
+    _sync_step05_test_periods(db, root, s05, rev02_enforced=enforced)
+    if prev_done and not s05.get("done"):
+        s05["completed"] = None
+    row.data = data
+    row.revision = int(row.revision or 0) + 1
+    flag_modified(row, "data")
+
+
 def _build_tentative_period_summary(s05: Dict[str, Any]) -> Dict[str, Any]:
     periods = s05.get("test_periods") if isinstance(s05.get("test_periods"), list) else []
     start_m = s05.get("tentative_start_month")
@@ -878,16 +928,46 @@ def public_state(
                 "can_return": (not locked) and (not done) and (flags["step_08_receiving"] or flags["step_08_tby"]),
             }
         elif key == "05":
-            periods = st.get("test_periods") or []
+            raw_periods = st.get("test_periods") or []
             can_assign_sd = (not locked) and (not post_lock_reason) and bool(flags["step_05_assign_sd"])
             can_approve_05 = (not locked) and (not post_lock_reason) and bool(flags["step_05"])
             can_sd_submit_any = (not locked) and (not post_lock_reason) and bool(flags["step_05_sd_dates"]) and (
-                flags["admin"] or any(p.get("assigned_sd_id") == user.id for p in periods)
+                flags["admin"] or any(p.get("assigned_sd_id") == user.id for p in raw_periods)
             )
             can_act = can_assign_sd or can_approve_05 or can_sd_submit_any
-            st["available_study_directors"] = avail_sds
-            st["current_user_id"] = user.id
-            st["is_admin"] = bool(flags["admin"])
+            st["tentative_start_month_tr"] = format_ym_tr(st.get("tentative_start_month"))
+            st["tentative_end_month_tr"] = format_ym_tr(st.get("tentative_end_month"))
+            if is_sales_only_viewer:
+                for hidden_k in ("available_study_directors", "test_periods", "assigned_sd_id", "history", "current_user_id", "is_admin"):
+                    st.pop(hidden_k, None)
+            else:
+                enriched_periods = []
+                for p in raw_periods:
+                    ep = dict(p)
+                    ep["tentative_start_month_tr"] = format_ym_tr(ep.get("tentative_start_month"))
+                    ep["tentative_end_month_tr"] = format_ym_tr(ep.get("tentative_end_month"))
+                    lmr = ep.get("lab_manager_review") if isinstance(ep.get("lab_manager_review"), dict) else {}
+                    ep["return_reason"] = lmr.get("reason") if ep.get("status") == "RETURNED" else None
+                    ep["can_submit_months"] = bool(
+                        (not locked)
+                        and (not post_lock_reason)
+                        and flags["step_05_sd_dates"]
+                        and (flags["admin"] or (ep.get("assigned_sd_id") == user.id))
+                        and ep.get("status") != "APPROVED"
+                    )
+                    ep["can_approve"] = bool(
+                        (not locked)
+                        and (not post_lock_reason)
+                        and flags["step_05"]
+                        and ep.get("status") == "PENDING_APPROVAL"
+                        and ep.get("tentative_start_month")
+                        and ep.get("tentative_end_month")
+                    )
+                    enriched_periods.append(ep)
+                st["test_periods"] = enriched_periods
+                st["available_study_directors"] = avail_sds
+                st["current_user_id"] = user.id
+                st["is_admin"] = bool(flags["admin"])
             extra_perms = {
                 "can_assign_sd": can_assign_sd,
                 "can_sd_submit": can_sd_submit_any,
@@ -906,7 +986,17 @@ def public_state(
                     and bool(flags["step_04"])
                 )
             elif key == "09":
-                extra_perms["can_record_edirne_receipt"] = _step_done(rev, "08") and (not cancelled) and bool(flags["step_08_receiving"])
+                already_received = bool((st.get("edirne_receipt") or {}).get("date"))
+                trm_done_any = _any_trm_accepted(db, sample)
+                is_closed_sample = (sample.stored_status or "").upper() == "COMPLETED"
+                extra_perms["can_record_edirne_receipt"] = (
+                    _step_done(rev, "08")
+                    and (not cancelled)
+                    and (not already_received)
+                    and (not trm_done_any)
+                    and (not is_closed_sample)
+                    and bool(flags["step_08_receiving"])
+                )
                 st["rev02_dual_cargo"] = rev02_enforced
                 st["auto_edirne_date"] = rev02_enforced
             elif key == "10":
@@ -966,21 +1056,14 @@ def public_state(
         and bool(flags["cancel"])
     )
 
-    pending_action_count = sum(
-        1 for st in steps_out
-        if st.get("visible_in_stepper", True)
-        and not st.get("done")
-        and (st.get("can_act") or st.get("can_record_edirne_receipt"))
-    )
-
-    return redaction.redact_workflow_payload({
+    payload_out: Dict[str, Any] = {
         "workflow_mode": "legacy_compatible" if legacy else ("rev02" if rev02_enforced else "rev01"),
         "rev02_enforced": rev02_enforced,
         "overall_status": overall_status,
         "current_step": None if cancelled else current_step,
         "completed_steps": completed_count,
         "total_steps": len(STEP_ORDER),
-        "pending_action_count": pending_action_count,
+        "pending_action_count": 0,
         "tentative_period_summary": tentative_summary,
         "revision": row.revision if row else 0,
         "cancelled": cancelled,
@@ -1012,7 +1095,21 @@ def public_state(
             "stored_status": sample.stored_status,
             "template_code": sample.template_code,
         },
-    }, user)
+    }
+    if not is_sales_only_viewer:
+        payload_out["available_study_directors"] = avail_sds
+
+    redacted = redaction.redact_workflow_payload(payload_out, user)
+    vis_flags_out = redaction.visibility_flags(user)
+    redacted["pending_action_count"] = sum(
+        1 for st in (redacted.get("steps") or [])
+        if st.get("visible_in_stepper", True)
+        and not st.get("redacted")
+        and not st.get("done")
+        and (st.get("key") != "10" or vis_flags_out["financials"])
+        and (st.get("can_act") or st.get("can_record_edirne_receipt"))
+    )
+    return redacted
 
 
 def _assert_revision(row: Optional[SampleShipment], revision: int) -> None:
@@ -1429,11 +1526,16 @@ def execute_step(
                 sd_user = db.get(User, payload.assigned_sd_id)
                 if sd_user is None or not sd_user.is_active or not has_role(sd_user, UserRole.STUDY_DIRECTOR):
                     raise HTTPException(422, "Seçilen kullanıcı aktif bir Çalışma Yöneticisi (SD) değil.")
+                prev_sd_id = entry.get("assigned_sd_id")
+                sd_changed = prev_sd_id is not None and prev_sd_id != sd_user.id
                 entry["assigned_sd_id"] = sd_user.id
                 entry["assigned_sd_name"] = sd_user.full_name
                 target_rec.study_director_name = sd_user.full_name
-                if entry.get("status") in (None, "AWAITING_SD_ASSIGNMENT", "RETURNED"):
+                if sd_changed or entry.get("status") in (None, "AWAITING_SD_ASSIGNMENT", "RETURNED"):
                     entry["status"] = "AWAITING_SD_DATES"
+                    if sd_changed:
+                        entry["sd_submitted"] = None
+                        entry["lab_manager_review"] = None
                 entry.setdefault("history", []).append(_stamp(user, action="assign_sd", sd_id=sd_user.id, sd_name=sd_user.full_name))
                 audit_reason = f"Adım 05A: '{entry['test_label']}' için ÇY atandı ({sd_user.full_name})."
 
@@ -1578,13 +1680,17 @@ def execute_step(
             _assert_role(flags, "step_08_receiving", "GLP Numune Kabul Sorumlusu")
             if not _step_done(rev, "08"):
                 raise HTTPException(409, "Edirne teslim kaydı için önce 08. adımda her iki sevkiyat onayı tamamlanmalıdır.")
+            if (sample.stored_status or "").upper() == "COMPLETED":
+                raise HTTPException(409, "Tamamlanmış çalışmada Edirne teslim kaydı yeniden tetiklenemez.")
+            if (s09.get("edirne_receipt") or {}).get("date") or _any_trm_accepted(db, sample):
+                raise HTTPException(409, "Numune Edirne'de zaten teslim alınmış veya teknik kabulü tamamlanmıştır.")
             if rev02_enforced:
                 r_date = facility_today()
             else:
                 r_date = payload.edirne_receipt_date or facility_today()
                 if r_date > facility_today():
                     raise HTTPException(422, "Edirne teslim tarihi gelecekte olamaz.")
-            s09["edirne_receipt"] = _stamp(user, date=r_date.isoformat(), auto_dated=rev02_enforced)
+            s09["edirne_receipt"] = _stamp(user, date=r_date.isoformat(), auto_dated=rev02_enforced, done=True)
             sample.lab_arrival_date = r_date
             sample.sample_status = "Edirne'de teslim alındı" if rev02_enforced else "Kabul edildi"
             if (sample.stored_status or "").upper() == "EXPECTED":
@@ -1639,6 +1745,8 @@ def execute_step(
             ss.sync_requested_test_shared_fields(db, sample, {"payment_status"})
             audit_reason = f"Adım 10 tamamlandı (Fatura yüklü, Ödeme Tamamlandı: {s10['payment_status']})."
         else:
+            if s10.get("payment_completed") and _any_draft_report_sent(db, sample):
+                raise HTTPException(409, "Taslak rapor gönderildikten sonra 'Ödeme Tamamlandı' durumu geri alınamaz.")
             s10["payment_completed"] = False
             s10["done"] = False
             s10["updated"] = _stamp(user)
@@ -1701,6 +1809,13 @@ def upload_step_file(
         has_08_act = _step_done(rev, "08") or bool(((rev.get("steps") or {}).get("08") or {}).get("approvals"))
         if has_08_act:
             raise HTTPException(409, "08. adımda sevkiyat onayı verildikten sonra numune fotoğrafı eklenemez.")
+    elif kind in ("shipment_photo", "shipment_photo_inside", "shipment_photo_outside"):
+        if (
+            _step_done(rev, "09")
+            or bool(((rev.get("steps") or {}).get("09") or {}).get("edirne_receipt"))
+            or (sample.stored_status or "").upper() == "COMPLETED"
+        ):
+            raise HTTPException(409, "09. adım tamamlandıktan veya numune Edirne'de teslim alındıktan sonra kargo fotoğrafı değiştirilemez.")
     else:
         post_err = _step_post_lock_error(rev, step_key)
         if post_err:

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -116,6 +117,7 @@ class LabStepActionPayload(BaseModel):
     complete: Optional[bool] = None
     # Step 12 (Ethics)
     study_title: Optional[str] = Field(default=None, max_length=500)
+    committee_ref: Optional[str] = Field(default=None, max_length=120)
     # Step 13 (Animal Order & Delivery — Emine only)
     phase: Optional[Literal["order", "delivery", "send", "customer_approve", "sign", "revoke", "dispatch"]] = None
     order_date: Optional[date] = None
@@ -134,6 +136,16 @@ class LabStepActionPayload(BaseModel):
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _public_file_meta(meta: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(meta, dict):
+        return None
+    return {
+        k: v
+        for k, v in meta.items()
+        if k != "stored_name"
+    }
 
 
 def _root_sample_and_shipment(db: Session, sample: SampleRecord) -> Tuple[SampleRecord, Optional[SampleShipment]]:
@@ -489,6 +501,19 @@ def get_lab_ops_state(
             )
         )
     )
+    can_sign_official_cy = bool(
+        not cancelled
+        and not container_only
+        and not wf6_ap.get("CY")
+        and _is_assigned_sd_or_admin(db, sample, study, user)
+        and (has_role(user, "STUDY_DIRECTOR", "SYSADMIN") or has_capability(user, "report.sign_sd"))
+    )
+    can_sign_official_kg = bool(
+        not cancelled
+        and not container_only
+        and not wf6_ap.get("KG")
+        and (has_role(user, "QA", "SYSADMIN") or has_capability(user, "report.sign_qa"))
+    )
     s14_data = {
         "study_id": study.id if study is not None else None,
         "study_code": study.display_study_code if study is not None else sample.display_study_code,
@@ -507,6 +532,8 @@ def get_lab_ops_state(
             "KG": wf6_ap.get("KG"),
             "done": bool(wf6.get("done")),
         },
+        "can_sign_official_cy": can_sign_official_cy,
+        "can_sign_official_kg": can_sign_official_kg,
         "can_plan_draft": bool(not s14_locked and can_plan_draft and not sample.study_code_pending),
         "can_approve_schedule": bool(
             not s14_locked
@@ -602,7 +629,8 @@ def get_lab_ops_state(
             "can_act": bool(not s12_locked and animal_applicable and can_ethics),
             "data": {
                 "study_title": eth.get("study_title") or (study.title if study is not None else None),
-                "file": eth.get("file"),
+                "committee_ref": eth.get("committee_ref"),
+                "file": _public_file_meta(eth.get("file")),
                 "completed_at": eth.get("completed_at"),
                 "completed_by": eth.get("completed_by"),
             },
@@ -610,6 +638,11 @@ def get_lab_ops_state(
     ]
 
     if can_animal:
+        anim_public = dict(anim)
+        anim_files = anim.get("files") if isinstance(anim.get("files"), dict) else {}
+        anim_public["files"] = {k: _public_file_meta(v) for k, v in anim_files.items()}
+        anim_public["order_locked"] = bool(anim.get("delivery_done"))
+        anim_public["delivery_locked"] = bool(anim.get("delivery_done"))
         steps.append(
             {
                 "key": "13",
@@ -622,10 +655,13 @@ def get_lab_ops_state(
                 "locked": s13_locked,
                 "lock_reason": s13_lock_reason,
                 "state": _state_label(s13_done, s13_locked, not_app=(not animal_applicable and not container_only)),
-                "can_act": bool(not s13_locked and animal_applicable and can_animal),
-                "data": anim,
+                "can_act": bool(not s13_locked and not s13_done and animal_applicable and can_animal),
+                "data": anim_public,
             }
         )
+
+    dr_public = dict(dr)
+    dr_public["file"] = _public_file_meta(dr.get("file"))
 
     steps.extend(
         [
@@ -657,7 +693,7 @@ def get_lab_ops_state(
                 "can_approve_customer": bool(not s15_locked and s15_sent and can_draft_cust_approve),
                 "payment_completed": pay_ok,
                 "payment_block_reason": None if pay_ok else pay_reason,
-                "data": dr,
+                "data": dr_public,
             },
             {
                 "key": "16",
@@ -739,6 +775,7 @@ def get_lab_ops_state(
         "is_container_only": container_only,
         "child_tests": child_tests,
         "rev02_enforced": enforced,
+        "facility_today": facility_today().isoformat(),
         "cancelled": cancelled,
         "revision": int(lab.get("revision", 0) or 0),
         "completed_steps": sum(1 for s in steps if s["done"] or s.get("not_applicable")),
@@ -877,7 +914,19 @@ def execute_lab_step(
         for tgt in targets:
             if tgt.id == sample.id:
                 continue
-            for shared_f in ("test_item_code", "received_quantity", "lot_no", "manufacture_date", "expiry_date", "storage_condition", "sample_note"):
+            for shared_f in (
+                "test_item_code",
+                "received_quantity",
+                "lot_no",
+                "manufacture_date",
+                "expiry_date",
+                "storage_condition",
+                "extraction_polar",
+                "extraction_polar_solvent",
+                "extraction_non_polar",
+                "extraction_non_polar_solvent",
+                "sample_note",
+            ):
                 if getattr(payload, shared_f, None) is not None or (payload.complete and shared_f == "test_item_code"):
                     setattr(tgt, shared_f, getattr(sample, shared_f))
             if payload.complete:
@@ -886,6 +935,7 @@ def execute_lab_step(
                     tgt.stored_status = "PLANNED"
                 t_lab = _read_lab_state(tgt, root_ship)
                 t_lab["trm_acceptance"] = copy.deepcopy(trm)
+                t_lab["revision"] = int(t_lab.get("revision", 0)) + 1
                 t_wf = copy.deepcopy(tgt.workflow or {})
                 t_wf["4"] = {"done": True, "done_by": user.full_name, "done_at": now_iso, "source": "lab_rev02"}
                 t_wf["lab_rev02"] = t_lab
@@ -906,9 +956,11 @@ def execute_lab_step(
             raise HTTPException(409, "Önce Adım 11 (TRM Teknik Kabul) tamamlanmalıdır.")
 
         eth = dict(lab.get("ethics") or {})
-        old_vals = {"study_title": eth.get("study_title"), "done": bool(eth.get("done"))}
+        old_vals = {"study_title": eth.get("study_title"), "committee_ref": eth.get("committee_ref"), "done": bool(eth.get("done"))}
         if payload.study_title is not None:
             eth["study_title"] = payload.study_title.strip() or None
+        if payload.committee_ref is not None:
+            eth["committee_ref"] = payload.committee_ref.strip() or None
         if payload.complete:
             title_val = (eth.get("study_title") or "").strip()
             if len(title_val) < 5:
@@ -950,8 +1002,12 @@ def execute_lab_step(
         phase = payload.phase or "order"
 
         if phase == "order":
+            if anim.get("delivery_done"):
+                raise HTTPException(409, "Hayvan teslimatı tamamlandıktan sonra sipariş bilgileri değiştirilemez.")
             if payload.order_date is None:
                 raise HTTPException(422, "Hayvan sipariş tarihi girilmelidir.")
+            if payload.order_date > today:
+                raise HTTPException(422, "Hayvan sipariş tarihi bugünden ileri olamaz.")
             est_days = payload.estimated_delivery_days
             exp_date = payload.expected_delivery_date
             if exp_date is None and est_days is not None:
@@ -990,10 +1046,14 @@ def execute_lab_step(
             audit_reason = f"{user.full_name}: Adım 13A Hayvan siparişi kaydedildi ({anim['order_date']})."
 
         elif phase == "delivery":
+            if anim.get("delivery_done"):
+                raise HTTPException(409, "Hayvan teslimatı ve belgeleri zaten tamamlanmıştır.")
             if not anim.get("order_done"):
                 raise HTTPException(409, "Teslimat kaydı öncesinde Adım 13A'da hayvan siparişi kaydedilmelidir.")
             if payload.received_date is None:
                 raise HTTPException(422, "Hayvan teslim alınma tarihi girilmelidir.")
+            if payload.received_date > today:
+                raise HTTPException(422, "Hayvan teslim alınma tarihi bugünden ileri olamaz.")
             order_dt = ss.parse_date_any(anim.get("order_date"))
             if order_dt and payload.received_date < order_dt:
                 raise HTTPException(422, "Teslim alınma tarihi sipariş tarihinden önce olamaz.")
@@ -1128,26 +1188,34 @@ def execute_lab_step(
                     from app.models.raw_data_verification import RawDraftApproval
                     from app.services import raw_data_verification as raw_svc
 
-                    existing_raw = (
-                        db.query(RawDraftApproval)
-                        .filter(RawDraftApproval.study_id == study.id, RawDraftApproval.customer_approved == True)  # noqa: E712
-                        .first()
-                    )
-                    if existing_raw is None:
-                        summary = raw_svc.get_verification_summary(db, study)
-                        if summary.get("internal_verification_ready"):
-                            db.add(
-                                RawDraftApproval(
-                                    study_id=study.id,
-                                    draft_version=1,
-                                    customer_approved=True,
-                                    customer_approver_name=approver_name,
-                                    customer_approval_ref=approval_ref,
-                                    customer_approved_at=datetime.now(timezone.utc),
-                                    recorded_by_id=user.id,
+                    with db.begin_nested():
+                        existing_raw = (
+                            db.query(RawDraftApproval)
+                            .filter(RawDraftApproval.study_id == study.id, RawDraftApproval.customer_approved == True)  # noqa: E712
+                            .first()
+                        )
+                        if existing_raw is None:
+                            summary = raw_svc.get_verification_summary(db, study)
+                            if summary.get("internal_verification_ready"):
+                                max_ver = (
+                                    db.query(func.max(RawDraftApproval.draft_version))
+                                    .filter(RawDraftApproval.study_id == study.id)
+                                    .scalar()
+                                    or 0
                                 )
-                            )
-                            synced_raw = True
+                                db.add(
+                                    RawDraftApproval(
+                                        study_id=study.id,
+                                        draft_version=int(max_ver) + 1,
+                                        customer_approved=True,
+                                        customer_approver_name=approver_name,
+                                        customer_approval_ref=approval_ref,
+                                        customer_approved_at=datetime.now(timezone.utc),
+                                        recorded_by_id=user.id,
+                                    )
+                                )
+                                db.flush()
+                                synced_raw = True
                 except Exception:
                     synced_raw = False
 
@@ -1366,6 +1434,8 @@ def upload_lab_file(
         animal_ok, skip_reason = is_animal_applicable(sample, study)
         if not animal_ok:
             raise HTTPException(409, skip_reason or "Bu çalışma için Etik Kurul belgesi uygulanmaz.")
+        if (lab.get("ethics") or {}).get("done"):
+            raise HTTPException(409, "Adım 12 (Etik Kurul Onayı) tamamlandıktan sonra belge değiştirilemez.")
         trm_done, _ = _is_trm_accepted(db, sample, root, root_ship)
         if enforced and not trm_done:
             raise HTTPException(409, "Önce Adım 11 (TRM Teknik Kabul) tamamlanmalıdır.")
@@ -1373,9 +1443,13 @@ def upload_lab_file(
         animal_ok, skip_reason = is_animal_applicable(sample, study)
         if not animal_ok:
             raise HTTPException(409, skip_reason or "Bu çalışma için Hayvan belgeleri uygulanmaz.")
+        if (lab.get("animal") or {}).get("delivery_done"):
+            raise HTTPException(409, "Adım 13B (Hayvan Teslimatı) tamamlandıktan sonra hayvan belgeleri değiştirilemez.")
         if not (lab.get("animal") or {}).get("order_done"):
             raise HTTPException(409, "Belge yüklemeden önce Adım 13A'da hayvan siparişi kaydedilmelidir.")
     elif expected_step == "15":
+        if (lab.get("draft_report") or {}).get("customer_approved"):
+            raise HTTPException(409, "Müşteri taslak rapor onayı tamamlandıktan sonra onay belgesi değiştirilemez.")
         if not (lab.get("draft_report") or {}).get("sent"):
             raise HTTPException(409, "Müşteri onay beyanını yüklemeden önce Adım 15A'da Taslak Rapor gönderildi işaretlenmelidir.")
 
@@ -1389,42 +1463,46 @@ def upload_lab_file(
     dest = _upload_dir(sample.id) / stored_name
     dest.write_bytes(content)
 
-    meta = {
-        "kind": kind,
-        "filename": safe_name,
-        "stored_name": stored_name,
-        "size_bytes": len(content),
-        "uploaded_at": _now_iso(),
-        "uploaded_by": user.full_name,
-        "uploaded_by_id": user.id,
-    }
-    if expected_step == "12":
-        lab.setdefault("ethics", {})["file"] = meta
-        action_name = "LAB_OPS_STEP_12_ETHICS_FILE"
-    elif expected_step == "13":
-        lab.setdefault("animal", {}).setdefault("files", {})[kind] = meta
-        action_name = "LAB_OPS_STEP_13_ANIMAL_FILE"
-    else:
-        lab.setdefault("draft_report", {})["file"] = meta
-        action_name = "LAB_OPS_STEP_15_DRAFT_APPROVAL_FILE"
+    try:
+        meta = {
+            "kind": kind,
+            "filename": safe_name,
+            "stored_name": stored_name,
+            "size_bytes": len(content),
+            "uploaded_at": _now_iso(),
+            "uploaded_by": user.full_name,
+            "uploaded_by_id": user.id,
+        }
+        if expected_step == "12":
+            lab.setdefault("ethics", {})["file"] = meta
+            action_name = "LAB_OPS_STEP_12_ETHICS_FILE"
+        elif expected_step == "13":
+            lab.setdefault("animal", {}).setdefault("files", {})[kind] = meta
+            action_name = "LAB_OPS_STEP_13_ANIMAL_FILE"
+        else:
+            lab.setdefault("draft_report", {})["file"] = meta
+            action_name = "LAB_OPS_STEP_15_DRAFT_APPROVAL_FILE"
 
-    lab["revision"] = int(lab.get("revision", 0)) + 1
-    _write_lab_state(sample, lab)
+        lab["revision"] = int(lab.get("revision", 0)) + 1
+        _write_lab_state(sample, lab)
 
-    record_audit_event(
-        db,
-        user=user,
-        entity_name="sample_lab_ops_rev02",
-        entity_id=sample.id,
-        action=action_name,
-        study_code=sample.official_study_code or sample.study_code,
-        request_code=sample.intake_request_code,
-        category="WORKFLOW",
-        module="LAB_OPS",
-        new_values={"kind": kind, "filename": safe_name},
-        reason=f"{user.full_name}: Adım {expected_step} belgesi yüklendi ({safe_name}).",
-    )
-    db.commit()
+        record_audit_event(
+            db,
+            user=user,
+            entity_name="sample_lab_ops_rev02",
+            entity_id=sample.id,
+            action=action_name,
+            study_code=sample.official_study_code or sample.study_code,
+            request_code=sample.intake_request_code,
+            category="WORKFLOW",
+            module="LAB_OPS",
+            new_values={"kind": kind, "filename": safe_name},
+            reason=f"{user.full_name}: Adım {expected_step} belgesi yüklendi ({safe_name}).",
+        )
+        db.commit()
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     db.refresh(sample)
     return get_lab_ops_state(db, sample, user, perms)
 
