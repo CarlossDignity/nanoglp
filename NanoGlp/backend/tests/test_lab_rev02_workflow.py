@@ -71,9 +71,11 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
                 ("emine", "Emine Lab Müdürü", ["GLP_LAB_MANAGER"]),
                 ("koray", "Koray Kabul", ["TRM_KABUL", "EXTRACTION_TECHNICIAN"]),
                 ("ezgi", "Ezgi Çalışma Yöneticisi", ["STUDY_DIRECTOR"]),
+                ("ayse", "Ayşe Çalışma Yöneticisi", ["STUDY_DIRECTOR"]),
                 ("selin", "Selin QA", ["QA"]),
                 ("umut", "Umut TBY", ["PLANNING_COORDINATOR", "GLPTOTLP"]),
                 ("tek1", "Teknisyen 1", ["TECHNICIAN"]),
+                ("vet1", "Veteriner 1", ["VET"]),
             ]
             for uname, fname, roles in specs:
                 u = User(
@@ -416,19 +418,7 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
         from app.services.study_plan_docx import generate_study_plan_docx
         from app.services.sensitization_docx import build_sensitization_study_plan_docx
 
-        # Add a second SD so each child test has its own SD
-        with self.SessionLocal() as db:
-            sd2 = User(
-                username="ayse",
-                full_name="Ayşe Özgür",
-                email="ayse@nanolab.local",
-                hashed_password=self.pw_hash,
-                is_active=True,
-            )
-            sd2.replace_roles(["STUDY_DIRECTOR"])
-            db.add(sd2)
-            db.commit()
-            self.users["ayse"] = sd2.id
+        # Second SD 'ayse' is already created in setUp()
 
         sid, rev, _, _ = self._create_rev02_sample_through_step04(multi_test=True)
         detail = self.client.get(f"/api/v1/samples/{sid}", headers=self._hdr("yigit")).json()
@@ -748,6 +738,244 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
             s_db = db.get(SampleRecord, sid)
             self.assertEqual(s_db.lab_arrival_date, facility_today())
             self.assertEqual(s_db.sample_status, "Edirne'de teslim alındı")
+
+    def test_05_planning_sd_draft_emine_approve_and_reporting_capacity(self):
+        import io
+        from app.models.study import Study, StudyStatus
+        from app.services import acute_study as ac_svc
+        from app.services import quote_service as qs
+        from app.services.templates import ensure_default_calibrations
+        from app.seed import seed_default_equipment
+
+        # Create a Rev.02 Acute sample assigned to Ezgi
+        r_new = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Planlama Sponsor A.Ş.",
+                "billing_company": "Planlama Sponsor A.Ş.",
+                "requested_analysis": "Akut Sistemik Toksisite — ISO 10993-11",
+                "test_item_name": "Planlama Kateteri",
+                "quote_no": "T26-PLAN-05",
+            },
+        )
+        self.assertEqual(r_new.status_code, 201, r_new.text)
+        sid = r_new.json()["id"]
+        self.assertEqual(
+            self.client.put(
+                f"/api/v1/samples/{sid}/study-code",
+                headers=self._hdr("umut"),
+                json={"study_code": "GLP2026-PLN05"},
+            ).status_code,
+            200,
+        )
+        with self.SessionLocal() as db:
+            ensure_default_calibrations(db)
+            seed_default_equipment(db)
+            s_obj = db.get(SampleRecord, sid)
+            s_obj.study_director_name = "Ezgi Çalışma Yöneticisi"
+            s_obj.extraction_polar = True
+            s_obj.extraction_polar_solvent = "0.9% NaCl"
+            s_obj.extraction_non_polar = True
+            s_obj.extraction_non_polar_solvent = "Sesame Oil"
+            db.commit()
+
+        # 1. Another SD (ayse) CANNOT schedule Ezgi's sample -> 403
+        r_other_sd = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ayse"),
+            json={
+                "sample_id": sid,
+                "acclimatization_start_date": "2027-04-05",
+                "study_director_id": self.users["ayse"],
+                "template_code": "ISO_10993_11_ACUTE",
+            },
+        )
+        self.assertEqual(r_other_sd.status_code, 403, r_other_sd.text)
+
+        # 2. Assigned SD (ezgi) CANNOT reassign study_director_id to ayse -> 403
+        r_reassign = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ezgi"),
+            json={
+                "sample_id": sid,
+                "acclimatization_start_date": "2027-04-05",
+                "study_director_id": self.users["ayse"],
+                "template_code": "ISO_10993_11_ACUTE",
+            },
+        )
+        self.assertEqual(r_reassign.status_code, 403, r_reassign.text)
+
+        # 3. Assigned SD (ezgi) CANNOT auto_approve -> 403
+        r_auto = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ezgi"),
+            json={
+                "sample_id": sid,
+                "acclimatization_start_date": "2027-04-05",
+                "study_director_id": self.users["ezgi"],
+                "template_code": "ISO_10993_11_ACUTE",
+                "auto_approve": True,
+            },
+        )
+        self.assertEqual(r_auto.status_code, 403, r_auto.text)
+
+        # 4. Assigned SD (ezgi) creates DRAFT schedule -> 200
+        r_draft = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ezgi"),
+            json={
+                "sample_id": sid,
+                "acclimatization_start_date": "2027-04-05",
+                "study_director_id": self.users["ezgi"],
+                "template_code": "ISO_10993_11_ACUTE",
+            },
+        )
+        self.assertEqual(r_draft.status_code, 200, r_draft.text)
+        study_id = r_draft.json()["study_id"]
+        self.assertEqual(r_draft.json()["study_status"], "DRAFT")
+
+        # 5. Assigned SD (ezgi) CANNOT approve own schedule -> 403!
+        r_sd_app = self.client.post(
+            f"/api/v1/planning/studies/{study_id}/approve",
+            headers=self._hdr("ezgi"),
+        )
+        self.assertEqual(r_sd_app.status_code, 403, r_sd_app.text)
+
+        # 6. Emine requests revision (short reason -> 422; valid reason -> 200)
+        r_rev_bad = self.client.post(
+            f"/api/v1/planning/studies/{study_id}/request-revision",
+            headers=self._hdr("emine"),
+            json={"reason": "x"},
+        )
+        self.assertEqual(r_rev_bad.status_code, 422, r_rev_bad.text)
+
+        r_rev = self.client.post(
+            f"/api/v1/planning/studies/{study_id}/request-revision",
+            headers=self._hdr("emine"),
+            json={"reason": "Hayvan temin takvimi nedeniyle 1 hafta ileri alınmalı"},
+        )
+        self.assertEqual(r_rev.status_code, 200, r_rev.text)
+        rev_meta = r_rev.json().get("schedule_review") or {}
+        self.assertEqual(rev_meta.get("status"), "REVISION_REQUESTED")
+        self.assertIn("1 hafta", rev_meta.get("reason", ""))
+
+        # 7. Ezgi replans to next week -> schedule_review transitions to RESUBMITTED
+        r_replan = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ezgi"),
+            json={
+                "sample_id": sid,
+                "acclimatization_start_date": "2027-04-12",
+                "study_director_id": self.users["ezgi"],
+                "template_code": "ISO_10993_11_ACUTE",
+            },
+        )
+        self.assertEqual(r_replan.status_code, 200, r_replan.text)
+        self.assertEqual((r_replan.json().get("schedule_review") or {}).get("status"), "RESUBMITTED")
+
+        # 8. Emine (GLP_LAB_MANAGER) approves DRAFT -> APPROVED!
+        r_app = self.client.post(
+            f"/api/v1/planning/studies/{study_id}/approve",
+            headers=self._hdr("emine"),
+        )
+        self.assertEqual(r_app.status_code, 200, r_app.text)
+        self.assertEqual(r_app.json()["study_status"], "APPROVED")
+        self.assertEqual((r_app.json().get("schedule_review") or {}).get("status"), "APPROVED")
+
+        # 9. Satisfy Acute raw data & call POST /studies/{id}/complete -> StudyStatus.REPORTING!
+        import pymupdf
+        doc_p = pymupdf.open()
+        page_p = doc_p.new_page()
+        page_p.insert_text((72, 72), "GLP2026-PLN05 Acute Raw Data")
+        pdf_bytes = doc_p.tobytes()
+        doc_p.close()
+        with self.SessionLocal() as db:
+            s_obj = db.get(SampleRecord, sid)
+            sd_u = db.get(User, self.users["ezgi"])
+            qa_u = db.get(User, self.users["selin"])
+            for form, rows in (
+                ("FM090", [{"group": "", "animal": "", "period": "D0", "field": "morning_mortality", "value": "Hayır"}]),
+                ("FM091", [{"group": "G1", "animal": "1", "period": "D0", "field": "clinical_sign", "value": "1"}]),
+                ("FM084", [{"group": "G1", "animal": "1", "period": "D0", "field": "weight_g", "value": "20.5"}]),
+            ):
+                rr = ac_svc.save_digital(db, s_obj, sd_u, form, ac_svc.DigitalInput(revision=0, reason="", rows=rows))
+                uu = ac_svc.store_file(db, s_obj, sd_u, form, f"{form}.pdf", pdf_bytes, rr["revision"], "")
+                ac_svc.verify_observations(
+                    db, s_obj, qa_u, form,
+                    ac_svc.VerifyInput(
+                        revision=uu["revision"],
+                        decision="VERIFIED",
+                        reason="Doğrulandı",
+                        rows=[{k: x[k] for k in ("group", "animal", "period", "field")} for x in rows],
+                    ),
+                )
+
+        r_comp = self.client.post(f"/api/v1/studies/{study_id}/complete", headers=self._hdr("ezgi"))
+        self.assertEqual(r_comp.status_code, 200, r_comp.text)
+        self.assertEqual(r_comp.json()["status"], StudyStatus.REPORTING.value)
+
+        with self.SessionLocal() as db:
+            st_db = db.get(Study, study_id)
+            self.assertEqual(st_db.status, StudyStatus.REPORTING)
+            s_db = db.get(SampleRecord, sid)
+            self.assertEqual(s_db.stored_status, "ONGOING")
+            # Withdrawal MUST remain blocked in REPORTING
+            ok_withdraw, reason_w = qs.check_withdraw_test_eligibility(db, s_db)
+            self.assertFalse(ok_withdraw, "REPORTING study must not be withdrawable")
+            self.assertTrue(bool(reason_w))
+
+        # Serialized sample displays ONGOING + "Rapor Aşamasında"
+        r_get = self.client.get(f"/api/v1/samples/{sid}", headers=self._hdr("emine"))
+        self.assertEqual(r_get.status_code, 200, r_get.text)
+        self.assertEqual(r_get.json()["status"], "ONGOING")
+        self.assertEqual(r_get.json()["ongoing_phase"], "IN_REPORTING_QA")
+        self.assertEqual(r_get.json()["ongoing_phase_label"], "Rapor Aşamasında")
+
+        # 10. Capacity freedom: second Acute study on the EXACT SAME dates MUST NOT hit water-bath or room conflict from REPORTING study!
+        r_new2 = self.client.post(
+            "/api/v1/samples",
+            headers=self._hdr("esra"),
+            json={
+                "glp_type": "GLP",
+                "sponsor_name": "Kapasite Sponsor 2",
+                "billing_company": "Kapasite Sponsor 2",
+                "requested_analysis": "Akut Sistemik Toksisite — ISO 10993-11",
+                "test_item_name": "Kateter 2",
+                "quote_no": "T26-PLAN-06",
+            },
+        )
+        sid2 = r_new2.json()["id"]
+        self.client.put(f"/api/v1/samples/{sid2}/study-code", headers=self._hdr("umut"), json={"study_code": "GLP2026-PLN06"})
+        with self.SessionLocal() as db:
+            s2_obj = db.get(SampleRecord, sid2)
+            s2_obj.study_director_name = "Ayşe Çalışma Yöneticisi"
+            s2_obj.extraction_polar = True
+            s2_obj.extraction_polar_solvent = "0.9% NaCl"
+            s2_obj.extraction_non_polar = True
+            s2_obj.extraction_non_polar_solvent = "Sesame Oil"
+            db.commit()
+
+        r_draft2 = self.client.post(
+            "/api/v1/planning/schedule-study",
+            headers=self._hdr("ayse"),
+            json={
+                "sample_id": sid2,
+                "acclimatization_start_date": "2027-04-12",
+                "study_director_id": self.users["ayse"],
+                "template_code": "ISO_10993_11_ACUTE",
+            },
+        )
+        self.assertEqual(r_draft2.status_code, 200, r_draft2.text)
+        # Water bath apolar capacity is 1! If REPORTING study still occupied it, critical_conflicts > 0!
+        self.assertEqual(
+            r_draft2.json()["critical_conflicts"],
+            0,
+            f"REPORTING study wrongly blocked capacity: {r_draft2.json().get('conflicts')}",
+        )
+        self.assertNotIn("GLP2026-PLN05", r_draft2.json().get("untouched_approved_studies", []))
+
 
 
 atexit.register(TMP.cleanup)

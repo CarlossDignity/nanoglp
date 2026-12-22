@@ -193,7 +193,12 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         self.assertTrue(all(s["status"] == "PENDING" for s in after_plan["stages"]["CUSTOMER_DISPATCH"]["steps"]))
 
         # Completing draft plan approval steps does NOT bypass operational plan approval gate (409)
-        r_op = self.client.post(f"/api/v1/planning/studies/{self.cyto_study_id}/approve", headers=self.h_sd)
+        # SD cannot approve operational plan directly (403); Lab Manager / Admin hits protocol readiness gate (409)
+        self.assertEqual(
+            self.client.post(f"/api/v1/planning/studies/{self.cyto_study_id}/approve", headers=self.h_sd).status_code,
+            403,
+        )
+        r_op = self.client.post(f"/api/v1/planning/studies/{self.cyto_study_id}/approve", headers=self.h_admin)
         self.assertEqual(r_op.status_code, 409, r_op.text)
 
         # Recording CUSTOMER_DISPATCH separately does NOT alter REPORT_APPROVAL
@@ -276,7 +281,7 @@ class StudyApprovalsWorkflowTests(unittest.TestCase):
         self.assertEqual(r_cy.status_code, 200, r_cy.text)
         r_kg = self.client.post(f"/api/v1/samples/{ic_sid}/workflow/6", headers=self.h_qa, json={"action": "sign", "approver": "KG"})
         self.assertEqual(r_kg.status_code, 200, r_kg.text)
-        r_ap_op = self.client.post(f"/api/v1/planning/studies/{ic_study_id}/approve", headers=self.h_sd)
+        r_ap_op = self.client.post(f"/api/v1/planning/studies/{ic_study_id}/approve", headers=self.h_admin)
         self.assertEqual(r_ap_op.status_code, 200, r_ap_op.text)
 
         # Unified approvals endpoint returns read-only mirror of Irritation's existing workflow

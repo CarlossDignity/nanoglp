@@ -90,7 +90,7 @@ def calculate_personnel_workload(
         .filter(
             User.id == personnel_id,
             StudyStep.status != StepStatus.CANCELLED,
-            Study.status != StudyStatus.CANCELLED,
+            Study.status.notin_((StudyStatus.CANCELLED, StudyStatus.REPORTING)),
             StudyStep.planned_start <= day_end,
             StudyStep.planned_end >= day_start,
         )
@@ -104,7 +104,7 @@ def calculate_personnel_workload(
     steps = list(query.order_by(StudyStep.planned_start).all())
     if study_steps_override is not None:
         ov_study, ov_steps = study_steps_override
-        if ov_study.status != StudyStatus.CANCELLED:
+        if ov_study.status not in (StudyStatus.CANCELLED, StudyStatus.REPORTING):
             for s in ov_steps:
                 if (
                     s.status != StepStatus.CANCELLED
@@ -590,7 +590,7 @@ def _find_next_available_water_bath_offset(
         for ex in existing_steps
         if ex.status != StepStatus.CANCELLED
         and not is_historical_unverified_step(ex, getattr(ex, "study", None))
-        and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED))
+        and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED, StudyStatus.REPORTING))
         and (ex.step_type == "Ekstraksiyon" or "Ekstraksiyon" in (ex.step_name or ""))
     ]
 
@@ -1296,13 +1296,13 @@ def evaluate_study_conflicts(
         if ex.status != StepStatus.COMPLETED
         and ex.status != StepStatus.CANCELLED
         and not is_historical_unverified_step(ex, getattr(ex, "study", None))
-        and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED))
+        and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED, StudyStatus.REPORTING))
     ]
     active_equipment_steps = [
         ex for ex in existing_steps
         if ex.status != StepStatus.CANCELLED
         and not is_historical_unverified_step(ex, getattr(ex, "study", None))
-        and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED))
+        and (not getattr(ex, "study", None) or ex.study.status not in (StudyStatus.COMPLETED, StudyStatus.CANCELLED, StudyStatus.REPORTING))
     ]
     other_shifted_windows = _build_other_studies_expected_windows(existing_steps)
     recorded_overlap_keys: set = set()
@@ -1960,7 +1960,7 @@ def revalidate_study_conflicts(
     study: Study,
     preserve_weekend_approvals: bool = True,
 ) -> List[Tuple[Conflict, List[int]]]:
-    if study.status in (StudyStatus.COMPLETED, StudyStatus.CANCELLED):
+    if study.status in (StudyStatus.COMPLETED, StudyStatus.CANCELLED, StudyStatus.REPORTING):
         open_conflicts = (
             db.query(Conflict)
             .filter(Conflict.study_id == study.id, Conflict.is_resolved == False)  # noqa: E712
@@ -2345,6 +2345,11 @@ def _format_schedule_response(
         "target_start_date": (study.target_start_date or acclimatization_start_date).isoformat(),
         "target_end_date": study.target_end_date.isoformat() if study.target_end_date else None,
         "protocol_approved_at": study.protocol_approved_at.isoformat() if study.protocol_approved_at else None,
+        "schedule_review": (
+            study.dossier_metadata.get("schedule_review")
+            if isinstance(study.dossier_metadata, dict)
+            else None
+        ),
         "extraction_start_offset_days": study.extraction_start_offset_days or 0,
         "auto_schedule_notice": get_auto_schedule_notice(study),
         "capacity_info": cap_info,
@@ -2555,6 +2560,11 @@ def get_all_studies_calendar_details(
                 "target_start_date": (study.target_start_date or base_day0).isoformat(),
                 "target_end_date": study.target_end_date.isoformat() if study.target_end_date else None,
                 "protocol_approved_at": study.protocol_approved_at.isoformat() if study.protocol_approved_at else None,
+                "schedule_review": (
+                    study.dossier_metadata.get("schedule_review")
+                    if isinstance(study.dossier_metadata, dict)
+                    else None
+                ),
                 "extraction_start_offset_days": study.extraction_start_offset_days or 0,
                 "auto_schedule_notice": get_auto_schedule_notice(study),
                 "capacity_info": None,
@@ -4418,7 +4428,7 @@ def recompute_all_conflicts(
     water_bath = seed_default_equipment(db)
     studies = (
         db.query(Study)
-        .filter(Study.status.notin_([StudyStatus.COMPLETED, StudyStatus.CANCELLED]))
+        .filter(Study.status.notin_([StudyStatus.COMPLETED, StudyStatus.CANCELLED, StudyStatus.REPORTING]))
         .order_by(Study.id.asc())
         .all()
     )

@@ -1521,6 +1521,9 @@ def serialize_sample(
             else:
                 ongoing_phase = "CUSTOMER_REVIEW"
                 ongoing_phase_label = "Müşteri incelemesinde"
+        elif study is not None and study.status == StudyStatus.REPORTING:
+            ongoing_phase = "IN_REPORTING_QA"
+            ongoing_phase_label = "Rapor Aşamasında"
         else:
             end_ref = s.experiment_end_date or s.planned_end
             if end_ref and end_ref < today and not report["has_date_inconsistency"]:
@@ -1668,6 +1671,7 @@ def serialize_sample(
         "scheduled": has_schedule,
         "legacy_archive": bool((s.workflow or {}).get("_legacy_archive")),
         "legacy_ongoing": bool((s.workflow or {}).get("_legacy_ongoing")),
+        "lab_rev02_enforced": bool(((s.workflow or {}).get("lab_rev02") or {}).get("enforced")),
         "study": (
             {
                 "id": study.id,
@@ -1676,6 +1680,11 @@ def serialize_sample(
                 "export_study_code": study.export_study_code,
                 "template_code": study.template_code,
                 "template_version": study.template_version,
+                "schedule_review": (
+                    study.dossier_metadata.get("schedule_review")
+                    if isinstance(study.dossier_metadata, dict)
+                    else None
+                ),
             }
             if study is not None
             else None

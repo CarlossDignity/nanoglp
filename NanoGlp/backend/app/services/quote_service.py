@@ -414,6 +414,19 @@ def check_withdraw_test_eligibility(db: Session, sample: SampleRecord) -> Tuple[
                 return False, "Plan veya final raporu imzalanmış test çıkarılamaz."
             return False, "İş akışı adımı ilerlemiş (etik kurul, hayvan siparişi veya rapor adımı girilmiş) test çıkarılamaz."
 
+    lab_r2 = wf.get("lab_rev02")
+    if isinstance(lab_r2, dict):
+        for sec_key in ("trm_acceptance", "ethics", "animal", "draft_report", "final_report"):
+            sec = lab_r2.get(sec_key)
+            if not isinstance(sec, dict):
+                continue
+            sigs = sec.get("signatures") or {}
+            if (
+                any(bool(sec.get(k)) for k in ("done", "order_date", "received_date", "sent_date", "approved", "sent_at"))
+                or (isinstance(sigs, dict) and any(bool(v) for v in sigs.values()))
+            ):
+                return False, "Laboratuvar iş akışı ilerlemiş (TRM kabul, etik kurul, hayvan siparişi veya rapor adımı girilmiş) test çıkarılamaz."
+
     # Check sample-scoped raw data tables
     for raw_model in (AcuteStudyForm, SensitizationStudyForm, SampleFM092, SampleFM092Digital):
         if db.query(raw_model.sample_id).filter(raw_model.sample_id == sample.id).first() is not None:
@@ -422,8 +435,8 @@ def check_withdraw_test_eligibility(db: Session, sample: SampleRecord) -> Tuple[
     # Check linked Study (status + active schedule steps + study-scoped raw data / official approvals)
     linked_study = ss.find_study(db, sample.study_code)
     if linked_study is not None:
-        if linked_study.status in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS, StudyStatus.COMPLETED):
-            return False, "Onaylanmış, devam eden veya tamamlanmış GLP çalışması çıkarılamaz."
+        if linked_study.status in (StudyStatus.APPROVED, StudyStatus.IN_PROGRESS, StudyStatus.REPORTING, StudyStatus.COMPLETED):
+            return False, "Onaylanmış, devam eden, rapor aşamasındaki veya tamamlanmış GLP çalışması çıkarılamaz."
         active_step = (
             db.query(StudyStep.id)
             .filter(

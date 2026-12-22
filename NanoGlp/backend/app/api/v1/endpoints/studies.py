@@ -358,22 +358,11 @@ def complete_study(
     except ProtocolReadinessError as pre:
         raise pre.to_http_exception() from pre
 
-    if study.status == StudyStatus.COMPLETED:
-        return {"status": "COMPLETED", "study_id": study.id, "study_code": study.study_code}
-
-    try:
-        raw_svc.enforce_raw_data_and_scan_complete(db, study, action_label="Çalışmayı sonlandırma")
-    except raw_svc.VerificationServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
-
     from app.models.sample import SampleShipment
     from app.services import sales_ops_workflow as _sales_ops
     from app.utils.facility_time import facility_today
     import copy
 
-    old_status = study.status.value if hasattr(study.status, "value") else str(study.status)
-    completed_on = facility_today()
-    study.status = StudyStatus.COMPLETED
     linked_sample = db.query(SampleRecord).filter(SampleRecord.study_code == study.study_code).first()
     if linked_sample is None and getattr(study, "official_study_code", None):
         linked_sample = (
@@ -381,10 +370,33 @@ def complete_study(
             .filter(SampleRecord.official_study_code == study.official_study_code)
             .first()
         )
+    root_shipment = (
+        db.get(SampleShipment, linked_sample.parent_sample_id or linked_sample.id)
+        if linked_sample is not None
+        else None
+    )
+    rev02_enforced = linked_sample is not None and _sales_ops.is_rev02_enforced(linked_sample, root_shipment)
+
+    if study.status == StudyStatus.COMPLETED:
+        return {"status": "COMPLETED", "study_id": study.id, "study_code": study.study_code}
+    if rev02_enforced and study.status == StudyStatus.REPORTING:
+        return {"status": StudyStatus.REPORTING.value, "study_id": study.id, "study_code": study.study_code}
+
+    try:
+        raw_svc.enforce_raw_data_and_scan_complete(db, study, action_label="Çalışmayı sonlandırma")
+    except raw_svc.VerificationServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail_payload or exc.message) from exc
+
+    old_status = study.status.value if hasattr(study.status, "value") else str(study.status)
+    completed_on = facility_today()
+    target_status = StudyStatus.REPORTING if rev02_enforced else StudyStatus.COMPLETED
+    study.status = target_status
     sample_sync_info = None
     if linked_sample is not None and not _sales_ops.is_sample_cancelled_for_planning(db, linked_sample):
         prev_end = linked_sample.experiment_end_date.isoformat() if linked_sample.experiment_end_date else None
         linked_sample.experiment_end_date = completed_on
+        if rev02_enforced and (linked_sample.stored_status or "").upper() not in ("COMPLETED", "CANCELLED"):
+            linked_sample.stored_status = "ONGOING"
         if linked_sample.parent_sample_id is None:
             ship_row = db.get(SampleShipment, linked_sample.id)
             if ship_row is not None and isinstance(ship_row.data, dict) and isinstance(ship_row.data.get("rev01"), dict):
@@ -402,13 +414,16 @@ def complete_study(
             entity_id=study.id,
             action="COMPLETE_STUDY",
             old_values={"status": old_status, **(({"sample": sample_sync_info}) if sample_sync_info else {})},
-            new_values={"status": StudyStatus.COMPLETED.value, "completed_date": completed_on.isoformat()},
-            reason=f"{current_user.full_name}: '{study.study_code}' çalışması tüm ham veri ve taramalar tamamlanarak sonlandırıldı ({completed_on.isoformat()}).",
+            new_values={"status": target_status.value, "completed_date": completed_on.isoformat()},
+            reason=(
+                f"{current_user.full_name}: '{study.study_code}' çalışması ham veri ve taramalar tamamlanarak "
+                f"{'Rapor Aşamasına (REPORTING) alındı' if target_status == StudyStatus.REPORTING else 'sonlandırıldı'} ({completed_on.isoformat()})."
+            ),
         )
     )
     db.commit()
     return {
-        "status": StudyStatus.COMPLETED.value,
+        "status": target_status.value,
         "study_id": study.id,
         "study_code": study.study_code,
         "completed_date": completed_on.isoformat(),

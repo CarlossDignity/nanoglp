@@ -39,6 +39,8 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.db.commit()
         self.user = self.planner
         self.user.allowed_menus = ["samples", "planning"]
+        self.user.screen_permissions = {"samples": "WRITE", "planning": "WRITE"}
+        self.user.custom_capability_permissions = {"studies.report_export": "ALLOW"}
         app.dependency_overrides[get_current_user] = lambda: self.user
         self.client = TestClient(app, raise_server_exceptions=False)
         self.sample = SampleRecord(
@@ -181,6 +183,7 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(repeated.status_code, 200, repeated.text)
         self.assertEqual(repeated.json()["study_id"], study_id)
         self.user.allowed_menus = ["samples", "planning"]
+        self.user.screen_permissions = {"samples": "WRITE", "planning": "WRITE"}
         tracking = self.client.get(f"/api/v1/samples/{self.sample.id}")
         self.assertEqual(tracking.status_code, 200, tracking.text)
         self.assertEqual(tracking.json()["study"]["id"], study_id)
@@ -202,6 +205,7 @@ class ManualExperimentStartTests(unittest.TestCase):
         sales = User(username="fixture_sales", full_name="Fixture Sales", role="SALES",
                      email="sales@example.test", hashed_password="fixture", is_active=True)
         sales.allowed_menus = ["samples"]
+        sales.screen_permissions = {"samples": "WRITE"}
         self.db.add(sales)
         self.db.commit()
         self.user = sales
@@ -244,6 +248,10 @@ class ManualExperimentStartTests(unittest.TestCase):
         self.assertEqual(docx.status_code, 200, docx.text)
         self.assertIn("TRACKED-INTAKE", docx.headers["content-disposition"])
         self.user = self.people["ezgi"]
+        self.user.screen_permissions = {"samples": "WRITE", "planning": "WRITE"}
+        self.assertEqual(self.client.post(f"/api/v1/planning/studies/{study_id}/approve").status_code, 403)
+        self.user = self.people["admin"]
+        self.user.screen_permissions = {"samples": "WRITE", "planning": "WRITE"}
         approved = self.client.post(f"/api/v1/planning/studies/{study_id}/approve")
         self.assertEqual(approved.status_code, 200, approved.text)
         self.user = sales

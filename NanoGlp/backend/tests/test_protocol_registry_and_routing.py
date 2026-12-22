@@ -297,8 +297,8 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         self.assertIsNone(steps[0].equipment_id)
 
-        # Operational approval MUST be blocked with structured 409
-        r_app = self.client.post(f"/api/v1/planning/studies/{study_id}/approve", headers=self.h_sd)
+        # Operational approval MUST be blocked with structured 409 (Lab Manager / Admin checks protocol readiness)
+        r_app = self.client.post(f"/api/v1/planning/studies/{study_id}/approve", headers=self.h_admin)
         self.assertEqual(r_app.status_code, 409, r_app.text)
         self.assertEqual(r_app.json()["detail"]["code"], "OPERATIONAL_APPROVAL_NOT_READY")
 
@@ -461,8 +461,8 @@ class ProtocolRegistryAndRoutingTests(unittest.TestCase):
         self.assertEqual(len(cy_sched["steps"]), 1)
         self.assertFalse(cy_sched["can_approve"])
 
-        # IC operational approve + Study Plan DOCX still work cleanly after CYTO created
-        self.assertEqual(self.client.post(f"/api/v1/planning/studies/{ic_study_id}/approve", headers=self.h_sd).status_code, 200)
+        # IC operational approve (Lab Manager / Admin) + Study Plan DOCX still work cleanly after CYTO created
+        self.assertEqual(self.client.post(f"/api/v1/planning/studies/{ic_study_id}/approve", headers=self.h_admin).status_code, 200)
         r_ic_doc = self.client.get(f"/api/v1/studies/{ic_study_id}/export-study-plan", headers=self.h_sd)
         self.assertEqual(r_ic_doc.status_code, 200)
         doc = DocxDocument(io.BytesIO(r_ic_doc.content))

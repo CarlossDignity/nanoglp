@@ -325,11 +325,16 @@ def _apply_dossier_fields_to_study(study: Study, payload: ScheduleStudyRequest) 
             setattr(study, attr, val)
 
     if payload.dossier_metadata is not None:
-        mode = (study.dossier_metadata or {}).get("raw_data_mode")
+        existing_meta = study.dossier_metadata if isinstance(study.dossier_metadata, dict) else {}
+        mode = existing_meta.get("raw_data_mode")
+        schedule_review = existing_meta.get("schedule_review")
         metadata = dict(payload.dossier_metadata)
         metadata.pop("raw_data_mode", None)
+        metadata.pop("schedule_review", None)
         if mode:
             metadata["raw_data_mode"] = mode
+        if schedule_review is not None:
+            metadata["schedule_review"] = schedule_review
         study.dossier_metadata = metadata
 
 
@@ -649,6 +654,43 @@ def api_schedule_new_study(
     if linked_sample.parent_sample_id and (payload.source_document_ids or payload.source_document_id is not None):
         raise HTTPException(422, "Ortak TIIS belgesi numunede kalır. Planlamayı ilgili test kaydından başlatın.")
     existing_study = db.query(Study).filter_by(study_code=linked_sample.study_code).first()
+
+    is_sd_only_planner = (
+        has_role(current_user, "STUDY_DIRECTOR")
+        and not has_role(
+            current_user,
+            "SYSADMIN",
+            "ADMIN",
+            "GLP_LAB_MANAGER",
+            "PLANNING_COORDINATOR",
+            "TFM",
+            "PLAN_PREPARER",
+        )
+    )
+    if is_sd_only_planner:
+        from app.services.sample_service import match_study_director, norm_key
+
+        if existing_study is not None and existing_study.study_director_id and existing_study.study_director_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Çalışma Yöneticisi yalnızca kendisine atanmış çalışmalar için taslak plan oluşturabilir veya güncelleyebilir.",
+            )
+        if linked_sample.study_director_name:
+            matched_sd = match_study_director(db, linked_sample.study_director_name, include_inactive=True)
+            if (matched_sd is not None and matched_sd.id != current_user.id) or (
+                matched_sd is None and norm_key(linked_sample.study_director_name) != norm_key(current_user.full_name)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Bu numune başka bir Çalışma Yöneticisine atanmıştır; yalnızca atanan Çalışma Yöneticisi taslak plan hazırlayabilir.",
+                )
+        if payload.study_director_id is not None and payload.study_director_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Çalışma Yöneticisi başka bir Çalışma Yöneticisi adına planlama yapamaz veya atamayı değiştiremez.",
+            )
+        if payload.study_director_id is None:
+            payload.study_director_id = current_user.id
     payload.template_code = _validate_sample_template_for_planning(
         db, linked_sample, existing_study,
         payload.template_code if "template_code" in payload.model_fields_set else None,
@@ -721,6 +763,20 @@ def api_schedule_new_study(
             sync_replan_report_dates(db, linked_sample, study.target_end_date, study=study)
     if (linked_sample.stored_status or "").upper() in ("", "EXPECTED"):
         linked_sample.stored_status = "PLANNED"
+    if study.status == StudyStatus.DRAFT and isinstance(study.dossier_metadata, dict):
+        cur_review = study.dossier_metadata.get("schedule_review")
+        if isinstance(cur_review, dict) and cur_review.get("status") == "REVISION_REQUESTED":
+            updated_meta = dict(study.dossier_metadata)
+            updated_review = dict(cur_review)
+            updated_review.update({
+                "status": "RESUBMITTED",
+                "resubmitted_by": current_user.full_name,
+                "resubmitted_by_id": current_user.id,
+                "resubmitted_at": datetime.utcnow().isoformat(timespec="seconds"),
+            })
+            updated_meta["schedule_review"] = updated_review
+            study.dossier_metadata = updated_meta
+            result["schedule_review"] = updated_review
     db.commit()
 
     if payload.former_study_director_name:
@@ -1140,6 +1196,73 @@ def api_approve_biological_revision(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(re))
 
 
+class RequestScheduleRevisionRequest(BaseModel):
+    reason: str
+
+
+@router.post(
+    "/studies/{study_id}/request-revision",
+    summary="GLP Laboratuvar Müdürü Tarih / Plan Revizyon Talebi (Rev.02)",
+)
+def api_request_schedule_revision(
+    study_id: int,
+    payload: RequestScheduleRevisionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_management_write),
+):
+    if not has_capability(current_user, "planning.lab_manager_approve"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Taslak çalışma planında revizyon isteme yetkisi yalnızca GLP Laboratuvar Müdürü ve Sistem Proje Yöneticisi rollerindedir.",
+        )
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Revizyon gerekçesi en az 3 karakter olmalıdır.",
+        )
+    study = db.query(Study).options(selectinload(Study.study_director)).filter(Study.id == study_id).first()
+    if not study:
+        raise HTTPException(status_code=404, detail="GLP çalışması bulunamadı.")
+    if study.status != StudyStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"'{study.study_code}' çalışması '{study.status.value}' durumundadır; yalnızca DRAFT planlar için revizyon istenebilir.",
+        )
+
+    now_iso = datetime.utcnow().isoformat(timespec="seconds")
+    review_obj = {
+        "status": "REVISION_REQUESTED",
+        "reason": reason,
+        "requested_by": current_user.full_name,
+        "requested_by_id": current_user.id,
+        "requested_at": now_iso,
+    }
+    meta = dict(study.dossier_metadata) if isinstance(study.dossier_metadata, dict) else {}
+    old_review = meta.get("schedule_review")
+    meta["schedule_review"] = review_obj
+    study.dossier_metadata = meta
+
+    from app.services.audit_trail import record_audit_event
+
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="Study",
+        entity_id=study.id,
+        action="REQUEST_SCHEDULE_REVISION",
+        study_code=study.study_code,
+        category="WORKFLOW",
+        module="PLANNING",
+        old_values={"schedule_review": old_review} if old_review else None,
+        new_values={"schedule_review": review_obj},
+        reason=f"{current_user.full_name}: '{study.study_code}' taslak planı için revizyon istedi — {reason}",
+    )
+    db.commit()
+    db.refresh(study)
+    return get_study_schedule_detail(db, study)
+
+
 @router.post("/studies/{study_id}/approve", summary="Taslak Çalışma Planını Onayla ve Aktif Çalışmalara Al (FAZ 6.3)")
 def api_approve_study_plan(
     study_id: int,
@@ -1150,18 +1273,14 @@ def api_approve_study_plan(
     DRAFT durumundaki bir çalışmanın çözülmemiş CRITICAL çakışması yoksa statüsünü APPROVED yapar,
     protocol_approved_at zaman damgasını işler ve GLP AuditLog kaydı oluşturur.
     """
-    if not has_role(current_user, "SYSADMIN", "ADMIN", "STUDY_DIRECTOR"):
+    if not has_capability(current_user, "planning.lab_manager_approve"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Taslak çalışma planını onaylama yetkisi yalnızca Çalışma Yöneticisi (SD) ve Sistem Proje Yöneticisi rollerindedir.",
+            detail="Taslak çalışma planını onaylama yetkisi yalnızca GLP Laboratuvar Müdürü ve Sistem Proje Yöneticisi rollerindedir.",
         )
     study = db.query(Study).options(selectinload(Study.study_director)).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="GLP çalışması bulunamadı.")
-    if not has_role(current_user, "SYSADMIN", "ADMIN") and (
-        has_role(current_user, "TFM") or study.study_director_id != current_user.id
-    ):
-        raise HTTPException(403, "Planı yalnızca bu çalışmaya atanmış Çalışma Yöneticisi onaylayabilir.")
     if (getattr(current_user, "screen_permissions", {}) or {}).get("planning", "WRITE") != "WRITE":
         raise HTTPException(403, "Planlama ekranında onay yetkiniz bulunmuyor.")
     if study.status != StudyStatus.DRAFT:
@@ -1227,7 +1346,8 @@ def api_approve_study_plan(
         )
 
     approval_role = next(
-        role for role in user_role_codes(current_user) if role in {"SYSADMIN", "ADMIN", "STUDY_DIRECTOR"}
+        (role for role in user_role_codes(current_user) if role in {"GLP_LAB_MANAGER", "SYSADMIN", "ADMIN"}),
+        current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role),
     )
     now = datetime.utcnow()
     open_warnings = (
@@ -1248,6 +1368,16 @@ def api_approve_study_plan(
 
     study.status = StudyStatus.APPROVED
     study.protocol_approved_at = now
+    meta = dict(study.dossier_metadata) if isinstance(study.dossier_metadata, dict) else {}
+    prev_review = dict(meta.get("schedule_review")) if isinstance(meta.get("schedule_review"), dict) else {}
+    prev_review.update({
+        "status": "APPROVED",
+        "approved_by": current_user.full_name,
+        "approved_by_id": current_user.id,
+        "approved_at": now.isoformat(timespec="seconds"),
+    })
+    meta["schedule_review"] = prev_review
+    study.dossier_metadata = meta
     db.add(
         AuditLog(
             user_id=current_user.id,

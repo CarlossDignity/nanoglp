@@ -78,7 +78,7 @@ class MultipleUserRolesTests(unittest.TestCase):
         self.assertEqual(account["user"]["screen_permissions"]["planning"], "WRITE")
         coordinator = self.login("koray")
         self.assertEqual(set(coordinator["user"]["allowed_menus"]), {"samples", "personnel", "studies", "conflicts"})
-        self.assertEqual(coordinator["user"]["write_menus"], [])
+        self.assertEqual(coordinator["user"]["write_menus"], ["samples"])
         updated = self.client.put("/api/v1/users/roles/PLANNING_COORDINATOR", headers=self.admin,
                                   json={"screen_permissions": {"planning": "READ"}})
         self.assertEqual(updated.status_code, 200, updated.text)
@@ -115,7 +115,8 @@ class MultipleUserRolesTests(unittest.TestCase):
             preview = self.client.post("/api/v1/planning/preview-schedule", headers=headers, json=payload)
             self.assertEqual(preview.status_code, 200, preview.text)
             self.assertEqual(preview.json()["steps"][0]["assignee_names"], ["Veteriner"])
-        for headers in (tfm, sd, tby):
+        other = self.login("invivo_1")["headers"]
+        for headers in (tfm, tby, other):
             denied = self.client.post("/api/v1/planning/schedule-study", headers=headers, json=payload)
             self.assertEqual(denied.status_code, 403, denied.text)
         with SessionLocal() as db:
@@ -139,8 +140,7 @@ class MultipleUserRolesTests(unittest.TestCase):
                                           db.get(User, self.ids["admin"]), self.ids["emine"])
             self.assertNotIn(self.ids["emine"], step.assignee_ids)
             db.rollback()
-        other = self.login("invivo_1")["headers"]
-        for headers in (tfm, tby, other):
+        for headers in (tfm, tby, other, sd):
             self.assertEqual(self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=headers).status_code, 403)
         with SessionLocal() as db:
             sample_id = db.query(SampleRecord).filter_by(study_code="ROLE-PILOT").one().id
@@ -149,7 +149,7 @@ class MultipleUserRolesTests(unittest.TestCase):
             self.assertEqual(self.client.post(sign, headers=headers, json={"action": "sign", "approver": key}).status_code, 403)
         own_sign = self.client.post(sign, headers=sd, json={"action": "sign", "approver": "CY"})
         self.assertEqual(own_sign.status_code, 200, own_sign.text)
-        approved = self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=sd)
+        approved = self.client.post(f"/api/v1/planning/studies/{sid}/approve", headers=self.admin)
         self.assertEqual(approved.status_code, 200, approved.text)
 
     def test_plan_signatures_complete_in_either_order_and_revoke_independently(self):
