@@ -68,6 +68,10 @@ async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, s
   let view;
   await act(async () => { view = create(React.createElement(SampleTracking)); });
   await act(async () => { await view.root.findAllByType('tr').find(row => row.props.onClick).props.onClick(); });
+  const labTabBtn = view.root.findAllByProps({ 'data-testid': 'drawer-tab-lab' })[0];
+  if (labTabBtn) {
+    await act(async () => { labTabBtn.props.onClick(); });
+  }
   return { view, sample, before, f };
 }
 const operational = view => text(view.root.findByProps({ 'data-testid': 'operational-study-status' }));

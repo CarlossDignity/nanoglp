@@ -1,5 +1,6 @@
 import AnimalOrder from '../components/AnimalOrder';
 import SalesOpsWorkflow from '../components/SalesOpsWorkflow';
+import LabOpsWorkflow from '../components/LabOpsWorkflow';
 import AcuteStudyForms from '../components/AcuteStudyForms';
 import FilterDropdown from '../components/FilterDropdown';
 import DateRangeFilter from '../components/DateRangeFilter';
@@ -53,6 +54,7 @@ import {
   normalizeSearchText,
   normalizeSponsorKey,
 } from '../utils/sampleTrackingFilters';
+import { formatTentativeMonthRange, getDefaultDrawerTab } from '../utils/labDrawerHelpers';
 
 
 const fmtD = (iso) => {
@@ -760,6 +762,10 @@ export default function SampleTracking() {
   const [draftDocPreviews, setDraftDocPreviews] = useState({});
   const [draftPreviewModal, setDraftPreviewModal] = useState(null);
   const [openRowMenu, setOpenRowMenu] = useState(null); // { id, isChild, row, parentRow, top, right }
+  const [drawerTab, setDrawerTab] = useState('sales');
+  const [drawerTabUserPicked, setDrawerTabUserPicked] = useState(false);
+  const [salesOpsMeta, setSalesOpsMeta] = useState(null);
+  const [labOpsMeta, setLabOpsMeta] = useState(null);
   const draftDocPreviewsRef = useRef({});
   draftDocPreviewsRef.current = draftDocPreviews;
 
@@ -1237,9 +1243,21 @@ export default function SampleTracking() {
       return;
     }
     setDrawerLoading(true);
+    setDrawerTabUserPicked(false);
+    setSalesOpsMeta(null);
+    setLabOpsMeta(null);
     try {
       const res = await getSample(id);
       setDetail(res.data);
+      const baseTab = getDefaultDrawerTab({ user, sample: res.data });
+      setDrawerTab(baseTab);
+      const rootIdForSales = res.data?.parent_sample_id || res.data?.id;
+      if (rootIdForSales && typeof sampleApi.getSampleSalesOps === 'function') {
+        sampleApi.getSampleSalesOps(rootIdForSales).then((r) => setSalesOpsMeta(r.data || null)).catch(() => {});
+      }
+      if (res.data?.id && typeof sampleApi.getSampleLabOps === 'function') {
+        sampleApi.getSampleLabOps(res.data.id).then((r) => setLabOpsMeta(r.data || null)).catch(() => {});
+      }
     } catch (err) {
       setDrawerError(extractError(err, 'Detay alınamadı.'));
     } finally {
@@ -1247,11 +1265,26 @@ export default function SampleTracking() {
     }
   };
 
+  useEffect(() => {
+    if (!detail || drawerId === 'new' || drawerTabUserPicked) return;
+    if (!salesOpsMeta && !labOpsMeta) return;
+    setDrawerTab(
+      getDefaultDrawerTab({
+        user,
+        sample: detail,
+        salesOps: salesOpsMeta,
+        labOps: labOpsMeta,
+      })
+    );
+  }, [detail, drawerId, drawerTabUserPicked, salesOpsMeta, labOpsMeta, user]);
+
   const closeDrawer = () => {
     discardPendingDraft();
     setDrawerId(null);
     setDetail(null);
     setEditing(null);
+    setSalesOpsMeta(null);
+    setLabOpsMeta(null);
   };
 
   const refreshAll = async (id = drawerId) => {
@@ -3475,11 +3508,103 @@ export default function SampleTracking() {
                     </Section>
                   )}
 
-                  {/* Ana Satış & Operasyon Sıralı İş Akışı (Rev.01: Adım 01 -> 10) */}
-                  {drawerId !== 'new' && !detail.parent_sample_id && (
+                  {/* Rev.02 Persistent Top Read-Only Tahmini Analiz Dönemi Pill + Two-Tab Switcher */}
+                  {drawerId !== 'new' && detail && (() => {
+                    const tpSum = salesOpsMeta?.tentative_period_summary || detail.tentative_period_summary || null;
+                    const rangeText = formatTentativeMonthRange(tpSum?.start_month, tpSum?.end_month);
+                    const salesBadge = Number(salesOpsMeta?.pending_action_count || 0);
+                    const labBadge = Number(labOpsMeta?.pending_action_count || 0);
+                    const tpStatusMeta =
+                      tpSum?.status === 'APPROVED'
+                        ? { cls: 'border-emerald-200 bg-emerald-50 text-emerald-800', label: 'Onaylı' }
+                        : tpSum?.status === 'RETURNED'
+                        ? { cls: 'border-orange-200 bg-orange-50 text-orange-800', label: 'Revizyonda' }
+                        : tpSum?.status === 'PENDING_APPROVAL'
+                        ? { cls: 'border-blue-200 bg-blue-50 text-blue-800', label: 'Lab Müdürü Onayında' }
+                        : { cls: 'border-slate-200 bg-slate-100 text-slate-600', label: 'Bekleniyor' };
+                    return (
+                      <div className="border-b border-slate-200 bg-white px-6 py-3 space-y-2.5 sticky top-0 z-10">
+                        <div
+                          data-testid="drawer-tentative-period-pill"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px]"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Calendar className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                            <span className="font-semibold text-slate-700">Tahmini Analiz Dönemi:</span>
+                            <span className="font-mono font-semibold text-slate-900">
+                              {rangeText || 'Henüz belirlenmedi'}
+                            </span>
+                          </div>
+                          <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${tpStatusMeta.cls}`}>
+                            {tpStatusMeta.label}
+                          </span>
+                        </div>
+
+                        <div
+                          data-testid="drawer-workflow-tabs"
+                          role="tablist"
+                          className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1"
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={drawerTab === 'sales'}
+                            data-testid="drawer-tab-sales"
+                            onClick={() => {
+                              setDrawerTabUserPicked(true);
+                              setDrawerTab('sales');
+                            }}
+                            className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                              drawerTab === 'sales'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <span>Satış & Sevkiyat (01–10)</span>
+                            {salesBadge > 0 && (
+                              <span
+                                data-testid="drawer-tab-sales-badge"
+                                className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[10px] font-bold text-amber-900"
+                              >
+                                {salesBadge}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={drawerTab === 'lab'}
+                            data-testid="drawer-tab-lab"
+                            onClick={() => {
+                              setDrawerTabUserPicked(true);
+                              setDrawerTab('lab');
+                            }}
+                            className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                              drawerTab === 'lab'
+                                ? 'bg-white text-purple-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <span>Laboratuvar & Raporlama (11–16)</span>
+                            {labBadge > 0 && (
+                              <span
+                                data-testid="drawer-tab-lab-badge"
+                                className="rounded-full bg-purple-100 px-1.5 py-0.2 text-[10px] font-bold text-purple-900"
+                              >
+                                {labBadge}
+                              </span>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Ana Satış & Operasyon Sıralı İş Akışı (Sekme 1: Adım 01 -> 10) */}
+                  {drawerId !== 'new' && drawerTab === 'sales' && (
                     <SalesOpsWorkflow
-                      key={`sales-ops-${detail.id}`}
-                      sample={detail}
+                      key={`sales-ops-${detail.parent_sample_id || detail.id}`}
+                      sample={detail.parent_sample_id ? { ...detail, id: detail.parent_sample_id } : detail}
                       t={t}
                       onOcrStepUpload={(files) => handleDocFiles(files, '02')}
                       ocrBusy={docBusy}
@@ -3487,6 +3612,35 @@ export default function SampleTracking() {
                       canApplyDiff={canApplyDiff}
                       onApplyDiff={applyDiff}
                       salesManagers={salesManagerSuggestions}
+                      onStateChange={setSalesOpsMeta}
+                      onSampleRefresh={async () => {
+                        try {
+                          const refreshed = await getSample(detail.id);
+                          setDetail(refreshed.data);
+                        } catch {
+                          // ignore if closed
+                        }
+                        await load();
+                      }}
+                    />
+                  )}
+
+                  {/* Edirne Laboratuvar & Raporlama İş Akışı (Sekme 2: Adım 11 -> 16) */}
+                  {drawerId !== 'new' && drawerTab === 'lab' && (
+                    <LabOpsWorkflow
+                      key={`lab-ops-${detail.id}`}
+                      sample={detail}
+                      t={t}
+                      onStateChange={setLabOpsMeta}
+                      onOpenChildTest={(childId) => openDrawer(childId)}
+                      onOpenPlanning={(studyId) =>
+                        navigate(studyId ? `/planning?study_id=${studyId}` : '/planning', {
+                          state: { sampleToPlan: detail },
+                        })
+                      }
+                      onLegacyWorkflowAction={async (stepNo, body) => {
+                        await doWorkflow(stepNo, body);
+                      }}
                       onSampleRefresh={async () => {
                         try {
                           const refreshed = await getSample(detail.id);
@@ -3705,8 +3859,8 @@ export default function SampleTracking() {
                   </Section>
                   )}
 
-                  {/* Tek Birleşik Akış Devamı: Laboratuvar Teknik Kabul (11), Planlama & Plan Onayı (12), Taslak & Final Raporlama (13) */}
-                  {drawerId !== 'new' && (() => {
+                  {/* Eski (Pre-Rev.02) Kayıtlar için Geriye Dönük Laboratuvar Paneli (Sadece Rev.02 dışı kayıtlarda Sekme 2 altında) */}
+                  {drawerId !== 'new' && drawerTab === 'lab' && !detail.lab_rev02_enforced && (() => {
                     const wfByNo = Object.fromEntries((detail.workflow || []).map((step) => [step.no, step]));
                     const wf3 = wfByNo[3];
                     const wf6 = wfByNo[6];

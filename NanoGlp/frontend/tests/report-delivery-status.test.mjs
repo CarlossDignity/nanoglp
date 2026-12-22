@@ -180,6 +180,7 @@ test('SampleTracking shows delivered draft 04.12.2026 in Müşteri incelemesinde
     assert.match(text(row91), /Gecikmiş/);
 
     await act(async () => { row75.props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     const drawerText = text(view.root);
     assert.match(drawerText, /04\.12\.2026 · Teslim edildi/);
     assert.doesNotMatch(drawerText, /07\.12\.2026/);
@@ -282,6 +283,7 @@ test('Draft date editor preselects future=planned, past=actual (switchable to pl
   try {
     const row81 = view.root.findAllByType('tr').find((r) => text(r).includes('GLP2026-081'));
     await act(async () => { row81.props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
 
     const openBtn = view.root.findAllByType('button').find((b) => text(b).includes('Taslak tarihi gir'));
     assert.ok(openBtn, 'Taslak tarihi gir button should be visible');
@@ -456,6 +458,7 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
     // 6. Inspect 067 drawer -> draft 10.11.2026 + Müşteri incelemesinde + Final ödeme bekliyor + raw note preserved
     const row67 = bodyRows().find((r) => text(r).includes('GLP2026-067'));
     await act(async () => { row67.props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     assert.match(text(view.root), /10\.11\.2026 · Teslim edildi/);
     assert.ok(view.root.findByProps({ 'data-testid': 'drawer-payment-hold-badge' }));
     assert.match(text(view.root.findByProps({ 'data-testid': 'final-payment-hold-box' })), /Ham kaynak notu \(korunur\)/);
@@ -463,6 +466,7 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
     // 7. Inspect 065 drawer -> zero self-contradiction (NO doğrulanmış/Müşteri incelemesinde alongside Teyit bekliyor!)
     const row65 = bodyRows().find((r) => text(r).includes('GLP2026-065'));
     await act(async () => { row65.props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     const conflictDrawerText = text(view.root);
     assert.match(text(view.root.findByProps({ 'data-testid': 'delivery-note-conflict-box' })), /Satış teyidi bekleniyor/);
     assert.doesNotMatch(conflictDrawerText, /doğrulandı/);
@@ -577,12 +581,14 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
     // Reset Ezgi filter via inline clear button and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + no - Bekliyor on done Step 7
     await act(async () => { view.root.findByProps({ 'data-testid': 'clear-study-director-filter' }).props.onClick({ stopPropagation() {} }); });
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-041')).props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     assert.match(text(view.root), /Excel U kaydı/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-contract-passed-payment-badge' })), /Sözleşme tarihi geçti \(Ödeme bekleniyor\)/);
     assert.doesNotMatch(text(view.root.findByProps({ 'data-testid': 'lab-lifecycle-steps' })), /- Bekliyor/);
 
     // Open 037 drawer -> SD/QA conflict box without payment-hold button, Step 10 done, Step 9 waiting
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-037')).props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     const box37Text = text(view.root.findByProps({ 'data-testid': 'delivery-note-conflict-box' }));
     assert.match(box37Text, /ÇY \/ QA teyidi bekleniyor/);
     assert.match(box37Text, /Taslak gönderildi \(revizyon tamamlandı\)/);
@@ -590,6 +596,7 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
 
     // Open 080 drawer -> date inconsistency banner displayed cleanly
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-080')).props.onClick(); });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-date-inconsistency-warning' })), /Test bitiş tarihi \(18\.01\.2026\)/);
   } finally {
     view.unmount();

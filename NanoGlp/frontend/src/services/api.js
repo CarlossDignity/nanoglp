@@ -129,6 +129,8 @@ export const downloadSampleTrackingExcel = async () => {
 export const getStudySchedule = (studyId) => api.get(`/planning/studies/${studyId}/schedule`);
 export const previewSchedule = (data) => api.post('/planning/preview-schedule', data);
 export const approveStudyPlan = (studyId) => api.post(`/planning/studies/${studyId}/approve`);
+export const requestScheduleRevision = (studyId, data) =>
+  api.post(`/planning/studies/${studyId}/request-revision`, data);
 export const getBiologicalRevisionPreview = (studyId) =>
   api.get(`/planning/studies/${studyId}/revision-preview`);
 export const approveBiologicalRevision = (studyId, data) =>
@@ -452,6 +454,19 @@ export const getSalesOpsFile = (id, kind, index = 0) =>
 export const generateSalesOpsAgreement = (id, data) =>
   api.post(`/samples/${id}/sales-ops/step/06/generate-agreement`, data);
 export const cancelSalesOps = (id, data) => api.post(`/samples/${id}/sales-ops/cancel`, data);
+export const getSampleLabOps = (id) => api.get(`/samples/${id}/lab-ops`);
+export const submitSampleLabOpsStep = (id, stepKey, data) =>
+  api.post(`/samples/${id}/lab-ops/step/${stepKey}`, data);
+export const uploadSampleLabOpsFile = (id, stepKey, kind, revision, file) => {
+  const form = new FormData();
+  form.append('revision', String(revision));
+  form.append('file', file);
+  return api.post(`/samples/${id}/lab-ops/step/${stepKey}/files/${kind}`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+export const getLabOpsFile = (id, kind) =>
+  api.get(`/samples/${id}/lab-ops/files/${kind}`, { responseType: 'blob' });
 export const createSample = (data) => api.post('/samples', data);
 export const createSampleUnderQuote = (quoteId, data) =>
   api.post(`/samples/quotes/${quoteId}/samples`, data);

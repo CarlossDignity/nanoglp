@@ -26,6 +26,8 @@ const apiNames = [
   'reviewTiisTestMark', 'getFm092', 'saveFm092Digital', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image',
   'getSampleSalesOps', 'submitSalesOpsStep', 'uploadSalesOpsFile',
   'getSalesOpsFile', 'getShipmentCustomerDocument', 'generateSalesOpsAgreement', 'cancelSalesOps',
+  'getSampleLabOps', 'submitSampleLabOpsStep', 'uploadSampleLabOpsFile', 'getLabOpsFile',
+  'approveStudyPlan', 'requestScheduleRevision',
 ];
 
 await build({
@@ -160,21 +162,15 @@ test('right drawer orders Rev.01 workflow primary, legacy lab sections collapsib
     const row = view.root.findAllByType('tr').find((tr) => tr.props.onClick);
     await act(async () => row.props.onClick());
 
-    // Render full JSON tree and assert ONE unified single-design drawer order with ZERO old duplicate sections
-    const htmlOrder = JSON.stringify(view.toJSON());
-    const idxSalesOps = htmlOrder.indexOf('"data-testid":"sales-ops-workflow"');
-    const idxLabSteps = htmlOrder.indexOf('"data-testid":"lab-lifecycle-steps"');
-    const idxStep11 = htmlOrder.indexOf('"data-testid":"unified-step-11"');
-    const idxStep12 = htmlOrder.indexOf('"data-testid":"unified-step-12"');
-    const idxStep13 = htmlOrder.indexOf('"data-testid":"unified-step-13"');
-    const idxCodeBottom = htmlOrder.indexOf('"data-testid":"drawer-code-management-bottom"');
+    // Tab 1 (Satış & Sevkiyat): renders sales-ops-workflow above bottom TLP/GLP code editors, with ZERO old duplicate sections
+    const tab1Order = JSON.stringify(view.toJSON());
+    const idxSalesOps = tab1Order.indexOf('"data-testid":"sales-ops-workflow"');
+    const idxCodeBottomTab1 = tab1Order.indexOf('"data-testid":"drawer-code-management-bottom"');
 
-    assert.ok(idxSalesOps > 0, 'Expected sales-ops-workflow section in drawer');
-    assert.ok(idxLabSteps > idxSalesOps, 'Expected unified lab-lifecycle-steps (11-13) directly below sales-ops-workflow');
-    assert.ok(idxStep11 > idxLabSteps && idxStep12 > idxStep11 && idxStep13 > idxStep12, 'Expected steps 11 -> 12 -> 13 in order');
-    assert.ok(idxCodeBottom > idxStep13, 'Expected TLP / GLP code editors at the very bottom below unified lab steps');
-    assert.equal(htmlOrder.includes('"data-testid":"legacy-lab-sections"'), false, 'Old collapsible legacy-lab-sections must be completely removed');
-    assert.equal(htmlOrder.includes('Satış ve sevkiyat işlemleri'), false, 'Old ShipmentDetails must be completely removed');
+    assert.ok(idxSalesOps > 0, 'Expected sales-ops-workflow section in Tab 1');
+    assert.ok(idxCodeBottomTab1 > idxSalesOps, 'Expected TLP / GLP code editors at the very bottom below sales-ops-workflow');
+    assert.equal(tab1Order.includes('"data-testid":"legacy-lab-sections"'), false, 'Old collapsible legacy-lab-sections must be completely removed');
+    assert.equal(tab1Order.includes('Satış ve sevkiyat işlemleri'), false, 'Old ShipmentDetails must be completely removed');
 
     // Bottom code section contains both RequestCodeEditor and StudyCodeAssignment for GLPtoTLP/SYSADMIN
     const bottomBox = view.root.findByProps({ 'data-testid': 'drawer-code-management-bottom' });
@@ -189,6 +185,19 @@ test('right drawer orders Rev.01 workflow primary, legacy lab sections collapsib
     await act(async () => step03Toggle.props.onClick());
     assert.ok(text(step03).includes('Önce 02. adım tamamlanmalıdır.'));
     assert.equal(step03.findAllByType('input').length, 0);
+
+    // Tab 2 (Laboratuvar & Raporlama): renders unified lab-lifecycle-steps (11 -> 12 -> 13) for pre-Rev.02 record above bottom code editors
+    await act(async () => view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick());
+    const tab2Order = JSON.stringify(view.toJSON());
+    const idxLabSteps = tab2Order.indexOf('"data-testid":"lab-lifecycle-steps"');
+    const idxStep11 = tab2Order.indexOf('"data-testid":"unified-step-11"');
+    const idxStep12 = tab2Order.indexOf('"data-testid":"unified-step-12"');
+    const idxStep13 = tab2Order.indexOf('"data-testid":"unified-step-13"');
+    const idxCodeBottomTab2 = tab2Order.indexOf('"data-testid":"drawer-code-management-bottom"');
+
+    assert.ok(idxLabSteps > 0, 'Expected unified lab-lifecycle-steps (11-13) in Tab 2 for legacy record');
+    assert.ok(idxStep11 > idxLabSteps && idxStep12 > idxStep11 && idxStep13 > idxStep12, 'Expected steps 11 -> 12 -> 13 in order');
+    assert.ok(idxCodeBottomTab2 > idxStep13, 'Expected TLP / GLP code editors at the very bottom below unified lab steps');
   } finally {
     view.unmount();
   }

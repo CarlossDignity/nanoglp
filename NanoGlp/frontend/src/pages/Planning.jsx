@@ -36,6 +36,7 @@ import {
   getSamples,
   getStudySchedule,
   approveStudyPlan,
+  requestScheduleRevision,
   getBiologicalRevisionPreview,
   approveBiologicalRevision,
   applyConflictResolution,
@@ -164,7 +165,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
     : hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'TFM', 'STUDY_DIRECTOR');
   const canDraftPlan = typeof hasCapability === 'function'
     ? !isReadOnly && hasCapability('planning.prepare_schedule')
-    : !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER');
+    : !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'PLAN_PREPARER', 'GLP_LAB_MANAGER', 'STUDY_DIRECTOR');
   const canResolveConflicts = typeof hasCapability === 'function'
     ? !isReadOnly && hasCapability('conflicts.resolve')
     : !isReadOnly && hasRole('SYSADMIN', 'ADMIN', 'TFM');
@@ -257,6 +258,9 @@ export default function Planning({ onScheduled, mode = 'all' }) {
 
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [revisionOpen, setRevisionOpen] = useState(false);
+  const [revisionReason, setRevisionReason] = useState('');
+  const [requestingRevision, setRequestingRevision] = useState(false);
   const [downloadingDocx, setDownloadingDocx] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [recomputingConflicts, setRecomputingConflicts] = useState(false);
@@ -274,8 +278,11 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       (resultTrackingSample.template_resolution.status === 'TEMPLATE_NOT_READY' ||
         resultTrackingSample.template_resolution.status === 'CONFIRMATION_REQUIRED')
   );
-  const canApprovePlan = !isReadOnly && !isResultSampleBlocked && (hasRole('SYSADMIN', 'ADMIN') ||
-    (!hasRole('TFM') && hasRole('STUDY_DIRECTOR') && user?.id != null && result?.study_director_id === user.id));
+  const canApprovePlan = !isReadOnly && !isResultSampleBlocked && (
+    typeof hasCapability === 'function'
+      ? hasCapability('planning.lab_manager_approve')
+      : hasRole('SYSADMIN', 'ADMIN', 'GLP_LAB_MANAGER')
+  );
 
   const loadCalendar = useCallback(
     async (preferredStudyId = null) => {
@@ -707,6 +714,28 @@ export default function Planning({ onScheduled, mode = 'all' }) {
       setError(extractError(err, 'Çalışma planı onaylanırken hata oluştu.'));
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleRequestScheduleRevision = async () => {
+    if (!result?.study_id || !canApprovePlan || revisionReason.trim().length < 3) return;
+    setRequestingRevision(true);
+    setError(null);
+    setResolutionNotice(null);
+    try {
+      const res = await requestScheduleRevision(result.study_id, { reason: revisionReason.trim() });
+      setResult(res.data);
+      setRevisionOpen(false);
+      setRevisionReason('');
+      setResolutionNotice(
+        `'${result.display_study_code || result.study_code}' için tarih revizyon talebi Çalışma Yöneticisine iletildi.`
+      );
+      await loadCalendar(res.data?.study_id);
+      onScheduled?.();
+    } catch (err) {
+      setError(extractError(err, 'Tarih revizyon talebi kaydedilirken hata oluştu.'));
+    } finally {
+      setRequestingRevision(false);
     }
   };
 
@@ -1849,10 +1878,18 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                   className={`text-xs font-bold px-2.5 py-0.5 rounded border ${
                     result.study_status === 'DRAFT'
                       ? 'bg-amber-50 text-amber-800 border-amber-300'
+                      : result.study_status === 'REPORTING'
+                      ? 'bg-purple-50 text-purple-800 border-purple-300'
                       : 'bg-emerald-50 text-emerald-800 border-emerald-300'
                   }`}
                 >
-                  {result.study_status === 'DRAFT' ? 'TASLAK (DRAFT)' : 'ONAYLI / AKTİF (APPROVED)'}
+                  {result.study_status === 'DRAFT'
+                    ? 'TASLAK (DRAFT — Lab Müdürü Onayı Bekliyor)'
+                    : result.study_status === 'REPORTING'
+                    ? 'RAPOR AŞAMASINDA (REPORTING)'
+                    : result.study_status === 'COMPLETED'
+                    ? 'BİTEN (COMPLETED)'
+                    : 'ONAYLI / AKTİF (APPROVED)'}
                 </span>
                 {(result.template_code || result.template?.code) && (
                   <span
@@ -1880,29 +1917,41 @@ export default function Planning({ onScheduled, mode = 'all' }) {
 
             <div className="flex flex-wrap items-center gap-2.5">
               {result.study_status === 'DRAFT' && canApprovePlan && (
-                <button
-                  type="button"
-                  data-testid="planning-approve-study-btn"
-                  disabled={!canApproveResultProtocol || approving || !calendarData.studies.some((s) => s.study_id === result.study_id && s.tracking_sample_id) || result.critical_conflicts > 0 || !result.steps?.length}
-                  onClick={handleApproveStudy}
-                  title={
-                    !canApproveResultProtocol
-                      ? 'Bu test şablonu için operasyonel plan onayı teyit bekleyen maddeler doğrulanana kadar kapalıdır.'
-                      : result.critical_conflicts > 0
-                      ? 'Planı onaylamak için önce aşağıdaki kritik çakışmaları çözün.'
-                      : 'Takvimi kilitler ve görevleri teknisyenlerin Bugünkü Görevlerim ekranına açar. Resmî Study Plan belge imzaları (SD·QA) Numune Takip’ten ayrıca takip edilir.'
-                  }
-                  className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow-xs transition"
-                >
-                  {approving ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : !canApproveResultProtocol ? (
-                    <Lock className="w-4 h-4" />
-                  ) : (
-                    <CheckCheck className="w-4 h-4" />
-                  )}
-                  <span>Operasyonel Takvimi Onayla ve Aktif Çalışmalara Al</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="planning-approve-study-btn"
+                    disabled={!canApproveResultProtocol || approving || !calendarData.studies.some((s) => s.study_id === result.study_id && s.tracking_sample_id) || result.critical_conflicts > 0 || !result.steps?.length}
+                    onClick={handleApproveStudy}
+                    title={
+                      !canApproveResultProtocol
+                        ? 'Bu test şablonu için operasyonel plan onayı teyit bekleyen maddeler doğrulanana kadar kapalıdır.'
+                        : result.critical_conflicts > 0
+                        ? 'Planı onaylamak için önce aşağıdaki kritik çakışmaları çözün.'
+                        : 'GLP Laboratuvar Müdürü onayıyla takvimi kilitler ve görevleri teknisyenlere açar.'
+                    }
+                    className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-bold px-4 py-2.5 rounded-lg shadow-xs transition"
+                  >
+                    {approving ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : !canApproveResultProtocol ? (
+                      <Lock className="w-4 h-4" />
+                    ) : (
+                      <CheckCheck className="w-4 h-4" />
+                    )}
+                    <span>Çalışma Planını Onayla</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="planning-request-revision-btn"
+                    disabled={requestingRevision}
+                    onClick={() => setRevisionOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-900 text-xs font-semibold px-3.5 py-2.5 rounded-lg transition"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Tarih Revizyonu İste</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -1943,6 +1992,53 @@ export default function Planning({ onScheduled, mode = 'all' }) {
               </button>
             </div>
           </div>
+
+          {result.schedule_review?.status === 'REVISION_REQUESTED' && (
+            <div
+              data-testid="planning-schedule-review-banner"
+              className="rounded-lg border border-orange-300 bg-orange-50 px-4 py-3 text-xs text-orange-950 space-y-1"
+            >
+              <p className="font-semibold">GLP Laboratuvar Müdürü Tarih Revizyonu İstedi:</p>
+              <p>{result.schedule_review.reason}</p>
+              <p className="text-[11px] text-orange-700">
+                {result.schedule_review.requested_by} · {fmtDateTime(result.schedule_review.requested_at)}
+              </p>
+            </div>
+          )}
+
+          {revisionOpen && result.study_status === 'DRAFT' && canApprovePlan && (
+            <div
+              data-testid="planning-request-revision-box"
+              className="rounded-lg border border-orange-200 bg-orange-50/60 p-4 space-y-2.5 text-xs"
+            >
+              <p className="font-semibold text-orange-950">Tarih / Takvim Revizyon Talebi (Çalışma Yöneticisine)</p>
+              <textarea
+                rows={2}
+                className="w-full rounded border border-orange-300 bg-white px-3 py-2 text-xs text-slate-900"
+                placeholder="Revizyon gerekçesini yazın (ör. hayvan teslim takvimi nedeniyle 1 hafta ileri alınmalı)…"
+                value={revisionReason}
+                onChange={(e) => setRevisionReason(e.target.value)}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="planning-request-revision-submit"
+                  disabled={requestingRevision || revisionReason.trim().length < 3}
+                  onClick={handleRequestScheduleRevision}
+                  className="rounded-md bg-orange-700 hover:bg-orange-800 disabled:opacity-40 text-white font-semibold px-3.5 py-1.5"
+                >
+                  {requestingRevision ? 'Gönderiliyor…' : 'Revizyon Talebini Gönder'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRevisionOpen(false)}
+                  className="rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium px-3 py-1.5"
+                >
+                  Vazgeç
+                </button>
+              </div>
+            </div>
+          )}
 
           {resultReadiness && resultReadiness.lifecycle_status !== 'PRODUCTION' && (
             <div

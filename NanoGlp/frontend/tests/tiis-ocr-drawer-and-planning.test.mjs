@@ -278,6 +278,9 @@ test('drawer shows Çalışma Bilgileri -> Belgeden Okunan Testler after upload 
     assert.match(text(rows[0]), /İrritasyon Testi – Deri Maruziyeti · ISO 10993-23/);
     assert.match(text(rows[1]), /Sensitizasyon Testi · ISO 10993-10/);
 
+    // Switch to Laboratuvar & Raporlama tab to inspect Section C (unified-step-12)
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
+
     // Section C template field is read-only and does NOT bind ISO_10993_23_IC
     const secCReadonly = view.root.findByProps({ 'data-testid': 'section-c-template-readonly' });
     assert.match(text(secCReadonly), /Çalışma eşleşmesi teyit bekliyor/);

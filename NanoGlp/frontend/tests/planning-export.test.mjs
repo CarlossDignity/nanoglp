@@ -176,10 +176,11 @@ test('planning only submits the selected tracking record and never exposes a cod
 });
 
 
-test('role-specific planning controls separate preview, draft and assigned director approval', async () => {
+test('role-specific planning controls separate preview, draft and lab manager approval', async () => {
   for (const [role, preview, draft, approve] of [
     ['TFM', true, false, false],
-    ['STUDY_DIRECTOR', true, false, true],
+    ['STUDY_DIRECTOR', true, true, false],
+    ['GLP_LAB_MANAGER', true, true, true],
     ['PLAN_PREPARER', true, true, false],
     ['PLANNING_COORDINATOR', false, false, false],
   ]) {
@@ -192,7 +193,8 @@ test('role-specific planning controls separate preview, draft and assigned direc
       }
       assert.equal(view.root.findAllByProps({id: 'studyCode'}).length > 0, preview, role);
       assert.equal(Boolean(button(view, 'Taslak Olarak Kaydet')), draft, role);
-      assert.equal(Boolean(button(view, 'Operasyonel Takvimi Onayla ve Aktif')), approve, role);
+      assert.equal(Boolean(button(view, 'Çalışma Planını Onayla')), approve, role);
+      assert.equal(Boolean(button(view, 'Tarih Revizyonu İste')), approve, role);
     } finally { await act(async () => { view.unmount(); }); }
   }
 });

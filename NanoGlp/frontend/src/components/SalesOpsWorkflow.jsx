@@ -71,6 +71,7 @@ export default function SalesOpsWorkflow({
   canApplyDiff = false,
   onApplyDiff = null,
   salesManagers = [],
+  onStateChange = null,
 }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -96,9 +97,10 @@ export default function SalesOpsWorkflow({
   const [s03Form, setS03Form] = useState({ area_calculation: '', required_quantity: '', reason: '' });
   const [s04Form, setS04Form] = useState({ payment_status: '', payment_amount: '', payment_currency: 'EUR', arrived_istanbul: null, istanbul_arrival_date: '' });
   const [s05Form, setS05Form] = useState({ analysis_start_date: '', analysis_end_date: '' });
+  const [s05Drafts, setS05Drafts] = useState({});
   const [s06Form, setS06Form] = useState({});
   const [s08Form, setS08Form] = useState({ reason: '' });
-  const [s09Form, setS09Form] = useState({ cargo_note: '', edirne_receipt_date: '' });
+  const [s09Form, setS09Form] = useState({ cargo_note: '' });
   const [s10Form, setS10Form] = useState({ payment_status: '', invoice_no: '', final_payment_amount: '' });
 
   const hydrateForms = (next) => {
@@ -146,13 +148,22 @@ export default function SalesOpsWorkflow({
       analysis_start_date: d05.analysis_start_date || snap.planned_start || '',
       analysis_end_date: d05.analysis_end_date || snap.planned_end || '',
     });
+    const nextDrafts = {};
+    for (const tp of d05.test_periods || []) {
+      nextDrafts[String(tp.sample_id)] = {
+        assigned_sd_id: tp.assigned_sd_id ? String(tp.assigned_sd_id) : '',
+        tentative_start_month: tp.tentative_start_month || '',
+        tentative_end_month: tp.tentative_end_month || '',
+        return_reason: '',
+      };
+    }
+    setS05Drafts(nextDrafts);
     const d06 = byKey['06']?.data || {};
     setS06Form(d06.fm060_defaults || {});
     setS08Form({ reason: '' });
     const d09 = byKey['09']?.data || {};
     setS09Form({
       cargo_note: d09.cargo_note || '',
-      edirne_receipt_date: snap.lab_arrival_date || '',
     });
     const d10 = byKey['10']?.data || {};
     setS10Form({
@@ -174,6 +185,7 @@ export default function SalesOpsWorkflow({
       if (data && Array.isArray(data.steps)) {
         setState(data);
         hydrateForms(data);
+        onStateChange?.(data);
       } else {
         setState(null);
       }
@@ -214,6 +226,7 @@ export default function SalesOpsWorkflow({
       if (res?.data) {
         setState(res.data);
         hydrateForms(res.data);
+        onStateChange?.(res.data);
       }
       if (okMsg) setNotice(okMsg);
       if (onSampleRefresh) await onSampleRefresh();
@@ -473,7 +486,7 @@ export default function SalesOpsWorkflow({
       {notice && <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">{notice}</div>}
 
       <ol className="space-y-2.5">
-        {(state.steps || []).map((step) => {
+        {(state.steps || []).filter((step) => step.visible_in_stepper !== false).map((step) => {
           const isCurrent = step.status === 'active' || step.status === 'returned' || step.status === 'waiting_istanbul';
           const isOpen = expanded[step.key] ?? isCurrent;
           const borderCls = step.done
@@ -1175,8 +1188,227 @@ export default function SalesOpsWorkflow({
                     </div>
                   )}
 
-                  {/* ==================== STEP 05 (GLP LAB MANAGER) ==================== */}
+                  {/* ==================== STEP 05 (REV.02 PER-TEST MONTHLY PERIOD: EMINE <-> SD) ==================== */}
                   {step.key === '05' && !step.locked && (
+                    Array.isArray(step.data?.test_periods) && step.data.test_periods.length > 0 ? (
+                      <div className="space-y-3" data-testid="sales-ops-step-05-monthly">
+                        {step.data?.tentative_start_month && (
+                          <div className="rounded border border-purple-200 bg-purple-50/60 px-3 py-2 text-[11px] text-purple-950 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              <strong>Sponsor Sözleşmesi (FM.060) Ortak Dönemi:</strong>{' '}
+                              <span className="font-mono font-semibold">
+                                {step.data.tentative_start_month_tr || step.data.tentative_start_month}
+                                {step.data.tentative_end_month_tr && step.data.tentative_end_month_tr !== step.data.tentative_start_month_tr
+                                  ? ` – ${step.data.tentative_end_month_tr}`
+                                  : ''}
+                              </span>
+                            </span>
+                            <span className="text-[10px] text-purple-700">Yalnızca FM.060 ve Draft Study Plan özetinde kullanılır</span>
+                          </div>
+                        )}
+                        <div className="space-y-2.5">
+                          {step.data.test_periods.map((tp) => {
+                            const tid = String(tp.sample_id);
+                            const draft = s05Drafts[tid] || {
+                              assigned_sd_id: tp.assigned_sd_id ? String(tp.assigned_sd_id) : '',
+                              tentative_start_month: tp.tentative_start_month || '',
+                              tentative_end_month: tp.tentative_end_month || '',
+                              return_reason: '',
+                            };
+                            const setDraft = (patch) =>
+                              setS05Drafts((prev) => ({ ...prev, [tid]: { ...draft, ...patch } }));
+                            const statusBadge =
+                              tp.status === 'APPROVED'
+                                ? { cls: 'border-emerald-200 bg-emerald-50 text-emerald-800', label: 'Onaylandı' }
+                                : tp.status === 'RETURNED'
+                                ? { cls: 'border-orange-300 bg-orange-50 text-orange-900', label: 'Revizyona İade Edildi' }
+                                : tp.status === 'PENDING_APPROVAL'
+                                ? { cls: 'border-blue-200 bg-blue-50 text-blue-800', label: 'Lab Müdürü Onayı Bekliyor' }
+                                : tp.status === 'PENDING_MONTHS'
+                                ? { cls: 'border-amber-200 bg-amber-50 text-amber-900', label: 'ÇY Ay Girişi Bekliyor' }
+                                : { cls: 'border-slate-200 bg-slate-100 text-slate-600', label: 'ÇY Ataması Bekliyor' };
+                            return (
+                              <div
+                                key={tid}
+                                data-testid={`sales-ops-step-05-test-${tid}`}
+                                className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-slate-900 truncate">
+                                      {tp.test_label || `Test #${tid}`}
+                                    </p>
+                                    {tp.assigned_sd_name && (
+                                      <p className="text-[11px] text-slate-500">Atanan ÇY: {tp.assigned_sd_name}</p>
+                                    )}
+                                  </div>
+                                  <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${statusBadge.cls}`}>
+                                    {statusBadge.label}
+                                  </span>
+                                </div>
+
+                                {tp.status === 'RETURNED' && tp.return_reason && (
+                                  <div className="rounded border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] text-orange-950">
+                                    <strong>İade Gerekçesi:</strong> {tp.return_reason}
+                                  </div>
+                                )}
+
+                                {/* 05A: Emine assigns SD */}
+                                {step.can_assign_sd && (
+                                  <div className="flex flex-wrap items-end gap-2">
+                                    <label className="block flex-1 min-w-[180px]">
+                                      <span className="block text-[11px] text-slate-500 mb-0.5">Çalışma Yöneticisi (ÇY)</span>
+                                      <select
+                                        className={inputCls}
+                                        value={draft.assigned_sd_id}
+                                        onChange={(e) => setDraft({ assigned_sd_id: e.target.value })}
+                                      >
+                                        <option value="">ÇY Seçiniz</option>
+                                        {(state.available_study_directors || []).map((sd) => (
+                                          <option key={sd.id} value={String(sd.id)}>
+                                            {sd.full_name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <button
+                                      type="button"
+                                      data-testid={`sales-ops-step-05-assign-${tid}`}
+                                      disabled={isBusy || !draft.assigned_sd_id}
+                                      className={btnCls}
+                                      onClick={() =>
+                                        runAction(
+                                          `s05-assign-${tid}`,
+                                          () =>
+                                            client.submitSalesOpsStep(sample.id, '05', {
+                                              revision: state.revision,
+                                              step05_action: 'assign_sd',
+                                              target_sample_id: tp.sample_id,
+                                              assigned_sd_id: Number(draft.assigned_sd_id),
+                                            }),
+                                          'Çalışma Yöneticisi atandı.',
+                                        )
+                                      }
+                                    >
+                                      ÇY Ata
+                                    </button>
+                                  </div>
+                                )}
+
+                                {/* 05B: Assigned SD enters YYYY-MM */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <label className="block">
+                                    <span className="block text-[11px] text-slate-500 mb-0.5">Tahmini Başlangıç Ayı (AA.YYYY)</span>
+                                    <input
+                                      type="month"
+                                      data-testid={`sales-ops-step-05-start-${tid}`}
+                                      className={`${inputCls} font-mono`}
+                                      disabled={!tp.can_submit_months}
+                                      value={draft.tentative_start_month}
+                                      onChange={(e) => setDraft({ tentative_start_month: e.target.value })}
+                                    />
+                                  </label>
+                                  <label className="block">
+                                    <span className="block text-[11px] text-slate-500 mb-0.5">Tahmini Bitiş Ayı (AA.YYYY)</span>
+                                    <input
+                                      type="month"
+                                      data-testid={`sales-ops-step-05-end-${tid}`}
+                                      className={`${inputCls} font-mono`}
+                                      disabled={!tp.can_submit_months}
+                                      value={draft.tentative_end_month}
+                                      onChange={(e) => setDraft({ tentative_end_month: e.target.value })}
+                                    />
+                                  </label>
+                                </div>
+
+                                {tp.can_submit_months && (
+                                  <button
+                                    type="button"
+                                    data-testid={`sales-ops-step-05-submit-${tid}`}
+                                    disabled={isBusy || !draft.tentative_start_month || !draft.tentative_end_month}
+                                    className={primaryCls}
+                                    onClick={() =>
+                                      runAction(
+                                        `s05-months-${tid}`,
+                                        () =>
+                                          client.submitSalesOpsStep(sample.id, '05', {
+                                            revision: state.revision,
+                                            step05_action: 'submit_months',
+                                            target_sample_id: tp.sample_id,
+                                            tentative_start_month: draft.tentative_start_month,
+                                            tentative_end_month: draft.tentative_end_month,
+                                          }),
+                                        'Ay bazlı tahmini analiz dönemi Lab Müdürü onayına gönderildi.',
+                                      )
+                                    }
+                                  >
+                                    Tahmini Dönemi Kaydet → Onaya Gönder
+                                  </button>
+                                )}
+
+                                {/* 05C: Emine approves or returns */}
+                                {tp.can_approve && (
+                                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+                                    <button
+                                      type="button"
+                                      data-testid={`sales-ops-step-05-approve-${tid}`}
+                                      disabled={isBusy}
+                                      className={greenCls}
+                                      onClick={() =>
+                                        runAction(
+                                          `s05-approve-${tid}`,
+                                          () =>
+                                            client.submitSalesOpsStep(sample.id, '05', {
+                                              revision: state.revision,
+                                              step05_action: 'approve',
+                                              target_sample_id: tp.sample_id,
+                                            }),
+                                          'Tahmini analiz dönemi onaylandı.',
+                                        )
+                                      }
+                                    >
+                                      Onayla
+                                    </button>
+                                    <input
+                                      className={`${inputCls} flex-1 min-w-[160px]`}
+                                      placeholder="Revizyon gerekçesi…"
+                                      value={draft.return_reason}
+                                      onChange={(e) => setDraft({ return_reason: e.target.value })}
+                                    />
+                                    <button
+                                      type="button"
+                                      data-testid={`sales-ops-step-05-return-${tid}`}
+                                      disabled={isBusy || draft.return_reason.trim().length < 3}
+                                      className={dangerCls}
+                                      onClick={() =>
+                                        runAction(
+                                          `s05-return-${tid}`,
+                                          () =>
+                                            client.submitSalesOpsStep(sample.id, '05', {
+                                              revision: state.revision,
+                                              step05_action: 'return',
+                                              target_sample_id: tp.sample_id,
+                                              reason: draft.return_reason.trim(),
+                                            }),
+                                          'Tahmini dönem Çalışma Yöneticisine iade edildi.',
+                                        )
+                                      }
+                                    >
+                                      İade Et
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {step.data?.actual_completed_date && (
+                          <p className="text-[11px] font-medium text-emerald-800">
+                            Çalışma bitişi (ÇY "Çalışmayı Bitir" ile otomatik yazıldı): {fmtDate(step.data.actual_completed_date)} ({step.data.actual_completed_by})
+                          </p>
+                        )}
+                      </div>
+                    ) : (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <label className="block">
@@ -1192,11 +1424,6 @@ export default function SalesOpsWorkflow({
                       </div>
                       {step.data?.calc_note && (
                         <p className="text-[11px] text-blue-800">Protokol hesabı: {step.data.calc_note}</p>
-                      )}
-                      {step.data?.actual_completed_date && (
-                        <p className="text-[11px] font-medium text-emerald-800">
-                          Çalışma bitişi (ÇY "Çalışmayı Bitir" ile otomatik yazıldı): {fmtDate(step.data.actual_completed_date)} ({step.data.actual_completed_by})
-                        </p>
                       )}
                       {step.can_act && (
                         <div className="flex flex-wrap gap-2">
@@ -1220,27 +1447,10 @@ export default function SalesOpsWorkflow({
                           >
                             Tarihleri Kaydet ve 06. Adıma Geç →
                           </button>
-                          <button
-                            type="button"
-                            disabled={isBusy || !s05Form.analysis_start_date}
-                            className={btnCls}
-                            onClick={() =>
-                              runAction(
-                                's05-auto',
-                                () => client.submitSalesOpsStep(sample.id, '05', {
-                                  revision: state.revision,
-                                  analysis_start_date: s05Form.analysis_start_date,
-                                  auto_calculate_end: true,
-                                }),
-                                'Bitiş tarihi protokolden otomatik hesaplandı ve 06. adım açıldı.',
-                              )
-                            }
-                          >
-                            Bitişi Protokolden Otomatik Hesapla & Kaydet
-                          </button>
                         </div>
                       )}
                     </div>
+                    )
                   )}
 
                   {/* ==================== STEP 06 (FM.060 GENERATOR) ==================== */}
@@ -1448,11 +1658,20 @@ export default function SalesOpsWorkflow({
                     </div>
                   )}
 
-                  {/* ==================== STEP 09 (CARGO PHOTO & EDIRNE RECEIPT) ==================== */}
+                  {/* ==================== STEP 09 (SPLIT CARGO PHOTOS & AUTO-DATED EDIRNE RECEIPT) ==================== */}
                   {step.key === '09' && !step.locked && (
                     <div className="space-y-3">
-                      {renderUploadSlot('09', 'shipment_photo', 'Kargo Fotoğrafı *', step.can_act)}
-                      {step.can_act && files.shipment_photo && !notesHidden && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {renderUploadSlot('09', 'shipment_photo_inside', 'Kargo İç Görsel *', step.can_act)}
+                        {renderUploadSlot('09', 'shipment_photo_outside', 'Kargo Dış Görsel *', step.can_act)}
+                      </div>
+                      {files.shipment_photo && (
+                        <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                          <span>Önceki tekli kargo fotoğrafı:</span>
+                          {renderFileBadge('shipment_photo', 'Kargo Fotoğrafı', files.shipment_photo)}
+                        </div>
+                      )}
+                      {step.can_act && (files.shipment_photo_inside || files.shipment_photo_outside || files.shipment_photo) && !notesHidden && (
                         <div className="flex flex-wrap items-center gap-2">
                           <input className={`${inputCls} flex-1`} placeholder="Kargo takip / paket notu (opsiyonel)"
                             value={s09Form.cargo_note} onChange={(e) => setS09Form({ ...s09Form, cargo_note: e.target.value })} />
@@ -1469,22 +1688,25 @@ export default function SalesOpsWorkflow({
                           <p className="text-[11px] text-emerald-800">Teslim alındı · {fmtAudit(step.data.edirne_receipt)}</p>
                         ) : step.can_record_edirne_receipt ? (
                           <div className="flex flex-wrap items-center gap-2">
-                            <input type="date" className={`${inputCls} max-w-[180px]`} value={s09Form.edirne_receipt_date}
-                              onChange={(e) => setS09Form({ ...s09Form, edirne_receipt_date: e.target.value })} />
-                            <button type="button" disabled={isBusy} className={btnCls}
+                            <button
+                              type="button"
+                              data-testid="sales-ops-edirne-receipt-btn"
+                              disabled={isBusy}
+                              className={greenCls}
                               onClick={() =>
                                 runAction(
                                   's09-edirne',
                                   () => client.submitSalesOpsStep(sample.id, '09', {
                                     revision: state.revision,
                                     approval_slot: 'edirne_receipt',
-                                    edirne_receipt_date: s09Form.edirne_receipt_date || null,
                                   }),
-                                  'Edirne fiziksel teslim tarihi kaydedildi.',
+                                  'Edirne fiziksel teslimi bugünün tarihiyle otomatik kaydedildi; Adım 11 (TRM Teknik Kabul) açıldı.',
                                 )
-                              }>
+                              }
+                            >
                               Edirne’de Teslim Aldım
                             </button>
+                            <span className="text-[11px] text-slate-500">Tarih tıklandığı anda sistem tarafından otomatik kaydedilir.</span>
                           </div>
                         ) : (
                           <p className="text-[11px] text-slate-500">Henüz Edirne teslim kaydı girilmedi.</p>
@@ -1493,7 +1715,7 @@ export default function SalesOpsWorkflow({
                     </div>
                   )}
 
-                  {/* ==================== STEP 10 (INVOICE & FINAL PAYMENT) ==================== */}
+                  {/* ==================== STEP 10 (INVOICE & FINAL PAYMENT GATE) ==================== */}
                   {step.key === '10' && !step.locked && (
                     financialsHidden ? (
                       <p className="text-[11px] text-slate-500" data-testid="sales-ops-step-10-redacted">
@@ -1501,13 +1723,12 @@ export default function SalesOpsWorkflow({
                       </p>
                     ) : (
                     <div className="space-y-3">
-                      {step.data?.analysis_end_date && (
-                        <p className="text-[11px] text-slate-600">
-                          Analiz bitiş tarihi: <strong className="font-mono">{fmtDate(step.data.analysis_end_date)}</strong>
-                          {step.data.days_until_analysis_end != null && ` (${step.data.days_until_analysis_end} gün)`} · Fatura erken veya zamanında serbestçe yüklenebilir.
-                        </p>
+                      {step.data?.payment_completed && (
+                        <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800">
+                          ✓ Tam ödeme tamamlandı — Laboratuvar sekmesinde Taslak Rapor (Adım 15) gönderimine açık.
+                        </div>
                       )}
-                      {renderUploadSlot('10', 'invoice_file', 'Fatura Dosyası (PDF / Görüntü) *', step.can_act)}
+                      {renderUploadSlot('10', 'invoice_file', 'Fatura Dosyası (PDF / Görüntü — Tam Ödeme İçin Zorunlu) *', step.can_act)}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <label className="block">
                           <span className="block text-[11px] text-slate-500 mb-0.5">Güncel Ödeme Durumu *</span>
@@ -1531,24 +1752,46 @@ export default function SalesOpsWorkflow({
                         </label>
                       </div>
                       {step.can_act && (
-                        <button
-                          type="button"
-                          data-testid="sales-ops-submit-10"
-                          disabled={isBusy || !files.invoice_file || !s10Form.payment_status}
-                          className={greenCls}
-                          onClick={() =>
-                            runAction(
-                              's10-done',
-                              () => client.submitSalesOpsStep(sample.id, '10', {
-                                revision: state.revision,
-                                ...s10Form,
-                              }),
-                              '10. adım tamamlandı — Satış ve operasyon süreci başarıyla tamamlandı.',
-                            )
-                          }
-                        >
-                          Fatura ve Ödeme Güncellemesini Kaydet (Süreci Bitir)
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            className={btnCls}
+                            onClick={() =>
+                              runAction(
+                                's10-partial',
+                                () => client.submitSalesOpsStep(sample.id, '10', {
+                                  revision: state.revision,
+                                  ...s10Form,
+                                  payment_completed: false,
+                                }),
+                                'Kısmi ödeme / fatura taslağı kaydedildi.',
+                              )
+                            }
+                          >
+                            Taslak / Kısmi Ödeme Kaydet
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="sales-ops-submit-10"
+                            disabled={isBusy || !files.invoice_file}
+                            className={greenCls}
+                            onClick={() =>
+                              runAction(
+                                's10-done',
+                                () => client.submitSalesOpsStep(sample.id, '10', {
+                                  revision: state.revision,
+                                  ...s10Form,
+                                  payment_status: s10Form.payment_status || 'Ödeme yapıldı.',
+                                  payment_completed: true,
+                                }),
+                                'Ödeme Tamamlandı işaretlendi — Koray Taslak Rapor (Adım 15) gönderimi açıldı.',
+                              )
+                            }
+                          >
+                            Ödeme Tamamlandı (Taslak Raporu Aç)
+                          </button>
+                        </div>
                       )}
                     </div>
                     )
