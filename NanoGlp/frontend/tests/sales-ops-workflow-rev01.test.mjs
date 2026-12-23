@@ -153,6 +153,26 @@ test('right drawer orders Rev.01 workflow primary, legacy lab sections collapsib
       if (name === 'getSample') return { data: sample };
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
       if (name === 'getSampleSalesOps') return { data: makeRev01State({ currentStep: '02', canAct02: true }) };
+      if (name === 'getSampleLabOps') {
+        return {
+          data: {
+            revision: 1,
+            enforced: false,
+            container_only: false,
+            current_step: '11',
+            completed_steps: 0,
+            total_steps: 6,
+            steps: [
+              { key: '11', no: '11', title: 'Laboratuvar Teknik Kabul (TRM)', status: 'active', done: false, locked: false, visible: true, data: {} },
+              { key: '12', no: '12', title: 'Etik Kurul Onayı', status: 'pending', done: false, locked: false, visible: true, data: {} },
+              { key: '13', no: '13', title: 'Hayvan Siparişi', status: 'pending', done: false, locked: false, visible: true, data: {} },
+              { key: '14', no: '14', title: 'Çalışma Planlama & Onay', status: 'pending', done: false, locked: false, visible: true, data: {} },
+              { key: '15', no: '15', title: 'Taslak Rapor', status: 'pending', done: false, locked: false, visible: true, data: {} },
+              { key: '16', no: '16', title: 'Final Rapor', status: 'pending', done: false, locked: false, visible: true, data: {} },
+            ],
+          },
+        };
+      }
       return { data: {} };
     },
   };
@@ -186,18 +206,19 @@ test('right drawer orders Rev.01 workflow primary, legacy lab sections collapsib
     assert.ok(text(step03).includes('Önce 02. adım tamamlanmalıdır.'));
     assert.equal(step03.findAllByType('input').length, 0);
 
-    // Tab 2 (Laboratuvar & Raporlama): renders unified lab-lifecycle-steps (11 -> 12 -> 13) for pre-Rev.02 record above bottom code editors
+    // Tab 2 (Laboratuvar & Raporlama — Seçenek A): renders single unified lab-ops-workflow (11-16) even on legacy record, with ZERO duplicate lab-lifecycle-steps
     await act(async () => view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick());
     const tab2Order = JSON.stringify(view.toJSON());
-    const idxLabSteps = tab2Order.indexOf('"data-testid":"lab-lifecycle-steps"');
-    const idxStep11 = tab2Order.indexOf('"data-testid":"unified-step-11"');
-    const idxStep12 = tab2Order.indexOf('"data-testid":"unified-step-12"');
-    const idxStep13 = tab2Order.indexOf('"data-testid":"unified-step-13"');
+    const idxLabOps = tab2Order.indexOf('"data-testid":"lab-ops-workflow"');
+    const idxStep11 = tab2Order.indexOf('"data-testid":"lab-ops-step-11"');
+    const idxStep14 = tab2Order.indexOf('"data-testid":"lab-ops-step-14"');
+    const idxStep16 = tab2Order.indexOf('"data-testid":"lab-ops-step-16"');
     const idxCodeBottomTab2 = tab2Order.indexOf('"data-testid":"drawer-code-management-bottom"');
 
-    assert.ok(idxLabSteps > 0, 'Expected unified lab-lifecycle-steps (11-13) in Tab 2 for legacy record');
-    assert.ok(idxStep11 > idxLabSteps && idxStep12 > idxStep11 && idxStep13 > idxStep12, 'Expected steps 11 -> 12 -> 13 in order');
-    assert.ok(idxCodeBottomTab2 > idxStep13, 'Expected TLP / GLP code editors at the very bottom below unified lab steps');
+    assert.ok(idxLabOps > 0, 'Expected unified lab-ops-workflow (11-16) in Tab 2 for legacy record');
+    assert.ok(idxStep11 > idxLabOps && idxStep14 > idxStep11 && idxStep16 > idxStep14, 'Expected steps 11 -> 14 -> 16 in order');
+    assert.ok(idxCodeBottomTab2 > idxStep16, 'Expected TLP / GLP code editors at the very bottom below lab-ops-workflow');
+    assert.equal(tab2Order.includes('"data-testid":"lab-lifecycle-steps"'), false, 'Old duplicate lab-lifecycle-steps must be completely removed (Option A)');
   } finally {
     view.unmount();
   }

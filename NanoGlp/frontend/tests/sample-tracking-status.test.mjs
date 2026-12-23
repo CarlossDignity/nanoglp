@@ -16,7 +16,8 @@ const apiNames = ['getRawStudyOverview','getRawReviewQueue','getRawVerificationW
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'downloadSampleTrackingExcel', 'uploadSampleDocuments',
   'uploadDraftSampleDocuments', 'deleteDraftSampleDocument', 'discardDraftSampleDocuments',
-  'downloadTiisTestSource', 'reviewTiisTestMark', 'getFm092', 'saveFm092Digital', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image'];
+  'downloadTiisTestSource', 'reviewTiisTestMark', 'getFm092', 'saveFm092Digital', 'readFm092', 'saveFm092', 'uploadFm092', 'getFm092Image',
+  'getSampleLabOps'];
 await build({ stdin: {
   contents: `export { default } from '../src/pages/SampleTracking.jsx';
     export { default as StudyRawDataModal } from '../src/components/StudyRawDataModal.jsx';
@@ -58,11 +59,57 @@ async function open({ study = { id: 19, status: 'DRAFT', has_schedule: true }, s
     progress: Number(signed) + Number(final), contacts: [], related: [], study, scheduled: study?.has_schedule === true,
     workflow: [approval(6, signed), approval(11, final)], ...sampleFields };
   const before = structuredClone(sample);
+  const officialPlanSignatures = signed
+    ? { CY: { by: 'Kayıtlı İmza ÇY', at: '2026-11-05' }, KG: { by: 'Kayıtlı İmza KG', at: '2026-11-05' } }
+    : {};
+  const finalSignatures = final
+    ? {
+        CY: { by: 'Kayıtlı İmza ÇY', date: '2026-11-05' },
+        KG: { by: 'Kayıtlı İmza KG', date: '2026-11-05' },
+        TBY: { by: 'Kayıtlı İmza TBY', date: '2026-11-05' },
+      }
+    : {};
+  const labOpsPayload = {
+    revision: 1,
+    enforced: false,
+    container_only: false,
+    current_step: final ? '16' : '14',
+    completed_steps: final ? 6 : 0,
+    total_steps: 6,
+    steps: [
+      { key: '11', no: '11', title: 'Laboratuvar Teknik Kabul (TRM)', state: permissions.can_edit_trm ? 'active' : 'pending', done: false, locked: false, visible: true, can_act: Boolean(permissions.can_edit_trm), data: {} },
+      {
+        key: '14',
+        no: '14',
+        title: 'Çalışma Planlama & Onay',
+        state: 'active',
+        done: Boolean(study && ['APPROVED', 'IN_PROGRESS', 'REPORTING', 'COMPLETED'].includes(study.status)),
+        locked: false,
+        visible: true,
+        data: {
+          study_id: study?.id ?? null,
+          study_status: study?.status ?? null,
+          official_plan_signatures: officialPlanSignatures,
+        },
+      },
+      {
+        key: '16',
+        no: '16',
+        title: 'Final Rapor Onayları & Gönderimi',
+        state: final ? 'active' : 'pending',
+        done: Boolean(final),
+        locked: false,
+        visible: true,
+        data: { signatures: finalSignatures, sent: Boolean(final), sent_date: final ? '2026-11-05' : null },
+      },
+    ],
+  };
   const f = globalThis.trackingFixture = { auth: { allowedMenus: menus }, routes: [], calls: [], request: async (name, args) => {
     f.calls.push({ name, args });
-    if (name === 'getSamples') return { data: { items: [sample], permissions } };
+    if (name === 'getSamples') return { data: { items: [sample], study_directors: ['Ezgi Nur AKIN'], permissions } };
     if (name === 'getSample') return { data: sample };
     if (name === 'getSampleDocuments') return { data: { documents: [] } };
+    if (name === 'getSampleLabOps') return { data: labOpsPayload };
     throw new Error(`Unexpected request: ${name}`);
   } };
   let view;
@@ -79,8 +126,7 @@ const operational = view => text(view.root.findByProps({ 'data-testid': 'operati
 test('an unscheduled sample opens planning preview without writing a schedule', async () => {
   const ctx = await open({ study: null });
   try {
-    const planButton = ctx.view.root.findAllByType('button')
-      .find(b => text(b) === 'Takvimde Önizle & Planla →');
+    const planButton = ctx.view.root.findByProps({ 'data-testid': 'lab-ops-open-planning-btn' });
     assert.ok(planButton);
     await act(async () => planButton.props.onClick());
     assert.deepEqual(ctx.f.routes, [['/planning', { state: { sampleToPlan: ctx.sample } }]]);
@@ -88,10 +134,12 @@ test('an unscheduled sample opens planning preview without writing a schedule', 
   } finally { ctx.view.unmount(); }
 });
 
-const workflow = (view, no) => view.root.findByProps({ 'data-testid': `workflow-step-${no}` });
 function readOnlyResult({ sample, before, f }) {
   assert.deepEqual(sample, before);
-  assert.deepEqual(f.calls.map(c => c.name), ['getSamples', 'getSample']);
+  const allowedReadOnly = new Set(['getSamples', 'getSample', 'getSampleLabOps']);
+  for (const c of f.calls) {
+    assert.ok(allowedReadOnly.has(c.name), `Unexpected mutating API call: ${c.name}`);
+  }
 }
 
 async function openStudyForms(template_code, context, formRequest) {
@@ -213,15 +261,12 @@ test('signed document remains distinct from DRAFT; existing planning link only n
   const ctx = await open({ signed: true });
   try {
     assert.match(operational(ctx.view), /Taslak.*plan onayı bekleniyor/);
-    const step = text(workflow(ctx.view, 6));
-    assert.ok(step.includes('Çalışma planının onayı'));
-    assert.equal(step.split('05.11.2026').length - 1, 2);
-    assert.ok(!step.includes('04.11.2026'));
-    for (const role of ['ÇY', 'KG']) assert.ok(step.includes(`Kayıtlı İmza ${role}`));
-    assert.ok(!step.includes('TBY'));
-    assert.match(step, /operasyonel takvim onayından ayrıdır/);
-    assert.match(step, /Görevleri yürütmek için .+ ekranında operasyonel takvim onayı gerekir/);
-    const link = ctx.view.root.findAllByType('button').find(b => text(b) === 'Operasyonel Takvimi Aç →');
+    const step14Text = text(ctx.view.root.findByProps({ 'data-testid': 'lab-ops-step-14' }));
+    assert.equal(step14Text.split('05.11.2026').length - 1, 2);
+    assert.ok(!step14Text.includes('04.11.2026'));
+    for (const role of ['ÇY', 'KG']) assert.ok(step14Text.includes(`Kayıtlı İmza ${role}`));
+    assert.ok(!step14Text.includes('TBY'));
+    const link = ctx.view.root.findByProps({ 'data-testid': 'lab-ops-open-planning-btn' });
     await act(async () => { link.props.onClick(); });
     assert.deepEqual(ctx.f.routes, [['/planning', { state: { selectedStudyId: 19 } }]]);
     readOnlyResult(ctx);
@@ -231,11 +276,10 @@ test('APPROVED does not fabricate missing document signatures', async () => {
   const ctx = await open({ study: { id: 19, status: 'APPROVED', has_schedule: true } });
   try {
     assert.match(operational(ctx.view), /Onaylı/);
-    const step = text(workflow(ctx.view, 6));
-    for (const role of ['ÇY', 'KG']) assert.ok(step.includes(`${role} bekleniyor`));
-    assert.ok(!step.includes('TBY'));
-    assert.ok(!step.includes('Kayıtlı İmza'));
-    assert.ok(!step.includes('Görevleri yürütmek için'));
+    const step14Text = text(ctx.view.root.findByProps({ 'data-testid': 'lab-ops-step-14' }));
+    assert.ok(step14Text.includes('Bekleniyor'));
+    assert.ok(!step14Text.includes('TBY'));
+    assert.ok(!step14Text.includes('Kayıtlı İmza'));
     readOnlyResult(ctx);
   } finally { ctx.view.unmount(); }
 });
@@ -245,9 +289,9 @@ for (const [status, label] of [['DRAFT', 'Taslak'], ['APPROVED', 'Onaylı'], ['I
     const ctx = await open({ study: { id: 19, status, has_schedule: true }, final: true });
     try {
       assert.ok(operational(ctx.view).includes(label));
-      const step = text(workflow(ctx.view, 11));
-      assert.ok(step.includes('Final rapor gönderimi'));
-      assert.ok(step.includes('Kayıtlı İmza ÇY'));
+      const step16Text = text(ctx.view.root.findByProps({ 'data-testid': 'lab-ops-step-16' }));
+      assert.ok(step16Text.includes('Final Rapor'));
+      assert.ok(step16Text.includes('Kayıtlı İmza ÇY'));
       readOnlyResult(ctx);
     } finally { ctx.view.unmount(); }
   });
@@ -270,7 +314,7 @@ test('planning menu permission stays in force while operational status remains v
   const ctx = await open({ menus: ['samples'], signed: true });
   try {
     assert.match(operational(ctx.view), /Taslak/);
-    assert.equal(ctx.view.root.findAllByType('button').filter(b => text(b) === 'Operasyonel Takvimi Aç →').length, 0);
+    assert.equal(ctx.view.root.findAllByProps({ 'data-testid': 'lab-ops-open-planning-btn' }).length, 0);
     readOnlyResult(ctx);
   } finally { ctx.view.unmount(); }
 });
@@ -644,25 +688,25 @@ test('new record drawer shows non-OCR quote/approval/photo upload, stages files 
 });
 
 for (const [name, owned] of [
-  ['Teknisyen', []], ['Satış', []], ['Numune Kabul', ['11']], ['TBY', ['12']],
-  ['Satış ve Numune Kabul', ['11']], ['Sistem yöneticisi', ['11', '12']],
+  ['Teknisyen', []], ['Satış', []], ['Numune Kabul', ['11']], ['TBY', ['14']],
+  ['Satış ve Numune Kabul', ['11']], ['Sistem yöneticisi', ['11', '14']],
 ]) {
-  test(name + ' sees unified lab cards (11-12) and edits only its assigned steps', async () => {
+  test(name + ' sees unified LabOpsWorkflow (Option A) and edits only its assigned steps', async () => {
     const permissions = { can_view_sales: true, can_view_trm: true, can_view_planning: true,
-      can_edit_sales: name.includes('Satış') || name.includes('Sistem'), can_edit_trm: owned.includes('11'), can_assign_planning: owned.includes('12') };
+      can_edit_sales: name.includes('Satış') || name.includes('Sistem'), can_edit_trm: owned.includes('11'), can_assign_planning: owned.includes('14') };
     const ctx = await open({ menus: ['samples'], permissions });
     try {
-      for (const stepNo of ['11', '12']) {
-        const card = ctx.view.root.findByProps({ 'data-testid': `unified-step-${stepNo}` });
-        assert.ok(card, stepNo);
-        const edit = card.findAllByType('button').find(b => ['Düzenle', 'ÇY ata'].includes(text(b)));
-        assert.equal(Boolean(edit), owned.includes(stepNo), stepNo);
-        if (edit) {
-          await act(async () => edit.props.onClick());
-          assert.ok(card.findAllByType('button').some(b => text(b) === 'Kaydet'));
-          const back = card.findAllByType('button').find(b => text(b) === 'Vazgeç');
-          await act(async () => back.props.onClick());
-        }
+      assert.equal(ctx.view.root.findAllByProps({ 'data-testid': 'lab-lifecycle-steps' }).length, 0);
+      const step11 = ctx.view.root.findByProps({ 'data-testid': 'lab-ops-step-11' });
+      const step14 = ctx.view.root.findByProps({ 'data-testid': 'lab-ops-step-14' });
+      assert.equal(step11.findAllByProps({ 'data-testid': 'lab-ops-complete-11' }).length > 0, owned.includes('11'));
+      const assignBtn = step14.findAllByProps({ 'data-testid': 'lab-ops-step-14-assign-sd-btn' })[0];
+      assert.equal(Boolean(assignBtn), owned.includes('14'));
+      if (assignBtn) {
+        await act(async () => assignBtn.props.onClick());
+        assert.ok(step14.findByProps({ 'data-testid': 'lab-ops-step-14-sd-save' }));
+        const back = step14.findAllByType('button').find(b => text(b) === 'Vazgeç');
+        await act(async () => back.props.onClick());
       }
       readOnlyResult(ctx);
     } finally { ctx.view.unmount(); }

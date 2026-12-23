@@ -26,6 +26,7 @@ from app.main import _ensure_sqlite_columns, app as fastapi_app  # noqa: E402
 import app.models  # noqa: E402, F401
 from app.models.audit_log import AuditLog  # noqa: E402
 from app.models.cytotoxicity import CytotoxicityReferenceFormRecord  # noqa: E402
+from app.models.document import Document  # noqa: E402
 from app.models.quote import Quote  # noqa: E402
 from app.models.role_permission import ensure_default_role_permissions  # noqa: E402
 from app.models.sample import AcuteStudyForm, SampleRecord  # noqa: E402
@@ -795,6 +796,148 @@ class QuoteSamplesHierarchyTests(unittest.TestCase):
 
         # Cleanup
         for sid in (pid, mp["id"], sib_id):
+            self.assertEqual(self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.admin)).status_code, 200)
+
+    def test_07_add_quote_sample_with_draft_tiis_ocr_and_legacy_lab_ops_hydration(self):
+        from unittest.mock import patch
+
+        # 1. Create parent Quote with Sample #1
+        r1 = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "quote_no": "T26077777IT",
+                "sponsor_name": "MedScan GmbH",
+                "test_item_name": "Catheter Lot A",
+                "quote_analyses": [{"analysis": "Sensitization Test", "method": "EN ISO 10993-10"}],
+            },
+        )
+        self.assertEqual(r1.status_code, 201, r1.text)
+        s1 = r1.json()
+        quote_id = s1["quote_id"]
+
+        # 2. Upload draft TIIS PDF with run_ocr=true (mocked OCR extraction) as SALES
+        fake_tiis = {
+            "doc_category": "TIIS",
+            "doc_category_label": "Test Maddesi Bilgi Formu (TIIS)",
+            "extraction_method": "mock_tiis",
+            "test_item_name": "Catheter Lot B (OCR)",
+            "lot_batch_no": "LOT-B-2026",
+            "manufacture_date": "2026-10",
+            "expiry_date": "2029-10",
+            "storage_conditions": "15-25 C",
+            "requested_tests": [
+                {
+                    "name": "İntrakütanöz Reaktivite Testi",
+                    "standard": "ISO 10993-23",
+                    "display_label": "İntrakütanöz Reaktivite Testi · ISO 10993-23",
+                    "mark_status": "CHECKED",
+                }
+            ],
+        }
+        with patch.object(document_parser, "parse_document", return_value=fake_tiis):
+            # Unauthorized role without upload capability must get 403
+            denied_res = self.client.post(
+                "/api/v1/samples/draft-documents",
+                headers=_auth(self.qa),
+                data={"run_ocr": "true"},
+                files=[("files", ("TIIS_LotB.pdf", b"%PDF-1.4\n%fake-tiis\n", "application/pdf"))],
+            )
+            self.assertEqual(denied_res.status_code, 403)
+            draft_res = self.client.post(
+                "/api/v1/samples/draft-documents",
+                headers=_auth(self.sales),
+                data={"run_ocr": "true"},
+                files=[("files", ("TIIS_LotB.pdf", b"%PDF-1.4\n%fake-tiis\n", "application/pdf"))],
+            )
+        self.assertEqual(draft_res.status_code, 200, draft_res.text)
+        draft_body = draft_res.json()
+        self.assertEqual(draft_body["ok_count"], 1)
+        self.assertEqual(draft_body["suggested_fields"]["lot_no"], "LOT-B-2026")
+        draft_token = draft_body["draft_token"]
+
+        # 3. Create sibling Sample #2 under Quote with draft_token + 2 selected tests -> attaches doc & syncs TIIS fields to children
+        r2 = self.client.post(
+            f"/api/v1/samples/quotes/{quote_id}/samples",
+            headers=_auth(self.sales),
+            json={
+                "test_item_name": "Catheter Lot B (Edited)",
+                "lot_no": "LOT-B-2026",
+                "manufacture_date": "2026-10",
+                "expiry_date": "2029-10",
+                "storage_condition": "15-25 C",
+                "draft_token": draft_token,
+                "selected_analyses": [
+                    {"analysis": "Sensitization Test", "method": "EN ISO 10993-10"},
+                    {"analysis": "Intracutaneous Reactivity Irritation Test", "method": "ISO 10993-23"},
+                ],
+            },
+        )
+        self.assertEqual(r2.status_code, 201, r2.text)
+        s2 = r2.json()
+        self.assertEqual(s2["test_item_name"], "Catheter Lot B (Edited)")
+        self.assertEqual(s2["lot_no"], "LOT-B-2026")
+        self.assertEqual(s2["storage_condition"], "15-25 C")
+        self.assertEqual((s2.get("draft_documents_result") or {}).get("ok_count"), 1)
+        self.assertEqual(len(s2["test_records"]), 2)
+
+        db = self.SessionLocal()
+        try:
+            docs = db.query(Document).filter(Document.dossier_key == s2["study_code"]).all()
+            self.assertEqual(len(docs), 1)
+            self.assertEqual(docs[0].original_filename, "TIIS_LotB.pdf")
+            for child in s2["test_records"]:
+                c_row = db.get(SampleRecord, child["id"])
+                self.assertEqual(c_row.lot_no, "LOT-B-2026")
+                self.assertEqual(c_row.storage_condition, "15-25 C")
+
+            # 4. Legacy pre-Rev.02 record Step 15 & Step 16 hydration in GET /samples/{id}/lab-ops (Option A)
+            legacy_row = SampleRecord(
+                glp_type="GLP",
+                study_code="GLP2026-LEG1",
+                official_study_code="GLP2026-LEG1",
+                sponsor_name="Legacy Sponsor",
+                test_item_name="Legacy Item",
+                stored_status="COMPLETED",
+                draft_report_date=date(2026, 11, 12),
+                final_report_date=date(2026, 11, 20),
+                workflow={
+                    "9": {"done": True, "done_at": "2026-11-12", "done_by": "Excel U kaydı"},
+                    "11": {
+                        "done": True,
+                        "done_at": "2026-11-20",
+                        "done_by": "Legacy Koray",
+                        "approvals": {
+                            "CY": {"by": "Ezgi Nur AKIN", "at": "2026-11-18T10:00:00"},
+                            "TBY": {"by": "Emine", "at": "2026-11-19T11:00:00"},
+                            "KG": {"by": "QA Uzmanı", "at": "2026-11-19T15:00:00"},
+                        },
+                    },
+                },
+            )
+            db.add(legacy_row)
+            db.commit()
+            db.refresh(legacy_row)
+            legacy_id = legacy_row.id
+        finally:
+            db.close()
+
+        lab_res = self.client.get(f"/api/v1/samples/{legacy_id}/lab-ops", headers=_auth(self.admin))
+        self.assertEqual(lab_res.status_code, 200, lab_res.text)
+        lab_body = lab_res.json()
+        self.assertFalse(lab_body["rev02_enforced"])
+        by_key = {st["key"]: st for st in lab_body["steps"]}
+        self.assertTrue(by_key["15"]["data"]["sent"])
+        self.assertEqual(by_key["15"]["data"]["sent_date"], "2026-11-12")
+        self.assertEqual(by_key["15"]["data"]["sent_by"], "Excel U kaydı")
+        self.assertTrue(by_key["16"]["done"])
+        self.assertTrue(by_key["16"]["data"]["sent"])
+        self.assertEqual(by_key["16"]["data"]["sent_date"], "2026-11-20")
+        self.assertEqual(set(by_key["16"]["data"]["signatures"].keys()), {"CY", "TBY", "KG"})
+
+        # Cleanup
+        for sid in (s1["id"], s2["id"], legacy_id):
             self.assertEqual(self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.admin)).status_code, 200)
 
 

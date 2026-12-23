@@ -522,7 +522,7 @@ def _build_draft_preview(manifest: Dict[str, Any]) -> Dict[str, Any]:
         if is_empty(value):
             continue
         section = "sales" if s_attr in sales_field_set else "trm"
-        if s_attr in ("sponsor_name", "test_item_name"):
+        if s_attr in ("sponsor_name", "test_item_name", "lot_no", "manufacture_date", "expiry_date", "storage_condition"):
             suggested_fields[s_attr] = value
         extracted_fields.append({
             "field": s_attr,

@@ -321,6 +321,45 @@ test('SampleTracking renders quote pills, filters by quote, shows sibling strip,
         return { data: id === 101 ? s101 : id === 102 ? s102 : s103 };
       }
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'uploadDraftSampleDocuments') {
+        return {
+          data: {
+            draft_token: 'tok-add-sample-99',
+            documents: [
+              { file_id: 'doc-tiis-1', filename: 'TIIS_Drape_Lot99.pdf', ok: true, category_label: 'Test Maddesi Bilgi Formu (TIIS)' },
+            ],
+            ok_count: 1,
+            failed_count: 0,
+            suggested_fields: {
+              test_item_name: 'Drape Lot 99',
+              lot_no: 'L-9901',
+              manufacture_date: '2026-10',
+              expiry_date: '2029-10',
+              storage_condition: 'Oda sıcaklığı',
+            },
+            requested_tests: [
+              {
+                name: 'İntrakütanöz Reaktivite Testi',
+                standard: 'ISO 10993-23',
+                display_label: 'İntrakütanöz Reaktivite Testi · ISO 10993-23',
+                mark_status: 'CHECKED',
+              },
+            ],
+          },
+        };
+      }
+      if (name === 'createSampleUnderQuote') {
+        return {
+          data: {
+            ...s102,
+            id: 104,
+            request_code: 'TLP2026-054',
+            study_code: 'TLP2026-054',
+            test_item_name: args[1]?.test_item_name || 'Drape Lot 99',
+            draft_documents_result: { ok_count: 1, documents: [{ id: 1, filename: 'TIIS_Drape_Lot99.pdf' }] },
+          },
+        };
+      }
       if (name === 'withdrawSampleTest') {
         const [childId] = args;
         s101 = { ...s101, test_records: s101.test_records.filter((c) => c.id !== childId) };
@@ -382,10 +421,24 @@ test('SampleTracking renders quote pills, filters by quote, shows sibling strip,
   assert.match(txt(strip), /#\s*1\s*·\s*TLP2026-051/);
   assert.match(txt(strip), /#\s*2\s*·\s*TLP2026-052/);
 
-  // Open AddQuoteSampleModal -> pick catalog template -> method auto-fills from catalog
+  // Open AddQuoteSampleModal -> upload TIIS PDF to scan & auto-fill, pick catalog template, and verify payload includes draft_token & TIIS fields
   await act(async () => {
     rootEl.findByProps({ 'data-testid': 'drawer-add-quote-sample-btn' }).props.onClick();
   });
+  assert.ok(rootEl.findByProps({ 'data-testid': 'add-quote-sample-docs-box' }));
+  assert.ok(rootEl.findByProps({ 'data-testid': 'add-quote-sample-msds-input' }));
+  const tiisInput = rootEl.findByProps({ 'data-testid': 'add-quote-sample-tiis-input' });
+  await act(async () => {
+    await tiisInput.props.onChange({ target: { files: [{ name: 'TIIS_Drape_Lot99.pdf' }], value: '' } });
+  });
+  const uploadDraftCall = calls.find(([fn]) => fn === 'uploadDraftSampleDocuments');
+  assert.ok(uploadDraftCall, 'uploadDraftSampleDocuments must be called with runOcr: true');
+  assert.deepEqual(uploadDraftCall[3], { runOcr: true });
+  assert.match(txt(rootEl.findByProps({ 'data-testid': 'add-quote-sample-staged-docs' })), /TIIS_Drape_Lot99\.pdf/);
+  assert.equal(rootEl.findByProps({ 'data-testid': 'add-quote-sample-lot-no' }).props.value, 'L-9901');
+  assert.equal(rootEl.findByProps({ 'data-testid': 'add-quote-sample-storage' }).props.value, 'Oda sıcaklığı');
+  assert.match(txt(rootEl.findByProps({ 'data-testid': 'add-quote-sample-modal' })), /İntrakütanöz Reaktivite Testi/);
+
   const catalogSelect = rootEl.findByProps({ 'data-testid': 'add-quote-sample-catalog-select' });
   await act(async () => {
     catalogSelect.props.onChange({ target: { value: 'OECD_471_AMES' } });
@@ -396,8 +449,22 @@ test('SampleTracking renders quote pills, filters by quote, shows sibling strip,
     rootEl.findByProps({ 'data-testid': 'add-quote-sample-custom-add-btn' }).props.onClick();
   });
   assert.match(txt(rootEl.findByProps({ 'data-testid': 'add-quote-sample-modal' })), /Genotoksisite Testi – AMES Testi/);
+
+  // Submit new sibling sample -> verifies draft_token + OCR TIIS fields forwarded to createSampleUnderQuote
   await act(async () => {
-    rootEl.findByProps({ 'data-testid': 'add-quote-sample-modal' }).findAllByType('button').find((b) => txt(b).trim() === 'Vazgeç').props.onClick();
+    await rootEl.findByProps({ 'data-testid': 'add-quote-sample-modal' }).findByType('form').props.onSubmit({ preventDefault: () => {} });
+  });
+  const createSibCall = calls.find(([fn]) => fn === 'createSampleUnderQuote');
+  assert.ok(createSibCall, 'createSampleUnderQuote should be called');
+  assert.equal(createSibCall[1], 50);
+  assert.equal(createSibCall[2].test_item_name, 'Drape Lot 99');
+  assert.equal(createSibCall[2].lot_no, 'L-9901');
+  assert.equal(createSibCall[2].storage_condition, 'Oda sıcaklığı');
+  assert.equal(createSibCall[2].draft_token, 'tok-add-sample-99');
+
+  // Re-open Sample 101 drawer so we can verify withdraw test flow on 101
+  await act(async () => {
+    rootEl.findByProps({ 'data-testid': 'sample-row-101' }).props.onClick();
   });
 
   // Click Çıkar on test 202

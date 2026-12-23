@@ -17,7 +17,7 @@ const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'down
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'deleteSample', 'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests',
   'downloadSampleStudyPlan', 'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark',
-  'getSampleSalesOps',
+  'getSampleSalesOps', 'getSampleLabOps',
 ];
 await build({
   entryPoints: [join(root, '../src/pages/SampleTracking.jsx')],
@@ -200,6 +200,22 @@ test('drawer shows Çalışma Bilgileri -> Belgeden Okunan Testler after upload 
       }
       if (name === 'getSample') return { data: currentSample };
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleLabOps') {
+        return {
+          data: {
+            revision: 1,
+            enforced: false,
+            container_only: false,
+            current_step: '14',
+            completed_steps: 0,
+            total_steps: 6,
+            steps: [
+              { key: '11', no: '11', title: 'TRM', state: 'pending', done: false, locked: false, visible: true, data: {} },
+              { key: '14', no: '14', title: 'Çalışma Planlama', state: 'active', done: false, locked: false, visible: true, data: { study_director_name: currentSample.study_director_name } },
+            ],
+          },
+        };
+      }
       if (name === 'getSampleSalesOps') {
         return {
           data: {
@@ -282,23 +298,23 @@ test('drawer shows Çalışma Bilgileri -> Belgeden Okunan Testler after upload 
     assert.match(text(rows[0]), /İrritasyon Testi – Deri Maruziyeti · ISO 10993-23/);
     assert.match(text(rows[1]), /Sensitizasyon Testi · ISO 10993-10/);
 
-    // Switch to Laboratuvar & Raporlama tab to inspect Section C (unified-step-12)
+    // Switch to Laboratuvar & Raporlama tab to inspect Step 14 (LabOpsWorkflow)
     await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
 
-    // Section C template field is read-only and does NOT bind ISO_10993_23_IC
-    const secCReadonly = view.root.findByProps({ 'data-testid': 'section-c-template-readonly' });
+    // Step 14 template field is read-only and does NOT bind ISO_10993_23_IC
+    const secCReadonly = view.root.findByProps({ 'data-testid': 'lab-ops-step-14-template-info' });
     assert.match(text(secCReadonly), /Çalışma eşleşmesi teyit bekliyor/);
     assert.doesNotMatch(text(secCReadonly), /ISO_10993_23_IC/);
 
     // Clicking ÇY ata opens ONLY Study Director select (NO Test şablonu select!)
-    const secC = view.root.findByProps({ 'data-testid': 'unified-step-12' });
-    const assignBtn = secC.findAllByType('button').find(b => text(b).includes('ÇY ata'));
-    assert.ok(assignBtn, 'Section C should have ÇY ata button');
+    const step14 = view.root.findByProps({ 'data-testid': 'lab-ops-step-14' });
+    const assignBtn = step14.findByProps({ 'data-testid': 'lab-ops-step-14-assign-sd-btn' });
+    assert.ok(assignBtn, 'Step 14 should have ÇY ata button');
     await act(async () => { assignBtn.props.onClick(); });
-    const selects = secC.findAllByType('select');
-    assert.equal(selects.length, 1, 'Only Çalışma Yöneticisi select should appear in Section C edit mode');
+    const selects = step14.findAllByType('select');
+    assert.equal(selects.length, 1, 'Only Çalışma Yöneticisi select should appear in Step 14 edit mode');
     await act(async () => { selects[0].props.onChange({ target: { value: 'Ezgi Nur AKIN' } }); });
-    const saveBtn = secC.findAllByType('button').find(b => text(b) === 'Kaydet');
+    const saveBtn = step14.findByProps({ 'data-testid': 'lab-ops-step-14-sd-save' });
     await act(async () => { await saveBtn.props.onClick(); });
 
     const putCall = f.calls.find(c => c.name === 'updateSample');
@@ -460,6 +476,22 @@ test('read-only QA role sees Çalışma Bilgileri with UNCLEAR badge and TEMPLAT
         };
       }
       if (name === 'getSample') return { data: sample };
+      if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleLabOps') {
+        return {
+          data: {
+            revision: 1,
+            enforced: false,
+            container_only: false,
+            current_step: '14',
+            completed_steps: 0,
+            total_steps: 6,
+            steps: [
+              { key: '14', no: '14', title: 'Çalışma Planlama', state: 'active', done: false, locked: false, visible: true, data: {} },
+            ],
+          },
+        };
+      }
       throw new Error(`Unexpected request: ${name}`);
     },
   };
@@ -471,7 +503,8 @@ test('read-only QA role sees Çalışma Bilgileri with UNCLEAR badge and TEMPLAT
     const rows = view.root.findAllByProps({ 'data-testid': 'document-requested-test-row' });
     assert.equal(rows.length, 1);
     assert.match(text(rows[0]), /İşaret okunamadı · Teyit bekliyor/);
-    const secCReadonly = view.root.findByProps({ 'data-testid': 'section-c-template-readonly' });
+    await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
+    const secCReadonly = view.root.findByProps({ 'data-testid': 'lab-ops-step-14-template-info' });
     assert.match(text(secCReadonly), /İrritasyon Testi – Deri Maruziyeti · ISO 10993-23/);
     assert.match(text(secCReadonly), /Planlama şablonu hazır değil/);
   } finally {

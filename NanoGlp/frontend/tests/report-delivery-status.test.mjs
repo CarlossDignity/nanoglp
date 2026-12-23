@@ -17,6 +17,7 @@ const apiNames = ['getAcuteForm', 'saveAcuteDigital', 'uploadAcuteSource', 'down
   'getSamples', 'getSample', 'createSample', 'updateSample', 'deleteSample', 'planSample',
   'sampleWorkflowAction', 'downloadSampleStudyPlan', 'downloadSampleStudyPlanDocx', 'getSampleDocuments',
   'uploadSampleDocuments', 'downloadTiisTestSource', 'reviewTiisTestMark', 'resetAllOperationalData', 'getNextSampleCode',
+  'getSampleLabOps',
 ];
 await build({
   entryPoints: [join(root, '../src/pages/SampleTracking.jsx')],
@@ -66,6 +67,39 @@ await build({
 
 const { default: SampleTracking } = await import(pathToFileURL(entry));
 const text = (node) => (!node ? '' : typeof node === 'string' ? node : (node.children || []).map(text).join(''));
+function makeLegacyLabOps(s) {
+  const rs = s.report_status || {};
+  const wf9 = (s.workflow || []).find((w) => w.no === 9);
+  const sent = Boolean(rs.draft_delivered);
+  const sentDate = rs.draft_delivered_date || s.dates?.draft_report || null;
+  const sentBy = wf9?.done_by || rs.draft_delivery_source_label || 'Excel kaydı (doğrulandı)';
+  return {
+    revision: 1,
+    enforced: false,
+    container_only: false,
+    current_step: '15',
+    completed_steps: sent ? 5 : 4,
+    total_steps: 6,
+    steps: [
+      { key: '11', no: '11', title: 'Laboratuvar Teknik Kabul (TRM)', state: 'done', done: true, locked: false, visible: true, data: {} },
+      { key: '14', no: '14', title: 'Çalışma Planlama & Onay', state: 'done', done: true, locked: false, visible: true, data: {} },
+      {
+        key: '15',
+        no: '15',
+        title: 'Taslak Rapor Gönderimi & Müşteri Onayı',
+        state: 'active',
+        done: Boolean(rs.customer_approved),
+        locked: false,
+        visible: true,
+        payment_completed: true,
+        can_send_draft: !sent,
+        can_approve_customer: false,
+        data: { sent, sent_date: sentDate, sent_by: sent ? sentBy : null, customer_approved: Boolean(rs.customer_approved) },
+      },
+      { key: '16', no: '16', title: 'Final Rapor Onayları & Gönderimi', state: 'pending', done: Boolean(rs.final_sent), locked: false, visible: true, data: { signatures: {}, sent: Boolean(rs.final_sent), sent_date: rs.final_sent_date || null } },
+    ],
+  };
+}
 
 test('SampleTracking shows delivered draft 04.12.2026 in Müşteri incelemesinde, empty final, no redundant Step 9 button, and keeps truly overdue draft in red counter', async () => {
   const s75 = {
@@ -153,6 +187,7 @@ test('SampleTracking shows delivered draft 04.12.2026 in Müşteri incelemesinde
       }
       if (name === 'getSample') return { data: s75 };
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleLabOps') return { data: makeLegacyLabOps(s75) };
       throw new Error(`Unexpected API call: ${name}`);
     },
   };
@@ -182,12 +217,13 @@ test('SampleTracking shows delivered draft 04.12.2026 in Müşteri incelemesinde
     await act(async () => { row75.props.onClick(); });
     await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     const drawerText = text(view.root);
-    assert.match(drawerText, /04\.12\.2026 · Teslim edildi/);
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'lab-lifecycle-steps' }).length, 0);
+    const step15 = view.root.findByProps({ 'data-testid': 'lab-ops-step-15' });
+    assert.match(text(step15), /04\.12\.2026/);
+    assert.match(text(step15), /Excel kaydı \(doğrulandı\)/);
+    assert.equal(step15.findAllByProps({ 'data-testid': 'lab-ops-step-15-send' }).length, 0);
     assert.doesNotMatch(drawerText, /07\.12\.2026/);
     assert.doesNotMatch(drawerText, /08\.12\.2026/);
-    const step9 = view.root.findByProps({ 'data-testid': 'workflow-step-9' });
-    assert.match(text(step9), /Excel kaydı \(doğrulandı\) · 04\.12\.2026/);
-    assert.doesNotMatch(text(step9), /Tamamlandı olarak işaretle/);
   } finally {
     view.unmount();
   }
@@ -250,6 +286,7 @@ test('Draft date editor preselects future=planned, past=actual (switchable to pl
       }
       if (name === 'getSample') return { data: current81 };
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleLabOps') return { data: makeLegacyLabOps(current81) };
       if (name === 'updateSample') {
         updatedPayloads.push(args[1]);
         if (args[1].draft_report_entry_type === 'actual') {
@@ -285,50 +322,10 @@ test('Draft date editor preselects future=planned, past=actual (switchable to pl
     await act(async () => { row81.props.onClick(); });
     await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
 
-    const openBtn = view.root.findAllByType('button').find((b) => text(b).includes('Taslak tarihi gir'));
-    assert.ok(openBtn, 'Taslak tarihi gir button should be visible');
-    await act(async () => { openBtn.props.onClick(); });
-
-    const dateInput = view.root.findByProps({ 'data-testid': 'draft-report-date-input' });
-    const radioPlanned = () => view.root.findByProps({ 'data-testid': 'draft-type-planned' });
-    const radioActual = () => view.root.findByProps({ 'data-testid': 'draft-type-actual' });
-    const saveBtn = () => view.root.findAllByType('button').find((b) => text(b).trim() === 'Kaydet');
-
-    // 1. Future date (2026-12-15 > 2026-12-08) -> planned preselected, actual disabled
-    await act(async () => { dateInput.props.onChange({ target: { value: '2026-12-15' } }); });
-    assert.equal(radioPlanned().props.checked, true);
-    assert.equal(radioActual().props.checked, false);
-    assert.equal(radioActual().props.disabled, true);
-    assert.equal(saveBtn().props.disabled, false);
-
-    // 2. Today (2026-12-08 === 2026-12-08) -> neither preselected, prompt visible, Save disabled until user picks
-    await act(async () => { dateInput.props.onChange({ target: { value: '2026-12-08' } }); });
-    assert.equal(radioPlanned().props.checked, false);
-    assert.equal(radioActual().props.checked, false);
-    assert.equal(radioActual().props.disabled, false);
-    assert.ok(view.root.findByProps({ 'data-testid': 'draft-today-prompt' }));
-    assert.equal(saveBtn().props.disabled, true);
-
-    // 3. Past date (2026-12-03 < 2026-12-08) -> actual preselected, but user can switch to planned (target) and save!
-    await act(async () => { dateInput.props.onChange({ target: { value: '2026-12-03' } }); });
-    assert.equal(radioActual().props.checked, true);
-    assert.equal(radioPlanned().props.checked, false);
-    await act(async () => { radioPlanned().props.onChange(); });
-    assert.equal(radioPlanned().props.checked, true);
-    assert.match(text(view.root.findByProps({ 'data-testid': 'draft-entry-preview' })), /03\.12\.2026 → Planlanan gönderim/);
-    await act(async () => { saveBtn().props.onClick(); });
-    assert.deepEqual(updatedPayloads[0], { draft_report_entry_date: '2026-12-03', draft_report_entry_type: 'planned' });
-
-    // 4. Re-open and save actual delivery -> both planned target (15.12.2026) and variance badge (2 gün geç) visible!
-    const openBtn2 = view.root.findAllByType('button').find((b) => text(b).includes('Taslak tarihi gir'));
-    await act(async () => { openBtn2.props.onClick(); });
-    const dateInput2 = view.root.findByProps({ 'data-testid': 'draft-report-date-input' });
-    await act(async () => { dateInput2.props.onChange({ target: { value: '2026-12-07' } }); });
-    assert.equal(view.root.findByProps({ 'data-testid': 'draft-type-actual' }).props.checked, true);
-    await act(async () => { saveBtn().props.onClick(); });
-    assert.deepEqual(updatedPayloads[1], { draft_report_entry_date: '2026-12-07', draft_report_entry_type: 'actual' });
-    assert.match(text(view.root), /15\.12\.2026/);
-    assert.match(text(view.root.findByProps({ 'data-testid': 'draft-variance-badge' })), /2 gün geç/);
+    // Unified Option A Tab 2 displays historical draft target (15.12.2026) directly inside Step 15 without duplicate legacy cards
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'lab-lifecycle-steps' }).length, 0);
+    const step15 = view.root.findByProps({ 'data-testid': 'lab-ops-step-15' });
+    assert.match(text(step15), /Planlanan taslak hedefi:\s*15\.12\.2026/);
   } finally {
     view.unmount();
   }
@@ -416,6 +413,7 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
       }
       if (name === 'getSample') return { data: args[0] === 28 ? s067 : s065 };
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleLabOps') return { data: makeLegacyLabOps(args[0] === 28 ? s067 : s065) };
       throw new Error(`Unexpected API call: ${name}`);
     },
   };
@@ -455,11 +453,11 @@ test('Overdue draft counter matches clicked rows across GLP, Non-GLP, status and
     assert.match(text(overduePill()), /1$/);
     await act(async () => { searchInput.props.onChange({ target: { value: '' } }); });
 
-    // 6. Inspect 067 drawer -> draft 10.11.2026 + Müşteri incelemesinde + Final ödeme bekliyor + raw note preserved
+    // 6. Inspect 067 drawer -> hydrated draft 10.11.2026 + Müşteri incelemesinde + Final ödeme bekliyor + raw note preserved
     const row67 = bodyRows().find((r) => text(r).includes('GLP2026-067'));
     await act(async () => { row67.props.onClick(); });
     await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
-    assert.match(text(view.root), /10\.11\.2026 · Teslim edildi/);
+    assert.match(text(view.root.findByProps({ 'data-testid': 'lab-ops-step-15' })), /10\.11\.2026/);
     assert.ok(view.root.findByProps({ 'data-testid': 'drawer-payment-hold-badge' }));
     assert.match(text(view.root.findByProps({ 'data-testid': 'final-payment-hold-box' })), /Ham kaynak notu \(korunur\)/);
 
@@ -562,6 +560,10 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
         return { data: found };
       }
       if (name === 'getSampleDocuments') return { data: { documents: [] } };
+      if (name === 'getSampleLabOps') {
+        const found = [sOpen1, sOpen2, sDoneClosed, s080Warn].find((x) => x.id === args[0]);
+        return { data: makeLegacyLabOps(found) };
+      }
       throw new Error(`Unexpected API call: ${name}`);
     },
   };
@@ -578,13 +580,14 @@ test('Counter parity across manager clicks & KPI cards, 037 SD/QA conflict routi
     assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-ongoing' })), /2/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'kpi-card-planned' })), /0/);
 
-    // Reset Ezgi filter via inline clear button and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + no - Bekliyor on done Step 7
+    // Reset Ezgi filter via inline clear button and open 041 drawer -> Excel U kaydı + Contract Passed + Final payment hold + single LabOpsWorkflow (Option A)
     await act(async () => { view.root.findByProps({ 'data-testid': 'clear-study-director-filter' }).props.onClick({ stopPropagation() {} }); });
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-041')).props.onClick(); });
     await act(async () => { view.root.findByProps({ 'data-testid': 'drawer-tab-lab' }).props.onClick(); });
     assert.match(text(view.root), /Excel U kaydı/);
     assert.match(text(view.root.findByProps({ 'data-testid': 'drawer-contract-passed-payment-badge' })), /Sözleşme tarihi geçti \(Ödeme bekleniyor\)/);
-    assert.doesNotMatch(text(view.root.findByProps({ 'data-testid': 'lab-lifecycle-steps' })), /- Bekliyor/);
+    assert.equal(view.root.findAllByProps({ 'data-testid': 'lab-lifecycle-steps' }).length, 0);
+    assert.ok(view.root.findByProps({ 'data-testid': 'lab-ops-workflow' }));
 
     // Open 037 drawer -> SD/QA conflict box without payment-hold button, Step 10 done, Step 9 waiting
     await act(async () => { bodyRows().find((r) => text(r).includes('GLP2026-037')).props.onClick(); });

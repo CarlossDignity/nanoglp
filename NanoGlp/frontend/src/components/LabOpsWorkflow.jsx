@@ -53,6 +53,10 @@ export default function LabOpsWorkflow({
   onSampleRefresh,
   onOpenChildTest,
   onOpenPlanning,
+  onDownloadStudyPlan,
+  studyDirectors = [],
+  canAssignStudyDirector = false,
+  onAssignStudyDirector,
   onStateChange,
   onLegacyWorkflowAction,
 }) {
@@ -76,6 +80,9 @@ export default function LabOpsWorkflow({
     issue_status: 'NO_ISSUE',
     issue_note: '',
   });
+  // Step 14 (Study Director inline assignment)
+  const [s14EditingSd, setS14EditingSd] = useState(false);
+  const [s14SdVal, setS14SdVal] = useState('');
   // Step 15 (Draft Report — Koray)
   const [s15SendDate, setS15SendDate] = useState(todayIsoLocal());
   const [s15Approve, setS15Approve] = useState({
@@ -875,6 +882,78 @@ export default function LabOpsWorkflow({
                                 {step.data?.planned_start ? `${fmtDate(step.data.planned_start)} – ${fmtDate(step.data.planned_end)}` : '—'}
                               </strong>
                             </div>
+                            <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                              <div>
+                                <span className="text-slate-500">Çalışma Yöneticisi:</span>{' '}
+                                <strong className="text-slate-900">
+                                  {step.data?.study_director_name || sample?.study_director_name || 'Atanmadı'}
+                                </strong>
+                              </div>
+                              {canAssignStudyDirector && onAssignStudyDirector && studyDirectors.length > 0 && !s14EditingSd && (
+                                <button
+                                  type="button"
+                                  data-testid="lab-ops-step-14-assign-sd-btn"
+                                  disabled={isBusy}
+                                  className="text-[11px] font-semibold text-purple-700 hover:underline"
+                                  onClick={() => {
+                                    setS14SdVal(step.data?.study_director_name || sample?.study_director_name || '');
+                                    setS14EditingSd(true);
+                                  }}
+                                >
+                                  ÇY ata
+                                </button>
+                              )}
+                            </div>
+                            {s14EditingSd && (
+                              <div className="col-span-2 flex flex-wrap items-center gap-2 pt-1">
+                                <select
+                                  data-testid="lab-ops-step-14-sd-select"
+                                  className={`${inputCls} max-w-[240px]`}
+                                  value={s14SdVal}
+                                  onChange={(e) => setS14SdVal(e.target.value)}
+                                >
+                                  <option value="">— Çalışma Yöneticisi seçin —</option>
+                                  {studyDirectors.map((name) => (
+                                    <option key={name} value={name}>
+                                      {name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  data-testid="lab-ops-step-14-sd-save"
+                                  disabled={isBusy}
+                                  className={primaryCls}
+                                  onClick={async () => {
+                                    const ok = await runAction(
+                                      's14-sd',
+                                      () => onAssignStudyDirector(s14SdVal),
+                                      'Çalışma yöneticisi güncellendi.',
+                                    );
+                                    if (ok) setS14EditingSd(false);
+                                  }}
+                                >
+                                  Kaydet
+                                </button>
+                                <button
+                                  type="button"
+                                  className={btnCls}
+                                  onClick={() => setS14EditingSd(false)}
+                                >
+                                  Vazgeç
+                                </button>
+                              </div>
+                            )}
+                            {sample?.template_resolution && sample.template_resolution.status && sample.template_resolution.status !== 'UNSET' && (
+                              <div data-testid="lab-ops-step-14-template-info" className="col-span-2 border-t border-slate-200/70 pt-2">
+                                <span className="text-slate-500">Test Şablonu:</span>{' '}
+                                <span className="font-medium text-slate-800">
+                                  {sample.template_resolution.matched_test_label
+                                    ? `${sample.template_resolution.matched_test_label} · ${sample.template_resolution.label}`
+                                    : sample.template_resolution.label}
+                                </span>
+                              </div>
+                            )}
                           </div>
 
                           {step.data?.schedule_review?.status === 'REVISION_REQUESTED' && (
@@ -900,6 +979,17 @@ export default function LabOpsWorkflow({
                               >
                                 <Calendar className="w-3.5 h-3.5" />
                                 {step.data?.study_id ? 'Planlama Ekranında Aç' : 'Gerçek Çalışma Planı Oluştur →'}
+                              </button>
+                            )}
+                            {onDownloadStudyPlan && step.data?.study_id && (
+                              <button
+                                type="button"
+                                data-testid="lab-ops-download-study-plan-btn"
+                                disabled={isBusy}
+                                className={btnCls}
+                                onClick={() => onDownloadStudyPlan(step.data.study_id)}
+                              >
+                                <FileDown className="w-3.5 h-3.5" /> Study Plan İndir (.docx)
                               </button>
                             )}
                             {step.data?.can_approve_schedule && step.data?.study_id && (
@@ -983,6 +1073,19 @@ export default function LabOpsWorkflow({
                           {/* 15A Send */}
                           <div className="rounded border border-slate-200 bg-slate-50/70 p-3 space-y-2">
                             <p className="font-semibold text-slate-800">15A · Taslak Rapor Gönderimi (Koray)</p>
+                            {sample?.report_status?.draft_due_date && (
+                              <p className="text-[11px] text-slate-600">
+                                Planlanan taslak hedefi:{' '}
+                                <span className="font-mono font-medium text-slate-800">
+                                  {fmtDate(sample.report_status.draft_due_date)}
+                                </span>
+                                {sample.report_status.draft_delivery_variance_label && (
+                                  <span className="ml-2 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                                    {sample.report_status.draft_delivery_variance_label}
+                                  </span>
+                                )}
+                              </p>
+                            )}
                             {step.data?.sent ? (
                               <p className="text-[11px] text-emerald-800">
                                 ✓ Taslak Rapor gönderildi · {fmtDate(step.data.sent_date)} ({step.data.sent_by})

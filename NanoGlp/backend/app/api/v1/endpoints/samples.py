@@ -824,7 +824,7 @@ def upload_draft_sample_documents(
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
-    if not (perms["can_create"] and perms["can_upload_documents"]):
+    if not ((perms["can_create"] or perms.get("can_add_quote_sample")) and perms["can_upload_documents"]):
         raise HTTPException(status_code=403, detail="Yeni kayıt belgesi yükleme yetkiniz yok.")
     if not files:
         raise HTTPException(status_code=400, detail="En az bir dosya seçin.")
@@ -850,7 +850,7 @@ def delete_draft_sample_document(
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
-    if not (perms["can_create"] and perms["can_upload_documents"]):
+    if not ((perms["can_create"] or perms.get("can_add_quote_sample")) and perms["can_upload_documents"]):
         raise HTTPException(status_code=403, detail="Yeni kayıt belgesi kaldırma yetkiniz yok.")
     return di.remove_draft_document(draft_token, file_id, current_user)
 
@@ -861,7 +861,7 @@ def discard_draft_sample_documents(
     current_user: User = Depends(require_samples_access),
 ):
     perms = sample_access.tracking_permissions(current_user)
-    if not (perms["can_create"] and perms["can_upload_documents"]):
+    if not ((perms["can_create"] or perms.get("can_add_quote_sample")) and perms["can_upload_documents"]):
         raise HTTPException(status_code=403, detail="Yeni kayıt belgesi temizleme yetkiniz yok.")
     di.discard_draft(draft_token, current_user)
     return {"status": "discarded"}
@@ -874,6 +874,11 @@ class QuoteSampleCreateIn(BaseModel):
     istanbul_arrival_date: Optional[date] = None
     sales_manager: Optional[str] = Field(default=None, max_length=255)
     study_note: Optional[str] = Field(default=None, max_length=4000)
+    lot_no: Optional[str] = Field(default=None, max_length=120)
+    manufacture_date: Optional[str] = Field(default=None, max_length=120)
+    expiry_date: Optional[str] = Field(default=None, max_length=120)
+    storage_condition: Optional[str] = Field(default=None, max_length=255)
+    draft_token: Optional[str] = None
     selected_analyses: List[QuoteAnalysisIn] = Field(default_factory=list)
     requested_analysis: Optional[str] = Field(default=None, max_length=255)
 
@@ -905,6 +910,12 @@ def _create_sample_under_quote_impl(
     if glp_type not in {"GLP", "NON-GLP"}:
         raise HTTPException(422, "Geçerli çalışma türünü seçin.")
 
+    draft_token = (payload.draft_token or "").strip() or None
+    if draft_token:
+        if not perms.get("can_upload_documents"):
+            raise HTTPException(status_code=403, detail="Bu numuneye belge yükleme yetkiniz yok.")
+        di.validate_draft_token_for_user(draft_token, current_user)
+
     clean_selected = quote_service.clean_quote_analyses([a.model_dump() for a in (payload.selected_analyses or [])])
     req_analysis_text = (
         quote_service.format_analyses_summary(clean_selected)
@@ -932,6 +943,10 @@ def _create_sample_under_quote_impl(
         contacts=copy.deepcopy(quote.contacts) if isinstance(quote.contacts, list) else None,
         sales_manager=(payload.sales_manager.strip() if payload.sales_manager and payload.sales_manager.strip() else quote.sales_manager) or current_user.full_name,
         test_item_name=(payload.test_item_name.strip() if payload.test_item_name and payload.test_item_name.strip() else None),
+        lot_no=(payload.lot_no.strip() if payload.lot_no and payload.lot_no.strip() else None),
+        manufacture_date=(payload.manufacture_date.strip() if payload.manufacture_date and payload.manufacture_date.strip() else None),
+        expiry_date=(payload.expiry_date.strip() if payload.expiry_date and payload.expiry_date.strip() else None),
+        storage_condition=(payload.storage_condition.strip() if payload.storage_condition and payload.storage_condition.strip() else None),
         expected_arrival_date=payload.expected_arrival_date,
         istanbul_arrival_date=payload.istanbul_arrival_date,
         study_note=(payload.study_note.strip() if payload.study_note and payload.study_note.strip() else None),
@@ -952,58 +967,79 @@ def _create_sample_under_quote_impl(
         db.rollback()
         raise HTTPException(409, "Talep kaydı aynı anda açıldı. İşlemi yeniden deneyin.") from exc
 
-    created_children: List[SampleRecord] = []
-    if len(clean_selected) >= 2:
-        test_rows = quote_service.build_test_rows_from_analyses(clean_selected)
-        if len(test_rows) >= 2:
-            created_children = requested_tests.confirm_requested_tests(db, new_sample, test_rows, current_user.id)
+    draft_result = None
+    draft_dir = None
+    created_files: List[Path] = []
+    try:
+        if draft_token:
+            draft_result, draft_dir, created_files = di.attach_draft_documents(db, draft_token, new_sample, current_user)
 
-    # Merge any newly entered analyses into Quote pool
-    if clean_selected:
-        merged_pool = quote_service.clean_quote_analyses(list(quote.quote_analyses or []) + clean_selected)
-        quote.quote_analyses = merged_pool or None
+        created_children: List[SampleRecord] = []
+        if len(clean_selected) >= 2:
+            test_rows = quote_service.build_test_rows_from_analyses(clean_selected)
+            if len(test_rows) >= 2:
+                created_children = requested_tests.confirm_requested_tests(db, new_sample, test_rows, current_user.id)
+                ss.sync_requested_test_shared_fields(db, new_sample, set(ss.REQUEST_SHARED_FIELDS))
 
-    inherited_atts = copy.deepcopy(quote.attachments) if isinstance(quote.attachments, dict) else None
-    sales_ops.initialize_for_new_sample(
-        db,
-        new_sample,
-        current_user,
-        quote_date=quote.quote_date,
-        staged_attachments=inherited_atts,
-    )
+        # Merge any newly entered analyses into Quote pool
+        if clean_selected:
+            merged_pool = quote_service.clean_quote_analyses(list(quote.quote_analyses or []) + clean_selected)
+            quote.quote_analyses = merged_pool or None
 
-    audit_vals: Dict[str, Any] = {
-        "request_code": code,
-        "quote_id": quote.id,
-        "quote_no": quote.quote_no,
-        "quote_sample_index": next_idx,
-        "glp_type": new_sample.glp_type,
-        "sponsor_name": new_sample.sponsor_name,
-        "test_item_name": new_sample.test_item_name,
-        "requested_analysis": new_sample.requested_analysis,
-        "expected_arrival_date": new_sample.expected_arrival_date.isoformat() if new_sample.expected_arrival_date else None,
-        "istanbul_arrival_date": new_sample.istanbul_arrival_date.isoformat() if new_sample.istanbul_arrival_date else None,
-    }
-    if created_children:
-        audit_vals["created_sample_ids"] = [ch.id for ch in created_children]
-    record_audit_event(
-        db,
-        user=current_user,
-        entity_name="SampleRecord",
-        entity_id=new_sample.id,
-        action="ADD_QUOTE_SAMPLE",
-        study_code=code,
-        request_code=code,
-        category="CREATE",
-        module="SAMPLES",
-        new_values={k: v for k, v in audit_vals.items() if v not in (None, "", [])},
-        reason=(
-            f"{current_user.full_name} ({current_user.username}): "
-            f"'{quote.quote_no or f'Teklif #{quote.id}'}' teklifine Numune #{next_idx} ({code}) eklendi."
-        ),
-    )
-    db.commit()
-    return sample_access.serialize_for_user(db, new_sample, perms)
+        inherited_atts = copy.deepcopy(quote.attachments) if isinstance(quote.attachments, dict) else None
+        sales_ops.initialize_for_new_sample(
+            db,
+            new_sample,
+            current_user,
+            quote_date=quote.quote_date,
+            staged_attachments=inherited_atts,
+        )
+
+        audit_vals: Dict[str, Any] = {
+            "request_code": code,
+            "quote_id": quote.id,
+            "quote_no": quote.quote_no,
+            "quote_sample_index": next_idx,
+            "glp_type": new_sample.glp_type,
+            "sponsor_name": new_sample.sponsor_name,
+            "test_item_name": new_sample.test_item_name,
+            "lot_no": new_sample.lot_no,
+            "requested_analysis": new_sample.requested_analysis,
+            "expected_arrival_date": new_sample.expected_arrival_date.isoformat() if new_sample.expected_arrival_date else None,
+            "istanbul_arrival_date": new_sample.istanbul_arrival_date.isoformat() if new_sample.istanbul_arrival_date else None,
+        }
+        if created_children:
+            audit_vals["created_sample_ids"] = [ch.id for ch in created_children]
+        if draft_result is not None:
+            audit_vals["attached_documents_count"] = int(draft_result.get("ok_count") or 0)
+        record_audit_event(
+            db,
+            user=current_user,
+            entity_name="SampleRecord",
+            entity_id=new_sample.id,
+            action="ADD_QUOTE_SAMPLE",
+            study_code=code,
+            request_code=code,
+            category="CREATE",
+            module="SAMPLES",
+            new_values={k: v for k, v in audit_vals.items() if v not in (None, "", [])},
+            reason=(
+                f"{current_user.full_name} ({current_user.username}): "
+                f"'{quote.quote_no or f'Teklif #{quote.id}'}' teklifine Numune #{next_idx} ({code}) eklendi."
+            ),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in created_files:
+            path.unlink(missing_ok=True)
+        raise
+    if draft_dir is not None:
+        shutil.rmtree(draft_dir, ignore_errors=True)
+    out = sample_access.serialize_for_user(db, new_sample, perms)
+    if draft_result is not None:
+        out["draft_documents_result"] = draft_result
+    return out
 
 
 @router.post("/quotes/{quote_id}/samples", status_code=status.HTTP_201_CREATED, summary="Mevcut Teklife Yeni Numune Kaydı Ekle")

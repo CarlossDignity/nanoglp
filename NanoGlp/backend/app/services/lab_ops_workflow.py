@@ -545,6 +545,16 @@ def get_lab_ops_state(
 
     # Step 15 — Draft Report Dispatch & Customer Approval (Koray)
     dr = dict(lab.get("draft_report") or {})
+    if not enforced and not dr.get("sent"):
+        wf9_leg = (sample.workflow or {}).get("9") or {}
+        if sample.draft_report_date is not None:
+            dr["sent"] = True
+            dr["sent_date"] = sample.draft_report_date.isoformat()
+            dr["sent_by"] = dr.get("sent_by") or wf9_leg.get("done_by") or "Mevcut Kayıt"
+        elif wf9_leg.get("done"):
+            dr["sent"] = True
+            dr["sent_date"] = str(wf9_leg.get("done_at") or "")[:10] or None
+            dr["sent_by"] = wf9_leg.get("done_by") or "Mevcut Kayıt"
     s15_sent = bool(dr.get("sent"))
     s15_cust_approved = bool(dr.get("customer_approved"))
     s15_done = s15_sent and s15_cust_approved
@@ -573,7 +583,25 @@ def get_lab_ops_state(
 
     # Step 16 — Final Report Signatures (SD + TBY + QA) & Dispatch (Koray -> COMPLETED)
     fr = copy.deepcopy(lab.get("final_report") or {})
-    sigs = fr.get("signatures") or {"CY": None, "TBY": None, "KG": None}
+    sigs = dict(fr.get("signatures") or {"CY": None, "TBY": None, "KG": None})
+    if not enforced:
+        wf11_leg = (sample.workflow or {}).get("11") or {}
+        wf11_ap = wf11_leg.get("approvals") if isinstance(wf11_leg.get("approvals"), dict) else {}
+        for k in ("CY", "TBY", "KG"):
+            if not sigs.get(k) and isinstance(wf11_ap.get(k), dict):
+                sigs[k] = {
+                    "by": wf11_ap[k].get("by"),
+                    "by_username": wf11_ap[k].get("by_username"),
+                    "at": wf11_ap[k].get("at"),
+                }
+        if not fr.get("sent") and (sample.final_report_date is not None or wf11_leg.get("done")):
+            fr["sent"] = True
+            fr["sent_date"] = (
+                sample.final_report_date.isoformat()
+                if sample.final_report_date is not None
+                else (str(wf11_leg.get("done_at") or "")[:10] or None)
+            )
+            fr["sent_by"] = wf11_leg.get("done_by") or "Mevcut Kayıt"
     all_signed = all(bool(sigs.get(k)) for k in ("CY", "TBY", "KG"))
     s16_ready = bool(all_signed)
     s16_sent = bool(fr.get("sent"))
