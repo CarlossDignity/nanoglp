@@ -16,7 +16,13 @@ from app.models.user import User, UserRole
 from app.services import document_parser
 from app.services import permission_redaction as redaction
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
-from app.utils.file_security import validate_and_sanitize_upload
+from pathlib import Path
+from app.utils.file_security import (
+    is_stored_file_referenced,
+    optimize_uploaded_image,
+    safe_unlink_upload,
+    validate_and_sanitize_upload,
+)
 from app.utils.security import require_management_read, require_management_write
 
 router = APIRouter(prefix="/documents", tags=["Belge Yükleme, Vision OCR ve Dosya Birleştirme (FAZ 6.1 & 6.2)"])
@@ -444,6 +450,7 @@ def delete_document(
     if not doc:
         raise HTTPException(status_code=404, detail="Belge bulunamadı.")
     filename = doc.original_filename
+    stored_filename = doc.stored_filename
     dossier_key = doc.dossier_key
     db.delete(doc)
     db.add(
@@ -452,13 +459,16 @@ def delete_document(
             entity_name="Document",
             entity_id=document_id,
             action="DELETE_DOCUMENT",
-            old_values={"filename": filename},
+            old_values={"filename": filename, "stored_filename": stored_filename},
             reason=f"{current_user.username} '{filename}' belgesini çalışma dosyasından kaldırdı.",
         )
     )
     db.flush()
     _resync_sample_after_document_change(db, dossier_key)
+    should_unlink = bool(stored_filename and not is_stored_file_referenced(db, stored_filename, exclude_document_id=document_id))
     db.commit()
+    if should_unlink:
+        safe_unlink_upload(Path(settings.UPLOAD_DIR), stored_filename)
     return {"status": "success", "deleted_id": document_id}
 
 

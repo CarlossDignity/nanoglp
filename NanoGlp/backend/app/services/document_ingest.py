@@ -22,7 +22,11 @@ from app.services import document_parser, sample_service
 from app.services import test_catalog_matcher as tcm
 from app.services.sample_document_state import assign_sample_template
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
-from app.utils.file_security import validate_and_sanitize_upload
+from app.utils.file_security import (
+    optimize_uploaded_image,
+    safe_unlink_upload,
+    validate_and_sanitize_upload,
+)
 
 AUTOFILL_FIELDS: List[Tuple[str, str, str, str]] = [
     ("lot_batch_no", "lot_no", "test_item_batch", "Lot / Seri No"),
@@ -78,23 +82,48 @@ def ingest_document(
         if he.status_code == 413:
             raise
         raise ValueError(str(he.detail))
+    content, filename, ext = optimize_uploaded_image(content, filename, ext)
     sha256 = hashlib.sha256(content).hexdigest()
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    stored_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
-    with open(os.path.join(settings.UPLOAD_DIR, stored_name), "wb") as fh:
-        fh.write(content)
 
-    doc = Document(
-        original_filename=filename,
-        stored_filename=stored_name,
-        content_type=content_type,
-        size_bytes=len(content),
-        sha256=sha256,
-        dossier_key=dossier_key,
-        dossier_label=dossier_label,
-        uploaded_by_id=user.id,
-        ai_model=settings.OPENAI_MODEL,
+    # SHA-256 deduplication: re-uploading the exact same file to the same dossier refreshes
+    # the existing Document row in-place without writing duplicate files on disk.
+    existing_doc = (
+        db.query(Document)
+        .filter(Document.dossier_key == dossier_key, Document.sha256 == sha256)
+        .order_by(Document.id.desc())
+        .first()
     )
+    is_dedup = existing_doc is not None
+    if existing_doc is not None:
+        doc = existing_doc
+        existing_path = os.path.join(settings.UPLOAD_DIR, doc.stored_filename)
+        if not os.path.isfile(existing_path):
+            with open(existing_path, "wb") as fh:
+                fh.write(content)
+        doc.original_filename = filename
+        doc.content_type = content_type
+        doc.size_bytes = len(content)
+        doc.uploaded_by_id = user.id
+        doc.uploaded_at = datetime.utcnow()
+        doc.error_message = None
+    else:
+        stored_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
+        with open(os.path.join(settings.UPLOAD_DIR, stored_name), "wb") as fh:
+            fh.write(content)
+        doc = Document(
+            original_filename=filename,
+            stored_filename=stored_name,
+            content_type=content_type,
+            size_bytes=len(content),
+            sha256=sha256,
+            dossier_key=dossier_key,
+            dossier_label=dossier_label,
+            uploaded_by_id=user.id,
+            ai_model=settings.OPENAI_MODEL,
+        )
+        db.add(doc)
+
     error: Optional[DocumentParsingError] = None
     try:
         result = document_parser.parse_document(content, filename)
@@ -110,21 +139,22 @@ def ingest_document(
         error = exc
         doc.status = "FAILED"
         doc.error_message = exc.message
-    db.add(doc)
     db.flush()
     db.add(
         AuditLog(
             user_id=user.id,
             entity_name="Document",
             entity_id=doc.id,
-            action="DOCUMENT_UPLOAD_AI_PARSE",
+            action="DOCUMENT_REPARSE_DEDUP" if is_dedup else "DOCUMENT_UPLOAD_AI_PARSE",
             new_values={"filename": filename, "sha256": sha256, "status": doc.status, "dossier_key": dossier_key,
-                        "doc_category": doc.doc_category, "source": "samples"},
+                        "doc_category": doc.doc_category, "source": "samples", "deduplicated": is_dedup},
             reason=(
-                f"{user.username}: Numune & Çalışma Takip çekmecesinden '{filename}' yüklendi "
+                f"{user.username}: '{filename}' aynı dosya parmak iziyle (SHA-256) tekrar yüklendi — mevcut kayıt tek kopya olarak güncellendi "
                 f"({dossier_key}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
-                + (f" Hata: {doc.error_message}" if doc.error_message else "")
-            ),
+                if is_dedup
+                else f"{user.username}: Numune & Çalışma Takip çekmecesinden '{filename}' yüklendi "
+                f"({dossier_key}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
+            ) + (f" Hata: {doc.error_message}" if doc.error_message else ""),
         )
     )
     db.commit()
@@ -694,9 +724,26 @@ def stage_draft_documents(
                     raise
                 raise ValueError(str(he.detail)) from he
 
+            data, safe_name, ext = optimize_uploaded_image(data, safe_name, ext)
             sha256 = hashlib.sha256(data).hexdigest()
-            stored_name = f"{file_id}.{ext}"
-            (draft_dir / stored_name).write_bytes(data)
+            existing_staged = next(
+                (
+                    prev
+                    for prev in manifest["items"]
+                    if prev.get("sha256") == sha256
+                    and (prev.get("doc_role") or None) == norm_role
+                    and prev.get("stored_name")
+                ),
+                None,
+            )
+            if existing_staged is not None:
+                file_id = existing_staged["file_id"]
+                stored_name = existing_staged["stored_name"]
+                if not (draft_dir / stored_name).is_file():
+                    (draft_dir / stored_name).write_bytes(data)
+            else:
+                stored_name = f"{file_id}.{ext}"
+                (draft_dir / stored_name).write_bytes(data)
 
             item: Dict[str, Any] = {
                 "file_id": file_id,
@@ -744,14 +791,13 @@ def stage_draft_documents(
                 for prev in manifest["items"]:
                     if prev.get("doc_role") == norm_role:
                         prev_stored = prev.get("stored_name")
-                        if prev_stored:
-                            try:
-                                (draft_dir / prev_stored).unlink(missing_ok=True)
-                            except OSError:
-                                pass
+                        if prev_stored and prev_stored != stored_name:
+                            safe_unlink_upload(draft_dir, prev_stored)
                     else:
                         kept_items.append(prev)
                 manifest["items"] = kept_items
+            elif existing_staged is not None:
+                manifest["items"] = [prev for prev in manifest["items"] if prev.get("file_id") != existing_staged["file_id"]]
             manifest["items"].append(item)
         except HTTPException:
             raise

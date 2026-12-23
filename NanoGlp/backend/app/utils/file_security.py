@@ -1,6 +1,7 @@
 import os
+from pathlib import Path
 import re
-from typing import Iterable, Tuple
+from typing import Any, Iterable, Optional, Tuple
 
 from fastapi import HTTPException, status
 
@@ -149,3 +150,127 @@ def validate_and_sanitize_upload(
             )
 
     return clean_name, ext
+
+
+COMPRESSIBLE_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+
+
+def optimize_uploaded_image(
+    content: bytes,
+    filename: str,
+    ext: str,
+    *,
+    max_dim: int = 1920,
+    jpeg_quality: int = 82,
+) -> Tuple[bytes, str, str]:
+    """Resize/re-encode large raster photos (JPG/PNG/WEBP) via PyMuPDF to avoid disk bloat.
+    - PDFs, Office docs, CSV/TXT are returned byte-for-byte untouched.
+    - Only replaces bytes when image exceeds max_dim OR JPEG output is smaller than original.
+    - Any decode failure (e.g., synthetic stub test bytes) falls back cleanly to original bytes.
+    """
+    norm_ext = (ext or "").lower().lstrip(".")
+    if not content or norm_ext not in COMPRESSIBLE_IMAGE_EXTENSIONS:
+        return content, filename, norm_ext
+    try:
+        import pymupdf
+
+        src_pix = pymupdf.Pixmap(content)
+        px_w = int(src_pix.width or 0)
+        px_h = int(src_pix.height or 0)
+        if px_w <= 0 or px_h <= 0:
+            return content, filename, norm_ext
+        longest = max(px_w, px_h)
+        oversized = longest > int(max_dim)
+        if oversized:
+            ft = "jpeg" if norm_ext in ("jpg", "jpeg") else norm_ext
+            with pymupdf.open(stream=content, filetype=ft) as doc:
+                page = doc[0]
+                scale = float(max_dim) / float(longest)
+                target_w = max(1.0, px_w * scale)
+                target_h = max(1.0, px_h * scale)
+                mat = pymupdf.Matrix(target_w / float(page.rect.width), target_h / float(page.rect.height))
+                out_pix = page.get_pixmap(matrix=mat, alpha=False)
+        else:
+            if src_pix.alpha or src_pix.n > 3:
+                out_pix = pymupdf.Pixmap(pymupdf.csRGB, src_pix)
+            else:
+                out_pix = src_pix
+        jpg_bytes = out_pix.tobytes("jpeg", jpg_quality=jpeg_quality)
+    except Exception:
+        return content, filename, norm_ext
+
+    if not jpg_bytes:
+        return content, filename, norm_ext
+    if not oversized and len(jpg_bytes) >= len(content):
+        return content, filename, norm_ext
+    if oversized and norm_ext in ("jpg", "jpeg") and len(jpg_bytes) >= len(content):
+        return content, filename, norm_ext
+
+    stem = filename.rsplit(".", 1)[0] if "." in filename else filename
+    new_ext = "jpg"
+    new_name = f"{stem}.jpg" if norm_ext != "jpg" else filename
+    return jpg_bytes, new_name, new_ext
+
+
+def safe_unlink_upload(base_dir: Path, stored_name: Optional[str]) -> bool:
+    """Safely remove a stored upload file strictly inside base_dir (blocks path traversal)."""
+    if not stored_name or not str(stored_name).strip():
+        return False
+    try:
+        root = Path(base_dir).resolve()
+        candidate = (root / str(stored_name).strip()).resolve()
+        if candidate != root and root in candidate.parents and candidate.is_file():
+            candidate.unlink(missing_ok=True)
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def _json_contains_stored_name(obj: Any, target: str) -> bool:
+    if isinstance(obj, dict):
+        if obj.get("stored_name") == target:
+            return True
+        return any(_json_contains_stored_name(v, target) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_json_contains_stored_name(v, target) for v in obj)
+    return False
+
+
+def is_stored_file_referenced(
+    db: Any,
+    stored_name: Optional[str],
+    *,
+    exclude_document_id: Optional[int] = None,
+    exclude_shipment_sample_id: Optional[int] = None,
+    exclude_quote_id: Optional[int] = None,
+) -> bool:
+    """Return True if any remaining Document, Quote, or SampleShipment still references stored_name."""
+    target = (stored_name or "").strip()
+    if not target:
+        return False
+    from app.models.document import Document
+    from app.models.quote import Quote
+    from app.models.sample import SampleShipment
+
+    doc_q = db.query(Document.id).filter(Document.stored_filename == target)
+    if exclude_document_id is not None:
+        doc_q = doc_q.filter(Document.id != exclude_document_id)
+    if doc_q.first() is not None:
+        return True
+
+    q_q = db.query(Quote)
+    if exclude_quote_id is not None:
+        q_q = q_q.filter(Quote.id != exclude_quote_id)
+    for q_row in q_q.all():
+        if _json_contains_stored_name(q_row.attachments, target):
+            return True
+
+    sh_q = db.query(SampleShipment)
+    if exclude_shipment_sample_id is not None:
+        sh_q = sh_q.filter(SampleShipment.sample_id != exclude_shipment_sample_id)
+    for sh_row in sh_q.all():
+        if _json_contains_stored_name(sh_row.data, target):
+            return True
+
+    return False
