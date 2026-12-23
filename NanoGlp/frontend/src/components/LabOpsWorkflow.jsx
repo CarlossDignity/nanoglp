@@ -76,9 +76,6 @@ export default function LabOpsWorkflow({
     issue_status: 'NO_ISSUE',
     issue_note: '',
   });
-  // Step 14 inline Emine revision reason
-  const [rev14Open, setRev14Open] = useState(false);
-  const [rev14Reason, setRev14Reason] = useState('');
   // Step 15 (Draft Report — Koray)
   const [s15SendDate, setS15SendDate] = useState(todayIsoLocal());
   const [s15Approve, setS15Approve] = useState({
@@ -152,8 +149,6 @@ export default function LabOpsWorkflow({
   useEffect(() => {
     setPreview(null);
     setNotice('');
-    setRev14Open(false);
-    setRev14Reason('');
     loadState();
   }, [sample.id]);
 
@@ -723,7 +718,7 @@ export default function LabOpsWorkflow({
                             {step.data?.order_done && (
                               <p className="text-[11px] text-emerald-800">
                                 Sipariş verildi: {fmtDate(step.data.order_date)} · Tahmini teslim:{' '}
-                                {fmtDate(step.data.expected_delivery_date)} ({step.data.order_by})
+                                {fmtDate(step.data.expected_delivery_date)}
                               </p>
                             )}
                             {step.can_act && !step.data?.delivery_done && (
@@ -826,7 +821,7 @@ export default function LabOpsWorkflow({
                               {step.data?.delivery_done && (
                                 <p className="text-[11px] text-emerald-800">
                                   Teslimat tamamlandı · {fmtDate(step.data.received_date)} ·{' '}
-                                  {step.data.issue_status === 'HAS_ISSUE' ? 'Sorunlu (Tutanaklı)' : 'Sorunsuz'} ({step.data.delivery_by})
+                                  {step.data.issue_status === 'HAS_ISSUE' ? 'Sorunlu (Tutanaklı)' : 'Sorunsuz'}
                                 </p>
                               )}
 
@@ -908,69 +903,23 @@ export default function LabOpsWorkflow({
                               </button>
                             )}
                             {step.data?.can_approve_schedule && step.data?.study_id && (
-                              <>
-                                <button
-                                  type="button"
-                                  data-testid="lab-ops-step-14-approve"
-                                  disabled={isBusy}
-                                  className={greenCls}
-                                  onClick={() =>
-                                    runAction(
-                                      's14-approve',
-                                      () => client.approveStudyPlan(step.data.study_id),
-                                      'Çalışma planı GLP Lab Müdürü tarafından onaylandı (APPROVED).',
-                                    )
-                                  }
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" /> Çalışma Planını Onayla
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid="lab-ops-step-14-rev-toggle"
-                                  disabled={isBusy}
-                                  className={dangerCls}
-                                  onClick={() => setRev14Open((v) => !v)}
-                                >
-                                  Tarih Revizyonu İste
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                data-testid="lab-ops-step-14-approve"
+                                disabled={isBusy}
+                                className={greenCls}
+                                onClick={() =>
+                                  runAction(
+                                    's14-approve',
+                                    () => client.approveStudyPlan(step.data.study_id),
+                                    'Çalışma planı GLP Lab Müdürü tarafından onaylandı (APPROVED).',
+                                  )
+                                }
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Çalışma Planını Onayla
+                              </button>
                             )}
                           </div>
-
-                          {rev14Open && step.data?.can_approve_schedule && step.data?.study_id && (
-                            <div className="rounded border border-orange-200 bg-orange-50/50 p-2.5 space-y-2">
-                              <input
-                                className={inputCls}
-                                placeholder="Revizyon gerekçesi (en az 3 karakter)…"
-                                value={rev14Reason}
-                                onChange={(e) => setRev14Reason(e.target.value)}
-                              />
-                              <div className="flex gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isBusy || rev14Reason.trim().length < 3}
-                                  className={dangerCls}
-                                  onClick={() =>
-                                    runAction(
-                                      's14-revision',
-                                      () => client.requestScheduleRevision(step.data.study_id, { reason: rev14Reason.trim() }),
-                                      'Çalışma Yöneticisine tarih revizyon talebi iletildi.',
-                                    ).then((ok) => {
-                                      if (ok) {
-                                        setRev14Open(false);
-                                        setRev14Reason('');
-                                      }
-                                    })
-                                  }
-                                >
-                                  Revizyon Talebini Gönder
-                                </button>
-                                <button type="button" className={btnCls} onClick={() => setRev14Open(false)}>
-                                  Vazgeç
-                                </button>
-                              </div>
-                            </div>
-                          )}
 
                           {/* Official Study Plan Signatures (CY + QA) */}
                           <div className="rounded border border-slate-200 bg-white p-2.5 space-y-1.5">

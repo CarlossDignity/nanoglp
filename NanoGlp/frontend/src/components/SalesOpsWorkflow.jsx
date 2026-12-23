@@ -422,10 +422,6 @@ export default function SalesOpsWorkflow({
               <span data-testid="sales-ops-cancelled-badge" className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-800">
                 <Ban className="w-3 h-3" /> İptal Edildi
               </span>
-            ) : state.overall_status === 'COMPLETED' ? (
-              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                Süreç Tamamlandı
-              </span>
             ) : null}
           </div>
         </div>
