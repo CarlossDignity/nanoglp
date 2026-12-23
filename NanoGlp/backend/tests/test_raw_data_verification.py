@@ -904,10 +904,35 @@ class Faz1ClosureAcceptanceTests(unittest.TestCase):
             self.assertEqual(draft_save.status_code, 409)
             self.assertEqual(draft_save.json()["detail"]["code"], "PLAN_NOT_APPROVED")
 
-        # (d) Operasyonel plan onayı -> Study APPROVED olur
-        app_res = self.client.post(
+        # (d) Rev.02: SD kendi taslağını onaylayamaz (403); GLP Laboratuvar Müdürü onaylar -> Study APPROVED olur
+        sd_denied = self.client.post(
             f"/api/v1/planning/studies/{sid}/approve",
             headers=self.sd_headers,
+        )
+        self.assertEqual(sd_denied.status_code, 403, sd_denied.text)
+
+        db = SessionLocal()
+        try:
+            lab_mgr = db.query(User).filter(User.username == "synth_lab_mgr_t07").first()
+            if lab_mgr is None:
+                lab_mgr = User(
+                    username="synth_lab_mgr_t07",
+                    email="labmgr-t07@synth.test",
+                    full_name="Sentetik GLP Lab Müdürü",
+                    hashed_password=get_password_hash("Test1234!"),
+                    role="GLP_LAB_MANAGER",
+                    is_active=True,
+                )
+                db.add(lab_mgr)
+                db.commit()
+                db.refresh(lab_mgr)
+            lab_mgr_headers = _auth_header(lab_mgr)
+        finally:
+            db.close()
+
+        app_res = self.client.post(
+            f"/api/v1/planning/studies/{sid}/approve",
+            headers=lab_mgr_headers,
         )
         self.assertEqual(app_res.status_code, 200, app_res.text)
 
