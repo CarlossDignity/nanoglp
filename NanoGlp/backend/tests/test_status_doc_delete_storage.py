@@ -891,6 +891,93 @@ class StatusDocDeleteStorageTests(unittest.TestCase):
         # Cleanup
         self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
 
+    def test_08_sysadmin_bulk_and_single_sample_receipt_status_override(self):
+        r1 = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "NON-GLP", "sponsor_name": "BulkReceipt Sponsor", "test_item_name": "Soap 1"},
+        )
+        r2 = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "NON-GLP", "sponsor_name": "BulkReceipt Sponsor", "test_item_name": "Soap 2"},
+        )
+        self.assertEqual(r1.status_code, 201, r1.text)
+        self.assertEqual(r2.status_code, 201, r2.text)
+        s1_id, s2_id = r1.json()["id"], r2.json()["id"]
+
+        # Non-SYSADMIN MUST get 403 on both bulk and single sample_status override
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/samples/bulk-sample-status",
+                headers=_auth(self.sales),
+                json={"sample_ids": [s1_id, s2_id], "sample_status": "Kabul edildi"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{s1_id}/manual-sample-status",
+                headers=_auth(self.koray),
+                json={"sample_status": "Kabul edildi"},
+            ).status_code,
+            403,
+        )
+
+        # SYSADMIN bulk-sets both Non-GLP records to "Kabul edildi" (while keeping manual status COMPLETED intact!)
+        self.client.post(
+            "/api/v1/samples/bulk-status",
+            headers=_auth(self.sysadmin),
+            json={"sample_ids": [s1_id, s2_id], "status": "COMPLETED"},
+        )
+        res_bulk = self.client.post(
+            "/api/v1/samples/bulk-sample-status",
+            headers=_auth(self.sysadmin),
+            json={"sample_ids": [s1_id, s2_id], "sample_status": "Kabul edildi", "reason": "Non-GLP toplu temizlik"},
+        )
+        self.assertEqual(res_bulk.status_code, 200, res_bulk.text)
+        self.assertEqual(res_bulk.json()["updated_count"], 2)
+        self.assertEqual(res_bulk.json()["target_sample_status"], "Kabul edildi")
+
+        g1 = self.client.get(f"/api/v1/samples/{s1_id}", headers=_auth(self.sysadmin)).json()
+        self.assertEqual(g1["status"], "COMPLETED")
+        self.assertEqual(g1["sample_status"], "Kabul edildi")
+
+        # SYSADMIN single override back to "Edirne'de teslim alındı"
+        res_single = self.client.post(
+            f"/api/v1/samples/{s2_id}/manual-sample-status",
+            headers=_auth(self.sysadmin),
+            json={"sample_status": "Edirne'de teslim alındı"},
+        )
+        self.assertEqual(res_single.status_code, 200, res_single.text)
+        self.assertEqual(res_single.json()["sample_status"], "Edirne'de teslim alındı")
+
+        # Invalid sample_status -> 422
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/samples/{s2_id}/manual-sample-status",
+                headers=_auth(self.sysadmin),
+                json={"sample_status": "Gecersiz Durum"},
+            ).status_code,
+            422,
+        )
+
+        # Verify AuditLog recorded BULK_SAMPLE_STATUS_OVERRIDE & MANUAL_SAMPLE_STATUS_OVERRIDE
+        db = self.SessionLocal()
+        try:
+            actions = {
+                row.action
+                for row in db.query(AuditLog).filter(AuditLog.entity_id.in_([s1_id, s2_id])).all()
+            }
+            self.assertIn("BULK_SAMPLE_STATUS_OVERRIDE", actions)
+            self.assertIn("MANUAL_SAMPLE_STATUS_OVERRIDE", actions)
+        finally:
+            db.close()
+
+        # Cleanup
+        self.client.delete(f"/api/v1/samples/{s1_id}", headers=_auth(self.sysadmin))
+        self.client.delete(f"/api/v1/samples/{s2_id}", headers=_auth(self.sysadmin))
+
 
 atexit.register(TMP.cleanup)
 

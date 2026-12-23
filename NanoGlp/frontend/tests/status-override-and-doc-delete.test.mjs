@@ -15,7 +15,7 @@ const entry = join(temp, 'bundle.mjs');
 const apiNames = [
   'getSamples', 'getSample', 'getSampleDocuments', 'createSample', 'updateSample', 'planSample',
   'assignSampleStudyCode', 'updateSampleRequestCode', 'deleteSample', 'bulkDeleteSamples',
-  'overrideSampleStatus', 'bulkUpdateSampleStatus', 'deleteSampleDocument',
+  'overrideSampleStatus', 'bulkUpdateSampleStatus', 'overrideSampleReceiptStatus', 'bulkUpdateSampleReceiptStatus', 'deleteSampleDocument',
   'resetAllOperationalData', 'sampleWorkflowAction', 'confirmRequestedTests', 'downloadSampleStudyPlan',
   'downloadSampleTrackingExcel', 'uploadSampleDocuments', 'uploadDraftSampleDocuments',
   'deleteDraftSampleDocument', 'discardDraftSampleDocuments', 'downloadTiisTestSource',
@@ -111,6 +111,14 @@ test('SampleTracking renders Rapor aşamasında tab + Tamamlandı label (no Bite
         items = items.map((x) => (x.id === args[0] ? { ...x, status: args[1], status_label: 'Tamamlandı' } : x));
         return { data: items.find((x) => x.id === args[0]) };
       }
+      if (name === 'bulkUpdateSampleReceiptStatus') {
+        items = items.map((x) => (args[0].includes(x.id) ? { ...x, sample_status: args[1] } : x));
+        return { data: { updated_count: args[0].length, target_sample_status: args[1] } };
+      }
+      if (name === 'overrideSampleReceiptStatus') {
+        items = items.map((x) => (x.id === args[0] ? { ...x, sample_status: args[1] } : x));
+        return { data: items.find((x) => x.id === args[0]) };
+      }
       return { data: {} };
     },
   };
@@ -123,7 +131,7 @@ test('SampleTracking renders Rapor aşamasında tab + Tamamlandı label (no Bite
     assert.match(full, /Tamamlandı/);
     assert.doesNotMatch(full, /\bBiten\b/);
 
-    // Select row 1 -> bulk bar appears with status select & apply button
+    // Select row 1 -> bulk bar appears with status select + sample_status select & apply buttons
     await act(async () => { view.root.findByProps({ 'data-testid': 'select-sample-checkbox-1' }).props.onChange(); });
     const bulkSel = view.root.findByProps({ 'data-testid': 'bulk-status-select' });
     assert.equal(bulkSel.props.value, 'COMPLETED');
@@ -133,7 +141,17 @@ test('SampleTracking renders Rapor aşamasında tab + Tamamlandı label (no Bite
     assert.deepEqual(bulkCall[1], [1]);
     assert.equal(bulkCall[2], 'COMPLETED');
 
-    // Open row 2 drawer -> single status select visible for SYSADMIN and dispatches overrideSampleStatus
+    // Re-select row 1 -> bulk sample_status select defaults to 'Kabul edildi' and dispatches bulkUpdateSampleReceiptStatus
+    await act(async () => { view.root.findByProps({ 'data-testid': 'select-sample-checkbox-1' }).props.onChange(); });
+    const bulkSampleSel = view.root.findByProps({ 'data-testid': 'bulk-sample-status-select' });
+    assert.equal(bulkSampleSel.props.value, 'Kabul edildi');
+    await act(async () => { await view.root.findByProps({ 'data-testid': 'bulk-sample-status-apply-btn' }).props.onClick(); });
+    const bulkSampleCall = calls.find(([n]) => n === 'bulkUpdateSampleReceiptStatus');
+    assert.ok(bulkSampleCall, 'bulkUpdateSampleReceiptStatus must be dispatched');
+    assert.deepEqual(bulkSampleCall[1], [1]);
+    assert.equal(bulkSampleCall[2], 'Kabul edildi');
+
+    // Open row 2 drawer -> single status & sample_status selects visible for SYSADMIN
     await act(async () => { await view.root.findByProps({ 'data-testid': 'sample-row-2' }).props.onClick(); });
     const singleSel = view.root.findByProps({ 'data-testid': 'drawer-manual-status-select' });
     assert.equal(singleSel.props.value, 'REPORTING');
@@ -142,6 +160,14 @@ test('SampleTracking renders Rapor aşamasında tab + Tamamlandı label (no Bite
     assert.ok(singleCall, 'overrideSampleStatus must be dispatched');
     assert.equal(singleCall[1], 2);
     assert.equal(singleCall[2], 'COMPLETED');
+
+    const singleSampleSel = view.root.findByProps({ 'data-testid': 'drawer-manual-sample-status-select' });
+    assert.equal(singleSampleSel.props.value, 'Bekleniyor');
+    await act(async () => { await singleSampleSel.props.onChange({ target: { value: 'Kabul edildi' } }); });
+    const singleSampleCall = calls.find(([n]) => n === 'overrideSampleReceiptStatus');
+    assert.ok(singleSampleCall, 'overrideSampleReceiptStatus must be dispatched');
+    assert.equal(singleSampleCall[1], 2);
+    assert.equal(singleSampleCall[2], 'Kabul edildi');
   } finally {
     view.unmount();
   }

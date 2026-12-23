@@ -491,6 +491,10 @@ export const overrideSampleStatus = (id, status, reason = null, includeChildren 
   api.post(`/samples/${id}/manual-status`, { status, reason, include_children: includeChildren });
 export const bulkUpdateSampleStatus = (sampleIds, status, reason = null, includeChildren = true) =>
   api.post('/samples/bulk-status', { sample_ids: sampleIds, status, reason, include_children: includeChildren });
+export const overrideSampleReceiptStatus = (id, sampleStatus, reason = null, includeChildren = true) =>
+  api.post(`/samples/${id}/manual-sample-status`, { sample_status: sampleStatus, reason, include_children: includeChildren });
+export const bulkUpdateSampleReceiptStatus = (sampleIds, sampleStatus, reason = null, includeChildren = true) =>
+  api.post('/samples/bulk-sample-status', { sample_ids: sampleIds, sample_status: sampleStatus, reason, include_children: includeChildren });
 export const deleteSampleDocument = (sampleId, documentId) =>
   api.delete(`/samples/${sampleId}/documents/${documentId}`);
 export const planSample = (id, data = {}) => api.post(`/samples/${id}/plan`, data, { timeout: 120000 });

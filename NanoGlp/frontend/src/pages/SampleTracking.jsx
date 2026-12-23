@@ -72,6 +72,14 @@ const STATUS_META = {
   CANCELLED: { label: 'İptal', dot: 'bg-red-400' },
 };
 const STATUS_ORDER = ['ONGOING', 'REPORTING', 'PLANNED', 'EXPECTED', 'COMPLETED', 'CANCELLED'];
+const SAMPLE_STATUS_OPTIONS = ['Kabul edildi', "Edirne'de teslim alındı", 'Bekleniyor', 'Reddedildi'];
+const sampleStatusDotCls = (raw) => {
+  const low = String(raw || '').trim().toLowerCase();
+  if (low.startsWith('kabul')) return 'bg-emerald-500';
+  if (low.includes('edirne') || low.includes('teslim')) return 'bg-blue-500';
+  if (low.startsWith('red')) return 'bg-red-500';
+  return 'bg-amber-400';
+};
 
 function trackingTestNames(sample) {
   const confirmed = [
@@ -743,6 +751,7 @@ export default function SampleTracking() {
   const [withdrawTestTarget, setWithdrawTestTarget] = useState(null);
   const [addTestModalOpen, setAddTestModalOpen] = useState(false);
   const [bulkTargetStatus, setBulkTargetStatus] = useState('COMPLETED');
+  const [bulkTargetSampleStatus, setBulkTargetSampleStatus] = useState('Kabul edildi');
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
   const [detail, setDetail] = useState(null);
@@ -1944,6 +1953,45 @@ export default function SampleTracking() {
     }
   };
 
+  const handleBulkSampleStatusApply = async () => {
+    if (!selectedIds.length || !bulkTargetSampleStatus || typeof sampleApi.bulkUpdateSampleReceiptStatus !== 'function') return;
+    setError(null);
+    setNotice(null);
+    setBusyKey('bulk-sample-status', true);
+    try {
+      const { data: res } = await sampleApi.bulkUpdateSampleReceiptStatus(selectedIds, bulkTargetSampleStatus, null, true);
+      setSelectedIds([]);
+      setNotice(`${res?.updated_count ?? selectedIds.length} kaydın numune durumu '${bulkTargetSampleStatus}' olarak güncellendi.`);
+      await load();
+      const updatedChildren = Array.isArray(res?.updated_child_ids) ? res.updated_child_ids : [];
+      if (drawerId && drawerId !== 'new' && (selectedIds.includes(drawerId) || updatedChildren.includes(drawerId))) {
+        const refreshed = await getSample(drawerId);
+        setDetail(refreshed.data);
+      }
+    } catch (err) {
+      setError(extractError(err, 'Seçili kayıtların numune durumu güncellenemedi.'));
+    } finally {
+      setBusyKey('bulk-sample-status', false);
+    }
+  };
+
+  const handleSingleSampleStatusOverride = async (nextSampleStatus) => {
+    const currentSampleStatus = detail?.sample_status || 'Bekleniyor';
+    if (!detail?.id || !nextSampleStatus || nextSampleStatus === currentSampleStatus || typeof sampleApi.overrideSampleReceiptStatus !== 'function') return;
+    setDrawerError(null);
+    setBusyKey('single-sample-status', true);
+    try {
+      const { data: updated } = await sampleApi.overrideSampleReceiptStatus(detail.id, nextSampleStatus, null, true);
+      setDetail(updated);
+      setNotice(`${updated.request_code || updated.study_code} numune durumu '${nextSampleStatus}' olarak güncellendi.`);
+      await load();
+    } catch (err) {
+      setDrawerError(extractError(err, 'Numune durumu güncellenemedi.'));
+    } finally {
+      setBusyKey('single-sample-status', false);
+    }
+  };
+
   const handleConfirmBulkDelete = async () => {
     if (!selectedIds.length) return;
     setError(null);
@@ -2473,32 +2521,60 @@ export default function SampleTracking() {
           </span>
           <div className="flex flex-wrap items-center gap-2">
             {canOverrideStatus && (
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-purple-200 bg-white px-2 py-1">
-                <span className="text-[11px] font-medium text-slate-600">{t('Durum:', 'Status:')}</span>
-                <select
-                  data-testid="bulk-status-select"
-                  value={bulkTargetStatus}
-                  onChange={(e) => setBulkTargetStatus(e.target.value)}
-                  disabled={busy['bulk-status']}
-                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-purple-600"
-                >
-                  {STATUS_ORDER.map((stKey) => (
-                    <option key={stKey} value={stKey}>
-                      {STATUS_META[stKey].label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  data-testid="bulk-status-apply-btn"
-                  onClick={handleBulkStatusApply}
-                  disabled={busy['bulk-status']}
-                  className="inline-flex items-center gap-1 rounded bg-purple-700 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-purple-800 disabled:opacity-50"
-                >
-                  {busy['bulk-status'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                  {t('Durumu Uygula', 'Apply Status')}
-                </button>
-              </div>
+              <>
+                <div className="inline-flex items-center gap-1.5 rounded-md border border-purple-200 bg-white px-2 py-1">
+                  <span className="text-[11px] font-medium text-slate-600">{t('Durum:', 'Status:')}</span>
+                  <select
+                    data-testid="bulk-status-select"
+                    value={bulkTargetStatus}
+                    onChange={(e) => setBulkTargetStatus(e.target.value)}
+                    disabled={busy['bulk-status']}
+                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-purple-600"
+                  >
+                    {STATUS_ORDER.map((stKey) => (
+                      <option key={stKey} value={stKey}>
+                        {STATUS_META[stKey].label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="bulk-status-apply-btn"
+                    onClick={handleBulkStatusApply}
+                    disabled={busy['bulk-status']}
+                    className="inline-flex items-center gap-1 rounded bg-purple-700 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-purple-800 disabled:opacity-50"
+                  >
+                    {busy['bulk-status'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    {t('Durumu Uygula', 'Apply Status')}
+                  </button>
+                </div>
+                <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-white px-2 py-1">
+                  <span className="text-[11px] font-medium text-slate-600">{t('Numune:', 'Sample:')}</span>
+                  <select
+                    data-testid="bulk-sample-status-select"
+                    value={bulkTargetSampleStatus}
+                    onChange={(e) => setBulkTargetSampleStatus(e.target.value)}
+                    disabled={busy['bulk-sample-status']}
+                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                  >
+                    {SAMPLE_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {t(opt)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="bulk-sample-status-apply-btn"
+                    onClick={handleBulkSampleStatusApply}
+                    disabled={busy['bulk-sample-status']}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {busy['bulk-sample-status'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    {t('Numuneyi Uygula', 'Apply Sample')}
+                  </button>
+                </div>
+              </>
             )}
             <button
               type="button"
@@ -2700,7 +2776,7 @@ export default function SampleTracking() {
                     <td className="px-1.5 py-2.5 align-top overflow-hidden">
                       <span className="block font-mono text-[11px] text-slate-800 truncate" title={r.test_item_code || ''}>{r.test_item_code || '—'}</span>
                       <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
-                        <Dot cls={(r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
+                        <Dot cls={sampleStatusDotCls(r.sample_status)} />
                         <span className="truncate">{r.sample_status || 'Bekleniyor'}</span>
                       </p>
                       {r.animal_status_code === 'CONSUMABLES_PENDING' && (
@@ -2885,7 +2961,7 @@ export default function SampleTracking() {
                         </td>
                         <td className="px-1.5 py-2 align-top overflow-hidden">
                           <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                            <Dot cls={(child.sample_status || r.sample_status || '').toLowerCase().startsWith('kabul') ? 'bg-emerald-500' : 'bg-amber-400'} />
+                            <Dot cls={sampleStatusDotCls(child.sample_status || r.sample_status)} />
                             <span className="truncate">{child.sample_status || r.sample_status || 'Bekleniyor'}</span>
                           </span>
                         </td>
@@ -3137,6 +3213,25 @@ export default function SampleTracking() {
                             {(STATUS_META[detail.status] || { label: detail.status }).label}
                           </span>
                         )
+                      )}
+                      {detail?.id && canOverrideStatus && (
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                          <Dot cls={sampleStatusDotCls(detail.sample_status)} />
+                          <select
+                            data-testid="drawer-manual-sample-status-select"
+                            aria-label={t('Numune durumunu değiştir', 'Change sample receipt status')}
+                            value={SAMPLE_STATUS_OPTIONS.includes(detail.sample_status) ? detail.sample_status : 'Bekleniyor'}
+                            disabled={busy['single-sample-status']}
+                            onChange={(e) => handleSingleSampleStatusOverride(e.target.value)}
+                            className="rounded border border-emerald-200 bg-emerald-50/70 px-1.5 py-0.5 text-xs font-semibold text-slate-800 hover:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-600 disabled:opacity-50"
+                          >
+                            {SAMPLE_STATUS_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {t('Numune', 'Sample')}: {t(opt)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                       )}
                       {(detail?.status === 'ONGOING' || detail?.status === 'REPORTING') && detail?.ongoing_phase_label && (
                         <span

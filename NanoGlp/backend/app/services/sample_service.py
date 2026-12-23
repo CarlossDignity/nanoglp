@@ -1456,6 +1456,38 @@ def clear_manual_status_override(sample: SampleRecord) -> None:
         sample.workflow = wf
 
 
+MANUAL_SAMPLE_STATUS_CHOICES: Tuple[str, ...] = (
+    "Bekleniyor",
+    "Edirne'de teslim alındı",
+    "Kabul edildi",
+    "Reddedildi",
+)
+
+_MANUAL_SAMPLE_STATUS_LOOKUP: Dict[str, str] = {
+    v.lower(): v for v in MANUAL_SAMPLE_STATUS_CHOICES
+}
+
+
+def apply_manual_sample_status_override(
+    sample: SampleRecord,
+    new_sample_status: str,
+) -> Tuple[str, str]:
+    """Explicit SYSADMIN override of SampleRecord.sample_status (Numune sütunu).
+    Never alters historical arrival dates or raw Excel notes.
+    Returns (old_sample_status_label, canonical_new_sample_status).
+    """
+    raw = (new_sample_status or "").strip()
+    canonical = _MANUAL_SAMPLE_STATUS_LOOKUP.get(raw.lower())
+    if not canonical:
+        raise ValueError(
+            f"Geçersiz numune durumu: '{new_sample_status}'. "
+            f"Geçerli değerler: {', '.join(MANUAL_SAMPLE_STATUS_CHOICES)}"
+        )
+    old_val = (sample.sample_status or "").strip() or "Bekleniyor"
+    sample.sample_status = canonical
+    return old_val, canonical
+
+
 def apply_manual_status_override(
     sample: SampleRecord,
     new_status: str,
