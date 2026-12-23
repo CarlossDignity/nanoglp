@@ -451,6 +451,8 @@ export const uploadSalesOpsFile = (id, stepKey, kind, revision, file) => {
 };
 export const getSalesOpsFile = (id, kind, index = 0) =>
   api.get(`/samples/${id}/sales-ops/files/${kind}`, { params: { index }, responseType: 'blob' });
+export const deleteSalesOpsFile = (id, stepKey, kind, revision, index = 0) =>
+  api.delete(`/samples/${id}/sales-ops/step/${stepKey}/files/${kind}`, { params: { revision, index } });
 export const generateSalesOpsAgreement = (id, data) =>
   api.post(`/samples/${id}/sales-ops/step/06/generate-agreement`, data);
 export const cancelSalesOps = (id, data) => api.post(`/samples/${id}/sales-ops/cancel`, data);
@@ -467,6 +469,8 @@ export const uploadSampleLabOpsFile = (id, stepKey, kind, revision, file) => {
 };
 export const getLabOpsFile = (id, kind) =>
   api.get(`/samples/${id}/lab-ops/files/${kind}`, { responseType: 'blob' });
+export const deleteLabOpsFile = (id, stepKey, kind, revision) =>
+  api.delete(`/samples/${id}/lab-ops/step/${stepKey}/files/${kind}`, { params: { revision } });
 export const createSample = (data) => api.post('/samples', data);
 export const createSampleUnderQuote = (quoteId, data) =>
   api.post(`/samples/quotes/${quoteId}/samples`, data);
@@ -483,6 +487,12 @@ export const deleteSample = (id, cascadeStudy = true) =>
   api.delete(`/samples/${id}`, { params: { cascade_study: cascadeStudy } });
 export const bulkDeleteSamples = (sampleIds, cascadeStudy = true) =>
   api.post('/samples/bulk-delete', { sample_ids: sampleIds, cascade_study: cascadeStudy });
+export const overrideSampleStatus = (id, status, reason = null, includeChildren = true) =>
+  api.post(`/samples/${id}/manual-status`, { status, reason, include_children: includeChildren });
+export const bulkUpdateSampleStatus = (sampleIds, status, reason = null, includeChildren = true) =>
+  api.post('/samples/bulk-status', { sample_ids: sampleIds, status, reason, include_children: includeChildren });
+export const deleteSampleDocument = (sampleId, documentId) =>
+  api.delete(`/samples/${sampleId}/documents/${documentId}`);
 export const planSample = (id, data = {}) => api.post(`/samples/${id}/plan`, data, { timeout: 120000 });
 export const autoScheduleAllSamples = () => api.post('/samples/auto-schedule-all', {}, { timeout: 300000 });
 export const sampleWorkflowAction = (id, step, data) => api.post(`/samples/${id}/workflow/${step}`, data);

@@ -147,6 +147,8 @@ export const EXACT_TR_TO_EN = {
   'Devam Ediyor': 'Ongoing',
   'Devam ediyor': 'Ongoing',
   'Biten': 'Completed',
+  'Rapor aşamasında': 'In Reporting',
+  'Tamamlandı': 'Completed',
   'İptal': 'Cancelled',
   'Çalışma': 'Study',
   'ÇALIŞMA': 'STUDY',

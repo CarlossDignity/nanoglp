@@ -1890,7 +1890,7 @@ export default function Planning({ onScheduled, mode = 'all' }) {
                     : result.study_status === 'REPORTING'
                     ? 'RAPOR AŞAMASINDA (REPORTING)'
                     : result.study_status === 'COMPLETED'
-                    ? 'BİTEN (COMPLETED)'
+                    ? 'TAMAMLANDI (COMPLETED)'
                     : result.study_status === 'CANCELLED'
                     ? 'İPTAL EDİLDİ (CANCELLED)'
                     : 'ONAYLI / AKTİF (APPROVED)'}

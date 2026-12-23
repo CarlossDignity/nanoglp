@@ -1994,7 +1994,7 @@ def delete_step_file(
         "06": {"generated_agreement"},
         "07": {"signed_agreement"},
         "09": {"shipment_photo", "shipment_photo_inside", "shipment_photo_outside"},
-        "10": {"payment_invoice"},
+        "10": {"invoice_file"},
     }
     if step_done and kind in required_reopen_kinds.get(step_key, set()):
         st_obj = rev.setdefault("steps", {}).setdefault(step_key, {})

@@ -67,10 +67,11 @@ const STATUS_META = {
   EXPECTED: { label: 'Beklenen', dot: 'bg-amber-400' },
   PLANNED: { label: 'Planlanan', dot: 'bg-blue-500' },
   ONGOING: { label: 'Devam eden', dot: 'bg-emerald-500' },
-  COMPLETED: { label: 'Biten', dot: 'bg-slate-400' },
+  REPORTING: { label: 'Rapor aşamasında', dot: 'bg-indigo-500' },
+  COMPLETED: { label: 'Tamamlandı', dot: 'bg-slate-400' },
   CANCELLED: { label: 'İptal', dot: 'bg-red-400' },
 };
-const STATUS_ORDER = ['ONGOING', 'PLANNED', 'EXPECTED', 'COMPLETED', 'CANCELLED'];
+const STATUS_ORDER = ['ONGOING', 'REPORTING', 'PLANNED', 'EXPECTED', 'COMPLETED', 'CANCELLED'];
 
 function trackingTestNames(sample) {
   const confirmed = [
@@ -741,6 +742,7 @@ export default function SampleTracking() {
   const [addQuoteSampleTarget, setAddQuoteSampleTarget] = useState(null);
   const [withdrawTestTarget, setWithdrawTestTarget] = useState(null);
   const [addTestModalOpen, setAddTestModalOpen] = useState(false);
+  const [bulkTargetStatus, setBulkTargetStatus] = useState('COMPLETED');
 
   const [drawerId, setDrawerId] = useState(null); // number | 'new' | null
   const [detail, setDetail] = useState(null);
@@ -844,12 +846,13 @@ export default function SampleTracking() {
   const summary = data?.summary;
 
   const matchesSubPhase = (i, subPhase) => {
+    const isActiveOrReporting = i.status === 'ONGOING' || i.status === 'REPORTING';
     if (subPhase === 'IN_EXPERIMENT') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_EXPERIMENT';
-    if (subPhase === 'IN_REPORTING_QA') return i.status === 'ONGOING' && i.ongoing_phase === 'IN_REPORTING_QA';
+    if (subPhase === 'IN_REPORTING_QA') return isActiveOrReporting && i.ongoing_phase === 'IN_REPORTING_QA';
     if (subPhase === 'CUSTOMER_REVIEW') {
-      return i.status === 'ONGOING' && (i.ongoing_phase === 'CUSTOMER_REVIEW' || i.ongoing_phase === 'CUSTOMER_APPROVED');
+      return isActiveOrReporting && (i.ongoing_phase === 'CUSTOMER_REVIEW' || i.ongoing_phase === 'CUSTOMER_APPROVED');
     }
-    if (subPhase === 'CONFIRMATION_PENDING') return i.status === 'ONGOING' && i.ongoing_phase === 'CONFIRMATION_PENDING';
+    if (subPhase === 'CONFIRMATION_PENDING') return isActiveOrReporting && i.ongoing_phase === 'CONFIRMATION_PENDING';
     if (subPhase === 'OVERDUE_DRAFT') return i.is_draft_report_overdue === true;
     return true;
   };
@@ -1846,6 +1849,8 @@ export default function SampleTracking() {
   };
 
   const canDelete = Boolean(perms.can_delete) && !isReadOnly;
+  const canOverrideStatus = Boolean(perms.can_override_status) && !isReadOnly;
+  const canSelectRows = canDelete || canOverrideStatus;
 
   const deletableFilteredIds = useMemo(
     () => filtered.map((r) => r.id),
@@ -1896,6 +1901,45 @@ export default function SampleTracking() {
       setDrawerError(extractError(err, 'Çalışma notu kaydedilemedi.'));
     } finally {
       setStudyNoteSaving(false);
+    }
+  };
+
+  const handleBulkStatusApply = async () => {
+    if (!selectedIds.length || !bulkTargetStatus || typeof sampleApi.bulkUpdateSampleStatus !== 'function') return;
+    setError(null);
+    setNotice(null);
+    setBusyKey('bulk-status', true);
+    try {
+      const { data: res } = await sampleApi.bulkUpdateSampleStatus(selectedIds, bulkTargetStatus, null, true);
+      setSelectedIds([]);
+      const lbl = STATUS_META[bulkTargetStatus]?.label || bulkTargetStatus;
+      setNotice(`${res?.updated_count ?? selectedIds.length} kaydın durumu '${lbl}' olarak güncellendi.`);
+      await load();
+      if (drawerId && drawerId !== 'new' && selectedIds.includes(drawerId)) {
+        const refreshed = await getSample(drawerId);
+        setDetail(refreshed.data);
+      }
+    } catch (err) {
+      setError(extractError(err, 'Seçili kayıtların durumu güncellenemedi.'));
+    } finally {
+      setBusyKey('bulk-status', false);
+    }
+  };
+
+  const handleSingleStatusOverride = async (nextStatus) => {
+    if (!detail?.id || !nextStatus || nextStatus === detail.status || typeof sampleApi.overrideSampleStatus !== 'function') return;
+    setDrawerError(null);
+    setBusyKey('single-status', true);
+    try {
+      const { data: updated } = await sampleApi.overrideSampleStatus(detail.id, nextStatus, null, true);
+      setDetail(updated);
+      const lbl = STATUS_META[nextStatus]?.label || nextStatus;
+      setNotice(`${updated.request_code || updated.study_code} durumu '${lbl}' olarak güncellendi.`);
+      await load();
+    } catch (err) {
+      setDrawerError(extractError(err, 'Durum güncellenemedi.'));
+    } finally {
+      setBusyKey('single-status', false);
     }
   };
 
@@ -2260,7 +2304,7 @@ export default function SampleTracking() {
           ))}
         </div>
 
-        {(filter.status === 'ONGOING' || ['IN_EXPERIMENT', 'IN_REPORTING_QA', 'CUSTOMER_REVIEW', 'CONFIRMATION_PENDING'].includes(filter.subPhase)) && (
+        {(filter.status === 'ONGOING' || filter.status === 'REPORTING' || ['IN_EXPERIMENT', 'IN_REPORTING_QA', 'CUSTOMER_REVIEW', 'CONFIRMATION_PENDING'].includes(filter.subPhase)) && (
           <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-200 pl-3">
             {[
               {
@@ -2417,33 +2461,63 @@ export default function SampleTracking() {
         </div>
       )}
 
-      {/* Toplu silme seçim çubuğu (yalnızca SYSADMIN) */}
-      {canDelete && selectedIds.length > 0 && (
+      {/* Toplu işlem seçim çubuğu (yalnızca SYSADMIN — toplu durum değiştirme + toplu silme) */}
+      {canSelectRows && selectedIds.length > 0 && (
         <div
           data-testid="bulk-delete-bar"
-          className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#FECDCA] bg-[#FEF3F2] px-4 py-2 text-xs text-[#912018]"
+          className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-purple-200 bg-purple-50/70 px-4 py-2 text-xs text-slate-800"
         >
-          <span className="font-semibold">
+          <span className="font-semibold text-purple-950">
             {selectedIds.length} {t('kayıt seçildi', 'records selected')}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canOverrideStatus && (
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-purple-200 bg-white px-2 py-1">
+                <span className="text-[11px] font-medium text-slate-600">{t('Durum:', 'Status:')}</span>
+                <select
+                  data-testid="bulk-status-select"
+                  value={bulkTargetStatus}
+                  onChange={(e) => setBulkTargetStatus(e.target.value)}
+                  disabled={busy['bulk-status']}
+                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-purple-600"
+                >
+                  {STATUS_ORDER.map((stKey) => (
+                    <option key={stKey} value={stKey}>
+                      {STATUS_META[stKey].label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="bulk-status-apply-btn"
+                  onClick={handleBulkStatusApply}
+                  disabled={busy['bulk-status']}
+                  className="inline-flex items-center gap-1 rounded bg-purple-700 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-purple-800 disabled:opacity-50"
+                >
+                  {busy['bulk-status'] ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  {t('Durumu Uygula', 'Apply Status')}
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setSelectedIds([])}
-              className="rounded-md border border-[#FECDCA] bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               {t('Seçimi Temizle', 'Clear Selection')}
             </button>
-            <button
-              type="button"
-              data-testid="bulk-delete-btn"
-              onClick={() => setBulkDeleteOpen(true)}
-              disabled={busy['bulk-del']}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#D92D20] px-3 py-1 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              {t(`Seçilenleri Sil (${selectedIds.length})`, `Delete Selected (${selectedIds.length})`)}
-            </button>
+            {canDelete && (
+              <button
+                type="button"
+                data-testid="bulk-delete-btn"
+                onClick={() => setBulkDeleteOpen(true)}
+                disabled={busy['bulk-del']}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#D92D20] px-3 py-1 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {t(`Seçilenleri Sil (${selectedIds.length})`, `Delete Selected (${selectedIds.length})`)}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -2453,7 +2527,7 @@ export default function SampleTracking() {
         <table className="w-full min-w-[960px] table-fixed text-xs">
           <thead className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500 bg-slate-50/60">
             <tr>
-              {canDelete && (
+              {canSelectRows && (
                 <th className="w-8 px-1.5 py-2.5 text-center">
                   <input
                     type="checkbox"
@@ -2481,13 +2555,13 @@ export default function SampleTracking() {
           <tbody className="divide-y divide-slate-100">
             {loading ? (
               <tr>
-                <td colSpan={canDelete ? 11 : 10} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={canSelectRows ? 11 : 10} className="px-4 py-10 text-center text-slate-400">
                   Yükleniyor…
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={canDelete ? 11 : 10} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={canSelectRows ? 11 : 10} className="px-4 py-10 text-center text-slate-400">
                   Filtreye uyan numune / çalışma kaydı yok.
                 </td>
               </tr>
@@ -2507,7 +2581,7 @@ export default function SampleTracking() {
                     onClick={() => openDrawer(r.id)}
                     className={`hover:bg-slate-50/80 cursor-pointer ${rowSelected ? 'bg-purple-50/40' : ''} ${isExpanded ? 'bg-white' : ''}`}
                   >
-                    {canDelete && (
+                    {canSelectRows && (
                       <td className="px-1.5 py-2.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -2678,7 +2752,7 @@ export default function SampleTracking() {
                         <Dot cls={sm.dot} />
                         <span className="truncate">{sm.label}</span>
                       </span>
-                      {r.status === 'ONGOING' && (
+                      {(r.status === 'ONGOING' || r.status === 'REPORTING') && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {r.ongoing_phase === 'CONFIRMATION_PENDING' ? (
                             <span className="inline-flex items-center rounded border border-orange-300 bg-orange-50 px-1 py-0.5 text-[9px] font-semibold text-orange-800 leading-tight">
@@ -2701,11 +2775,11 @@ export default function SampleTracking() {
                             <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[9px] font-semibold text-blue-700 leading-tight">
                               {t('Rapor / QA Bekliyor', 'Reporting / QA')}
                             </span>
-                          ) : (
+                          ) : r.status === 'ONGOING' ? (
                             <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-[9px] font-semibold text-emerald-700 leading-tight">
                               {t('Deney Sürüyor', 'Experiment Active')}
                             </span>
-                          )}
+                          ) : null}
                           {r.report_status?.final_payment_hold && (
                             <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 leading-tight">
                               {t('Final ödeme bekliyor', 'Awaiting Payment')}
@@ -2776,10 +2850,10 @@ export default function SampleTracking() {
                         onClick={() => openDrawer(child.id)}
                         className={`bg-[#F8FAFC] hover:bg-purple-50/45 cursor-pointer transition-colors ${isLastChild ? 'border-b-2 border-b-slate-200/80' : ''}`}
                       >
-                        {canDelete && (
+                        {canSelectRows && (
                           <td className="px-1.5 py-2 align-middle text-center border-l-[3px] border-l-purple-400/80" onClick={(e) => e.stopPropagation()} />
                         )}
-                        <td className={`py-2 pr-1.5 align-top overflow-hidden ${canDelete ? 'pl-2' : 'pl-3 border-l-[3px] border-l-purple-400/80'}`}>
+                        <td className={`py-2 pr-1.5 align-top overflow-hidden ${canSelectRows ? 'pl-2' : 'pl-3 border-l-[3px] border-l-purple-400/80'}`}>
                           <div className="flex items-start gap-1">
                             <CornerDownRight className="w-3 h-3 text-purple-400 shrink-0 mt-0.5" />
                             <div className="min-w-0 space-y-0.5">
@@ -3038,12 +3112,32 @@ export default function SampleTracking() {
                         {t('Açılış', 'Opened')} · {fmtD(detail.created_on)}
                       </span>}
                       {detail?.status && (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-                          <Dot cls={STATUS_META[detail.status].dot} />
-                          {STATUS_META[detail.status].label}
-                        </span>
+                        canOverrideStatus ? (
+                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                            <Dot cls={(STATUS_META[detail.status] || STATUS_META.EXPECTED).dot} />
+                            <select
+                              data-testid="drawer-manual-status-select"
+                              aria-label={t('Kayıt durumunu değiştir', 'Change sample status')}
+                              value={detail.status}
+                              disabled={busy['single-status']}
+                              onChange={(e) => handleSingleStatusOverride(e.target.value)}
+                              className="rounded border border-purple-200 bg-purple-50/70 px-1.5 py-0.5 text-xs font-semibold text-slate-800 hover:border-purple-400 focus:outline-none focus:ring-1 focus:ring-purple-600 disabled:opacity-50"
+                            >
+                              {STATUS_ORDER.map((stKey) => (
+                                <option key={stKey} value={stKey}>
+                                  {STATUS_META[stKey].label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                            <Dot cls={(STATUS_META[detail.status] || STATUS_META.EXPECTED).dot} />
+                            {(STATUS_META[detail.status] || { label: detail.status }).label}
+                          </span>
+                        )
                       )}
-                      {detail?.status === 'ONGOING' && detail?.ongoing_phase_label && (
+                      {(detail?.status === 'ONGOING' || detail?.status === 'REPORTING') && detail?.ongoing_phase_label && (
                         <span
                           data-testid="drawer-ongoing-phase"
                           className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${

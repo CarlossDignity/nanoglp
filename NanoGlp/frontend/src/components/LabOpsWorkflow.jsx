@@ -14,6 +14,7 @@ import {
   Lock,
   Send,
   ShieldCheck,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -238,57 +239,92 @@ export default function LabOpsWorkflow({
 
   const isBusy = Boolean(busyKey);
   const canManageAnimalOrder = Boolean(state.permissions?.can_manage_animal_order);
+  const isSysAdmin = Boolean(state.permissions?.is_sysadmin);
 
-  const renderDocSlot = (stepKey, kind, label, fileObj, canUpload) => (
-    <div
-      data-testid={`lab-ops-upload-${kind}`}
-      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-2"
-    >
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <p className="text-xs font-medium text-slate-800">{label}</p>
-        {fileObj ? (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => openFilePreview(kind, label, fileObj.filename)}
-            className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
-          >
-            <Eye className="w-3 h-3" />
-            <span className="max-w-[200px] truncate">{fileObj.filename}</span>
-          </button>
-        ) : (
-          <span className="text-[11px] text-slate-400">Henüz yüklenmedi</span>
-        )}
-      </div>
-      {canUpload && (
-        <label className={`${btnCls} cursor-pointer shrink-0`}>
-          {busyKey === `up-${kind}` ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+  const renderDocSlot = (stepKey, kind, label, fileObj, canUpload) => {
+    const stepObj = (state.steps || []).find((st) => st.key === stepKey);
+    const stepDone =
+      stepKey === '12'
+        ? Boolean(stepObj?.done)
+        : stepKey === '13'
+        ? Boolean(stepObj?.data?.delivery_done)
+        : Boolean(stepObj?.data?.customer_approved);
+    const canDeleteDoc =
+      typeof client.deleteLabOpsFile === 'function' &&
+      Boolean(fileObj) &&
+      (isSysAdmin || (!stepDone && canUpload && !state.cancelled));
+    return (
+      <div
+        data-testid={`lab-ops-upload-${kind}`}
+        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-2"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-xs font-medium text-slate-800">{label}</p>
+          {fileObj ? (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => openFilePreview(kind, label, fileObj.filename)}
+              className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+            >
+              <Eye className="w-3 h-3" />
+              <span className="max-w-[200px] truncate">{fileObj.filename}</span>
+            </button>
           ) : (
-            <UploadCloud className="w-3.5 h-3.5" />
+            <span className="text-[11px] text-slate-400">Henüz yüklenmedi</span>
           )}
-          <span>{fileObj ? 'Değiştir' : 'Yükle'}</span>
-          <input
-            type="file"
-            accept={ACCEPT_DOCS}
-            aria-label={label}
-            disabled={isBusy}
-            className="sr-only"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (!f) return;
-              runAction(
-                `up-${kind}`,
-                () => client.uploadSampleLabOpsFile(sample.id, stepKey, kind, state.revision, f),
-                `${label} yüklendi.`,
-              );
-            }}
-          />
-        </label>
-      )}
-    </div>
-  );
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canDeleteDoc && (
+            <button
+              type="button"
+              data-testid={`lab-ops-delete-${kind}`}
+              disabled={isBusy}
+              title={`${label} sil`}
+              onClick={() =>
+                runAction(
+                  `del-${kind}`,
+                  () => client.deleteLabOpsFile(sample.id, stepKey, kind, state.revision),
+                  `${label} silindi.`,
+                )
+              }
+              className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-40"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Sil</span>
+            </button>
+          )}
+          {canUpload && (
+            <label className={`${btnCls} cursor-pointer shrink-0`}>
+              {busyKey === `up-${kind}` ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <UploadCloud className="w-3.5 h-3.5" />
+              )}
+              <span>{fileObj ? 'Değiştir' : 'Yükle'}</span>
+              <input
+                type="file"
+                accept={ACCEPT_DOCS}
+                aria-label={label}
+                disabled={isBusy}
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  runAction(
+                    `up-${kind}`,
+                    () => client.uploadSampleLabOpsFile(sample.id, stepKey, kind, state.revision, f),
+                    `${label} yüklendi.`,
+                  );
+                }}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const toggleExpand = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
@@ -1277,7 +1313,7 @@ export default function LabOpsWorkflow({
                             <p className="font-semibold text-slate-800">16B · Final Rapor Gönderimi (Koray)</p>
                             {step.data?.sent ? (
                               <p className="text-[11px] font-semibold text-emerald-800">
-                                ✓ Final Rapor gönderildi ve çalışma 'Biten' olarak kapatıldı · {fmtDate(step.data.sent_date)} ({step.data.sent_by})
+                                ✓ Final Rapor gönderildi ve çalışma 'Tamamlandı' olarak kapatıldı · {fmtDate(step.data.sent_date)} ({step.data.sent_by})
                               </p>
                             ) : step.data?.ready_for_dispatch ? (
                               step.can_dispatch_final ? (
@@ -1302,7 +1338,7 @@ export default function LabOpsWorkflow({
                                             phase: 'dispatch',
                                             sent_date: s16SendDate,
                                           }),
-                                        'Final Rapor gönderildi — Çalışma "Biten" (COMPLETED) statüsüne alındı.',
+                                        'Final Rapor gönderildi — Çalışma "Tamamlandı" (COMPLETED) statüsüne alındı.',
                                       )
                                     }
                                   >

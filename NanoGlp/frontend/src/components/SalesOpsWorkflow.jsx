@@ -10,6 +10,7 @@ import {
   FileText,
   Loader2,
   Lock,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -317,19 +318,44 @@ export default function SalesOpsWorkflow({
 
   const files = state.files || {};
   const isBusy = Boolean(busyKey) || ocrBusy;
+  const isSysAdmin = Boolean(state.permissions?.is_sysadmin);
 
-  const renderFileBadge = (kind, label, fileObj, index = 0, downloadOnly = false) => {
+  const handleDeleteSlotFile = (stepKey, kind, label, index = 0) => {
+    if (typeof client.deleteSalesOpsFile !== 'function') return;
+    runAction(
+      `del-${kind}-${index}`,
+      () => client.deleteSalesOpsFile(sample.id, stepKey, kind, state.revision, index),
+      `${label} silindi.`,
+    );
+  };
+
+  const renderFileBadge = (kind, label, fileObj, index = 0, downloadOnly = false, onDeleteItem = null) => {
     if (!fileObj) return <span className="text-[11px] text-slate-400">Yüklenmedi</span>;
     return (
-      <button
-        type="button"
-        disabled={isBusy}
-        onClick={() => openFilePreview(kind, label, fileObj.filename, index, downloadOnly)}
-        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
-      >
-        <FileText className="w-3 h-3" />
-        <span className="max-w-[200px] truncate">{fileObj.filename}</span>
-      </button>
+      <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 overflow-hidden">
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => openFilePreview(kind, label, fileObj.filename, index, downloadOnly)}
+          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+        >
+          <FileText className="w-3 h-3" />
+          <span className="max-w-[180px] truncate">{fileObj.filename}</span>
+        </button>
+        {onDeleteItem && (
+          <button
+            type="button"
+            data-testid={`sales-ops-delete-${kind}-${index}`}
+            disabled={isBusy}
+            title={`${label} sil`}
+            aria-label={`${label} sil`}
+            onClick={onDeleteItem}
+            className="border-l border-slate-200 px-1.5 py-0.5 text-slate-400 hover:bg-red-50 hover:text-red-700 disabled:opacity-40"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </span>
     );
   };
 
@@ -339,6 +365,16 @@ export default function SalesOpsWorkflow({
     const previewTarget = kind === 'sample_photos' ? existing[existing.length - 1] : existing;
     const previewIndex = kind === 'sample_photos' ? Math.max(0, existing.length - 1) : 0;
     const previewLabel = kind === 'sample_photos' ? `${label} #${previewIndex + 1}` : label;
+    const stepObj = (state.steps || []).find((st) => st.key === stepKey);
+    const step08Obj = (state.steps || []).find((st) => st.key === '08');
+    const stepDone =
+      kind === 'sample_photos'
+        ? Boolean(step08Obj?.done || (step08Obj?.data?.approvals && Object.keys(step08Obj.data.approvals).length > 0))
+        : Boolean(stepObj?.done);
+    const canDeleteSlot =
+      typeof client.deleteSalesOpsFile === 'function' &&
+      hasFile &&
+      (isSysAdmin || (!stepDone && canUpload && !state.cancelled));
     return (
       <div className="flex items-center justify-between gap-3 rounded border border-slate-200 bg-slate-50/60 px-3 py-2">
         <div className="min-w-0 flex-1 space-y-1">
@@ -348,7 +384,14 @@ export default function SalesOpsWorkflow({
               existing.length ? (
                 existing.map((ph, idx) => (
                   <React.Fragment key={`${ph.filename}-${idx}`}>
-                    {renderFileBadge('sample_photos', `${label} #${idx + 1}`, ph, idx)}
+                    {renderFileBadge(
+                      'sample_photos',
+                      `${label} #${idx + 1}`,
+                      ph,
+                      idx,
+                      false,
+                      canDeleteSlot ? () => handleDeleteSlotFile(stepKey, 'sample_photos', `${label} #${idx + 1}`, idx) : null,
+                    )}
                   </React.Fragment>
                 ))
               ) : (
@@ -375,6 +418,19 @@ export default function SalesOpsWorkflow({
             <Eye className="w-3.5 h-3.5" />
             <span>Önizle</span>
           </button>
+          {canDeleteSlot && kind !== 'sample_photos' && (
+            <button
+              type="button"
+              data-testid={`sales-ops-delete-${kind}`}
+              disabled={isBusy}
+              title={`${label} sil`}
+              onClick={() => handleDeleteSlotFile(stepKey, kind, label, 0)}
+              className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-40"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Sil</span>
+            </button>
+          )}
           {canUpload && (
             <label className={`${btnCls} cursor-pointer shrink-0`}>
               <UploadCloud className="w-3.5 h-3.5 text-slate-500" />
@@ -749,18 +805,43 @@ export default function SalesOpsWorkflow({
                                   {doc.category_label || doc.status}
                                 </p>
                               </div>
-                              {typeof client.getShipmentCustomerDocument === 'function' && (
-                                <button
-                                  type="button"
-                                  data-testid={`sales-ops-ocr-preview-${doc.id}`}
-                                  disabled={isBusy}
-                                  onClick={() => openOcrDocPreview(doc)}
-                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 shrink-0 whitespace-nowrap"
-                                >
-                                  <Eye className="w-3 h-3" />
-                                  <span>Önizle</span>
-                                </button>
-                              )}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {typeof client.getShipmentCustomerDocument === 'function' && (
+                                  <button
+                                    type="button"
+                                    data-testid={`sales-ops-ocr-preview-${doc.id}`}
+                                    disabled={isBusy}
+                                    onClick={() => openOcrDocPreview(doc)}
+                                    className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 shrink-0 whitespace-nowrap"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Önizle</span>
+                                  </button>
+                                )}
+                                {typeof client.deleteSampleDocument === 'function' &&
+                                  (isSysAdmin || (step.can_act && !step.done && !state.cancelled)) && (
+                                    <button
+                                      type="button"
+                                      data-testid={`sales-ops-delete-ocr-doc-${doc.id}`}
+                                      disabled={isBusy}
+                                      title={`${doc.filename} belgesini sil`}
+                                      onClick={() =>
+                                        runAction(
+                                          `del-ocr-${doc.id}`,
+                                          async () => {
+                                            await client.deleteSampleDocument(sample.id, doc.id);
+                                            return null;
+                                          },
+                                          `'${doc.filename}' belgesi silindi.`,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-40 shrink-0 whitespace-nowrap"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Sil</span>
+                                    </button>
+                                  )}
+                              </div>
                             </li>
                           ))}
                         </ul>
@@ -1530,18 +1611,33 @@ export default function SalesOpsWorkflow({
                           </button>
                         )}
                         {files.generated_agreement && (
-                          <button
-                            type="button"
-                            data-testid="sales-ops-download-fm060"
-                            disabled={isBusy}
-                            className={greenCls}
-                            onClick={() =>
-                              openFilePreview('generated_agreement', 'FM.060 Sponsor Sözleşmesi', files.generated_agreement.filename, 0, true)
-                            }
-                          >
-                            <FileDown className="w-3.5 h-3.5" />
-                            Oluşturulan FM.060 İndir ({files.generated_agreement.filename})
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              data-testid="sales-ops-download-fm060"
+                              disabled={isBusy}
+                              className={greenCls}
+                              onClick={() =>
+                                openFilePreview('generated_agreement', 'FM.060 Sponsor Sözleşmesi', files.generated_agreement.filename, 0, true)
+                              }
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                              Oluşturulan FM.060 İndir ({files.generated_agreement.filename})
+                            </button>
+                            {typeof client.deleteSalesOpsFile === 'function' &&
+                              (isSysAdmin || (step.can_act && !step.done && !state.cancelled)) && (
+                                <button
+                                  type="button"
+                                  data-testid="sales-ops-delete-generated_agreement"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeleteSlotFile('06', 'generated_agreement', 'FM.060 Sponsor Sözleşmesi', 0)}
+                                  className={dangerCls}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Sil
+                                </button>
+                              )}
+                          </>
                         )}
                       </div>
                     </div>
