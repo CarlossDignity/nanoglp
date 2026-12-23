@@ -182,11 +182,13 @@ test('Multi-test parent renders expandable child sub-rows with per-study code, S
     await act(async () => c2Row.props.onClick());
     assert.equal(openedIds.at(-1), 202);
 
-    // Toggle collapses sub-rows cleanly
+    // Toggle collapses sub-rows cleanly and displays ONLY 1st test + "+1" badge (no stacked multi-line list)
     const toggle = tree.root.findByProps({ 'data-testid': 'toggle-subrows-200' });
     await act(async () => toggle.props.onClick({ stopPropagation() {} }));
     assert.equal(tree.root.findAllByProps({ 'data-testid': 'child-sample-row-201' }).length, 0);
     assert.equal(tree.root.findAllByProps({ 'data-testid': 'child-sample-row-202' }).length, 0);
+    const extraBadge = tree.root.findByProps({ 'data-testid': 'collapsed-extra-tests-200' });
+    assert.equal(txt(extraBadge), '+1');
   } finally {
     await act(async () => tree.unmount());
   }

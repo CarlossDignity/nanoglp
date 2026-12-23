@@ -129,9 +129,9 @@ test('confirms two TIIS tests and opens one under the shared study code', async 
   const rowFor = (code) => component.root.findAllByType('tr').find(node => node.props.onClick && text(node).includes(code));
   const parentLink = rowFor(base.study_code);
   assert.ok(parentLink);
-  const visibleNames = () => rowFor(base.study_code).findAllByType('p')
-    .map((node) => text(node)).filter((name) => DRAPE_TWO_TESTS.some((test) => test.display_label === name));
-  assert.deepEqual(visibleNames(), DRAPE_TWO_TESTS.map((test) => test.display_label));
+  const parentRowText = () => text(rowFor(base.study_code));
+  assert.ok(parentRowText().includes(DRAPE_TWO_TESTS[0].display_label));
+  assert.equal(text(component.root.findByProps({ 'data-testid': `collapsed-extra-tests-${base.id}` })), '+1');
   assert.ok(text(rowFor(imported.study_code)).includes(imported.requested_analysis));
   const search = component.root.findByProps({ type: 'search' });
   await act(async () => { search.props.onChange({ target: { value: 'Sensitizasyon' } }); });
@@ -142,7 +142,11 @@ test('confirms two TIIS tests and opens one under the shared study code', async 
   const confirm = component.root.findAllByType('button').find(node => text(node) === 'Talep edilen testleri onayla');
   await act(async () => { await confirm.props.onClick(); });
   assert.deepEqual(confirmation, [base.id, 'current-token']);
-  assert.deepEqual(visibleNames(), DRAPE_TWO_TESTS.map((test) => test.display_label));
+  const childRowsText = component.root.findAllByProps({ 'data-testid': `child-sample-row-${child.id}` }).concat(
+    component.root.findAllByProps({ 'data-testid': `child-sample-row-${second.id}` }),
+  ).map(text).join(' ');
+  assert.ok(childRowsText.includes(DRAPE_TWO_TESTS[0].display_label));
+  assert.ok(childRowsText.includes(DRAPE_TWO_TESTS[1].display_label));
   const firstTest = component.root.findAllByType('button').find(node => text(node).startsWith(child.requested_test_label));
   await act(async () => { await firstTest.props.onClick(); });
   assert.match(text(component.root), /Ana numune kaydına dön/);

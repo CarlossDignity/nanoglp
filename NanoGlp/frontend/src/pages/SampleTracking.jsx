@@ -2589,13 +2589,28 @@ export default function SampleTracking() {
                       {r.study_code_pending && !r.request_only && <p className="mt-0.5 text-[11px] text-amber-800">
                         {t('Çalışma kodu bekleniyor', 'Awaiting study code')}
                       </p>}
-                      <div className={isExpanded ? 'sr-only' : 'mt-0.5 space-y-0.5 text-[11px] text-slate-500'}>
-                        {testNames.length ? testNames.map((name) => (
-                          <p key={name} className={testNames.length === 1 ? 'truncate' : 'break-words'} title={name}>
-                            {t(name)}
-                          </p>
-                        )) : <p>—</p>}
-                      </div>
+                      {!isExpanded && (
+                        <div
+                          className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 min-w-0"
+                          title={testNames.length ? testNames.map((n) => t(n)).join('\n') : undefined}
+                        >
+                          {testNames.length ? (
+                            <>
+                              <p className="truncate min-w-0 flex-1">{t(testNames[0])}</p>
+                              {testNames.length > 1 && (
+                                <span
+                                  data-testid={`collapsed-extra-tests-${r.id}`}
+                                  className="shrink-0 rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600"
+                                >
+                                  {`+${testNames.length - 1}`}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <p>—</p>
+                          )}
+                        </div>
+                      )}
                       {isExpanded && (
                         <p className="mt-0.5 text-[10px] text-slate-400 truncate">
                           {t('Ana talep · bağlı çalışmalar aşağıda', 'Parent request · linked studies below')}
