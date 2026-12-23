@@ -29,7 +29,11 @@ from app.services import sample_service as ss
 from app.services.audit_trail import record_audit_event
 from app.services.protocol_registry import resolve_protocol
 from app.utils.facility_time import facility_today
-from app.utils.file_security import validate_and_sanitize_upload
+from app.utils.file_security import (
+    optimize_uploaded_image,
+    safe_unlink_upload,
+    validate_and_sanitize_upload,
+)
 from app.utils.security import has_capability
 
 LAB_STEP_KEYS: Tuple[str, ...] = ("11", "12", "13", "14", "15", "16")
@@ -826,6 +830,7 @@ def get_lab_ops_state(
             "can_sign_final_tby": can_sign_tby,
             "can_sign_final_kg": can_sign_kg,
             "can_final_dispatch": can_final_dispatch,
+            "is_sysadmin": has_role(user, "SYSADMIN"),
         },
         "steps": steps,
     }
@@ -1488,10 +1493,12 @@ def upload_lab_file(
         allowed_extensions=ALLOWED_LAB_FILE_EXTENSIONS,
         max_mb=settings.MAX_UPLOAD_MB,
     )
+    content, safe_name, safe_ext = optimize_uploaded_image(content, safe_name, safe_ext)
     stored_name = f"{kind}_{uuid4().hex}.{safe_ext}"
     dest = _upload_dir(sample.id) / stored_name
     dest.write_bytes(content)
 
+    prev_stored_name: Optional[str] = None
     try:
         meta = {
             "kind": kind,
@@ -1503,12 +1510,15 @@ def upload_lab_file(
             "uploaded_by_id": user.id,
         }
         if expected_step == "12":
+            prev_stored_name = str(((lab.get("ethics") or {}).get("file") or {}).get("stored_name") or "").strip() or None
             lab.setdefault("ethics", {})["file"] = meta
             action_name = "LAB_OPS_STEP_12_ETHICS_FILE"
         elif expected_step == "13":
+            prev_stored_name = str((((lab.get("animal") or {}).get("files") or {}).get(kind) or {}).get("stored_name") or "").strip() or None
             lab.setdefault("animal", {}).setdefault("files", {})[kind] = meta
             action_name = "LAB_OPS_STEP_13_ANIMAL_FILE"
         else:
+            prev_stored_name = str(((lab.get("draft_report") or {}).get("file") or {}).get("stored_name") or "").strip() or None
             lab.setdefault("draft_report", {})["file"] = meta
             action_name = "LAB_OPS_STEP_15_DRAFT_APPROVAL_FILE"
 
@@ -1532,6 +1542,112 @@ def upload_lab_file(
     except Exception:
         dest.unlink(missing_ok=True)
         raise
+    if prev_stored_name and prev_stored_name != stored_name:
+        safe_unlink_upload(_upload_dir(sample.id), prev_stored_name)
+    db.refresh(sample)
+    return get_lab_ops_state(db, sample, user, perms)
+
+
+def delete_lab_file(
+    db: Session,
+    sample_id: int,
+    user: User,
+    perms: Dict[str, Any],
+    step_key: str,
+    kind: str,
+    revision: int,
+) -> Dict[str, Any]:
+    spec = LAB_FILE_SPECS.get(kind)
+    if spec is None or spec[0] != str(step_key).strip():
+        raise HTTPException(400, f"Geçersiz belge türü veya adım eşleşmesi: {step_key}/{kind}")
+    expected_step, req_cap = spec
+    is_sysadmin = has_role(user, "SYSADMIN")
+
+    sample = _lock_sample_row(db, sample_id)
+    root, root_ship = _root_sample_and_shipment(db, sample)
+    if sales_ops.is_sample_cancelled_for_planning(db, sample) and not is_sysadmin:
+        raise HTTPException(403, "İptal edilmiş çalışmadan belgeyi yalnızca Sistem Yöneticisi (SYSADMIN) silebilir.")
+    if requested_tests.is_container_only(db, sample):
+        raise HTTPException(409, "Bu belge test bazında yönetilir; lütfen ilgili alt testi açın.")
+
+    study = ss.find_study(db, sample.study_code)
+    lab = _read_lab_state(sample, root_ship)
+    _check_revision(lab, revision)
+
+    if expected_step == "12":
+        step_done = bool((lab.get("ethics") or {}).get("done"))
+    elif expected_step == "13":
+        step_done = bool((lab.get("animal") or {}).get("delivery_done"))
+    else:
+        step_done = bool((lab.get("draft_report") or {}).get("customer_approved"))
+
+    if step_done:
+        if not is_sysadmin:
+            raise HTTPException(
+                403,
+                "Tamamlanmış adımdaki belgeyi yalnızca Sistem Yöneticisi (SYSADMIN) silebilir.",
+            )
+    else:
+        if not is_sysadmin:
+            if not has_capability(user, req_cap):
+                raise HTTPException(403, "Bu belgeyi silme yetkiniz bulunmamaktadır.")
+            if expected_step == "12" and not _is_assigned_sd_or_admin(db, sample, study, user):
+                raise HTTPException(403, "Etik Kurul belgesini yalnızca atanmış Çalışma Yöneticisi veya SYSADMIN silebilir.")
+
+    removed_meta: Optional[Dict[str, Any]] = None
+    if expected_step == "12":
+        eth = lab.setdefault("ethics", {})
+        removed_meta = eth.pop("file", None)
+        if not isinstance(removed_meta, dict) or not removed_meta.get("stored_name"):
+            raise HTTPException(404, "Silinecek Etik Kurul belgesi bulunamadı.")
+        if step_done:
+            eth["done"] = False
+            eth.pop("completed_at", None)
+            eth.pop("completed_by", None)
+        action_name = "LAB_OPS_DELETE_STEP_12_ETHICS_FILE"
+    elif expected_step == "13":
+        anim = lab.setdefault("animal", {})
+        anim_files = anim.setdefault("files", {})
+        removed_meta = anim_files.pop(kind, None)
+        if not isinstance(removed_meta, dict) or not removed_meta.get("stored_name"):
+            raise HTTPException(404, "Silinecek hayvan belgesi bulunamadı.")
+        if step_done:
+            anim["delivery_done"] = False
+            anim.pop("delivery_completed_at", None)
+            anim.pop("delivery_completed_by", None)
+        action_name = f"LAB_OPS_DELETE_STEP_13_{kind.upper()}"
+    else:
+        dr = lab.setdefault("draft_report", {})
+        removed_meta = dr.pop("file", None)
+        if not isinstance(removed_meta, dict) or not removed_meta.get("stored_name"):
+            raise HTTPException(404, "Silinecek müşteri taslak onay belgesi bulunamadı.")
+        if step_done:
+            dr["customer_approved"] = False
+            dr.pop("customer_approved_at", None)
+            dr.pop("customer_approved_by", None)
+        action_name = "LAB_OPS_DELETE_STEP_15_DRAFT_APPROVAL_FILE"
+
+    removed_filename = str(removed_meta.get("filename") or kind)
+    removed_stored = str(removed_meta.get("stored_name") or "").strip() or None
+    lab["revision"] = int(lab.get("revision", 0)) + 1
+    _write_lab_state(sample, lab)
+
+    record_audit_event(
+        db,
+        user=user,
+        entity_name="sample_lab_ops_rev02",
+        entity_id=sample.id,
+        action=action_name,
+        study_code=sample.official_study_code or sample.study_code,
+        request_code=sample.intake_request_code,
+        category="DELETE",
+        module="LAB_OPS",
+        old_values={"kind": kind, "filename": removed_filename},
+        reason=f"{user.full_name}: Adım {expected_step} belgesi silindi ({removed_filename}).",
+    )
+    db.commit()
+    if removed_stored:
+        safe_unlink_upload(_upload_dir(sample.id), removed_stored)
     db.refresh(sample)
     return get_lab_ops_state(db, sample, user, perms)
 

@@ -1662,6 +1662,23 @@ def post_sample_sales_ops_file(
     )
 
 
+@router.delete("/{sample_id}/sales-ops/step/{step_key}/files/{kind}", summary="Rev.01 Adım Belgesini / Fotoğrafını Sil")
+def delete_sample_sales_ops_file(
+    sample_id: int,
+    step_key: str,
+    kind: str,
+    revision: int = Query(..., ge=0),
+    index: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _shipment_sample(db, sample_id, writable=True)
+    perms = sample_access.tracking_permissions(current_user)
+    return sales_ops.delete_step_file(
+        db, sample, current_user, perms, step_key.upper(), kind, revision, index=index,
+    )
+
+
 @router.get("/{sample_id}/sales-ops/files/{kind}", summary="Rev.01 İş Akışı Belgesini Önizle / İndir")
 def get_sample_sales_ops_file(
     sample_id: int,
@@ -1757,6 +1774,102 @@ def post_sample_lab_ops_file(
     return lab_ops.upload_lab_file(
         db, sample_id, current_user, perms, step_key, kind, revision, file.filename or "", content
     )
+
+
+@router.delete("/{sample_id}/lab-ops/step/{step_key}/files/{kind}", summary="Rev.02 Laboratuvar Adım Belgesini Sil")
+def delete_sample_lab_ops_file(
+    sample_id: int,
+    step_key: str,
+    kind: str,
+    revision: int = Query(..., ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    sample = _get_or_404(db, sample_id)
+    perms = sample_access.permissions_for_sample(db, sample, sample_access.tracking_permissions(current_user))
+    return lab_ops.delete_lab_file(
+        db, sample_id, current_user, perms, step_key, kind, revision
+    )
+
+
+@router.delete("/{sample_id}/documents/{document_id}", summary="Numune Belgesini (TIIS/CoA/MSDS/SDS) Sil")
+def delete_sample_dossier_document(
+    sample_id: int,
+    document_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    from app.utils.file_security import is_stored_file_referenced, safe_unlink_upload
+
+    sample = _get_or_404(db, sample_id)
+    root = db.get(SampleRecord, sample.parent_sample_id) if sample.parent_sample_id else sample
+    target_sample = root or sample
+    perms = sample_access.tracking_permissions(current_user)
+    is_sysadmin = has_role(current_user, "SYSADMIN")
+
+    ship_row = db.get(SampleShipment, target_sample.id)
+    rev01 = (ship_row.data or {}).get("rev01") if (ship_row and isinstance(ship_row.data, dict)) else None
+    step02_done = bool(((rev01 or {}).get("steps") or {}).get("02", {}).get("done"))
+
+    if step02_done:
+        if not is_sysadmin:
+            raise HTTPException(
+                403,
+                "Tamamlanmış 02. adımdaki belgeyi yalnızca Sistem Yöneticisi (SYSADMIN) silebilir.",
+            )
+    else:
+        if not is_sysadmin:
+            flags = sales_ops.role_flags(current_user, perms)
+            if not (perms.get("can_upload_documents") and flags.get("step_02")):
+                raise HTTPException(403, "Bu numunenin belgesini silme yetkiniz bulunmamaktadır.")
+
+    doc = db.get(Document, document_id)
+    allowed_keys = {k for k in (sample.study_code, target_sample.study_code) if k}
+    if doc is None or doc.dossier_key not in allowed_keys:
+        raise HTTPException(404, "Bu çalışmaya ait belge bulunamadı.")
+
+    filename = doc.original_filename
+    stored_filename = doc.stored_filename
+    dossier_key = doc.dossier_key
+    db.delete(doc)
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="Document",
+        entity_id=document_id,
+        action="DELETE_SAMPLE_DOCUMENT",
+        study_code=target_sample.official_study_code or target_sample.study_code,
+        request_code=target_sample.intake_request_code,
+        category="DELETE",
+        module="SAMPLES",
+        old_values={"filename": filename, "stored_filename": stored_filename, "dossier_key": dossier_key},
+        reason=f"{current_user.full_name} ({current_user.username}): '{filename}' belgesi silindi.",
+    )
+    db.flush()
+    remaining_docs = (
+        db.query(Document)
+        .filter(Document.dossier_key == dossier_key)
+        .order_by(Document.uploaded_at.desc(), Document.id.desc())
+        .all()
+    )
+    existing_study = ss.find_study(db, target_sample.study_code)
+    _rows, resolution = resolve_sample_document_state(db, target_sample, study=existing_study, dossier_docs=remaining_docs)
+    if existing_study is None:
+        next_tpl = resolution["matched_template_code"] if resolution["status"] == tcm.STATUS_MATCHED_ACTIVE else None
+        assign_sample_template(target_sample, next_tpl)
+    should_unlink = bool(
+        stored_filename
+        and not is_stored_file_referenced(db, stored_filename, exclude_document_id=document_id)
+    )
+    db.commit()
+    if should_unlink:
+        safe_unlink_upload(Path(settings.UPLOAD_DIR), stored_filename)
+    db.refresh(sample)
+    return {
+        "status": "success",
+        "deleted_id": document_id,
+        "sample": sample_access.serialize_for_user(db, sample, perms),
+    }
 
 
 @router.get("/{sample_id}/lab-ops/files/{kind}", summary="Rev.02 Laboratuvar Belgesini Önizle / İndir")

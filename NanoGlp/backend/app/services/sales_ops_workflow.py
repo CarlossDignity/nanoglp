@@ -7,6 +7,7 @@ and AuditLog entries while syncing canonical columns on SampleRecord cleanly.
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -34,7 +35,12 @@ from app.services import permission_redaction as redaction
 from app.services.document_parser import SUPPORTED_EXTENSIONS
 from app.services.templates import TEMPLATES, get_template, resolve_template_code
 from app.utils.facility_time import facility_today
-from app.utils.file_security import validate_and_sanitize_upload
+from app.utils.file_security import (
+    is_stored_file_referenced,
+    optimize_uploaded_image,
+    safe_unlink_upload,
+    validate_and_sanitize_upload,
+)
 
 STEP_ORDER: Tuple[str, ...] = ("01", "02", "03", "04", "05", "06", "07", "08", "09", "10")
 STEP_SCHEMA_VERSION = "rev01_v2"
@@ -1068,7 +1074,7 @@ def public_state(
         "revision": row.revision if row else 0,
         "cancelled": cancelled,
         "can_early_cancel": can_early_cancel,
-        "permissions": flags,
+        "permissions": {**flags, "is_sysadmin": has_role(user, "SYSADMIN")},
         "files": _public_files(files_raw),
         "ocr_documents": ocr_docs,
         "steps": steps_out,
@@ -1832,18 +1838,37 @@ def upload_step_file(
         allowed_extensions=allowed_exts,
         max_mb=settings.MAX_UPLOAD_MB,
     )
+    content, safe_name, ext = optimize_uploaded_image(content, safe_name, ext)
+    file_sha = hashlib.sha256(content).hexdigest()
     dest_dir = Path(settings.UPLOAD_DIR) / "sales_ops"
     dest_dir.mkdir(parents=True, exist_ok=True)
+    files = rev.setdefault("files", {})
+
+    # SHA-256 deduplication for multi-photo slot (sample_photos)
+    if kind == "sample_photos":
+        existing_photos = list(files.get("sample_photos") or [])
+        if any(isinstance(ph, dict) and ph.get("sha256") == file_sha for ph in existing_photos):
+            return public_state(db, sample, row, user, sample_permissions)
+
     stored_name = f"{uuid4().hex}.{ext}"
     dest_path = dest_dir / stored_name
-
-    entry = _stamp(user, filename=safe_name, stored_name=stored_name, size_bytes=len(content), ext=f".{ext}")
-    files = rev.setdefault("files", {})
+    entry = _stamp(
+        user,
+        filename=safe_name,
+        stored_name=stored_name,
+        size_bytes=len(content),
+        ext=f".{ext}",
+        sha256=file_sha,
+    )
+    prev_stored_name: Optional[str] = None
     if kind == "sample_photos":
         photos = list(files.get("sample_photos") or [])
         photos.append(entry)
         files["sample_photos"] = photos
     else:
+        prev_entry = files.get(kind)
+        if isinstance(prev_entry, dict) and prev_entry.get("stored_name"):
+            prev_stored_name = str(prev_entry["stored_name"])
         files[kind] = entry
         if step_key == "01" and kind in ("quote_pdf", "customer_approval") and sample.quote_id:
             from app.services import quote_service
@@ -1869,6 +1894,129 @@ def upload_step_file(
     except Exception:
         dest_path.unlink(missing_ok=True)
         raise
+    if prev_stored_name and prev_stored_name != stored_name and not is_stored_file_referenced(db, prev_stored_name):
+        if not safe_unlink_upload(dest_dir, prev_stored_name):
+            safe_unlink_upload(Path(settings.UPLOAD_DIR), prev_stored_name)
+    return public_state(db, sample, row, user, sample_permissions)
+
+
+def delete_step_file(
+    db: Session,
+    sample: SampleRecord,
+    user: User,
+    sample_permissions: Dict[str, Any],
+    step_key: str,
+    kind: str,
+    revision: int,
+    index: int = 0,
+) -> Dict[str, Any]:
+    if sample.parent_sample_id:
+        raise HTTPException(409, "Satış ve operasyon dosyaları ana numune kaydı üzerinden yönetilir.")
+    is_fm060 = step_key == "06" and kind == "generated_agreement"
+    spec = FILE_STEP_AND_ROLES.get(kind)
+    if not is_fm060 and (not spec or spec[0] != step_key):
+        raise HTTPException(404, f"'{step_key}' adımı için geçersiz belge türü: {kind}")
+
+    is_sysadmin = has_role(user, "SYSADMIN")
+    flags = role_flags(user, sample_permissions)
+    role_key = "step_06" if is_fm060 else spec[1]
+    role_labels = {
+        "step_01": "Adım 01 (Teklif & Onay)",
+        "step_04": "Adım 04 (Numune Fotoğrafları)",
+        "step_06": "Adım 06 (FM.060 Sözleşme)",
+        "step_07": "Adım 07 (İmzalı Sözleşme)",
+        "step_09_cargo": "Adım 09 (Kargo Fotoğrafı)",
+        "step_10": "Adım 10 (Fatura)",
+    }
+
+    row = db.get(SampleShipment, sample.id)
+    _assert_revision(row, revision)
+    old_data = copy.deepcopy(row.data) if (row and isinstance(row.data, dict)) else {}
+    data = copy.deepcopy(old_data)
+    legacy = is_legacy_record(sample, row)
+    rev = _get_or_init_rev01(sample, data, legacy=legacy)
+
+    if rev.get("cancelled") and not is_sysadmin:
+        raise HTTPException(403, "İptal edilmiş çalışmadan belgeyi yalnızca Sistem Yöneticisi (SYSADMIN) silebilir.")
+
+    if kind == "sample_photos":
+        step_done = _step_done(rev, "08") or bool(((rev.get("steps") or {}).get("08") or {}).get("approvals"))
+    else:
+        step_done = _step_done(rev, step_key)
+
+    if step_done:
+        if not is_sysadmin:
+            raise HTTPException(
+                403,
+                "Tamamlanmış adımdaki belgeyi yalnızca Sistem Yöneticisi (SYSADMIN) silebilir.",
+            )
+    else:
+        if not is_sysadmin:
+            _assert_role(flags, role_key, role_labels[role_key])
+            redaction.assert_file_download_allowed(user, kind=kind)
+
+    files = rev.setdefault("files", {})
+    removed_entry: Optional[Dict[str, Any]] = None
+    if kind == "sample_photos":
+        photos = list(files.get("sample_photos") or [])
+        if not (0 <= index < len(photos)):
+            raise HTTPException(404, "Silinecek numune fotoğrafı bulunamadı.")
+        removed_entry = photos.pop(index)
+        files["sample_photos"] = photos
+    else:
+        cur = files.get(kind)
+        if not isinstance(cur, dict) or not cur.get("stored_name"):
+            raise HTTPException(404, "Silinecek belge bulunamadı.")
+        removed_entry = files.pop(kind)
+        # If Step 01 Quote attachment and NO sibling samples share the Quote, clear it on Quote too
+        if step_key == "01" and kind in ("quote_pdf", "customer_approval") and sample.quote_id:
+            from app.models.quote import Quote
+            sibling_count = (
+                db.query(SampleRecord.id)
+                .filter(
+                    SampleRecord.quote_id == sample.quote_id,
+                    SampleRecord.parent_sample_id.is_(None),
+                    SampleRecord.id != sample.id,
+                )
+                .count()
+            )
+            if sibling_count == 0:
+                q_row = db.get(Quote, sample.quote_id)
+                if q_row is not None and isinstance(q_row.attachments, dict) and kind in q_row.attachments:
+                    atts = dict(q_row.attachments)
+                    atts.pop(kind, None)
+                    q_row.attachments = atts
+                    flag_modified(q_row, "attachments")
+
+    # Re-open completed step when a required file is removed by SYSADMIN
+    required_reopen_kinds = {
+        "01": {"quote_pdf", "customer_approval"},
+        "06": {"generated_agreement"},
+        "07": {"signed_agreement"},
+        "09": {"shipment_photo", "shipment_photo_inside", "shipment_photo_outside"},
+        "10": {"payment_invoice"},
+    }
+    if step_done and kind in required_reopen_kinds.get(step_key, set()):
+        st_obj = rev.setdefault("steps", {}).setdefault(step_key, {})
+        st_obj["done"] = False
+        st_obj.pop("completed", None)
+
+    removed_filename = str((removed_entry or {}).get("filename") or kind)
+    removed_stored = str((removed_entry or {}).get("stored_name") or "").strip() or None
+    row = _commit(
+        db,
+        sample,
+        row,
+        data,
+        old_data,
+        user,
+        f"SALES_OPS_DELETE_{kind.upper()}",
+        f"{step_key}. adım belgesi silindi: {removed_filename}",
+    )
+    if removed_stored and not is_stored_file_referenced(db, removed_stored):
+        dest_dir = Path(settings.UPLOAD_DIR) / "sales_ops"
+        if not safe_unlink_upload(dest_dir, removed_stored):
+            safe_unlink_upload(Path(settings.UPLOAD_DIR), removed_stored)
     return public_state(db, sample, row, user, sample_permissions)
 
 
@@ -1914,6 +2062,7 @@ def generate_step_06_agreement(
     stored_name = f"{uuid4().hex}.docx"
     dest_path = dest_dir / stored_name
 
+    prev_fm060_stored = str((((rev.get("files") or {}).get("generated_agreement") or {}).get("stored_name")) or "").strip() or None
     rev["steps"]["06"] = {
         "done": True,
         "fields": fields,
@@ -1934,6 +2083,8 @@ def generate_step_06_agreement(
     except Exception:
         dest_path.unlink(missing_ok=True)
         raise
+    if prev_fm060_stored and prev_fm060_stored != stored_name and not is_stored_file_referenced(db, prev_fm060_stored):
+        safe_unlink_upload(dest_dir, prev_fm060_stored)
     return public_state(db, sample, row, user, sample_permissions)
 
 

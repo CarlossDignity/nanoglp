@@ -454,6 +454,226 @@ class StatusDocDeleteStorageTests(unittest.TestCase):
         for sid in (ng1_id, ng2_id, glp_id):
             self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
 
+    def test_05_sales_ops_file_delete_rbac_replace_unlink_and_quote_sibling_protection(self):
+        # 1. Create Quote Sample #1 and upload quote_pdf v1 then replace with quote_pdf v2 -> v1 physical file MUST be unlinked!
+        r1 = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={
+                "glp_type": "GLP",
+                "quote_no": "T26088001IT",
+                "sponsor_name": "Delete Test Sponsor",
+                "test_item_name": "Item A",
+                "quote_analyses": [{"analysis": "Sensitization Test", "method": "EN ISO 10993-10"}],
+            },
+        )
+        self.assertEqual(r1.status_code, 201, r1.text)
+        s1 = r1.json()
+        s1_id = s1["id"]
+        quote_id = s1["quote_id"]
+
+        ops0 = self.client.get(f"/api/v1/samples/{s1_id}/sales-ops", headers=_auth(self.sales)).json()
+        up_v1 = self.client.post(
+            f"/api/v1/samples/{s1_id}/sales-ops/step/01/files/quote_pdf",
+            headers=_auth(self.sales),
+            data={"revision": str(ops0["revision"])},
+            files={"file": ("Teklif_v1.pdf", _make_minimal_pdf("quote-v1"), "application/pdf")},
+        )
+        self.assertEqual(up_v1.status_code, 200, up_v1.text)
+        db = self.SessionLocal()
+        try:
+            sh1 = db.get(SampleShipment, s1_id)
+            v1_stored = sh1.data["rev01"]["files"]["quote_pdf"]["stored_name"]
+        finally:
+            db.close()
+        v1_path = Path(settings.UPLOAD_DIR) / "sales_ops" / v1_stored
+        self.assertTrue(v1_path.exists())
+
+        # Active step 01 -> SALES can delete quote_pdf directly!
+        del_active = self.client.delete(
+            f"/api/v1/samples/{s1_id}/sales-ops/step/01/files/quote_pdf",
+            headers=_auth(self.sales),
+            params={"revision": up_v1.json()["revision"]},
+        )
+        self.assertEqual(del_active.status_code, 200, del_active.text)
+        self.assertIsNone(del_active.json()["files"].get("quote_pdf"))
+        self.assertFalse(v1_path.exists(), "Unreferenced deleted SalesOps file must be unlinked from disk")
+
+        # Re-upload quote_pdf v2 + customer_approval and COMPLETE Step 01
+        ops_done = self._complete_step01(s1_id, self.sales)
+        db = self.SessionLocal()
+        try:
+            sh1 = db.get(SampleShipment, s1_id)
+            shared_quote_stored = sh1.data["rev01"]["files"]["quote_pdf"]["stored_name"]
+        finally:
+            db.close()
+        shared_path = Path(settings.UPLOAD_DIR) / "sales_ops" / shared_quote_stored
+        self.assertTrue(shared_path.exists())
+
+        # Add sibling Sample #2 under same Quote (inherits quote_pdf!)
+        r2 = self.client.post(
+            f"/api/v1/samples/quotes/{quote_id}/samples",
+            headers=_auth(self.sales),
+            json={"test_item_name": "Item B", "selected_analyses": [{"analysis": "Sensitization Test", "method": "EN ISO 10993-10"}]},
+        )
+        self.assertEqual(r2.status_code, 201, r2.text)
+        s2_id = r2.json()["id"]
+
+        # Completed Step 01 -> SALES MUST get 403 when trying to delete; ONLY SYSADMIN can delete!
+        del_sales_403 = self.client.delete(
+            f"/api/v1/samples/{s1_id}/sales-ops/step/01/files/quote_pdf",
+            headers=_auth(self.sales),
+            params={"revision": ops_done["revision"]},
+        )
+        self.assertEqual(del_sales_403.status_code, 403, del_sales_403.text)
+
+        # SYSADMIN deletes quote_pdf on Sample #1 -> Step 01 re-opens (done=False),
+        # AND physical file MUST SURVIVE on disk because sibling Sample #2 still uses it!
+        del_admin = self.client.delete(
+            f"/api/v1/samples/{s1_id}/sales-ops/step/01/files/quote_pdf",
+            headers=_auth(self.sysadmin),
+            params={"revision": ops_done["revision"]},
+        )
+        self.assertEqual(del_admin.status_code, 200, del_admin.text)
+        step01_after = next(s for s in del_admin.json()["steps"] if s["key"] == "01")
+        self.assertFalse(step01_after["done"], "Deleting required file on completed step must re-open step")
+        self.assertTrue(shared_path.exists(), "Shared Quote file must NOT be unlinked while sibling Sample #2 still references it")
+        # Sibling #2 can still download its quote_pdf cleanly!
+        dl_s2 = self.client.get(f"/api/v1/samples/{s2_id}/sales-ops/files/quote_pdf", headers=_auth(self.sales))
+        self.assertEqual(dl_s2.status_code, 200)
+
+        # Cleanup
+        self.client.delete(f"/api/v1/samples/{s1_id}", headers=_auth(self.sysadmin))
+        self.client.delete(f"/api/v1/samples/{s2_id}", headers=_auth(self.sysadmin))
+
+    def test_06_lab_ops_and_step02_document_delete_rbac_and_disk_cleanup(self):
+        # 1. Create sample, complete Step 01, upload Step 02 TIIS doc
+        r = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "GLP", "sponsor_name": "LabDel Labs", "test_item_name": "LabDel Item"},
+        )
+        self.assertEqual(r.status_code, 201, r.text)
+        sid = r.json()["id"]
+        study_code = r.json()["study_code"]
+        self._complete_step01(sid, self.sales)
+
+        fake_tiis = {
+            "doc_category": "TIIS",
+            "doc_category_label": "Test Maddesi Bilgi Formu (TIIS)",
+            "extraction_method": "mock_tiis",
+            "test_item_name": "LabDel Item",
+            "requested_tests": [],
+        }
+        with patch.object(document_parser, "parse_document", return_value=fake_tiis):
+            up = self.client.post(
+                f"/api/v1/samples/{sid}/documents",
+                headers=_auth(self.sales),
+                files=[("files", ("Wrong_TIIS.pdf", _make_minimal_pdf("wrong-tiis"), "application/pdf"))],
+            )
+        self.assertEqual(up.status_code, 200, up.text)
+        doc_id = up.json()["documents"][0]["id"]
+        db = self.SessionLocal()
+        try:
+            doc_row = db.get(Document, doc_id)
+            tiis_path = Path(settings.UPLOAD_DIR) / doc_row.stored_filename
+        finally:
+            db.close()
+        self.assertTrue(tiis_path.exists())
+
+        # Unrelated role (Koray) cannot delete Step 02 doc -> 403
+        self.assertEqual(
+            self.client.delete(f"/api/v1/samples/{sid}/documents/{doc_id}", headers=_auth(self.koray)).status_code,
+            403,
+        )
+        # Active Step 02 -> SALES can delete the wrong TIIS doc and disk file is unlinked!
+        del_doc = self.client.delete(f"/api/v1/samples/{sid}/documents/{doc_id}", headers=_auth(self.sales))
+        self.assertEqual(del_doc.status_code, 200, del_doc.text)
+        self.assertFalse(tiis_path.exists())
+
+        # 2. LabOps Step 12 ethics doc: replace unlinks old file; active delete by assigned SD succeeds; completed delete is SYSADMIN-only!
+        db = self.SessionLocal()
+        try:
+            s_row = db.get(SampleRecord, sid)
+            s_row.study_director_name = self.sd.full_name
+            s_row.requested_analysis = "Sensitization Test · ISO 10993-10"
+            s_row.sample_status = "Kabul edildi"
+            s_row.test_item_code = "TIC-DEL-1"
+            wf = dict(s_row.workflow or {})
+            wf["lab_rev02"] = {"enforced": True, "revision": 0, "trm_acceptance": {"done": True, "test_item_code": "TIC-DEL-1"}}
+            s_row.workflow = wf
+            db.commit()
+        finally:
+            db.close()
+
+        lab0 = self.client.get(f"/api/v1/samples/{sid}/lab-ops", headers=_auth(self.sd)).json()
+        up_e1 = self.client.post(
+            f"/api/v1/samples/{sid}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=_auth(self.sd),
+            data={"revision": str(lab0["revision"])},
+            files={"file": ("Etik_v1.pdf", _make_minimal_pdf("etik-v1"), "application/pdf")},
+        )
+        self.assertEqual(up_e1.status_code, 200, up_e1.text)
+        e1_files = list((Path(settings.UPLOAD_DIR) / "lab_ops" / str(sid)).glob("ethics_approval_doc_*.pdf"))
+        self.assertEqual(len(e1_files), 1)
+        e1_path = e1_files[0]
+
+        # Replace with Etik_v2 -> Etik_v1 MUST be unlinked from disk!
+        up_e2 = self.client.post(
+            f"/api/v1/samples/{sid}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=_auth(self.sd),
+            data={"revision": str(up_e1.json()["revision"])},
+            files={"file": ("Etik_v2.pdf", _make_minimal_pdf("etik-v2"), "application/pdf")},
+        )
+        self.assertEqual(up_e2.status_code, 200, up_e2.text)
+        self.assertFalse(e1_path.exists(), "Replaced LabOps file must be unlinked from disk")
+
+        # Active Step 12 -> SD deletes ethics_approval_doc -> file unlinked!
+        del_sd = self.client.delete(
+            f"/api/v1/samples/{sid}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=_auth(self.sd),
+            params={"revision": up_e2.json()["revision"]},
+        )
+        self.assertEqual(del_sd.status_code, 200, del_sd.text)
+        s12_after = next(st for st in del_sd.json()["steps"] if st["key"] == "12")
+        self.assertIsNone(s12_after["data"].get("file"))
+        self.assertEqual(len(list((Path(settings.UPLOAD_DIR) / "lab_ops" / str(sid)).glob("ethics_approval_doc_*.pdf"))), 0)
+
+        # Re-upload & complete Step 12 -> SD gets 403 on delete; SYSADMIN deletes & re-opens Step 12!
+        up_e3 = self.client.post(
+            f"/api/v1/samples/{sid}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=_auth(self.sd),
+            data={"revision": str(del_sd.json()["revision"])},
+            files={"file": ("Etik_v3.pdf", _make_minimal_pdf("etik-v3"), "application/pdf")},
+        )
+        self.assertEqual(up_e3.status_code, 200, up_e3.text)
+        done_12 = self.client.post(
+            f"/api/v1/samples/{sid}/lab-ops/step/12",
+            headers=_auth(self.sd),
+            json={"revision": up_e3.json()["revision"], "study_title": "Sensitization GLP Study Title", "complete": True},
+        )
+        self.assertEqual(done_12.status_code, 200, done_12.text)
+        self.assertEqual(
+            self.client.delete(
+                f"/api/v1/samples/{sid}/lab-ops/step/12/files/ethics_approval_doc",
+                headers=_auth(self.sd),
+                params={"revision": done_12.json()["revision"]},
+            ).status_code,
+            403,
+        )
+        del_sys = self.client.delete(
+            f"/api/v1/samples/{sid}/lab-ops/step/12/files/ethics_approval_doc",
+            headers=_auth(self.sysadmin),
+            params={"revision": done_12.json()["revision"]},
+        )
+        self.assertEqual(del_sys.status_code, 200, del_sys.text)
+        s12_reopen = next(st for st in del_sys.json()["steps"] if st["key"] == "12")
+        self.assertFalse(s12_reopen["done"])
+        self.assertIsNone(s12_reopen["data"].get("file"))
+
+        # Cleanup
+        self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
+
 
 atexit.register(TMP.cleanup)
 
