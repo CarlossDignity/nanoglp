@@ -30,6 +30,7 @@ from app.services.audit_trail import record_audit_event
 from app.services.protocol_registry import resolve_protocol
 from app.utils.facility_time import facility_today
 from app.utils.file_security import (
+    is_stored_file_referenced,
     optimize_uploaded_image,
     safe_unlink_upload,
     validate_and_sanitize_upload,
@@ -99,7 +100,7 @@ LAB_STEP_META: Dict[str, Dict[str, str]] = {
         "no": "16",
         "role_label": "SD + TBY + QA → Koray",
         "title": "Final Rapor Onayları ve Müşteriye Gönderim",
-        "desc": "SD, TBY ve QA ayrı kişiler olarak onay verdikten sonra Koray final raporu gönderir ve çalışma 'Biten' olarak kapanır.",
+        "desc": "SD, TBY ve QA ayrı kişiler olarak onay verdikten sonra Koray final raporu gönderir ve çalışma 'Tamamlandı' olarak kapanır.",
     },
 }
 
@@ -1405,7 +1406,7 @@ def execute_lab_step(
                 "stored_status": "COMPLETED",
                 "study_status": StudyStatus.COMPLETED.value if study is not None else None,
             }
-            audit_reason = f"{user.full_name}: Adım 16B Final Rapor gönderildi ve çalışma 'Biten' (COMPLETED) olarak kapatıldı."
+            audit_reason = f"{user.full_name}: Adım 16B Final Rapor gönderildi ve çalışma 'Tamamlandı' (COMPLETED) olarak kapatıldı."
         else:
             raise HTTPException(422, "Adım 16 için phase 'sign', 'revoke' veya 'dispatch' olmalıdır.")
 
@@ -1542,7 +1543,7 @@ def upload_lab_file(
     except Exception:
         dest.unlink(missing_ok=True)
         raise
-    if prev_stored_name and prev_stored_name != stored_name:
+    if prev_stored_name and prev_stored_name != stored_name and not is_stored_file_referenced(db, prev_stored_name):
         safe_unlink_upload(_upload_dir(sample.id), prev_stored_name)
     db.refresh(sample)
     return get_lab_ops_state(db, sample, user, perms)
@@ -1595,6 +1596,8 @@ def delete_lab_file(
                 raise HTTPException(403, "Etik Kurul belgesini yalnızca atanmış Çalışma Yöneticisi veya SYSADMIN silebilir.")
 
     removed_meta: Optional[Dict[str, Any]] = None
+    wf_cur = copy.deepcopy(sample.workflow or {})
+    wf_changed = False
     if expected_step == "12":
         eth = lab.setdefault("ethics", {})
         removed_meta = eth.pop("file", None)
@@ -1604,6 +1607,10 @@ def delete_lab_file(
             eth["done"] = False
             eth.pop("completed_at", None)
             eth.pop("completed_by", None)
+            eth.pop("completed_by_id", None)
+            if isinstance(wf_cur.get("2"), dict):
+                wf_cur["2"] = {**wf_cur["2"], "done": False}
+                wf_changed = True
         action_name = "LAB_OPS_DELETE_STEP_12_ETHICS_FILE"
     elif expected_step == "13":
         anim = lab.setdefault("animal", {})
@@ -1611,24 +1618,70 @@ def delete_lab_file(
         removed_meta = anim_files.pop(kind, None)
         if not isinstance(removed_meta, dict) or not removed_meta.get("stored_name"):
             raise HTTPException(404, "Silinecek hayvan belgesi bulunamadı.")
-        if step_done:
+        required_for_delivery = (kind != "animal_issue_report_doc") or (anim.get("issue_status") == "HAS_ISSUE")
+        if step_done and required_for_delivery:
             anim["delivery_done"] = False
             anim.pop("delivery_completed_at", None)
             anim.pop("delivery_completed_by", None)
+            anim.pop("delivery_at", None)
+            anim.pop("delivery_by", None)
+            anim.pop("delivery_by_id", None)
+            sample.animal_procurement_date = ss.parse_date_any(
+                anim.get("expected_delivery_date") or anim.get("order_date")
+            )
+            sample.animal_consumable_status = "Hayvan siparişi verildi"
+            if isinstance(wf_cur.get("3"), dict):
+                wf3 = dict(wf_cur["3"])
+                wf3["status"] = "ORDERED"
+                wf3["done"] = False
+                wf3.pop("received_date", None)
+                wf3.pop("done_by", None)
+                wf3.pop("done_at", None)
+                wf_cur["3"] = wf3
+                wf_changed = True
         action_name = f"LAB_OPS_DELETE_STEP_13_{kind.upper()}"
     else:
+        if (lab.get("final_report") or {}).get("sent"):
+            raise HTTPException(
+                409,
+                "Final rapor gönderilmiş bir çalışmada Taslak Rapor Müşteri Onayı belgesi silinemez.",
+            )
         dr = lab.setdefault("draft_report", {})
         removed_meta = dr.pop("file", None)
         if not isinstance(removed_meta, dict) or not removed_meta.get("stored_name"):
             raise HTTPException(404, "Silinecek müşteri taslak onay belgesi bulunamadı.")
         if step_done:
+            was_synced_raw = bool(dr.get("synced_raw_draft_approval"))
             dr["customer_approved"] = False
-            dr.pop("customer_approved_at", None)
-            dr.pop("customer_approved_by", None)
+            for k_pop in (
+                "customer_approved_at",
+                "customer_approved_by",
+                "customer_approved_by_id",
+                "customer_approved_date",
+                "customer_approver_name",
+                "customer_approval_ref",
+                "synced_raw_draft_approval",
+            ):
+                dr.pop(k_pop, None)
+            if "_customer_approval" in wf_cur:
+                wf_cur.pop("_customer_approval", None)
+                wf_changed = True
+            if study is not None and was_synced_raw:
+                from app.models.raw_data_verification import RawDraftApproval
+
+                for raw_app in (
+                    db.query(RawDraftApproval)
+                    .filter(RawDraftApproval.study_id == study.id, RawDraftApproval.customer_approved == True)  # noqa: E712
+                    .all()
+                ):
+                    raw_app.customer_approved = False
+                    raw_app.customer_approved_at = None
         action_name = "LAB_OPS_DELETE_STEP_15_DRAFT_APPROVAL_FILE"
 
     removed_filename = str(removed_meta.get("filename") or kind)
     removed_stored = str(removed_meta.get("stored_name") or "").strip() or None
+    if wf_changed:
+        sample.workflow = wf_cur
     lab["revision"] = int(lab.get("revision", 0)) + 1
     _write_lab_state(sample, lab)
 
@@ -1646,7 +1699,7 @@ def delete_lab_file(
         reason=f"{user.full_name}: Adım {expected_step} belgesi silindi ({removed_filename}).",
     )
     db.commit()
-    if removed_stored:
+    if removed_stored and not is_stored_file_referenced(db, removed_stored):
         safe_unlink_upload(_upload_dir(sample.id), removed_stored)
     db.refresh(sample)
     return get_lab_ops_state(db, sample, user, perms)

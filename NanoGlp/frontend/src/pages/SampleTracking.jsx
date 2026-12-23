@@ -1915,7 +1915,8 @@ export default function SampleTracking() {
       const lbl = STATUS_META[bulkTargetStatus]?.label || bulkTargetStatus;
       setNotice(`${res?.updated_count ?? selectedIds.length} kaydın durumu '${lbl}' olarak güncellendi.`);
       await load();
-      if (drawerId && drawerId !== 'new' && selectedIds.includes(drawerId)) {
+      const updatedChildren = Array.isArray(res?.updated_child_ids) ? res.updated_child_ids : [];
+      if (drawerId && drawerId !== 'new' && (selectedIds.includes(drawerId) || updatedChildren.includes(drawerId))) {
         const refreshed = await getSample(drawerId);
         setDetail(refreshed.data);
       }
@@ -2910,7 +2911,7 @@ export default function SampleTracking() {
                             <Dot cls={cSm.dot} />
                             <span className="truncate">{cSm.label}</span>
                           </span>
-                          {child.status === 'ONGOING' && child.ongoing_phase && (
+                          {(child.status === 'ONGOING' || child.status === 'REPORTING') && child.ongoing_phase && (
                             <div className="mt-1 flex flex-wrap gap-1">
                               {child.ongoing_phase === 'CONFIRMATION_PENDING' ? (
                                 <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 leading-tight">

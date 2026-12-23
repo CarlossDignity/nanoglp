@@ -18,6 +18,7 @@ from app.services import permission_redaction as redaction
 from app.services.document_parser import SUPPORTED_EXTENSIONS, DocumentParsingError, aggregate_dossier
 from pathlib import Path
 from app.utils.file_security import (
+    document_reference_conflict,
     is_stored_file_referenced,
     optimize_uploaded_image,
     safe_unlink_upload,
@@ -121,64 +122,106 @@ def upload_document(
         allowed_extensions=SUPPORTED_EXTENSIONS,
         max_mb=settings.MAX_UPLOAD_MB,
     )
+    content, filename, ext = optimize_uploaded_image(content, filename, ext)
     sha256 = hashlib.sha256(content).hexdigest()
 
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    stored_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
-    with open(os.path.join(settings.UPLOAD_DIR, stored_name), "wb") as fh:
-        fh.write(content)
-
     resolved_key = (dossier_key or DEFAULT_DOSSIER_KEY).strip()
     resolved_label = (dossier_label or "").strip() or (
         DEFAULT_DOSSIER_LABEL if resolved_key == DEFAULT_DOSSIER_KEY else resolved_key
     )
 
-    doc = Document(
-        original_filename=filename,
-        stored_filename=stored_name,
-        content_type=file.content_type,
-        size_bytes=len(content),
-        sha256=sha256,
-        dossier_key=resolved_key,
-        dossier_label=resolved_label,
-        uploaded_by_id=current_user.id,
-        ai_model=settings.OPENAI_MODEL,
+    existing_doc = (
+        db.query(Document)
+        .filter(
+            Document.dossier_key == resolved_key,
+            Document.sha256 == sha256,
+            (Document.extraction_method.is_(None)) | (Document.extraction_method != "STORED_NO_OCR"),
+        )
+        .order_by(Document.id.desc())
+        .first()
     )
+    is_dedup = existing_doc is not None
+    prev_valid_status = existing_doc.status if (existing_doc is not None and existing_doc.status in ("PARSED", "NEEDS_REVIEW")) else None
+    new_stored_name: Optional[str] = None
+    if existing_doc is not None:
+        doc = existing_doc
+        existing_path = os.path.join(settings.UPLOAD_DIR, doc.stored_filename)
+        if not os.path.isfile(existing_path):
+            with open(existing_path, "wb") as fh:
+                fh.write(content)
+        doc.original_filename = filename
+        doc.content_type = file.content_type
+        doc.size_bytes = len(content)
+        doc.uploaded_by_id = current_user.id
+        doc.uploaded_at = datetime.utcnow()
+        if not prev_valid_status:
+            doc.error_message = None
+    else:
+        new_stored_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
+        with open(os.path.join(settings.UPLOAD_DIR, new_stored_name), "wb") as fh:
+            fh.write(content)
+        doc = Document(
+            original_filename=filename,
+            stored_filename=new_stored_name,
+            content_type=file.content_type,
+            size_bytes=len(content),
+            sha256=sha256,
+            dossier_key=resolved_key,
+            dossier_label=resolved_label,
+            uploaded_by_id=current_user.id,
+            ai_model=settings.OPENAI_MODEL,
+        )
+        db.add(doc)
 
     error: Optional[DocumentParsingError] = None
+    preserved_prior = False
     try:
         result = document_parser.parse_document(content, filename)
         _apply_parse_result(doc, result)
     except DocumentParsingError as exc:
         error = exc
-        doc.status = "FAILED"
-        doc.error_message = exc.message
+        if prev_valid_status is not None:
+            preserved_prior = True
+            doc.status = prev_valid_status
+        else:
+            doc.status = "FAILED"
+            doc.error_message = exc.message
 
-    db.add(doc)
-    db.flush()
-
-    db.add(
-        AuditLog(
-            user_id=current_user.id,
-            entity_name="Document",
-            entity_id=doc.id,
-            action="DOCUMENT_UPLOAD_AI_PARSE",
-            new_values={
-                "filename": filename,
-                "sha256": sha256,
-                "status": doc.status,
-                "doc_category": doc.doc_category,
-                "ai_model": doc.ai_model,
-                "primary_study_code": doc.primary_study_code,
-                "study_codes": doc.study_codes,
-            },
-            reason=(
-                f"{current_user.username} '{filename}' belgesini yükledi; kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
-                + (f" Hata: {doc.error_message}" if doc.error_message else "")
-            ),
+    try:
+        db.flush()
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                entity_name="Document",
+                entity_id=doc.id,
+                action=(
+                    "DOCUMENT_REPARSE_DEDUP_FAILED"
+                    if (is_dedup and error is not None)
+                    else ("DOCUMENT_REPARSE_DEDUP" if is_dedup else "DOCUMENT_UPLOAD_AI_PARSE")
+                ),
+                new_values={
+                    "filename": filename,
+                    "sha256": sha256,
+                    "status": doc.status,
+                    "doc_category": doc.doc_category,
+                    "ai_model": doc.ai_model,
+                    "primary_study_code": doc.primary_study_code,
+                    "study_codes": doc.study_codes,
+                    "deduplicated": is_dedup,
+                    "preserved_prior_parse": preserved_prior,
+                },
+                reason=(
+                    f"{current_user.username} '{filename}' belgesini yükledi; kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
+                    + (f" Hata: {error.message}" if error is not None else "")
+                ),
+            )
         )
-    )
-    db.commit()
+        db.commit()
+    except Exception:
+        if new_stored_name:
+            safe_unlink_upload(Path(settings.UPLOAD_DIR), new_stored_name)
+        raise
     db.refresh(doc)
 
     if error is not None:
@@ -449,6 +492,9 @@ def delete_document(
     doc = db.query(Document).filter(Document.id == document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Belge bulunamadı.")
+    conflict_msg = document_reference_conflict(db, document_id)
+    if conflict_msg:
+        raise HTTPException(status_code=409, detail=conflict_msg)
     filename = doc.original_filename
     stored_filename = doc.stored_filename
     dossier_key = doc.dossier_key

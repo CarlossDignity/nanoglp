@@ -153,7 +153,7 @@ function awaitingPlanning(sample) {
   if (sample.legacy_archive || sample.legacy_ongoing) return false;
   if (['CANCELLED', 'COMPLETED'].includes(sample.status)) return false;
   if (sample.study?.status) return sample.study.status === 'DRAFT';
-  return !sample.scheduled && sample.status !== 'ONGOING';
+  return !sample.scheduled && !['ONGOING', 'REPORTING'].includes(sample.status);
 }
 
 export default function Planning({ onScheduled, mode = 'all' }) {

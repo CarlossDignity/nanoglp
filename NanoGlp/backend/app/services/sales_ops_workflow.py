@@ -1996,10 +1996,27 @@ def delete_step_file(
         "09": {"shipment_photo", "shipment_photo_inside", "shipment_photo_outside"},
         "10": {"invoice_file"},
     }
-    if step_done and kind in required_reopen_kinds.get(step_key, set()):
+    should_reopen = step_done and kind in required_reopen_kinds.get(step_key, set())
+    if should_reopen and step_key == "09" and kind == "shipment_photo":
+        # Legacy single cargo photo is optional once both split inside/outside photos exist
+        if files.get("shipment_photo_inside") and files.get("shipment_photo_outside"):
+            should_reopen = False
+    if should_reopen:
         st_obj = rev.setdefault("steps", {}).setdefault(step_key, {})
         st_obj["done"] = False
         st_obj.pop("completed", None)
+    if step_key == "10" and kind == "invoice_file":
+        s10 = rev.setdefault("steps", {}).setdefault("10", {})
+        if s10.get("payment_completed") or s10.get("done"):
+            s10["payment_completed"] = False
+            s10.pop("payment_completed_stamp", None)
+            s10["done"] = False
+            s10.pop("completed", None)
+            if (s10.get("payment_status") or "").strip().lower() == "ödeme yapıldı":
+                s10["payment_status"] = "Fatura Bekleniyor"
+            if (sample.payment_status or "").strip().lower() == "ödeme yapıldı":
+                sample.payment_status = "Fatura Bekleniyor"
+                ss.sync_requested_test_shared_fields(db, sample, {"payment_status"})
 
     removed_filename = str((removed_entry or {}).get("filename") or kind)
     removed_stored = str((removed_entry or {}).get("stored_name") or "").strip() or None

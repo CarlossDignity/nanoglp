@@ -87,14 +87,21 @@ def ingest_document(
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 
     # SHA-256 deduplication: re-uploading the exact same file to the same dossier refreshes
-    # the existing Document row in-place without writing duplicate files on disk.
+    # the existing OCR Document row in-place without writing duplicate files on disk
+    # (never collides with Step 01 STORED_NO_OCR attachments).
     existing_doc = (
         db.query(Document)
-        .filter(Document.dossier_key == dossier_key, Document.sha256 == sha256)
+        .filter(
+            Document.dossier_key == dossier_key,
+            Document.sha256 == sha256,
+            (Document.extraction_method.is_(None)) | (Document.extraction_method != "STORED_NO_OCR"),
+        )
         .order_by(Document.id.desc())
         .first()
     )
     is_dedup = existing_doc is not None
+    prev_valid_status = existing_doc.status if (existing_doc is not None and existing_doc.status in ("PARSED", "NEEDS_REVIEW")) else None
+    new_stored_name: Optional[str] = None
     if existing_doc is not None:
         doc = existing_doc
         existing_path = os.path.join(settings.UPLOAD_DIR, doc.stored_filename)
@@ -106,14 +113,15 @@ def ingest_document(
         doc.size_bytes = len(content)
         doc.uploaded_by_id = user.id
         doc.uploaded_at = datetime.utcnow()
-        doc.error_message = None
+        if not prev_valid_status:
+            doc.error_message = None
     else:
-        stored_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
-        with open(os.path.join(settings.UPLOAD_DIR, stored_name), "wb") as fh:
+        new_stored_name = f"{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.{ext}"
+        with open(os.path.join(settings.UPLOAD_DIR, new_stored_name), "wb") as fh:
             fh.write(content)
         doc = Document(
             original_filename=filename,
-            stored_filename=stored_name,
+            stored_filename=new_stored_name,
             content_type=content_type,
             size_bytes=len(content),
             sha256=sha256,
@@ -125,6 +133,7 @@ def ingest_document(
         db.add(doc)
 
     error: Optional[DocumentParsingError] = None
+    preserved_prior = False
     try:
         result = document_parser.parse_document(content, filename)
         doc.extracted_data = result
@@ -135,29 +144,60 @@ def ingest_document(
         doc.study_codes = result.get("study_codes") or []
         doc.ai_model = result.get("ai_model") or settings.OPENAI_MODEL
         doc.status = "NEEDS_REVIEW" if result.get("needs_review") else "PARSED"
+        doc.error_message = None
     except DocumentParsingError as exc:
         error = exc
-        doc.status = "FAILED"
-        doc.error_message = exc.message
-    db.flush()
-    db.add(
-        AuditLog(
-            user_id=user.id,
-            entity_name="Document",
-            entity_id=doc.id,
-            action="DOCUMENT_REPARSE_DEDUP" if is_dedup else "DOCUMENT_UPLOAD_AI_PARSE",
-            new_values={"filename": filename, "sha256": sha256, "status": doc.status, "dossier_key": dossier_key,
-                        "doc_category": doc.doc_category, "source": "samples", "deduplicated": is_dedup},
-            reason=(
-                f"{user.username}: '{filename}' aynı dosya parmak iziyle (SHA-256) tekrar yüklendi — mevcut kayıt tek kopya olarak güncellendi "
-                f"({dossier_key}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
-                if is_dedup
-                else f"{user.username}: Numune & Çalışma Takip çekmecesinden '{filename}' yüklendi "
-                f"({dossier_key}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
-            ) + (f" Hata: {doc.error_message}" if doc.error_message else ""),
+        if prev_valid_status is not None:
+            # Preserve prior valid PARSED/NEEDS_REVIEW OCR state on transient re-parse error
+            preserved_prior = True
+            doc.status = prev_valid_status
+        else:
+            doc.status = "FAILED"
+            doc.error_message = exc.message
+
+    try:
+        db.flush()
+        audit_action = (
+            "DOCUMENT_REPARSE_DEDUP_FAILED"
+            if (is_dedup and error is not None)
+            else ("DOCUMENT_REPARSE_DEDUP" if is_dedup else "DOCUMENT_UPLOAD_AI_PARSE")
         )
-    )
-    db.commit()
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                entity_name="Document",
+                entity_id=doc.id,
+                action=audit_action,
+                new_values={
+                    "filename": filename,
+                    "sha256": sha256,
+                    "status": doc.status,
+                    "dossier_key": dossier_key,
+                    "doc_category": doc.doc_category,
+                    "source": "samples",
+                    "deduplicated": is_dedup,
+                    "preserved_prior_parse": preserved_prior,
+                },
+                reason=(
+                    f"{user.username}: '{filename}' aynı dosya parmak iziyle (SHA-256) tekrar yüklendi — "
+                    + (
+                        f"geçici OCR hatası nedeniyle önceki geçerli sonuç ({doc.status}) korundu"
+                        if preserved_prior
+                        else "mevcut kayıt tek kopya olarak güncellendi"
+                    )
+                    + f" ({dossier_key}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
+                    if is_dedup
+                    else f"{user.username}: Numune & Çalışma Takip çekmecesinden '{filename}' yüklendi "
+                    f"({dossier_key}); kategori: {doc.doc_category_label or '-'}, durum: {doc.status}."
+                ) + (f" Hata: {error.message}" if error is not None else ""),
+            )
+        )
+        db.commit()
+    except Exception:
+        if new_stored_name:
+            from app.utils.file_security import safe_unlink_upload
+            safe_unlink_upload(Path(settings.UPLOAD_DIR), new_stored_name)
+        raise
     db.refresh(doc)
     return doc, error
 

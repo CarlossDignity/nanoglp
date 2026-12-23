@@ -674,6 +674,223 @@ class StatusDocDeleteStorageTests(unittest.TestCase):
         # Cleanup
         self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
 
+    def test_07_review_regressions_fk_guards_dedup_error_split_brain_and_xlsx(self):
+        from app.models.raw_data_verification import RawScanBatch, RawSharedSourceLink
+        from app.models.study import Study, StudyStatus
+        from app.services.document_parser import DocumentParsingError
+        from app.services.sample_tracking_xlsx import build_study_status_workbook
+        from openpyxl import load_workbook
+        import io
+
+        # 1. C3: SHA-256 dedup preserves prior valid PARSED doc on transient OCR failure & POST /documents/upload compresses + dedups
+        r = self.client.post(
+            "/api/v1/samples",
+            headers=_auth(self.sales),
+            json={"glp_type": "GLP", "sponsor_name": "ReviewReg Sponsor", "test_item_name": "Reg Item"},
+        )
+        self.assertEqual(r.status_code, 201, r.text)
+        sid = r.json()["id"]
+        study_code = r.json()["study_code"]
+        self._complete_step01(sid, self.sales)
+
+        good_pdf = _make_minimal_pdf("reg-dedup-tiis")
+        fake_ok = {
+            "doc_category": "TIIS",
+            "doc_category_label": "Test Maddesi Bilgi Formu (TIIS)",
+            "extraction_method": "mock_tiis",
+            "test_item_name": "Reg Item",
+            "requested_tests": [],
+        }
+        with patch.object(document_parser, "parse_document", return_value=fake_ok):
+            up1 = self.client.post(
+                f"/api/v1/samples/{sid}/documents",
+                headers=_auth(self.sales),
+                files=[("files", ("TIIS_Reg.pdf", good_pdf, "application/pdf"))],
+            )
+        self.assertEqual(up1.status_code, 200, up1.text)
+        doc_id = up1.json()["documents"][0]["id"]
+
+        # Re-upload identical bytes while OCR raises transient DocumentParsingError -> prior PARSED state MUST stay intact!
+        with patch.object(document_parser, "parse_document", side_effect=DocumentParsingError("Rate limit 429", status_code=429)):
+            self.client.post(
+                f"/api/v1/samples/{sid}/documents",
+                headers=_auth(self.sales),
+                files=[("files", ("TIIS_Reg.pdf", good_pdf, "application/pdf"))],
+            )
+        db = self.SessionLocal()
+        try:
+            d_row = db.get(Document, doc_id)
+            self.assertEqual(d_row.status, "PARSED", "Transient OCR error on dedup re-upload must NOT downgrade valid PARSED doc")
+            self.assertEqual((d_row.extracted_data or {}).get("doc_category"), "TIIS")
+        finally:
+            db.close()
+
+        # 2. C2: RawSharedSourceLink / RawScanBatch reference blocks DELETE /documents/{id} and DELETE /samples/{id}/documents/{doc_id} with 409!
+        db = self.SessionLocal()
+        try:
+            st_row = Study(
+                study_code=study_code,
+                title="Reg Study",
+                template_code="ISO_10993_10_SENS",
+                sponsor_name="ReviewReg Sponsor",
+                test_item_name="Reg Item",
+                status=StudyStatus.IN_PROGRESS,
+                study_director_id=self.sd.id,
+            )
+            db.add(st_row)
+            db.flush()
+            link = RawSharedSourceLink(
+                study_id=st_row.id,
+                form_code="FM.083",
+                source_scope="SHARED",
+                source_reference="REF-1",
+                source_document_id=doc_id,
+                linked_by_id=self.sysadmin.id,
+                linked_by_name=self.sysadmin.full_name,
+            )
+            db.add(link)
+            db.commit()
+            st_id = st_row.id
+            link_id = link.id
+        finally:
+            db.close()
+
+        self.assertEqual(
+            self.client.delete(f"/api/v1/documents/{doc_id}", headers=_auth(self.sysadmin)).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/v1/samples/{sid}/documents/{doc_id}", headers=_auth(self.sysadmin)).status_code,
+            409,
+        )
+
+        # Clean link, complete Step 02, then test C4 (re-opening Step 02 when last doc deleted) & I11 (cancelled guard)
+        import copy as _copy
+        from sqlalchemy.orm.attributes import flag_modified as _flag_modified
+
+        db = self.SessionLocal()
+        try:
+            db.query(RawSharedSourceLink).filter(RawSharedSourceLink.id == link_id).delete()
+            sh = db.get(SampleShipment, sid)
+            sd_copy = _copy.deepcopy(sh.data or {})
+            sd_copy.setdefault("rev01", {}).setdefault("steps", {}).setdefault("02", {})["done"] = True
+            sh.data = sd_copy
+            _flag_modified(sh, "data")
+            db.commit()
+        finally:
+            db.close()
+
+        ops_before_s02 = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sysadmin)).json()
+        self.assertTrue(next(st for st in ops_before_s02["steps"] if st["key"] == "02")["done"])
+
+        del_s02_last = self.client.delete(f"/api/v1/samples/{sid}/documents/{doc_id}", headers=_auth(self.sysadmin))
+        self.assertEqual(del_s02_last.status_code, 200, del_s02_last.text)
+        ops_after_s02 = self.client.get(f"/api/v1/samples/{sid}/sales-ops", headers=_auth(self.sysadmin)).json()
+        s02_state = next(st for st in ops_after_s02["steps"] if st["key"] == "02")
+        self.assertFalse(s02_state["done"], "Deleting last Step 02 doc on completed Step 02 must re-open Step 02")
+
+        # 3. C4: Step 10 invoice delete resets payment_completed + sample.payment_status; Step 13 optional issue doc on NO_ISSUE keeps delivery_done=True; Step 15 delete blocked when Step 16 sent!
+        db = self.SessionLocal()
+        try:
+            sh = db.get(SampleShipment, sid)
+            sd_copy = _copy.deepcopy(sh.data or {})
+            rev = sd_copy.setdefault("rev01", {})
+            rev.setdefault("files", {})["invoice_file"] = {"filename": "Fatura.pdf", "stored_name": "fake_inv.pdf"}
+            rev.setdefault("steps", {}).setdefault("10", {}).update({"done": True, "payment_completed": True, "payment_status": "Ödeme Yapıldı"})
+            sh.data = sd_copy
+            _flag_modified(sh, "data")
+            s_row = db.get(SampleRecord, sid)
+            s_row.payment_status = "Ödeme Yapıldı"
+            s_row.study_director_name = self.sd.full_name
+            s_row.requested_analysis = "Sensitization Test · ISO 10993-10"
+            s_row.workflow = {
+                "2": {"done": True},
+                "3": {"done": True, "status": "RECEIVED"},
+                "_customer_approval": {"approved": True},
+                "lab_rev02": {
+                    "enforced": True,
+                    "revision": 3,
+                    "trm_acceptance": {"done": True},
+                    "animal": {
+                        "order_done": True,
+                        "order_date": "2026-12-01",
+                        "delivery_done": True,
+                        "issue_status": "NO_ISSUE",
+                        "files": {
+                            "animal_delivery_doc": {"filename": "teslim.pdf", "stored_name": "a1.pdf"},
+                            "animal_suitability_doc": {"filename": "uygunluk.pdf", "stored_name": "a2.pdf"},
+                            "animal_disinfection_doc": {"filename": "dez.pdf", "stored_name": "a3.pdf"},
+                            "animal_issue_report_doc": {"filename": "opsiyonel.pdf", "stored_name": "a4.pdf"},
+                        },
+                    },
+                    "draft_report": {
+                        "sent": True,
+                        "customer_approved": True,
+                        "file": {"filename": "onay.pdf", "stored_name": "d1.pdf"},
+                    },
+                    "final_report": {"sent": True},
+                },
+            }
+            db.commit()
+            rev_s10 = sh.revision
+        finally:
+            db.close()
+
+        del_inv = self.client.delete(
+            f"/api/v1/samples/{sid}/sales-ops/step/10/files/invoice_file",
+            headers=_auth(self.sysadmin),
+            params={"revision": rev_s10},
+        )
+        self.assertEqual(del_inv.status_code, 200, del_inv.text)
+        s10_after = next(st for st in del_inv.json()["steps"] if st["key"] == "10")
+        self.assertFalse(s10_after["done"])
+        self.assertFalse(s10_after["data"].get("payment_completed"))
+
+        # Optional Step 13 issue doc on NO_ISSUE -> keeps delivery_done=True!
+        del_opt13 = self.client.delete(
+            f"/api/v1/samples/{sid}/lab-ops/step/13/files/animal_issue_report_doc",
+            headers=_auth(self.sysadmin),
+            params={"revision": 3},
+        )
+        self.assertEqual(del_opt13.status_code, 200, del_opt13.text)
+        s13_after_opt = next(st for st in del_opt13.json()["steps"] if st["key"] == "13")
+        self.assertTrue(s13_after_opt["done"], "Deleting optional animal_issue_report_doc on NO_ISSUE must keep Step 13 done")
+
+        # Required Step 13 delivery doc -> re-opens Step 13 AND resets workflow['3']['done']=False!
+        del_req13 = self.client.delete(
+            f"/api/v1/samples/{sid}/lab-ops/step/13/files/animal_delivery_doc",
+            headers=_auth(self.sysadmin),
+            params={"revision": del_opt13.json()["revision"]},
+        )
+        self.assertEqual(del_req13.status_code, 200, del_req13.text)
+        s13_after_req = next(st for st in del_req13.json()["steps"] if st["key"] == "13")
+        self.assertFalse(s13_after_req["done"])
+
+        # Step 15 delete when Step 16 final_report.sent=True -> 409!
+        del_15_blocked = self.client.delete(
+            f"/api/v1/samples/{sid}/lab-ops/step/15/files/draft_customer_approval_doc",
+            headers=_auth(self.sysadmin),
+            params={"revision": del_req13.json()["revision"]},
+        )
+        self.assertEqual(del_15_blocked.status_code, 409, del_15_blocked.text)
+
+        # 4. I5: Excel export maps REPORTING -> "Rapor aşamasında" and COMPLETED -> "Tamamlandı"
+        xlsx_bytes = build_study_status_workbook(
+            [
+                {"glp_type": "GLP", "display_study_code": "GLP2026-R", "status": "REPORTING", "dates": {}, "contacts": []},
+                {"glp_type": "GLP", "display_study_code": "GLP2026-C", "status": "COMPLETED", "dates": {}, "contacts": []},
+            ]
+        )
+        wb = load_workbook(io.BytesIO(xlsx_bytes))
+        ws = wb.worksheets[0]
+        all_vals = [cell.value for row in ws.iter_rows(min_row=8, max_row=12) for cell in row if cell.value]
+        self.assertIn("Rapor aşamasında", all_vals)
+        self.assertIn("Tamamlandı", all_vals)
+        self.assertNotIn("Biten", all_vals)
+
+        # Cleanup
+        self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
+
 
 atexit.register(TMP.cleanup)
 

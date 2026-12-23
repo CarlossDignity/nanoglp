@@ -454,7 +454,7 @@ CAPABILITY_DEFINITIONS: List[Dict[str, Any]] = [
         "key": "report.koray_final_dispatch",
         "category": "planning_lab",
         "label": "Adım 16B: Final Rapor Gönderildi & Çalışmayı Kapatma",
-        "description": "SD + TBY + QA onayları tamamlanan final raporu müşteriye gönderip çalışmayı Biten olarak kapatma",
+        "description": "SD + TBY + QA onayları tamamlanan final raporu müşteriye gönderip çalışmayı Tamamlandı olarak kapatma",
         "parent_screen": "samples",
         "access_mode": "WRITE",
         "kind": "workflow",

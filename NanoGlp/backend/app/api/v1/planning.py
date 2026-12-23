@@ -2103,6 +2103,7 @@ def api_get_summary(
         "active_studies": active_studies,
         "draft_studies": draft_studies,
         "ongoing_studies": report_metrics["ongoing_studies"],
+        "reporting_studies": report_metrics["reporting_studies"],
         "ongoing_in_experiment": report_metrics["ongoing_in_experiment"],
         "ongoing_in_reporting": report_metrics["ongoing_in_reporting"],
         "ongoing_in_customer_review": report_metrics["ongoing_in_customer_review"],

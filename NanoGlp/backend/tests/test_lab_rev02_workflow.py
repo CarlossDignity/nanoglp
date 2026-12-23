@@ -934,10 +934,11 @@ class LabRev02Task1AuthAndRedactionTests(unittest.TestCase):
             self.assertFalse(ok_withdraw, "REPORTING study must not be withdrawable")
             self.assertTrue(bool(reason_w))
 
-        # Serialized sample displays ONGOING + "Rapor Aşamasında"
+        # Serialized sample displays top-level REPORTING ("Rapor aşamasında") + phase "Rapor Aşamasında"
         r_get = self.client.get(f"/api/v1/samples/{sid}", headers=self._hdr("emine"))
         self.assertEqual(r_get.status_code, 200, r_get.text)
-        self.assertEqual(r_get.json()["status"], "ONGOING")
+        self.assertEqual(r_get.json()["status"], "REPORTING")
+        self.assertEqual(r_get.json()["status_label"], "Rapor aşamasında")
         self.assertEqual(r_get.json()["ongoing_phase"], "IN_REPORTING_QA")
         self.assertEqual(r_get.json()["ongoing_phase_label"], "Rapor Aşamasında")
 

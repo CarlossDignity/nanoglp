@@ -1461,15 +1461,17 @@ def apply_manual_status_override(
     new_status: str,
     actor: User,
     reason: Optional[str] = None,
+    *,
+    prev_effective_status: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Explicit SYSADMIN manual status override persisted in workflow['_manual_status_override'].
     Never alters historical dates or raw Excel notes.
-    Returns (old_stored_status, normalized_new_status).
+    Returns (old_effective_or_stored_status, normalized_new_status).
     """
     target = (new_status or "").strip().upper()
     if target not in MANUAL_STATUS_CHOICES:
         raise ValueError(f"Geçersiz durum: {new_status}. Geçerli değerler: {', '.join(MANUAL_STATUS_CHOICES)}")
-    old_status = (sample.stored_status or "").upper() or "EXPECTED"
+    old_status = (prev_effective_status or sample.stored_status or "").strip().upper() or "EXPECTED"
     wf = copy.deepcopy(sample.workflow or {})
     wf["_manual_status_override"] = {
         "status": target,
@@ -1518,16 +1520,17 @@ def effective_status(
     else:
         base = "EXPECTED"
 
-    if base == "ONGOING" and isinstance(report_state, dict):
-        in_reporting = bool(
+    if isinstance(report_state, dict):
+        explicit_reporting = bool(
             report_state.get("delivery_note_conflict")
             or (report_state.get("draft_delivered") and not report_state.get("final_sent"))
         )
-        if not in_reporting:
-            end_ref = sample.experiment_end_date or sample.planned_end
-            in_reporting = bool(end_ref and end_ref < today and not report_state.get("has_date_inconsistency"))
-        if in_reporting:
+        if explicit_reporting:
             return "REPORTING"
+        if base == "ONGOING":
+            end_ref = sample.experiment_end_date or sample.planned_end
+            if end_ref and end_ref < today and not report_state.get("has_date_inconsistency"):
+                return "REPORTING"
 
     return base
 
@@ -1831,9 +1834,19 @@ def serialize_sample(
 
 
 def apply_request_summary(parent, children):
-    if parent["status"] == "CANCELLED" or parent.get("manual_status_override"):
+    if parent["status"] == "CANCELLED":
         return
     tests = children if parent["request_only"] else [dict(parent), *children]
+    if parent.get("manual_status_override"):
+        if parent["status"] == "COMPLETED":
+            return
+        if parent["request_only"]:
+            parent["scheduled"] = all(test["scheduled"] or test["status"] in ("COMPLETED", "CANCELLED") for test in tests)
+        parent["report_status"]["is_draft_overdue"] = any(test["report_status"]["is_draft_overdue"] for test in tests)
+        parent["is_draft_report_overdue"] = parent["report_status"]["is_draft_overdue"]
+        parent["overdue_reasons"] = list(dict.fromkeys(reason for test in tests for reason in test.get("overdue_reasons", [])))
+        parent["is_overdue"] = any(test.get("is_overdue") for test in tests)
+        return
     statuses = {test["status"] for test in tests}
     status = next(state for state in ("ONGOING", "REPORTING", "PLANNED", "EXPECTED", "COMPLETED", "CANCELLED") if state in statuses)
     parent["status"] = status
@@ -1945,6 +1958,7 @@ def summarize_sample_report_metrics(db: Session, today: Optional[date] = None) -
     summary = build_summary(items)
     return {
         "ongoing_studies": summary["ongoing"],
+        "reporting_studies": summary["reporting"],
         "ongoing_in_experiment": summary["ongoing_in_experiment"],
         "ongoing_in_reporting": summary["ongoing_in_reporting"],
         "ongoing_in_customer_review": summary["ongoing_in_customer_review"],

@@ -13,7 +13,8 @@ _STATUS = {
     "EXPECTED": "Beklenen",
     "PLANNED": "Planlanan",
     "ONGOING": "Devam eden",
-    "COMPLETED": "Biten",
+    "REPORTING": "Rapor aşamasında",
+    "COMPLETED": "Tamamlandı",
     "CANCELLED": "İptal",
 }
 
@@ -105,10 +106,10 @@ def build_study_status_workbook(items) -> bytes:
     for record in records:
         (non_glp_rows if record["glp_type"] == "NON-GLP" else glp_rows).append(record)
     glp_colors = {key: copy(glp[f"A{row}"].fill) for key, row in {
-        "PLANNED": 8, "ONGOING": 2, "EXPECTED": 3, "COMPLETED": 4, "CANCELLED": 5,
+        "PLANNED": 8, "ONGOING": 2, "REPORTING": 2, "EXPECTED": 3, "COMPLETED": 4, "CANCELLED": 5,
     }.items()}
     non_glp_colors = {key: copy(non_glp[f"B{row}"].fill) for key, row in {
-        "EXPECTED": 1, "PLANNED": 2, "ONGOING": 3, "COMPLETED": 4, "CANCELLED": 5,
+        "EXPECTED": 1, "PLANNED": 2, "ONGOING": 3, "REPORTING": 3, "COMPLETED": 4, "CANCELLED": 5,
     }.items()}
     _populate(glp, 8, glp_rows, _glp_values, glp_colors, 27)
     _populate(non_glp, 7, non_glp_rows, _non_glp_values, non_glp_colors, 20)

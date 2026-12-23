@@ -1799,13 +1799,23 @@ def delete_sample_dossier_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_samples_access),
 ):
-    from app.utils.file_security import is_stored_file_referenced, safe_unlink_upload
+    from app.utils.file_security import (
+        document_reference_conflict,
+        is_stored_file_referenced,
+        safe_unlink_upload,
+    )
 
     sample = _get_or_404(db, sample_id)
     root = db.get(SampleRecord, sample.parent_sample_id) if sample.parent_sample_id else sample
     target_sample = root or sample
     perms = sample_access.tracking_permissions(current_user)
     is_sysadmin = has_role(current_user, "SYSADMIN")
+
+    if sales_ops.is_sample_cancelled_for_planning(db, target_sample) and not is_sysadmin:
+        raise HTTPException(
+            403,
+            "İptal edilmiş çalışmadan belgeyi yalnızca Sistem Yöneticisi (SYSADMIN) silebilir.",
+        )
 
     ship_row = db.get(SampleShipment, target_sample.id)
     rev01 = (ship_row.data or {}).get("rev01") if (ship_row and isinstance(ship_row.data, dict)) else None
@@ -1827,6 +1837,9 @@ def delete_sample_dossier_document(
     allowed_keys = {k for k in (sample.study_code, target_sample.study_code) if k}
     if doc is None or doc.dossier_key not in allowed_keys:
         raise HTTPException(404, "Bu çalışmaya ait belge bulunamadı.")
+    conflict_msg = document_reference_conflict(db, document_id)
+    if conflict_msg:
+        raise HTTPException(409, conflict_msg)
 
     filename = doc.original_filename
     stored_filename = doc.stored_filename
@@ -1852,6 +1865,22 @@ def delete_sample_dossier_document(
         .order_by(Document.uploaded_at.desc(), Document.id.desc())
         .all()
     )
+    remaining_step02_docs = [
+        d for d in remaining_docs
+        if (d.extraction_method or "") != "STORED_NO_OCR"
+    ]
+    if step02_done and not remaining_step02_docs and ship_row is not None and isinstance(ship_row.data, dict):
+        import copy as _copy
+        from sqlalchemy.orm.attributes import flag_modified as _flag_modified
+
+        new_ship_data = _copy.deepcopy(ship_row.data)
+        s02 = (((new_ship_data.get("rev01") or {}).get("steps") or {}).get("02"))
+        if isinstance(s02, dict):
+            s02["done"] = False
+            s02.pop("completed", None)
+            ship_row.data = new_ship_data
+            ship_row.revision = int(ship_row.revision or 0) + 1
+            _flag_modified(ship_row, "data")
     existing_study = ss.find_study(db, target_sample.study_code)
     _rows, resolution = resolve_sample_document_state(db, target_sample, study=existing_study, dossier_docs=remaining_docs)
     if existing_study is None:
@@ -2560,17 +2589,23 @@ def bulk_override_sample_status(
         )
     updated_ids: List[int] = []
     updated_child_ids: List[int] = []
+    missing_ids: List[int] = []
     seen: set[int] = set()
     target_label = ss.STATUS_LABELS[target]
+    ro_perms = {"workflow_steps": [], "approval_roles": []}
     for raw_sid in payload.sample_ids:
         sid = int(raw_sid)
         if sid in seen:
             continue
         sample = db.get(SampleRecord, sid)
         if sample is None:
+            missing_ids.append(sid)
             continue
         seen.add(sid)
-        old_st, new_st = ss.apply_manual_status_override(sample, target, current_user, reason=payload.reason)
+        prev_eff = ss.serialize_sample(db, sample, ro_perms, detailed=False, sync_schedule_dates=False)["status"]
+        old_st, new_st = ss.apply_manual_status_override(
+            sample, target, current_user, reason=payload.reason, prev_effective_status=prev_eff
+        )
         updated_ids.append(sid)
         code = sample.official_study_code or sample.study_code
         record_audit_event(
@@ -2596,7 +2631,10 @@ def bulk_override_sample_status(
                 if child.id in seen:
                     continue
                 seen.add(child.id)
-                c_old, c_new = ss.apply_manual_status_override(child, target, current_user, reason=payload.reason)
+                c_prev_eff = ss.serialize_sample(db, child, ro_perms, detailed=False, sync_schedule_dates=False)["status"]
+                c_old, c_new = ss.apply_manual_status_override(
+                    child, target, current_user, reason=payload.reason, prev_effective_status=c_prev_eff
+                )
                 updated_child_ids.append(child.id)
                 c_code = child.official_study_code or child.study_code
                 record_audit_event(
@@ -2623,6 +2661,7 @@ def bulk_override_sample_status(
         "target_label": target_label,
         "updated_ids": updated_ids,
         "updated_child_ids": updated_child_ids,
+        "missing_ids": missing_ids,
         "updated_count": len(updated_ids),
     }
 
@@ -2641,8 +2680,12 @@ def override_single_sample_status(
             detail="Elle durum değiştirme yetkisi yalnızca Sistem Yöneticisi (SYSADMIN) hesabına tanımlıdır.",
         )
     sample = _get_or_404(db, sample_id)
+    ro_perms = {"workflow_steps": [], "approval_roles": []}
+    prev_eff = ss.serialize_sample(db, sample, ro_perms, detailed=False, sync_schedule_dates=False)["status"]
     try:
-        old_st, new_st = ss.apply_manual_status_override(sample, payload.status, current_user, reason=payload.reason)
+        old_st, new_st = ss.apply_manual_status_override(
+            sample, payload.status, current_user, reason=payload.reason, prev_effective_status=prev_eff
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     code = sample.official_study_code or sample.study_code
@@ -2667,7 +2710,10 @@ def override_single_sample_status(
     )
     if payload.include_children and not sample.parent_sample_id:
         for child in requested_tests.children_for(db, sample):
-            c_old, c_new = ss.apply_manual_status_override(child, new_st, current_user, reason=payload.reason)
+            c_prev_eff = ss.serialize_sample(db, child, ro_perms, detailed=False, sync_schedule_dates=False)["status"]
+            c_old, c_new = ss.apply_manual_status_override(
+                child, new_st, current_user, reason=payload.reason, prev_effective_status=c_prev_eff
+            )
             c_code = child.official_study_code or child.study_code
             record_audit_event(
                 db,
@@ -2683,6 +2729,14 @@ def override_single_sample_status(
                 new_values={"status": c_new, "status_label": target_label, "reason": payload.reason},
                 reason=f"{current_user.full_name}: Alt çalışma '{c_code}' ana taleple birlikte {target_label} yapıldı.",
             )
+    elif sample.parent_sample_id and new_st not in ("COMPLETED", "CANCELLED"):
+        parent_row = db.get(SampleRecord, sample.parent_sample_id)
+        if parent_row is not None:
+            p_wf = parent_row.workflow if isinstance(parent_row.workflow, dict) else {}
+            p_ov = p_wf.get("_manual_status_override")
+            if isinstance(p_ov, dict) and str(p_ov.get("status") or "").upper() == "COMPLETED":
+                ss.clear_manual_status_override(parent_row)
+                parent_row.stored_status = new_st
     db.commit()
     db.refresh(sample)
     return sample_access.serialize_for_user(db, sample, perms)
@@ -3037,6 +3091,8 @@ def workflow_action(
                 rd["final_delivery_source"] = "workflow"
                 sample.final_report_date = sent_day
                 wf["11"].pop("undone", None)
+                wf.pop("_manual_status_override", None)
+                sample.stored_status = "COMPLETED"
             elif action == "revoke":
                 rd.pop("final_sent_date", None)
                 rd.pop("final_delivery_source", None)

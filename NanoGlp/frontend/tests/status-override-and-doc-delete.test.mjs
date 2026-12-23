@@ -190,6 +190,20 @@ test('SalesOpsWorkflow and LabOpsWorkflow render Sil buttons per active-owner / 
   };
 
   let vSales;
+  let salesOpsGets = 0;
+  const origCall = globalThis.sdFixture.call;
+  globalThis.sdFixture.call = async (name, ...args) => {
+    if (name === 'getSampleSalesOps') {
+      salesOpsGets += 1;
+      return {
+        data: {
+          ...salesState,
+          ocr_documents: salesOpsGets > 1 ? [] : salesState.ocr_documents,
+        },
+      };
+    }
+    return origCall(name, ...args);
+  };
   await act(async () => {
     vSales = create(React.createElement(SalesOpsWorkflow, { sample: { id: 10 }, t: (s) => s }));
   });
@@ -199,6 +213,9 @@ test('SalesOpsWorkflow and LabOpsWorkflow render Sil buttons per active-owner / 
     const delOcrBtn = vSales.root.findByProps({ 'data-testid': 'sales-ops-delete-ocr-doc-77' });
     await act(async () => { await delOcrBtn.props.onClick(); });
     assert.ok(calls.some(([n, sid, did]) => n === 'deleteSampleDocument' && sid === 10 && did === 77));
+    // C1 regression: Step 02 doc deletion MUST immediately reload SalesOps state and clear deleted doc from UI
+    assert.equal(salesOpsGets, 2, 'Step 02 doc deletion must re-fetch getSampleSalesOps');
+    assert.equal(vSales.root.findAllByProps({ 'data-testid': 'sales-ops-delete-ocr-doc-77' }).length, 0);
   } finally {
     vSales.unmount();
   }
@@ -215,4 +232,13 @@ test('SalesOpsWorkflow and LabOpsWorkflow render Sil buttons per active-owner / 
   } finally {
     vLab.unmount();
   }
+});
+
+test('Review regressions: legacy shipment_photo Sil button, child REPORTING phase badge, and Planning.jsx excludes REPORTING', async () => {
+  const planningSrc = await readFile(join(root, '../src/pages/Planning.jsx'), 'utf8');
+  assert.match(planningSrc, /!\['ONGOING', 'REPORTING'\]\.includes\(sample\.status\)/);
+  const trackingSrc = await readFile(join(root, '../src/pages/SampleTracking.jsx'), 'utf8');
+  assert.match(trackingSrc, /\(child\.status === 'ONGOING' \|\| child\.status === 'REPORTING'\) && child\.ongoing_phase/);
+  const salesSrc = await readFile(join(root, '../src/components/SalesOpsWorkflow.jsx'), 'utf8');
+  assert.match(salesSrc, /handleDeleteSlotFile\('09', 'shipment_photo'/);
 });

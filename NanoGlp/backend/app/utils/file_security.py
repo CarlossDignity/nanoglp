@@ -237,6 +237,27 @@ def _json_contains_stored_name(obj: Any, target: str) -> bool:
     return False
 
 
+def document_reference_conflict(db: Any, document_id: int) -> Optional[str]:
+    """Return a Turkish conflict message if Document is referenced by raw-data verification records."""
+    from app.models.raw_data_verification import RawScanBatch, RawSharedSourceLink
+
+    if (
+        db.query(RawSharedSourceLink.id)
+        .filter(RawSharedSourceLink.source_document_id == document_id)
+        .first()
+        is not None
+    ):
+        return "Bu belge ortak ham veri kaynağı (FM.024 / FM.083) olarak bağlı olduğu için silinemez."
+    if (
+        db.query(RawScanBatch.id)
+        .filter(RawScanBatch.document_id == document_id)
+        .first()
+        is not None
+    ):
+        return "Bu belge ham veri tarama paketiyle ilişkili olduğu için silinemez."
+    return None
+
+
 def is_stored_file_referenced(
     db: Any,
     stored_name: Optional[str],
@@ -244,14 +265,17 @@ def is_stored_file_referenced(
     exclude_document_id: Optional[int] = None,
     exclude_shipment_sample_id: Optional[int] = None,
     exclude_quote_id: Optional[int] = None,
+    exclude_sample_id: Optional[int] = None,
 ) -> bool:
-    """Return True if any remaining Document, Quote, or SampleShipment still references stored_name."""
+    """Return True if any remaining DB record still references stored_name."""
     target = (stored_name or "").strip()
     if not target:
         return False
+    from sqlalchemy import String, cast, or_
     from app.models.document import Document
     from app.models.quote import Quote
-    from app.models.sample import SampleShipment
+    from app.models.raw_data_verification import RawScanBatch
+    from app.models.sample import SampleRecord, SampleShipment
 
     doc_q = db.query(Document.id).filter(Document.stored_filename == target)
     if exclude_document_id is not None:
@@ -259,18 +283,41 @@ def is_stored_file_referenced(
     if doc_q.first() is not None:
         return True
 
-    q_q = db.query(Quote)
+    if (
+        db.query(RawScanBatch.id)
+        .filter(
+            or_(
+                RawScanBatch.file_path == target,
+                RawScanBatch.file_path.like(f"%/{target}"),
+                RawScanBatch.file_path.like(f"%\\{target}"),
+            )
+        )
+        .first()
+        is not None
+    ):
+        return True
+
+    like_pat = f"%{target}%"
+
+    q_q = db.query(Quote).filter(cast(Quote.attachments, String).like(like_pat))
     if exclude_quote_id is not None:
         q_q = q_q.filter(Quote.id != exclude_quote_id)
     for q_row in q_q.all():
         if _json_contains_stored_name(q_row.attachments, target):
             return True
 
-    sh_q = db.query(SampleShipment)
+    sh_q = db.query(SampleShipment).filter(cast(SampleShipment.data, String).like(like_pat))
     if exclude_shipment_sample_id is not None:
         sh_q = sh_q.filter(SampleShipment.sample_id != exclude_shipment_sample_id)
     for sh_row in sh_q.all():
         if _json_contains_stored_name(sh_row.data, target):
+            return True
+
+    sr_q = db.query(SampleRecord).filter(cast(SampleRecord.workflow, String).like(like_pat))
+    if exclude_sample_id is not None:
+        sr_q = sr_q.filter(SampleRecord.id != exclude_sample_id)
+    for sr_row in sr_q.all():
+        if _json_contains_stored_name(sr_row.workflow, target):
             return True
 
     return False

@@ -830,7 +830,9 @@ export default function SalesOpsWorkflow({
                                           `del-ocr-${doc.id}`,
                                           async () => {
                                             await client.deleteSampleDocument(sample.id, doc.id);
-                                            return null;
+                                            return typeof client.getSampleSalesOps === 'function'
+                                              ? client.getSampleSalesOps(sample.id)
+                                              : null;
                                           },
                                           `'${doc.filename}' belgesi silindi.`,
                                         )
@@ -1760,7 +1762,17 @@ export default function SalesOpsWorkflow({
                       {files.shipment_photo && (
                         <div className="text-[11px] text-slate-500 flex items-center gap-2">
                           <span>Önceki tekli kargo fotoğrafı:</span>
-                          {renderFileBadge('shipment_photo', 'Kargo Fotoğrafı', files.shipment_photo)}
+                          {renderFileBadge(
+                            'shipment_photo',
+                            'Kargo Fotoğrafı',
+                            files.shipment_photo,
+                            0,
+                            false,
+                            typeof client.deleteSalesOpsFile === 'function' &&
+                              (isSysAdmin || (step.can_act && !step.done && !step.data?.edirne_receipt && !state.cancelled))
+                              ? () => handleDeleteSlotFile('09', 'shipment_photo', 'Kargo Fotoğrafı', 0)
+                              : null,
+                          )}
                         </div>
                       )}
                       {step.can_act && (files.shipment_photo_inside || files.shipment_photo_outside || files.shipment_photo) && !notesHidden && (
