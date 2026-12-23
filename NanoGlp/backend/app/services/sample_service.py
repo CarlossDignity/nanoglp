@@ -47,9 +47,12 @@ STATUS_LABELS = {
     "EXPECTED": "Beklenen",
     "PLANNED": "Planlanan",
     "ONGOING": "Devam eden",
-    "COMPLETED": "Biten",
+    "REPORTING": "Rapor aşamasında",
+    "COMPLETED": "Tamamlandı",
     "CANCELLED": "İptal",
 }
+
+MANUAL_STATUS_CHOICES = ("EXPECTED", "PLANNED", "ONGOING", "REPORTING", "COMPLETED", "CANCELLED")
 
 SALES_CORE_FIELDS = (
     "requested_analysis", "test_item_name", "billing_company", "sponsor_name", "sponsor_address", "contacts",
@@ -1446,24 +1449,87 @@ def build_stepper(
     return out
 
 
-def effective_status(sample: SampleRecord, stepper: List[Dict[str, Any]], today: Optional[date] = None) -> str:
+def clear_manual_status_override(sample: SampleRecord) -> None:
+    wf = copy.deepcopy(sample.workflow or {})
+    if "_manual_status_override" in wf:
+        wf.pop("_manual_status_override", None)
+        sample.workflow = wf
+
+
+def apply_manual_status_override(
+    sample: SampleRecord,
+    new_status: str,
+    actor: User,
+    reason: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Explicit SYSADMIN manual status override persisted in workflow['_manual_status_override'].
+    Never alters historical dates or raw Excel notes.
+    Returns (old_stored_status, normalized_new_status).
+    """
+    target = (new_status or "").strip().upper()
+    if target not in MANUAL_STATUS_CHOICES:
+        raise ValueError(f"Geçersiz durum: {new_status}. Geçerli değerler: {', '.join(MANUAL_STATUS_CHOICES)}")
+    old_status = (sample.stored_status or "").upper() or "EXPECTED"
+    wf = copy.deepcopy(sample.workflow or {})
+    wf["_manual_status_override"] = {
+        "status": target,
+        "by": actor.full_name,
+        "by_username": actor.username,
+        "at": datetime.utcnow().isoformat(timespec="seconds"),
+        "reason": (reason or "").strip() or None,
+    }
+    sample.workflow = wf
+    sample.stored_status = target
+    return old_status, target
+
+
+def effective_status(
+    sample: SampleRecord,
+    stepper: List[Dict[str, Any]],
+    today: Optional[date] = None,
+    study: Optional[Study] = None,
+    report_state: Optional[Dict[str, Any]] = None,
+) -> str:
     today = today or facility_today()
+    wf = sample.workflow or {}
+    manual_ov = wf.get("_manual_status_override") if isinstance(wf, dict) else None
+    if isinstance(manual_ov, dict):
+        ov_status = str(manual_ov.get("status") or "").strip().upper()
+        if ov_status in MANUAL_STATUS_CHOICES:
+            return ov_status
+
     stored = (sample.stored_status or "").upper()
     if stored == "CANCELLED":
         return "CANCELLED"
     final_done = next((s["done"] for s in stepper if s["no"] == 11), False)
     if final_done or stored == "COMPLETED":
         return "COMPLETED"
-    if sample.raw_status_text:
-        if stored in ("EXPECTED", "PLANNED", "ONGOING", "COMPLETED"):
-            return stored
-    if stored == "EXPECTED" and not sample.lab_arrival_date and not (sample.sample_status or "").lower().startswith("kabul"):
-        return "EXPECTED"
-    if stored == "ONGOING" or (sample.planned_start and sample.planned_start <= today):
-        return "ONGOING"
-    if sample.planned_start or stored == "PLANNED" or sample.lab_arrival_date or (sample.sample_status or "").lower().startswith("kabul"):
-        return "PLANNED"
-    return "EXPECTED"
+    if stored == "REPORTING" or (study is not None and study.status == StudyStatus.REPORTING):
+        return "REPORTING"
+
+    if sample.raw_status_text and stored in ("EXPECTED", "PLANNED", "ONGOING", "REPORTING", "COMPLETED"):
+        base = stored
+    elif stored == "EXPECTED" and not sample.lab_arrival_date and not (sample.sample_status or "").lower().startswith("kabul"):
+        base = "EXPECTED"
+    elif stored == "ONGOING" or (sample.planned_start and sample.planned_start <= today):
+        base = "ONGOING"
+    elif sample.planned_start or stored == "PLANNED" or sample.lab_arrival_date or (sample.sample_status or "").lower().startswith("kabul"):
+        base = "PLANNED"
+    else:
+        base = "EXPECTED"
+
+    if base == "ONGOING" and isinstance(report_state, dict):
+        in_reporting = bool(
+            report_state.get("delivery_note_conflict")
+            or (report_state.get("draft_delivered") and not report_state.get("final_sent"))
+        )
+        if not in_reporting:
+            end_ref = sample.experiment_end_date or sample.planned_end
+            in_reporting = bool(end_ref and end_ref < today and not report_state.get("has_date_inconsistency"))
+        if in_reporting:
+            return "REPORTING"
+
+    return base
 
 
 def overdue_reasons(sample: SampleRecord, status: str, stepper: List[Dict[str, Any]], today: Optional[date] = None) -> List[str]:
@@ -1497,7 +1563,7 @@ def serialize_sample(
         sync_dates_from_study(db, s, study)
     report = resolve_report_delivery_state(db, s, study, today=today)
     stepper = build_stepper(s, study, has_schedule, perms, today=today, report_state=report)
-    status = effective_status(s, stepper, today=today)
+    status = effective_status(s, stepper, today=today, study=study, report_state=report)
     reasons = overdue_reasons(s, status, stepper, today=today)
     end = s.planned_end
 
@@ -1514,7 +1580,7 @@ def serialize_sample(
 
     ongoing_phase = None
     ongoing_phase_label = None
-    if status == "ONGOING":
+    if status in ("ONGOING", "REPORTING"):
         if report["delivery_note_conflict"]:
             ongoing_phase = "CONFIRMATION_PENDING"
             ongoing_phase_label = (
@@ -1529,7 +1595,7 @@ def serialize_sample(
             else:
                 ongoing_phase = "CUSTOMER_REVIEW"
                 ongoing_phase_label = "Müşteri incelemesinde"
-        elif study is not None and study.status == StudyStatus.REPORTING:
+        elif status == "REPORTING" or (study is not None and study.status == StudyStatus.REPORTING):
             ongoing_phase = "IN_REPORTING_QA"
             ongoing_phase_label = "Rapor Aşamasında"
         else:
@@ -1673,6 +1739,7 @@ def serialize_sample(
         "raw_status_text": s.raw_status_text,
         "status": status,
         "status_label": STATUS_LABELS[status],
+        "manual_status_override": (s.workflow or {}).get("_manual_status_override") if isinstance(s.workflow, dict) else None,
         "ongoing_phase": ongoing_phase,
         "ongoing_phase_label": ongoing_phase_label,
         "is_draft_report_overdue": is_draft_report_overdue,
@@ -1764,16 +1831,16 @@ def serialize_sample(
 
 
 def apply_request_summary(parent, children):
-    if parent["status"] == "CANCELLED":
+    if parent["status"] == "CANCELLED" or parent.get("manual_status_override"):
         return
     tests = children if parent["request_only"] else [dict(parent), *children]
     statuses = {test["status"] for test in tests}
-    status = next(state for state in ("ONGOING", "PLANNED", "EXPECTED", "COMPLETED", "CANCELLED") if state in statuses)
+    status = next(state for state in ("ONGOING", "REPORTING", "PLANNED", "EXPECTED", "COMPLETED", "CANCELLED") if state in statuses)
     parent["status"] = status
     parent["status_label"] = STATUS_LABELS[status]
     if parent["request_only"]:
         parent["scheduled"] = all(test["scheduled"] or test["status"] in ("COMPLETED", "CANCELLED") for test in tests)
-    phases = {test.get("ongoing_phase"): test for test in tests if test["status"] == "ONGOING"}
+    phases = {test.get("ongoing_phase"): test for test in tests if test["status"] in ("ONGOING", "REPORTING")}
     phase = next(
         (phases[key] for key in ("IN_EXPERIMENT", "IN_REPORTING_QA", "CONFIRMATION_PENDING", "CUSTOMER_REVIEW", "CUSTOMER_APPROVED")
          if key in phases), {},
@@ -1826,14 +1893,15 @@ def build_summary(items: List[Dict[str, Any]], db: Optional[Session] = None) -> 
         "planned": sum(1 for i in items if i["status"] == "PLANNED"),
         "planned_unscheduled": sum(1 for i in items if i["status"] == "PLANNED" and not i["scheduled"]),
         "ongoing": sum(1 for i in items if i["status"] == "ONGOING"),
+        "reporting": sum(1 for i in items if i["status"] == "REPORTING"),
         "ongoing_in_experiment": sum(1 for i in items if i["status"] == "ONGOING" and i.get("ongoing_phase") == "IN_EXPERIMENT"),
-        "ongoing_in_reporting": sum(1 for i in items if i["status"] == "ONGOING" and i.get("ongoing_phase") == "IN_REPORTING_QA"),
+        "ongoing_in_reporting": sum(1 for i in items if i["status"] in ("ONGOING", "REPORTING") and i.get("ongoing_phase") == "IN_REPORTING_QA"),
         "ongoing_in_customer_review": sum(
             1 for i in items
-            if i["status"] == "ONGOING" and i.get("ongoing_phase") in ("CUSTOMER_REVIEW", "CUSTOMER_APPROVED")
+            if i["status"] in ("ONGOING", "REPORTING") and i.get("ongoing_phase") in ("CUSTOMER_REVIEW", "CUSTOMER_APPROVED")
         ),
         "ongoing_confirmation_pending": sum(
-            1 for i in items if i["status"] == "ONGOING" and i.get("ongoing_phase") == "CONFIRMATION_PENDING"
+            1 for i in items if i["status"] in ("ONGOING", "REPORTING") and i.get("ongoing_phase") == "CONFIRMATION_PENDING"
         ),
         "ongoing_overdue_draft": sum(1 for i in items if i.get("is_draft_report_overdue")),
         "consumables_pending": sum(1 for i in items if i.get("animal_status_code") == "CONSUMABLES_PENDING"),

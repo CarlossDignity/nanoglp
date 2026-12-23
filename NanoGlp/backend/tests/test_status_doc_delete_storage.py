@@ -269,6 +269,191 @@ class StatusDocDeleteStorageTests(unittest.TestCase):
         # Cleanup
         self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
 
+    def test_03_reporting_status_and_tamamlandi_label(self):
+        db = self.SessionLocal()
+        try:
+            # 1. Digital study in StudyStatus.REPORTING -> top-level status REPORTING ('Rapor aşamasında')
+            s_dig = SampleRecord(
+                glp_type="GLP",
+                study_code="GLP2026-RPT1",
+                official_study_code="GLP2026-RPT1",
+                sponsor_name="Rep Sponsor",
+                test_item_name="Rep Item Digital",
+                stored_status="ONGOING",
+                planned_start=date(2026, 11, 1),
+                planned_end=date(2026, 11, 15),
+                workflow={},
+            )
+            st_dig = Study(
+                study_code="GLP2026-RPT1",
+                title="Digital Reporting Study",
+                test_type="Irritation",
+                template_code="ISO_10993_23_IC",
+                sponsor_name="Rep Sponsor",
+                test_item_name="Rep Item Digital",
+                study_director_id=self.sd.id,
+                status=StudyStatus.REPORTING,
+            )
+            # 2. Legacy Excel row with delivered draft (no final) -> top-level REPORTING
+            s_leg_draft = SampleRecord(
+                glp_type="GLP",
+                study_code="GLP2026-RPT2",
+                official_study_code="GLP2026-RPT2",
+                sponsor_name="Rep Sponsor",
+                test_item_name="Rep Item Legacy Draft",
+                stored_status="ONGOING",
+                planned_start=date(2026, 10, 1),
+                planned_end=date(2026, 10, 20),
+                draft_report_date=date(2026, 11, 5),
+                workflow={"9": {"done": True, "done_at": "2026-11-05", "done_by": "Excel"}},
+            )
+            # 3. Completed sample -> status COMPLETED & label 'Tamamlandı' (NOT 'Biten')
+            s_done = SampleRecord(
+                glp_type="NON-GLP",
+                study_code="NGLP-2026-DONE1",
+                official_study_code="NGLP-2026-DONE1",
+                sponsor_name="Rep Sponsor",
+                test_item_name="Done NonGLP",
+                stored_status="COMPLETED",
+                workflow={},
+            )
+            db.add_all([s_dig, st_dig, s_leg_draft, s_done])
+            db.commit()
+            ids = [s_dig.id, s_leg_draft.id, s_done.id]
+            st_id = st_dig.id
+        finally:
+            db.close()
+
+        res = self.client.get("/api/v1/samples", headers=_auth(self.sysadmin))
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        by_code = {it["study_code"]: it for it in body["items"]}
+        self.assertEqual(by_code["GLP2026-RPT1"]["status"], "REPORTING")
+        self.assertEqual(by_code["GLP2026-RPT1"]["status_label"], "Rapor aşamasında")
+        self.assertEqual(by_code["GLP2026-RPT2"]["status"], "REPORTING")
+        self.assertEqual(by_code["GLP2026-RPT2"]["status_label"], "Rapor aşamasında")
+        self.assertEqual(by_code["GLP2026-RPT2"]["ongoing_phase"], "CUSTOMER_REVIEW")
+        self.assertEqual(by_code["NGLP-2026-DONE1"]["status"], "COMPLETED")
+        self.assertEqual(by_code["NGLP-2026-DONE1"]["status_label"], "Tamamlandı")
+        self.assertGreaterEqual(body["summary"]["reporting"], 2)
+
+        # Cleanup
+        db = self.SessionLocal()
+        try:
+            st = db.get(Study, st_id)
+            if st:
+                db.delete(st)
+            db.commit()
+        finally:
+            db.close()
+        for sid in ids:
+            self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
+
+    def test_04_sysadmin_single_and_bulk_status_override_with_audit_and_rbac(self):
+        # Create 2 Non-GLP (EXPECTED) + 1 GLP legacy with past dates (would auto-derive ONGOING/REPORTING)
+        db = self.SessionLocal()
+        try:
+            ng1 = SampleRecord(
+                glp_type="NON-GLP",
+                study_code="NGLP-2026-OVR1",
+                official_study_code="NGLP-2026-OVR1",
+                sponsor_name="NG Sponsor",
+                test_item_name="NG 1",
+                stored_status="EXPECTED",
+                workflow={},
+            )
+            ng2 = SampleRecord(
+                glp_type="NON-GLP",
+                study_code="NGLP-2026-OVR2",
+                official_study_code="NGLP-2026-OVR2",
+                sponsor_name="NG Sponsor",
+                test_item_name="NG 2",
+                stored_status="PLANNED",
+                workflow={},
+            )
+            glp_old = SampleRecord(
+                glp_type="GLP",
+                study_code="GLP2026-OVR1",
+                official_study_code="GLP2026-OVR1",
+                sponsor_name="GLP Sponsor",
+                test_item_name="Old GLP",
+                stored_status="ONGOING",
+                planned_start=date(2026, 10, 1),
+                planned_end=date(2026, 10, 10),
+                workflow={},
+            )
+            db.add_all([ng1, ng2, glp_old])
+            db.commit()
+            ng1_id, ng2_id, glp_id = ng1.id, ng2.id, glp_old.id
+        finally:
+            db.close()
+
+        # 1. Non-SYSADMIN roles (SALES, SD, GLP_LAB_MANAGER) MUST get 403 on both single & bulk override
+        for actor in (self.sales, self.sd, self.emine):
+            r_single = self.client.post(
+                f"/api/v1/samples/{ng1_id}/manual-status",
+                headers=_auth(actor),
+                json={"status": "COMPLETED"},
+            )
+            self.assertEqual(r_single.status_code, 403)
+            r_bulk = self.client.post(
+                "/api/v1/samples/bulk-status",
+                headers=_auth(actor),
+                json={"sample_ids": [ng1_id, ng2_id], "status": "COMPLETED"},
+            )
+            self.assertEqual(r_bulk.status_code, 403)
+
+        # 2. SYSADMIN bulk-marks Non-GLP records as COMPLETED ('Tamamlandı')
+        r_bulk_ok = self.client.post(
+            "/api/v1/samples/bulk-status",
+            headers=_auth(self.sysadmin),
+            json={"sample_ids": [ng1_id, ng2_id], "status": "COMPLETED", "reason": "Eski Non-GLP temizliği"},
+        )
+        self.assertEqual(r_bulk_ok.status_code, 200, r_bulk_ok.text)
+        self.assertEqual(r_bulk_ok.json()["updated_count"], 2)
+        for sid in (ng1_id, ng2_id):
+            got = self.client.get(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin)).json()
+            self.assertEqual(got["status"], "COMPLETED")
+            self.assertEqual(got["status_label"], "Tamamlandı")
+            self.assertEqual((got.get("manual_status_override") or {}).get("status"), "COMPLETED")
+
+        # 3. SYSADMIN manually moves old GLP record with past planned_start/end -> PLANNED, then REPORTING, then COMPLETED
+        for target_status, expected_label in (
+            ("PLANNED", "Planlanan"),
+            ("REPORTING", "Rapor aşamasında"),
+            ("EXPECTED", "Beklenen"),
+            ("COMPLETED", "Tamamlandı"),
+        ):
+            r_one = self.client.post(
+                f"/api/v1/samples/{glp_id}/manual-status",
+                headers=_auth(self.sysadmin),
+                json={"status": target_status, "reason": f"Test -> {target_status}"},
+            )
+            self.assertEqual(r_one.status_code, 200, r_one.text)
+            self.assertEqual(r_one.json()["status"], target_status)
+            self.assertEqual(r_one.json()["status_label"], expected_label)
+            # Re-fetch to prove old Excel dates do NOT revert manual override!
+            re_got = self.client.get(f"/api/v1/samples/{glp_id}", headers=_auth(self.sysadmin)).json()
+            self.assertEqual(re_got["status"], target_status)
+            # Historical dates preserved intact!
+            self.assertEqual(re_got["dates"]["start"], "2026-10-01")
+
+        # 4. AuditLog entries recorded with old -> new status
+        db = self.SessionLocal()
+        try:
+            logs = (
+                db.query(AuditLog)
+                .filter(AuditLog.action.in_(["MANUAL_STATUS_OVERRIDE", "BULK_STATUS_OVERRIDE"]))
+                .all()
+            )
+            self.assertGreaterEqual(len(logs), 5)
+        finally:
+            db.close()
+
+        # Cleanup
+        for sid in (ng1_id, ng2_id, glp_id):
+            self.client.delete(f"/api/v1/samples/{sid}", headers=_auth(self.sysadmin))
+
 
 atexit.register(TMP.cleanup)
 

@@ -2414,6 +2414,167 @@ def bulk_delete_samples(
     }
 
 
+class ManualStatusOverrideIn(BaseModel):
+    status: str = Field(..., description="EXPECTED | PLANNED | ONGOING | REPORTING | COMPLETED | CANCELLED")
+    reason: Optional[str] = Field(None, max_length=500)
+    include_children: bool = Field(True, description="True ise ana talebin alt test kayıtlarının durumu da eşitlenir")
+
+
+class BulkStatusOverrideIn(BaseModel):
+    sample_ids: List[int] = Field(..., min_length=1, max_length=500)
+    status: str = Field(..., description="EXPECTED | PLANNED | ONGOING | REPORTING | COMPLETED | CANCELLED")
+    reason: Optional[str] = Field(None, max_length=500)
+    include_children: bool = Field(True, description="True ise seçili taleplerin alt test kayıtları da güncellenir")
+
+
+@router.post("/bulk-status", summary="Seçili Kayıtların Durumunu Toplu Değiştir (Yalnız SYSADMIN)")
+def bulk_override_sample_status(
+    payload: BulkStatusOverrideIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms.get("can_override_status"):
+        raise HTTPException(
+            status_code=403,
+            detail="Toplu durum değiştirme yetkisi yalnızca Sistem Yöneticisi (SYSADMIN) hesabına tanımlıdır.",
+        )
+    target = (payload.status or "").strip().upper()
+    if target not in ss.MANUAL_STATUS_CHOICES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Geçersiz durum '{payload.status}'. Geçerli değerler: {', '.join(ss.MANUAL_STATUS_CHOICES)}",
+        )
+    updated_ids: List[int] = []
+    updated_child_ids: List[int] = []
+    seen: set[int] = set()
+    target_label = ss.STATUS_LABELS[target]
+    for raw_sid in payload.sample_ids:
+        sid = int(raw_sid)
+        if sid in seen:
+            continue
+        sample = db.get(SampleRecord, sid)
+        if sample is None:
+            continue
+        seen.add(sid)
+        old_st, new_st = ss.apply_manual_status_override(sample, target, current_user, reason=payload.reason)
+        updated_ids.append(sid)
+        code = sample.official_study_code or sample.study_code
+        record_audit_event(
+            db,
+            user=current_user,
+            entity_name="SampleRecord",
+            entity_id=sample.id,
+            action="BULK_STATUS_OVERRIDE",
+            study_code=code,
+            request_code=sample.intake_request_code,
+            category="UPDATE",
+            module="SAMPLES",
+            old_values={"status": old_st, "status_label": ss.STATUS_LABELS.get(old_st, old_st)},
+            new_values={"status": new_st, "status_label": target_label, "reason": payload.reason},
+            reason=(
+                f"{current_user.full_name} ({current_user.username}): '{code}' durumu toplu işlemle "
+                f"{ss.STATUS_LABELS.get(old_st, old_st)} → {target_label} olarak değiştirildi."
+                + (f" Gerekçe: {payload.reason}" if payload.reason else "")
+            ),
+        )
+        if payload.include_children and not sample.parent_sample_id:
+            for child in requested_tests.children_for(db, sample):
+                if child.id in seen:
+                    continue
+                seen.add(child.id)
+                c_old, c_new = ss.apply_manual_status_override(child, target, current_user, reason=payload.reason)
+                updated_child_ids.append(child.id)
+                c_code = child.official_study_code or child.study_code
+                record_audit_event(
+                    db,
+                    user=current_user,
+                    entity_name="SampleRecord",
+                    entity_id=child.id,
+                    action="BULK_STATUS_OVERRIDE",
+                    study_code=c_code,
+                    request_code=sample.intake_request_code,
+                    category="UPDATE",
+                    module="SAMPLES",
+                    old_values={"status": c_old, "status_label": ss.STATUS_LABELS.get(c_old, c_old)},
+                    new_values={"status": c_new, "status_label": target_label, "reason": payload.reason},
+                    reason=(
+                        f"{current_user.full_name}: Alt çalışma '{c_code}' toplu durum değişikliğiyle "
+                        f"{ss.STATUS_LABELS.get(c_old, c_old)} → {target_label} yapıldı."
+                    ),
+                )
+    db.commit()
+    return {
+        "status": "success",
+        "target_status": target,
+        "target_label": target_label,
+        "updated_ids": updated_ids,
+        "updated_child_ids": updated_child_ids,
+        "updated_count": len(updated_ids),
+    }
+
+
+@router.post("/{sample_id}/manual-status", summary="Tekil Kayıt Durumunu Elle Değiştir (Yalnız SYSADMIN)")
+def override_single_sample_status(
+    sample_id: int,
+    payload: ManualStatusOverrideIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_samples_access),
+):
+    perms = sample_access.tracking_permissions(current_user)
+    if not perms.get("can_override_status"):
+        raise HTTPException(
+            status_code=403,
+            detail="Elle durum değiştirme yetkisi yalnızca Sistem Yöneticisi (SYSADMIN) hesabına tanımlıdır.",
+        )
+    sample = _get_or_404(db, sample_id)
+    try:
+        old_st, new_st = ss.apply_manual_status_override(sample, payload.status, current_user, reason=payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    code = sample.official_study_code or sample.study_code
+    target_label = ss.STATUS_LABELS[new_st]
+    record_audit_event(
+        db,
+        user=current_user,
+        entity_name="SampleRecord",
+        entity_id=sample.id,
+        action="MANUAL_STATUS_OVERRIDE",
+        study_code=code,
+        request_code=sample.intake_request_code,
+        category="UPDATE",
+        module="SAMPLES",
+        old_values={"status": old_st, "status_label": ss.STATUS_LABELS.get(old_st, old_st)},
+        new_values={"status": new_st, "status_label": target_label, "reason": payload.reason},
+        reason=(
+            f"{current_user.full_name} ({current_user.username}): '{code}' durumu elle "
+            f"{ss.STATUS_LABELS.get(old_st, old_st)} → {target_label} olarak değiştirildi."
+            + (f" Gerekçe: {payload.reason}" if payload.reason else "")
+        ),
+    )
+    if payload.include_children and not sample.parent_sample_id:
+        for child in requested_tests.children_for(db, sample):
+            c_old, c_new = ss.apply_manual_status_override(child, new_st, current_user, reason=payload.reason)
+            c_code = child.official_study_code or child.study_code
+            record_audit_event(
+                db,
+                user=current_user,
+                entity_name="SampleRecord",
+                entity_id=child.id,
+                action="MANUAL_STATUS_OVERRIDE",
+                study_code=c_code,
+                request_code=sample.intake_request_code,
+                category="UPDATE",
+                module="SAMPLES",
+                old_values={"status": c_old, "status_label": ss.STATUS_LABELS.get(c_old, c_old)},
+                new_values={"status": c_new, "status_label": target_label, "reason": payload.reason},
+                reason=f"{current_user.full_name}: Alt çalışma '{c_code}' ana taleple birlikte {target_label} yapıldı.",
+            )
+    db.commit()
+    db.refresh(sample)
+    return sample_access.serialize_for_user(db, sample, perms)
+
+
 @router.delete("/{sample_id}", summary="Numune / Çalışma Kaydını Sil (SYSADMIN — Ana Talep + Alt Testler veya Tekil Alt Test)")
 def delete_sample(
     sample_id: int,

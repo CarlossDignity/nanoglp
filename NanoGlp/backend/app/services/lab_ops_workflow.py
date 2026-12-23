@@ -1379,6 +1379,7 @@ def execute_lab_step(
             sample.final_report_date = sent_dt
             sample.stored_status = "COMPLETED"
             wf_cur = copy.deepcopy(sample.workflow or {})
+            wf_cur.pop("_manual_status_override", None)
             rd = dict(wf_cur.get("_report_delivery") or {})
             rd["final_sent_date"] = sent_dt.isoformat()
             rd["final_delivery_source"] = "lab_ops_koray"

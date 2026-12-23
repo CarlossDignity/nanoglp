@@ -243,9 +243,9 @@ class ReportDeliveryAndOverdueTests(unittest.TestCase):
             self.assertTrue(row91["is_draft_report_overdue"])
             self.assertTrue(row91["is_overdue"])
 
-            # 3) Customer approval alone does NOT mark final report as sent or study COMPLETED
+            # 3) Customer approval alone does NOT mark final report as sent or study COMPLETED (stays in top-level REPORTING)
             row92 = by_code["GLP2026-092"]
-            self.assertEqual(row92["status"], "ONGOING")
+            self.assertEqual(row92["status"], "REPORTING")
             self.assertTrue(row92["report_status"]["draft_delivered"])
             self.assertTrue(row92["report_status"]["customer_approved"])
             self.assertFalse(row92["report_status"]["final_sent"])

@@ -1971,6 +1971,7 @@ def early_cancel(
     cancel_stamp = _stamp(user, reason=reason, at_step=active_step)
     rev["cancelled"] = cancel_stamp
     sample.stored_status = "CANCELLED"
+    ss.clear_manual_status_override(sample)
     _invalidate_downstream(rev, "08")
 
     row = _commit(db, sample, row, data, old_data, user, "SALES_OPS_CANCEL", f"Çalışma iptal edildi (Adım {active_step}): {reason}")

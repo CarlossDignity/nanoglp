@@ -47,6 +47,7 @@ def tracking_permissions(user):
         can_add_quote_sample=bool(
             has_capability(user, "sample.add_quote_sample") or permissions["can_create"]
         ),
+        can_override_status=has_role(user, "SYSADMIN"),
         can_assign_planning=prepares,
         can_edit_draft_report_dates=prepares or (9 in permissions["workflow_steps"]),
         can_confirm_sales_delivery=has_capability(user, "sample.confirm_sales_delivery"),
