@@ -90,7 +90,9 @@ class SampleStudySync(unittest.TestCase):
             data={"username": username, "password": DEFAULT_PASSWORD},
         )
         self.assertEqual(response.status_code, 200, response.text)
-        return {"Authorization": "Bearer " + response.json()["access_token"]}
+        token = response.json()["access_token"]
+        self.client.cookies.clear()
+        return {"Authorization": "Bearer " + token}
 
     def tearDown(self):
         self.client.close()

@@ -56,6 +56,7 @@ class OperationPlanXlsx(unittest.TestCase):
             )
             self.assertEqual(r.status_code, 200, r.text)
             self.headers[name] = {"Authorization": "Bearer " + r.json()["access_token"]}
+            self.client.cookies.clear()
         self.serial = 0
 
     def step(

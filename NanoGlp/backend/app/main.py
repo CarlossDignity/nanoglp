@@ -204,6 +204,7 @@ def create_app(is_production: bool | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next):
+        from app.utils.build_version import get_frontend_build_id
         from app.utils.security import clear_session_cookie, set_session_cookie
 
         audit_token = init_request_audit_context()
@@ -216,8 +217,28 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-Developed-By"] = "Vioniqa"
+        response.headers["X-App-Build-Id"] = get_frontend_build_id(FRONTEND_DIST_DIR)
 
         req_path = (str(getattr(request.url, "path", "") or "")).rstrip("/").lower()
+        content_type = (response.headers.get("content-type") or "").lower()
+
+        if req_path.startswith("/assets/") and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif (
+            content_type.startswith("text/html")
+            or req_path == "/version.json"
+            or req_path.endswith("/index.html")
+        ):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        elif (
+            req_path.endswith("/health")
+            or "/auth/" in f"{req_path}/"
+        ):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+
         should_clear = bool(getattr(request.state, "clear_session_cookie", False))
         if (
             not should_clear

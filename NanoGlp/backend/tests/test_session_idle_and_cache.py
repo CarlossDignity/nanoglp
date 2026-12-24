@@ -263,6 +263,74 @@ class SessionIdleAndCacheTests(unittest.TestCase):
                 self.assertEqual(r_revoked.status_code, 401)
                 self.assertEqual(r_revoked.headers.get("x-auth-reason"), "SESSION_REVOKED")
 
+    def test_04_cache_control_headers_and_build_id_detection(self):
+        from app.utils.build_version import get_frontend_build_id
+
+        with tempfile.TemporaryDirectory(prefix="nanoglp_dist_") as fake_dist_str:
+            fake_dist = Path(fake_dist_str)
+            assets_dir = fake_dist / "assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            (fake_dist / "index.html").write_text("<!doctype html><html><body>NanoLab</body></html>", encoding="utf-8")
+            (fake_dist / "version.json").write_text(json.dumps({"build_id": "build-v1-abc"}), encoding="utf-8")
+            (assets_dir / "index-abc123.js").write_text("console.log('v1');", encoding="utf-8")
+
+            self.assertEqual(get_frontend_build_id(fake_dist), "build-v1-abc")
+
+            with patch.object(main_mod, "FRONTEND_DIST_DIR", fake_dist):
+                fresh_app = main_mod.create_app(is_production=False)
+                fresh_app.dependency_overrides[get_db] = main_mod.app.dependency_overrides[get_db]
+                with TestClient(fresh_app) as client:
+                    # Root HTML & deep SPA route -> strict no-store + X-App-Build-Id
+                    for spa_path in ("/", "/samples", "/login"):
+                        r_html = client.get(spa_path, headers={"Accept": "text/html"})
+                        self.assertEqual(r_html.status_code, 200, f"{spa_path}: {r_html.text}")
+                        cc = r_html.headers.get("cache-control", "").lower()
+                        self.assertIn("no-store", cc)
+                        self.assertIn("no-cache", cc)
+                        self.assertEqual(r_html.headers.get("pragma", "").lower(), "no-cache")
+                        self.assertEqual(r_html.headers.get("expires"), "0")
+                        self.assertEqual(r_html.headers.get("x-app-build-id"), "build-v1-abc")
+
+                    # version.json -> strict no-store
+                    r_ver = client.get("/version.json")
+                    self.assertEqual(r_ver.status_code, 200)
+                    self.assertIn("no-store", r_ver.headers.get("cache-control", "").lower())
+                    self.assertEqual(r_ver.json()["build_id"], "build-v1-abc")
+
+                    # Hashed /assets/* -> immutable long-lived cache
+                    r_asset = client.get("/assets/index-abc123.js")
+                    self.assertEqual(r_asset.status_code, 200)
+                    self.assertIn("immutable", r_asset.headers.get("cache-control", "").lower())
+                    self.assertIn("max-age=31536000", r_asset.headers.get("cache-control", "").lower())
+
+                    # /api/v1/health -> no-store + build_id
+                    r_health = client.get("/api/v1/health")
+                    self.assertEqual(r_health.status_code, 200)
+                    self.assertIn("no-store", r_health.headers.get("cache-control", "").lower())
+                    self.assertEqual(r_health.json()["build_id"], "build-v1-abc")
+                    self.assertEqual(r_health.headers.get("x-app-build-id"), "build-v1-abc")
+
+                    # Simulate deploy: update version.json (bump mtime) -> header & health reflect build-v2 immediately!
+                    v_path = fake_dist / "version.json"
+                    v_path.write_text(json.dumps({"build_id": "build-v2-xyz"}), encoding="utf-8")
+                    st = v_path.stat()
+                    os.utime(v_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+
+                    r_health2 = client.get("/api/v1/health")
+                    self.assertEqual(r_health2.json()["build_id"], "build-v2-xyz")
+                    self.assertEqual(r_health2.headers.get("x-app-build-id"), "build-v2-xyz")
+
+                    # Existing export endpoint Cache-Control: private, no-store MUST NOT be overwritten
+                    r_adm = client.post(
+                        "/api/v1/auth/login",
+                        json={"username": "yigit.test", "password": "AdminPass123!"},
+                        headers={"X-Requested-With": "XMLHttpRequest"},
+                    )
+                    self.assertEqual(r_adm.status_code, 200)
+                    r_exp = client.get("/api/v1/samples/export-study-status")
+                    self.assertEqual(r_exp.status_code, 200)
+                    self.assertEqual(r_exp.headers.get("cache-control"), "private, no-store")
+
 
 atexit.register(TMP.cleanup)
 
