@@ -261,7 +261,27 @@ export default function UntitledShell({ badges = {}, children }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div
+            className="hidden xl:flex flex-1 min-w-0 items-center justify-center px-4 select-none"
+            title={t(
+              '“Kalite, kimse bakmıyorken bile doğru olanı yapmaktır.” — Henry Ford',
+              '“Quality means doing it right when no one is looking.” — Henry Ford'
+            )}
+          >
+            <p className="truncate text-[12px] italic text-[#98A2B3] dark:text-[#85888E]">
+              <span>
+                {t(
+                  '“Kalite, kimse bakmıyorken bile doğru olanı yapmaktır.”',
+                  '“Quality means doing it right when no one is looking.”'
+                )}
+              </span>
+              <span className="not-italic font-medium text-[#667085] dark:text-[#94969C] ml-1.5">
+                — Henry Ford
+              </span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
             {isReadOnly && (
               <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#FFFAEB] text-[#B54708] border border-[#FEDF89] dark:bg-[#4E1D09]/40 dark:text-[#FEC84B] dark:border-[#93370D]/60">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#F79009]" />

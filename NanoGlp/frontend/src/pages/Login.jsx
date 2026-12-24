@@ -182,12 +182,12 @@ export default function Login() {
         <blockquote className="mt-6 max-w-[392px] px-3 text-center">
           <p className="text-[13px] italic leading-relaxed text-[#667085] dark:text-[#94969C]">
             {t(
-              '“Kalite, kimse bakmıyorken bile doğru olanı yapmaktır.”',
-              '“Quality means doing it right when no one is looking.”'
+              '“Kalite asla tesadüf değildir; her zaman akıllıca bir çabanın sonucudur.”',
+              '“Quality is never an accident; it is always the result of intelligent effort.”'
             )}
           </p>
           <footer className="mt-1.5 text-xs font-medium text-[#98A2B3] dark:text-[#85888E]">
-            — Henry Ford
+            — John Ruskin
           </footer>
         </blockquote>
       </div>
