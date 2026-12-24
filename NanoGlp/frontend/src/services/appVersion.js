@@ -26,9 +26,15 @@ function safeSet(storage, key, value) {
 function defaultReloadFn(targetPath) {
   const loc = globalThis.window?.location;
   if (!loc) return;
+  const currentHref = `${loc.pathname || '/'}${loc.search || ''}${loc.hash || ''}`;
+  if (!targetPath || targetPath === currentHref) {
+    if (typeof loc.reload === 'function') {
+      loc.reload();
+      return;
+    }
+  }
   if (typeof loc.assign === 'function') {
-    const nextHref = targetPath || `${loc.pathname || '/'}${loc.search || ''}${loc.hash || ''}`;
-    loc.assign(nextHref);
+    loc.assign(targetPath || currentHref);
     return;
   }
   if (typeof loc.reload === 'function') {
@@ -193,6 +199,7 @@ export function createAppVersionStore({
   }
 
   function installPreloadErrorRecovery(windowTarget = globalThis.window) {
+    if (isDevBuild(normalizedCurrent)) return () => {};
     if (typeof windowTarget?.addEventListener !== 'function') return () => {};
     const onPreloadError = (event) => {
       if (typeof event?.preventDefault === 'function') {

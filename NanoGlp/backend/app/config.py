@@ -52,20 +52,16 @@ class Settings(BaseSettings):
     @property
     def allowed_origins_list(self) -> List[str]:
         raw = (self.ALLOWED_ORIGINS or "*").strip()
-        if raw == "*":
-            return [
-                "http://localhost:5173",
-                "http://127.0.0.1:5173",
-                "http://localhost:8000",
-                "http://127.0.0.1:8000",
-            ]
-        items = [o.strip() for o in raw.split(",") if o.strip()]
-        return items or [
+        defaults = [
             "http://localhost:5173",
             "http://127.0.0.1:5173",
             "http://localhost:8000",
             "http://127.0.0.1:8000",
         ]
+        if raw == "*":
+            return defaults
+        items = [o.strip() for o in raw.split(",") if o.strip() and o.strip() != "*"]
+        return items or defaults
 
     @field_validator("OPENAI_API_KEY")
     @classmethod

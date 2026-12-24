@@ -17,6 +17,7 @@ from app.models.role_permission import derive_menus_from_screen_permissions
 from app.models.user import User, has_role
 from app.schemas.user import UserOut
 from app.utils.security import (
+    assert_login_csrf,
     clear_session_cookie,
     create_auth_session,
     enrich_user_with_permissions,
@@ -133,6 +134,7 @@ async def _extract_credentials(request: Request) -> tuple[str, str]:
 
 @router.post("/login", response_model=TokenResponse, summary="JWT Oturum Açma (Kullanıcı Adı ile + Brute-Force Korumalı)")
 async def login(request: Request, response: Response, db: Session = Depends(get_db)):
+    assert_login_csrf(request)
     client_ip = _get_client_ip(request)
     now = time.time()
 

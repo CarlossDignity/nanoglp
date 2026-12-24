@@ -102,10 +102,23 @@ export function parseAuthSyncEvent(rawValue) {
 
 const sessionHeaderListeners = new Set();
 
+function readHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return null;
+  if (typeof headers.get === 'function') {
+    const viaGet = headers.get(name);
+    if (viaGet !== undefined && viaGet !== null) return viaGet;
+  }
+  const lower = name.toLowerCase();
+  if (headers[lower] !== undefined) return headers[lower];
+  if (headers[name] !== undefined) return headers[name];
+  const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+  return matchedKey ? headers[matchedKey] : null;
+}
+
 export function reportSessionHeaders(headers) {
   if (!headers || typeof headers !== 'object') return;
-  const rawIdle = headers['x-session-idle-timeout'] ?? headers['X-Session-Idle-Timeout'];
-  const rawExpires = headers['x-session-expires-at'] ?? headers['X-Session-Expires-At'];
+  const rawIdle = readHeader(headers, 'x-session-idle-timeout');
+  const rawExpires = readHeader(headers, 'x-session-expires-at');
   const idleSeconds = Number(rawIdle);
   const payload = {
     idleTimeoutMs: Number.isFinite(idleSeconds) && idleSeconds > 0 ? idleSeconds * 1000 : null,
@@ -134,6 +147,7 @@ export function startIdleMonitor({
   touchThrottleMs = TOUCH_THROTTLE_MS,
   storageWriteThrottleMs = STORAGE_WRITE_THROTTLE_MS,
   checkIntervalMs = IDLE_CHECK_INTERVAL_MS,
+  seedActivity = false,
   onIdle,
   onTouch,
   nowFn = () => Date.now(),
@@ -151,13 +165,16 @@ export function startIdleMonitor({
       : DEFAULT_IDLE_TIMEOUT_MS;
 
   const initialNow = nowFn();
-  let lastLocalActivity = initialNow;
+  const existingStored = readLastActivity(storage);
+  let lastLocalActivity = seedActivity || !existingStored ? initialNow : existingStored;
   let lastStorageWriteAt = initialNow;
   let lastTouchAt = initialNow;
   let touchInFlight = false;
   let timer = null;
 
-  writeLastActivity(initialNow, storage);
+  if (seedActivity || !existingStored) {
+    writeLastActivity(initialNow, storage);
+  }
 
   function getEffectiveLastActivity() {
     const stored = readLastActivity(storage);

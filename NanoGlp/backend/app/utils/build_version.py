@@ -6,12 +6,12 @@ import json
 from pathlib import Path
 from typing import Dict, Tuple
 
-# Cache keyed by resolved dist_dir string -> (mtime_ns, build_id)
-_BUILD_CACHE: Dict[str, Tuple[int, str]] = {}
+# Cache keyed by resolved dist_dir string -> (source_kind, mtime_ns, build_id)
+_BUILD_CACHE: Dict[str, Tuple[str, int, str]] = {}
 
 
 def get_frontend_build_id(dist_dir: Path) -> str:
-    """Return the active frontend build_id from dist/version.json (cached by mtime_ns).
+    """Return the active frontend build_id from dist/version.json (cached by source kind & mtime_ns).
 
     Falls back to a 12-char SHA-256 prefix of dist/index.html if version.json is absent,
     or 'dev' if no built frontend dist directory exists.
@@ -27,12 +27,12 @@ def get_frontend_build_id(dist_dir: Path) -> str:
         try:
             mtime_ns = version_file.stat().st_mtime_ns
             cached = _BUILD_CACHE.get(key)
-            if cached and cached[0] == mtime_ns:
-                return cached[1]
+            if cached and cached[0] == "version" and cached[1] == mtime_ns:
+                return cached[2]
             data = json.loads(version_file.read_text(encoding="utf-8"))
             build_id = str((data or {}).get("build_id") or "").strip()
             if build_id:
-                _BUILD_CACHE[key] = (mtime_ns, build_id)
+                _BUILD_CACHE[key] = ("version", mtime_ns, build_id)
                 return build_id
         except Exception:
             pass
@@ -42,11 +42,11 @@ def get_frontend_build_id(dist_dir: Path) -> str:
         try:
             mtime_ns = index_file.stat().st_mtime_ns
             cached = _BUILD_CACHE.get(key)
-            if cached and cached[0] == mtime_ns:
-                return cached[1]
+            if cached and cached[0] == "index" and cached[1] == mtime_ns:
+                return cached[2]
             digest = hashlib.sha256(index_file.read_bytes()).hexdigest()[:12]
             build_id = f"html-{digest}"
-            _BUILD_CACHE[key] = (mtime_ns, build_id)
+            _BUILD_CACHE[key] = ("index", mtime_ns, build_id)
             return build_id
         except Exception:
             pass

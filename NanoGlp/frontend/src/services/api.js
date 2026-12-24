@@ -35,15 +35,28 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+function readResponseHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return null;
+  if (typeof headers.get === 'function') {
+    const val = headers.get(name);
+    if (val !== undefined && val !== null) return val;
+  }
+  const lower = name.toLowerCase();
+  if (headers[lower] !== undefined) return headers[lower];
+  if (headers[name] !== undefined) return headers[name];
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+  return key ? headers[key] : null;
+}
+
 api.interceptors.response.use(
   (response) => {
     reportSessionHeaders(response?.headers);
-    reportServerBuildId(response?.headers?.['x-app-build-id'] || response?.headers?.['X-App-Build-Id']);
+    reportServerBuildId(readResponseHeader(response?.headers, 'x-app-build-id'));
     return response;
   },
   (error) => {
     reportSessionHeaders(error?.response?.headers);
-    reportServerBuildId(error?.response?.headers?.['x-app-build-id'] || error?.response?.headers?.['X-App-Build-Id']);
+    reportServerBuildId(readResponseHeader(error?.response?.headers, 'x-app-build-id'));
     const url = error?.config?.url || '';
     if (error?.response?.status === 401 && !url.includes('/auth/login')) {
       purgeLegacyAuthStorage();
@@ -52,8 +65,7 @@ api.interceptors.response.use(
       } catch {
         // Ignore storage stubs.
       }
-      const headers = error?.response?.headers || {};
-      const reason = headers['x-auth-reason'] || headers['X-Auth-Reason'] || null;
+      const reason = readResponseHeader(error?.response?.headers, 'x-auth-reason') || null;
       const detail = error?.response?.data?.detail;
       const message = typeof detail === 'string' ? detail : null;
       if (typeof globalThis.window?.dispatchEvent === 'function') {

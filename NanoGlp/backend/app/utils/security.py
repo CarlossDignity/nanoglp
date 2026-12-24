@@ -170,6 +170,39 @@ def is_passive_poll(request: Optional[Request]) -> bool:
     return any(path.endswith(suffix) for suffix in PASSIVE_POLL_SUFFIXES)
 
 
+def _is_same_origin(origin: str, request: Request) -> bool:
+    if not origin or origin.lower() == "null":
+        return False
+    host = (request.headers.get("host") or "").strip().lower()
+    if not host:
+        return False
+    parsed = urlparse(origin)
+    expected_scheme = "https" if is_https_request(request) else "http"
+    return (
+        (parsed.scheme or "").lower() == expected_scheme
+        and (parsed.netloc or "").lower() == host
+    )
+
+
+def assert_login_csrf(request: Request) -> None:
+    """Block cross-site login CSRF (e.g. third-party auto-submitted HTML forms)."""
+    origin = (request.headers.get("origin") or "").strip()
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if origin:
+        allowed_explicit = {o.rstrip("/").lower() for o in settings.allowed_origins_list}
+        if not _is_same_origin(origin, request) and origin.rstrip("/").lower() not in allowed_explicit:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Güvenlik doğrulaması (CSRF) başarısız. Lütfen uygulamadan doğrudan giriş yapın.",
+            )
+        return
+    if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Güvenlik doğrulaması (CSRF) başarısız. Lütfen uygulamadan doğrudan giriş yapın.",
+        )
+
+
 def _assert_csrf_for_cookie_request(request: Request) -> None:
     if (request.method or "").upper() not in UNSAFE_HTTP_METHODS:
         return
@@ -178,11 +211,8 @@ def _assert_csrf_for_cookie_request(request: Request) -> None:
     if (request.headers.get("sec-fetch-site") or "").strip().lower() == "same-origin":
         return
     origin = (request.headers.get("origin") or "").strip()
-    host = (request.headers.get("host") or "").strip().lower()
-    if origin and host:
-        parsed = urlparse(origin)
-        if (parsed.netloc or "").lower() == host:
-            return
+    if _is_same_origin(origin, request):
+        return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Güvenlik doğrulaması (CSRF) başarısız. Lütfen sayfayı yenileyip tekrar deneyin.",
@@ -481,6 +511,9 @@ def get_current_user(
             token = cookie_tok
             used_cookie = True
 
+    if request is not None:
+        request.state.used_session_cookie = used_cookie
+
     if not token:
         raise credentials_exception
 
@@ -570,9 +603,17 @@ def get_current_user(
 
         if not is_logout and not passive:
             throttle_cutoff = now_naive - timedelta(seconds=SESSION_TOUCH_THROTTLE_SECONDS)
+            # Capture lightweight identity scalars before db.commit() expires ORM attributes.
+            user_id_val = user.id
+            username_val = user.username
+            full_name_val = user.full_name
+            role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+            session_id_val = session_row.id
+            prior_activity_naive = session_row.last_activity_at or now_naive
+
             q_upd = db.query(AuthSession).filter(
-                AuthSession.id == session_row.id,
-                AuthSession.user_id == user.id,
+                AuthSession.id == session_id_val,
+                AuthSession.user_id == user_id_val,
                 AuthSession.revoked_at.is_(None),
             )
             if not is_touch:
@@ -581,37 +622,59 @@ def get_current_user(
                 {AuthSession.last_activity_at: now_naive},
                 synchronize_session=False,
             )
-            if is_touch and updated_rows != 1:
-                db.rollback()
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Oturumunuz sonlandırıldı. Lütfen tekrar giriş yapın.",
-                    headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": "SESSION_REVOKED"},
-                )
             if updated_rows > 0:
                 db.commit()
                 effective_activity_utc = now_utc
             else:
-                effective_activity_utc = session_row.last_activity_at.replace(tzinfo=timezone.utc)
+                if is_touch:
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Oturumunuz sonlandırıldı. Lütfen tekrar giriş yapın.",
+                        headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": "SESSION_REVOKED"},
+                    )
+                # Distinguish throttled active session from concurrent logout/revocation.
+                current_state = (
+                    db.query(AuthSession.revoked_at, AuthSession.revoke_reason)
+                    .filter(AuthSession.id == session_id_val, AuthSession.user_id == user_id_val)
+                    .first()
+                )
+                if current_state is None or current_state[0] is not None:
+                    reason_code = (
+                        "SESSION_IDLE_EXPIRED"
+                        if (current_state is not None and current_state[1] == "IDLE_TIMEOUT")
+                        else "SESSION_REVOKED"
+                    )
+                    detail_msg = (
+                        "2 saat hareketsizlik nedeniyle oturumunuz güvenlik amaçlı kapatıldı. Lütfen tekrar giriş yapın."
+                        if reason_code == "SESSION_IDLE_EXPIRED"
+                        else "Oturumunuz sonlandırıldı. Lütfen tekrar giriş yapın."
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail=detail_msg,
+                        headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": reason_code},
+                    )
+                effective_activity_utc = prior_activity_naive.replace(tzinfo=timezone.utc)
 
             if request is not None:
                 request.state.session_expires_at = effective_activity_utc + idle_delta
                 remaining_sec = (float(exp_raw) - now_utc.timestamp()) if exp_raw is not None else 0.0
                 slide_threshold_sec = (idle_min + SESSION_EXP_BUFFER_MINUTES - SESSION_COOKIE_SLIDE_MIN_ELAPSED_MINUTES) * 60
                 if is_touch or remaining_sec < slide_threshold_sec:
-                    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
                     request.state.refreshed_token = create_access_token(
                         data={
-                            "sub": str(user.id),
-                            "username": user.username,
-                            "full_name": user.full_name,
+                            "sub": str(user_id_val),
+                            "username": username_val,
+                            "full_name": full_name_val,
                             "role": role_val,
-                            "sid": session_row.id,
+                            "sid": session_id_val,
                         },
                         expires_delta=timedelta(minutes=idle_min + SESSION_EXP_BUFFER_MINUTES),
                     )
         elif passive and request is not None:
-            request.state.session_expires_at = session_row.last_activity_at.replace(tzinfo=timezone.utc) + idle_delta
+            prior_activity_naive = session_row.last_activity_at or now_naive
+            request.state.session_expires_at = prior_activity_naive.replace(tzinfo=timezone.utc) + idle_delta
     elif jwt_expired:
         raise credentials_exception
 

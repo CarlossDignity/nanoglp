@@ -331,6 +331,195 @@ class SessionIdleAndCacheTests(unittest.TestCase):
                     self.assertEqual(r_exp.status_code, 200)
                     self.assertEqual(r_exp.headers.get("cache-control"), "private, no-store")
 
+                    # Missing /assets/* must return 404, NEVER 200 text/html with immutable cache!
+                    r_miss = client.get("/assets/does-not-exist-999.js")
+                    self.assertEqual(r_miss.status_code, 404)
+                    self.assertNotIn("immutable", (r_miss.headers.get("cache-control") or "").lower())
+
+    def test_05_review_regressions_revocations_csrf_proxy_and_bearer_cookie_isolation(self):
+        from starlette.requests import Request as StarletteRequest
+        from app.config import settings
+        from app.utils import security as security_mod
+        from app.utils.security import is_secure_cookie_request
+
+        t0 = datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc)
+
+        # 1) Login CSRF blocks cross-site Origin / Sec-Fetch-Site, allows same-origin & API calls
+        with TestClient(main_mod.app) as client:
+            r_evil = client.post(
+                "/api/v1/auth/login",
+                data={"username": "esra.test", "password": "SalesPass123!"},
+                headers={"Origin": "https://evil.example.com", "Sec-Fetch-Site": "cross-site"},
+            )
+            self.assertEqual(r_evil.status_code, 403)
+            r_cross_no_origin = client.post(
+                "/api/v1/auth/login",
+                data={"username": "esra.test", "password": "SalesPass123!"},
+                headers={"Sec-Fetch-Site": "cross-site"},
+            )
+            self.assertEqual(r_cross_no_origin.status_code, 403)
+
+            # 2) Cookie CSRF checks Origin scheme match (http vs https)
+            r_login = client.post(
+                "/api/v1/auth/login",
+                json={"username": "esra.test", "password": "SalesPass123!"},
+            )
+            self.assertEqual(r_login.status_code, 200)
+            r_scheme_mismatch = client.post(
+                "/api/v1/auth/touch",
+                headers={"Origin": "https://testserver", "Host": "testserver"},
+            )
+            self.assertEqual(r_scheme_mismatch.status_code, 403)
+            r_scheme_match = client.post(
+                "/api/v1/auth/touch",
+                headers={"Origin": "http://testserver", "Host": "testserver"},
+            )
+            self.assertEqual(r_scheme_match.status_code, 200)
+
+            # 3) Bearer 401 with invalid Bearer token MUST NOT clear valid browser session cookie!
+            r_bad_bearer = client.get(
+                "/api/v1/auth/me",
+                headers={"Authorization": "Bearer totally.invalid.token"},
+            )
+            self.assertEqual(r_bad_bearer.status_code, 401)
+            set_cookies_bad = r_bad_bearer.headers.get_list("set-cookie")
+            self.assertFalse(
+                any(settings.SESSION_COOKIE_NAME in sc and "max-age=0" in sc.lower() for sc in set_cookies_bad),
+                f"Bearer 401 must not wipe valid browser cookie: {set_cookies_bad}",
+            )
+            # Cookie session still works right after!
+            r_still_ok = client.get("/api/v1/auth/me")
+            self.assertEqual(r_still_ok.status_code, 200)
+
+        # 4) Self change-password keeps current sid alive while revoking a second session
+        with TestClient(main_mod.app) as c1, TestClient(main_mod.app) as c2:
+            r1 = c1.post("/api/v1/auth/login", json={"username": "esra.test", "password": "SalesPass123!"})
+            r2 = c2.post("/api/v1/auth/login", json={"username": "esra.test", "password": "SalesPass123!"})
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r2.status_code, 200)
+
+            r_chg = c1.post(
+                "/api/v1/auth/change-password",
+                json={"current_password": "SalesPass123!", "new_password": "SalesPassNew456!"},
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+            self.assertEqual(r_chg.status_code, 200, r_chg.text)
+            # Current session stays valid, other session is immediately revoked
+            self.assertEqual(c1.get("/api/v1/auth/me").status_code, 200)
+            r_other = c2.get("/api/v1/auth/me")
+            self.assertEqual(r_other.status_code, 401)
+            self.assertEqual(r_other.headers.get("x-auth-reason"), "SESSION_REVOKED")
+
+        # 5) Admin deactivation (is_active=False) immediately revokes active sessions; DELETE user cleans auth_sessions
+        with TestClient(main_mod.app) as c_adm, TestClient(main_mod.app) as c_temp:
+            self.assertEqual(
+                c_adm.post("/api/v1/auth/login", json={"username": "yigit.test", "password": "AdminPass123!"}).status_code,
+                200,
+            )
+            r_new = c_adm.post(
+                "/api/v1/users",
+                json={
+                    "username": "temp.deact",
+                    "email": "temp.deact@example.com",
+                    "full_name": "Temp User",
+                    "password": "TempPass123!",
+                    "role": "SALES",
+                },
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+            self.assertIn(r_new.status_code, (200, 201), r_new.text)
+            temp_id = r_new.json()["id"]
+
+            self.assertEqual(
+                c_temp.post("/api/v1/auth/login", json={"username": "temp.deact", "password": "TempPass123!"}).status_code,
+                200,
+            )
+            self.assertEqual(c_temp.get("/api/v1/auth/me").status_code, 200)
+
+            # Deactivate -> revokes active session immediately
+            r_deact = c_adm.put(
+                f"/api/v1/users/{temp_id}",
+                json={"is_active": False},
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+            self.assertEqual(r_deact.status_code, 200, r_deact.text)
+            self.assertEqual(c_temp.get("/api/v1/auth/me").status_code, 401)
+            with self.SessionLocal() as db:
+                row = db.query(AuthSession).filter(AuthSession.user_id == temp_id).first()
+                self.assertIsNotNone(row)
+                self.assertEqual(row.revoke_reason, "USER_DEACTIVATED")
+
+            # Delete user -> cleans auth_sessions rows cleanly
+            r_del = c_adm.delete(
+                f"/api/v1/users/{temp_id}",
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+            self.assertEqual(r_del.status_code, 200, r_del.text)
+            with self.SessionLocal() as db:
+                self.assertEqual(db.query(AuthSession).filter(AuthSession.user_id == temp_id).count(), 0)
+
+        # 6) Concurrent revocation during non-touch throttled request returns 401 SESSION_REVOKED (no refreshed Set-Cookie)
+        with patch.object(security_mod, "_utc_now", return_value=t0):
+            with TestClient(main_mod.app) as client:
+                self.assertEqual(
+                    client.post("/api/v1/auth/login", json={"username": "yigit.test", "password": "AdminPass123!"}).status_code,
+                    200,
+                )
+                with self.SessionLocal() as db:
+                    sess = db.query(AuthSession).filter(AuthSession.user_id == self.admin_id).order_by(AuthSession.created_at.desc()).first()
+                    sid = sess.id
+
+                # Move 10m forward (so remaining_sec < slide threshold, would trigger cookie refresh)
+                # and intercept AuthSession UPDATE to simulate concurrent logout revoking the row before UPDATE runs.
+                t10 = t0 + timedelta(minutes=10)
+                orig_query = self.SessionLocal().query
+
+                from sqlalchemy.orm import Query as SAQuery
+                orig_update = SAQuery.update
+
+                def racing_update(q_self, values, *args, **kwargs):
+                    # Before non-touch last_activity_at update runs, revoke the session from another connection!
+                    if AuthSession.last_activity_at in values:
+                        with self.SessionLocal() as db2:
+                            db2.query(AuthSession).filter(AuthSession.id == sid).update(
+                                {AuthSession.revoked_at: t10.replace(tzinfo=None), AuthSession.revoke_reason: "LOGOUT"}
+                            )
+                            db2.commit()
+                    return orig_update(q_self, values, *args, **kwargs)
+
+                with patch.object(security_mod, "_utc_now", return_value=t10), patch.object(SAQuery, "update", racing_update):
+                    r_race = client.get("/api/v1/auth/me")
+                    self.assertEqual(r_race.status_code, 401)
+                    self.assertEqual(r_race.headers.get("x-auth-reason"), "SESSION_REVOKED")
+                    sc_race = r_race.headers.get_list("set-cookie")
+                    self.assertFalse(
+                        any(settings.SESSION_COOKIE_NAME in sc and "max-age=0" not in sc.lower() for sc in sc_race),
+                        f"Concurrent revoked request must NEVER emit refreshed cookie: {sc_race}",
+                    )
+
+        # 7) Trusted proxy X-Forwarded-Proto vs untrusted peer vs explicit SESSION_COOKIE_SECURE
+        def make_req(scheme="http", client_host="10.0.0.5", xfp=None):
+            hdrs = []
+            if xfp:
+                hdrs.append((b"x-forwarded-proto", xfp.encode()))
+            return StarletteRequest({
+                "type": "http",
+                "method": "GET",
+                "scheme": scheme,
+                "path": "/api/v1/auth/login",
+                "query_string": b"",
+                "server": ("testserver", 443 if scheme == "https" else 80),
+                "client": (client_host, 12345),
+                "headers": hdrs,
+            })
+
+        with patch.object(settings, "SESSION_COOKIE_SECURE", None), patch.object(settings, "TRUSTED_PROXY_CIDRS", "10.0.0.0/8"):
+            self.assertTrue(is_secure_cookie_request(make_req("http", "10.0.0.5", "https")))
+            self.assertFalse(is_secure_cookie_request(make_req("http", "203.0.113.9", "https")))
+            self.assertTrue(is_secure_cookie_request(make_req("https", "203.0.113.9", None)))
+        with patch.object(settings, "SESSION_COOKIE_SECURE", True), patch.object(settings, "TRUSTED_PROXY_CIDRS", ""):
+            self.assertTrue(is_secure_cookie_request(make_req("http", "127.0.0.1", None)))
+
 
 atexit.register(TMP.cleanup)
 

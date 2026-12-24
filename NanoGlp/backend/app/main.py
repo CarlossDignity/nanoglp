@@ -222,7 +222,7 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         req_path = (str(getattr(request.url, "path", "") or "")).rstrip("/").lower()
         content_type = (response.headers.get("content-type") or "").lower()
 
-        if req_path.startswith("/assets/") and response.status_code == 200:
+        if req_path.startswith("/assets/") and response.status_code == 200 and not content_type.startswith("text/html"):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         elif (
             content_type.startswith("text/html")
@@ -240,11 +240,13 @@ def create_app(is_production: bool | None = None) -> FastAPI:
             response.headers["Pragma"] = "no-cache"
 
         should_clear = bool(getattr(request.state, "clear_session_cookie", False))
+        used_cookie_for_auth = getattr(request.state, "used_session_cookie", None)
         if (
             not should_clear
             and response.status_code == 401
             and settings.SESSION_COOKIE_NAME in request.cookies
             and not req_path.endswith("/auth/login")
+            and (used_cookie_for_auth is True or (used_cookie_for_auth is None and not request.headers.get("authorization")))
         ):
             should_clear = True
 
@@ -306,6 +308,8 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         norm = full_path.strip("/")
         if norm.startswith("api/") or norm == "api" or norm in ("docs", "redoc", "openapi.json"):
             raise HTTPException(status_code=404, detail="Uç nokta bulunamadı.")
+        if norm.startswith("assets/") or norm == "assets":
+            raise HTTPException(status_code=404, detail="Statik varlık bulunamadı.")
         if FRONTEND_DIST_DIR.is_dir():
             candidate = (FRONTEND_DIST_DIR / norm).resolve()
             if str(candidate).startswith(str(FRONTEND_DIST_DIR.resolve())) and candidate.is_file():

@@ -7,7 +7,7 @@ import { extractError } from '../services/api';
 import { clearIdleNotice, DEFAULT_IDLE_NOTICE, readIdleNotice } from '../services/sessionIdle';
 
 export default function Login() {
-  const { isAuthenticated, isTechnician, login, defaultHomeRoute } = useAuth();
+  const { isAuthenticated, isTechnician, login, defaultHomeRoute, idleNotice: ctxIdleNotice, dismissIdleNotice } = useAuth();
   const { theme, lang, t, syncUserLanguagePreference } = usePreferences();
   const navigate = useNavigate();
   const location = useLocation();
@@ -17,7 +17,9 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
-  const [idleNotice, setIdleNotice] = useState(() => readIdleNotice());
+  const [localIdleNotice, setLocalIdleNotice] = useState(() => readIdleNotice());
+
+  const activeIdleNotice = ctxIdleNotice ?? localIdleNotice;
 
   if (isAuthenticated) {
     const target = isTechnician ? '/my-tasks' : defaultHomeRoute || '/';
@@ -25,18 +27,19 @@ export default function Login() {
   }
 
   const logoSrc = theme === 'dark' ? '/nanolab-logo-dark.png' : '/nanolab-logo-light.png';
-  const renderedIdleNotice = idleNotice
-    ? (lang === 'en' && idleNotice === DEFAULT_IDLE_NOTICE
+  const renderedIdleNotice = activeIdleNotice
+    ? (lang === 'en' && activeIdleNotice === DEFAULT_IDLE_NOTICE
       ? 'Your session was closed after 2 hours of inactivity for security. Please sign in again.'
-      : idleNotice)
+      : activeIdleNotice)
     : null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    if (typeof dismissIdleNotice === 'function') dismissIdleNotice();
     clearIdleNotice();
-    setIdleNotice(null);
+    setLocalIdleNotice(null);
     try {
       const loggedUser = await login(username.trim(), password);
       if (loggedUser?.username) {
@@ -73,7 +76,7 @@ export default function Login() {
         backgroundSize: '24px 24px',
       }}
     >
-      <div className="fixed top-5 right-5 z-30">
+      <div className="absolute top-5 right-5 z-30">
         <ThemeLanguageControls variant="login" />
       </div>
 

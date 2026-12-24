@@ -5,7 +5,6 @@ import { translateText, formatStatusBadge, setActiveLang } from '../i18n/transla
 const THEME_STORAGE_KEY = 'nanolab_theme';
 const LANG_STORAGE_KEY = 'nanolab_lang';
 const LANG_MANUAL_KEY = 'nanolab_lang_manual';
-const USER_STORAGE_KEY = 'nanolab_glp_user';
 
 const PreferencesContext = createContext(null);
 
@@ -65,16 +64,7 @@ function detectInitialTheme() {
 
 function detectInitialLang() {
   try {
-    const manual = localStorage.getItem(LANG_MANUAL_KEY);
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
-    const rawUser = localStorage.getItem(USER_STORAGE_KEY);
-    if (rawUser && !manual) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed?.username && String(parsed.username).toLowerCase().includes('anoop')) {
-        applyHtmlLang('en');
-        return 'en';
-      }
-    }
     if (saved === 'en' || saved === 'tr') {
       applyHtmlLang(saved);
       return saved;
@@ -120,18 +110,6 @@ export function PreferencesProvider({ children }) {
 
     }
   }, []);
-
-  useEffect(() => {
-    try {
-      const rawUser = localStorage.getItem(USER_STORAGE_KEY);
-      if (rawUser) {
-        const parsed = JSON.parse(rawUser);
-        if (parsed?.username) syncUserLanguagePreference(parsed.username);
-      }
-    } catch {
-
-    }
-  }, [syncUserLanguagePreference]);
 
   const setTheme = useCallback((next) => {
     const normalized = next === 'dark' ? 'dark' : 'light';

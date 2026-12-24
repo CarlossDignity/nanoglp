@@ -25,6 +25,7 @@ import {
   clearLastActivity,
   parseAuthSyncEvent,
   persistIdleNotice,
+  readIdleNotice,
   startIdleMonitor,
   subscribeSessionHeaders,
   writeLastActivity,
@@ -162,14 +163,22 @@ export function AuthProvider({ children }) {
   const location = useLocation();
   const [user, setUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
-  const [idleTimeoutMs, setIdleTimeoutMs] = useState(DEFAULT_IDLE_TIMEOUT_MS);
+  const [idleNotice, setIdleNotice] = useState(() => readIdleNotice());
 
   const userRef = useRef(null);
+  const sessionEpochRef = useRef(0);
+  const idleTimeoutMsRef = useRef(DEFAULT_IDLE_TIMEOUT_MS);
   const activityTracker = useRef(null);
   const activityOpening = useRef(null);
   const idleMonitorRef = useRef(null);
 
+  const dismissIdleNotice = useCallback(() => {
+    clearIdleNotice();
+    setIdleNotice(null);
+  }, []);
+
   const clearSession = useCallback(({ broadcast = false, reason = null, idleMessage = null } = {}) => {
+    sessionEpochRef.current += 1;
     activityTracker.current?.stop();
     idleMonitorRef.current?.stop();
     purgeLegacyKeys();
@@ -180,7 +189,9 @@ export function AuthProvider({ children }) {
       // Ignore storage errors.
     }
     if (reason === 'SESSION_IDLE_EXPIRED' || reason === 'IDLE_TIMEOUT') {
-      persistIdleNotice(idleMessage || DEFAULT_IDLE_NOTICE);
+      const msg = (typeof idleMessage === 'string' && idleMessage.trim()) ? idleMessage.trim() : DEFAULT_IDLE_NOTICE;
+      persistIdleNotice(msg);
+      setIdleNotice(msg);
     }
     const wasAuthenticated = Boolean(userRef.current);
     userRef.current = null;
@@ -189,12 +200,13 @@ export function AuthProvider({ children }) {
     if (broadcast && wasAuthenticated) {
       broadcastAuthSync({ type: 'LOGOUT', reason: reason || 'LOGOUT' });
     }
+    return wasAuthenticated;
   }, []);
 
   useEffect(() => {
     const unsubscribe = subscribeSessionHeaders(({ idleTimeoutMs: nextMs }) => {
       if (nextMs && nextMs > 0) {
-        setIdleTimeoutMs(nextMs);
+        idleTimeoutMsRef.current = nextMs;
         idleMonitorRef.current?.setIdleTimeoutMs(nextMs);
       }
     });
@@ -216,10 +228,11 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let active = true;
+    const bootEpoch = sessionEpochRef.current;
     purgeLegacyKeys();
     getMe()
       .then((res) => {
-        if (!active) return;
+        if (!active || bootEpoch !== sessionEpochRef.current) return;
         const me = res?.data;
         if (!me || (me.id === undefined && !me.username)) {
           clearSession({ broadcast: false });
@@ -227,18 +240,18 @@ export function AuthProvider({ children }) {
         }
         const headerIdle = Number(res?.headers?.['x-session-idle-timeout']);
         if (Number.isFinite(headerIdle) && headerIdle > 0) {
-          setIdleTimeoutMs(headerIdle * 1000);
+          idleTimeoutMsRef.current = headerIdle * 1000;
         }
         userRef.current = me;
         setUser(me);
         writeLastActivity(Date.now());
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || bootEpoch !== sessionEpochRef.current) return;
         clearSession({ broadcast: false });
       })
       .finally(() => {
-        if (active) setAuthChecking(false);
+        if (active && bootEpoch === sessionEpochRef.current) setAuthChecking(false);
       });
     return () => {
       active = false;
@@ -265,11 +278,13 @@ export function AuthProvider({ children }) {
         const incomingId = payload.userId !== undefined && payload.userId !== null ? String(payload.userId) : null;
         const currentId = userRef.current?.id !== undefined && userRef.current?.id !== null ? String(userRef.current.id) : null;
         if (!incomingId || incomingId !== currentId) {
+          const syncEpoch = sessionEpochRef.current;
           getMe()
             .then((res) => {
+              if (syncEpoch !== sessionEpochRef.current) return;
               const me = res?.data;
               if (me && (me.id !== undefined || me.username)) {
-                clearIdleNotice();
+                dismissIdleNotice();
                 userRef.current = me;
                 setUser(me);
                 setAuthChecking(false);
@@ -277,14 +292,14 @@ export function AuthProvider({ children }) {
               }
             })
             .catch(() => {
-              clearSession({ broadcast: false });
+              if (syncEpoch === sessionEpochRef.current) clearSession({ broadcast: false });
             });
         }
       }
     };
     window.addEventListener('storage', syncAuth);
     return () => window.removeEventListener('storage', syncAuth);
-  }, [clearSession]);
+  }, [clearSession, dismissIdleNotice]);
 
   const logoutRequest = useRef(null);
   const logout = useCallback(async (reasonArg = 'LOGOUT') => {
@@ -302,11 +317,9 @@ export function AuthProvider({ children }) {
       } catch {
         // Always finish local cleanup even when the backend returns 401 or network error.
       } finally {
-        const alreadyCleared = !userRef.current;
+        // Note: if logoutApi triggered 401 -> nanolab:unauthorized already cleared & broadcast once;
+        // still ensure IDLE_TIMEOUT notice is preserved even if server replied 401 SESSION_REVOKED.
         clearSession({ broadcast: true, reason });
-        if (alreadyCleared && wasAuthenticated) {
-          broadcastAuthSync({ type: 'LOGOUT', reason });
-        }
       }
     })();
     logoutRequest.current = request;
@@ -331,19 +344,20 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (username, password) => {
     const res = await loginApi(username, password);
     const { user: loggedUser, idle_timeout_seconds: idleSec } = res.data;
+    sessionEpochRef.current += 1;
     purgeLegacyKeys();
-    clearIdleNotice();
+    dismissIdleNotice();
     newActivitySession(loggedUser.id);
     writeLastActivity(Date.now());
     if (Number.isFinite(Number(idleSec)) && Number(idleSec) > 0) {
-      setIdleTimeoutMs(Number(idleSec) * 1000);
+      idleTimeoutMsRef.current = Number(idleSec) * 1000;
     }
     userRef.current = loggedUser;
     setUser(loggedUser);
     setAuthChecking(false);
     broadcastAuthSync({ type: 'LOGIN', userId: loggedUser.id });
     return loggedUser;
-  }, []);
+  }, [dismissIdleNotice]);
 
   const activityUserId = user?.id;
   useEffect(() => {
@@ -370,7 +384,8 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!activityUserId || authChecking) return;
     const monitor = startIdleMonitor({
-      idleTimeoutMs,
+      idleTimeoutMs: idleTimeoutMsRef.current,
+      seedActivity: false,
       onIdle: () => {
         logout('IDLE_TIMEOUT');
       },
@@ -381,7 +396,7 @@ export function AuthProvider({ children }) {
       monitor.stop();
       if (idleMonitorRef.current === monitor) idleMonitorRef.current = null;
     };
-  }, [activityUserId, authChecking, idleTimeoutMs, logout]);
+  }, [activityUserId, authChecking, logout]);
 
   const value = useMemo(() => {
     const role = user?.role || null;
@@ -452,11 +467,13 @@ export function AuthProvider({ children }) {
       canWriteManagement,
       canViewManagement,
       canManageUsers,
+      idleNotice,
+      dismissIdleNotice,
       login,
       logout,
       refreshUser,
     };
-  }, [user, authChecking, location?.pathname, login, logout, refreshUser]);
+  }, [user, authChecking, idleNotice, dismissIdleNotice, location?.pathname, login, logout, refreshUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -579,3 +579,176 @@ test('Task 4.3: api.js response and error interceptors feed X-App-Build-Id into 
   assert.equal(getAppVersionState().latestBuildId, 'build-200');
 });
 
+test('Task 4.4: review regressions — #hash manual reload, direct /login reactive idle notice, stale mount getMe epoch guard, and idleTimeoutMs non-restart', async () => {
+  // 1) #hash manual reload invokes location.reload() instead of same-document assign('/samples#details')
+  const verEntry = join(temp, 'hash-reload.mjs');
+  await build({
+    stdin: { resolveDir: root, contents: `export * from '../src/services/appVersion.js';` },
+    outfile: verEntry,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    define: { __APP_BUILD_ID__: JSON.stringify('build-v1') },
+  });
+  const verMod = await import(pathToFileURL(verEntry));
+  const locCalls = [];
+  globalThis.window = {
+    location: {
+      pathname: '/samples',
+      search: '',
+      hash: '#details',
+      assign: (u) => locCalls.push(['assign', u]),
+      reload: () => locCalls.push(['reload']),
+    },
+  };
+  const hashStore = verMod.createAppVersionStore({ currentBuildId: 'build-v1', storage: makeStorage() });
+  hashStore.reportServerBuildId('build-v2');
+  // Navigating to a different pathname uses assign()
+  hashStore.triggerCleanReload({ manual: false, targetPath: '/planning' });
+  // Manual reload on #hash URL bypasses loop guard and invokes location.reload()
+  hashStore.triggerCleanReload({ manual: true });
+  assert.deepEqual(locCalls, [['assign', '/planning'], ['reload']], 'Route change uses assign(), manual #hash reload uses location.reload()');
+
+  // 2) Direct /login landing shows amber idle notice reactively when mount getMe() returns 401 SESSION_IDLE_EXPIRED,
+  //    AND stale mount getMe() resolving after logout() cannot resurrect user
+  const authEntry = join(temp, 'review-auth.mjs');
+  await build({
+    stdin: {
+      resolveDir: root,
+      contents: `
+        export { AuthProvider, useAuth } from '../src/state/AuthContext.jsx';
+        export { default as Login } from '../src/pages/Login.jsx';
+        export { LAST_ACTIVITY_STORAGE_KEY, reportSessionHeaders } from '../src/services/sessionIdle.js';
+      `,
+    },
+    outfile: authEntry,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    define: { 'import.meta.env': '{}' },
+    plugins: [{
+      name: 'review-auth-stubs',
+      setup(b) {
+        b.onResolve({ filter: /services\/api$|state\/PreferencesContext$|^react-router-dom$/ }, (a) => ({
+          path: a.path,
+          namespace: 'stub',
+        }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => {
+          if (path === 'react-router-dom') {
+            return {
+              resolveDir: root,
+              contents: `
+                import React from 'react';
+                export const useLocation = () => ({ pathname: '/login', state: null });
+                export const useNavigate = () => () => {};
+                export const Navigate = ({ to }) => React.createElement('span', null, 'NAV:' + to);
+              `,
+            };
+          }
+          if (path.endsWith('PreferencesContext')) {
+            return {
+              resolveDir: root,
+              contents: `
+                export const usePreferences = () => ({ theme: 'light', lang: 'tr', t: (tr) => tr, syncUserLanguagePreference: () => {} });
+                export const ThemeLanguageControls = () => null;
+              `,
+            };
+          }
+          return {
+            resolveDir: root,
+            contents: `
+              export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
+              export const USER_STORAGE_KEY = 'nanolab_glp_user';
+              export const getMe = () => globalThis.revFx.getMe();
+              export const loginApi = (u, p) => globalThis.revFx.loginApi(u, p);
+              export const logoutApi = async () => ({ data: { status: 'ok' } });
+              export const touchSessionApi = async () => ({ data: { status: 'ok' } });
+              export const openActivityApi = async () => ({ data: {} });
+              export const heartbeatActivityApi = async () => ({ data: {} });
+              export const extractError = (_, fb) => fb;
+            `,
+          };
+        });
+      },
+    }],
+  });
+
+  const { AuthProvider, useAuth, Login, LAST_ACTIVITY_STORAGE_KEY, reportSessionHeaders } = await import(pathToFileURL(authEntry));
+  const ls = makeStorage();
+  const ss = makeStorage();
+  const win = new EventTarget();
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  globalThis.localStorage = ls;
+  globalThis.sessionStorage = ss;
+  globalThis.window = win;
+  globalThis.document = doc;
+
+  let resolveGetMe;
+  let rejectGetMe;
+  globalThis.revFx = {
+    getMe: () => new Promise((res, rej) => { resolveGetMe = res; rejectGetMe = rej; }),
+    loginApi: async () => ({
+      data: { user: { id: 7, username: 'esra', role: 'SALES', allowed_menus: ['samples'] }, idle_timeout_seconds: 7200 },
+    }),
+  };
+
+  let authHandle;
+  function DirectLoginProbe() {
+    authHandle = useAuth();
+    return React.createElement('div', null, React.createElement(Login));
+  }
+
+  // Case A: User lands directly on /login while getMe() is still pending, then getMe() fails 401 SESSION_IDLE_EXPIRED
+  let view;
+  await act(async () => {
+    view = create(React.createElement(AuthProvider, null, React.createElement(DirectLoginProbe)));
+  });
+  try {
+    await act(async () => {
+      win.dispatchEvent(new CustomEvent('nanolab:unauthorized', {
+        detail: { reason: 'SESSION_IDLE_EXPIRED', message: '2 saat hareketsizlik nedeniyle oturum kapatıldı.' },
+      }));
+      rejectGetMe(new Error('401'));
+      await Promise.resolve();
+    });
+    const noticeNode = view.root.findByProps({ 'data-testid': 'login-idle-notice' });
+    assert.match(nodeText(noticeNode), /2 saat hareketsizlik/i, 'Direct /login must show idle notice reactively');
+  } finally {
+    await act(async () => { view.unmount(); });
+  }
+
+  // Case B: Stale mount getMe() resolving AFTER explicit logout / unauthorized event must NOT resurrect user,
+  //         and dynamic idleTimeoutMs header update must NOT overwrite nanolab_glp_last_activity
+  let view2;
+  await act(async () => {
+    view2 = create(React.createElement(AuthProvider, null, React.createElement(DirectLoginProbe)));
+  });
+  try {
+    // Dispatch unauthorized BEFORE slow mount getMe() resolves
+    await act(async () => {
+      win.dispatchEvent(new CustomEvent('nanolab:unauthorized', { detail: { reason: 'SESSION_REVOKED' } }));
+    });
+    await act(async () => {
+      resolveGetMe({ data: { id: 7, username: 'esra', role: 'SALES', allowed_menus: ['samples'] } });
+      await Promise.resolve();
+    });
+    assert.equal(authHandle.isAuthenticated, false, 'Stale mount getMe must not resurrect logged-out user');
+
+    // Login, backdate nanolab_glp_last_activity by 20m, then push a new X-Session-Idle-Timeout header -> timestamp must NOT reset!
+    await act(async () => {
+      await authHandle.login('esra', 'pass');
+    });
+    const backdated = String(Date.now() - 20 * 60 * 1000);
+    ls.setItem(LAST_ACTIVITY_STORAGE_KEY, backdated);
+    await act(async () => {
+      reportSessionHeaders({ 'x-session-idle-timeout': '3600' });
+    });
+    assert.equal(ls.getItem(LAST_ACTIVITY_STORAGE_KEY), backdated, 'Updating idleTimeoutMs must NOT restart monitor or overwrite last_activity');
+  } finally {
+    await act(async () => { view2.unmount(); });
+  }
+});
+
+
