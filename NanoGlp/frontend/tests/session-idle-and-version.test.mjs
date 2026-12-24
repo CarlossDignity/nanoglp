@@ -362,3 +362,220 @@ test('Task 3.3: AuthContext + Login cookie-first lifecycle, idle notice banner, 
     await act(async () => { view.unmount(); });
   }
 });
+
+test('Task 4.1: appVersion store dev-mode safety, mismatch detection, single-shot loop guard, manual bypass, and preloadError recovery', async () => {
+  const entry = join(temp, 'app-version-store.mjs');
+  await build({
+    stdin: {
+      resolveDir: root,
+      contents: `export * from '../src/services/appVersion.js';`,
+    },
+    outfile: entry,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    define: { __APP_BUILD_ID__: JSON.stringify('dev') },
+  });
+  const mod = await import(pathToFileURL(entry));
+
+  // 1) Dev mode ignores server build mismatches and never reloads
+  const devReloads = [];
+  const devStore = mod.createAppVersionStore({
+    currentBuildId: 'dev',
+    storage: makeStorage(),
+    reloadFn: (href) => devReloads.push(href),
+  });
+  devStore.reportServerBuildId('prod-build-2');
+  assert.equal(devStore.getState().updateAvailable, false);
+  assert.equal(devReloads.length, 0);
+
+  // 2) Production build detects mismatch from reportServerBuildId and health polling
+  const ss = makeStorage();
+  const reloads = [];
+  const fetchCalls = [];
+  const prodStore = mod.createAppVersionStore({
+    currentBuildId: 'build-v1',
+    storage: ss,
+    reloadFn: (href) => reloads.push(href),
+    fetchFn: async (url, opts) => {
+      fetchCalls.push({ url, opts });
+      return {
+        ok: true,
+        headers: { get: (k) => (k.toLowerCase() === 'x-app-build-id' ? 'build-v2' : null) },
+        json: async () => ({ status: 'ok', build_id: 'build-v2' }),
+      };
+    },
+  });
+
+  // Server reporting 'dev' or same build is ignored
+  prodStore.reportServerBuildId('dev');
+  prodStore.reportServerBuildId('build-v1');
+  assert.equal(prodStore.getState().updateAvailable, false);
+
+  await prodStore.checkForAppUpdate({ force: true });
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].opts.cache, 'no-store');
+  assert.equal(prodStore.getState().updateAvailable, true);
+  assert.equal(prodStore.getState().latestBuildId, 'build-v2');
+
+  // Auto reload is single-shot guarded per build_id
+  assert.equal(prodStore.triggerCleanReload({ manual: false, targetPath: '/planning' }), true);
+  assert.deepEqual(reloads, ['/planning']);
+  assert.equal(prodStore.triggerCleanReload({ manual: false, targetPath: '/studies' }), false, 'Same build_id must not trigger infinite reload loop');
+  assert.deepEqual(reloads, ['/planning']);
+
+  // Manual click bypasses loop guard
+  assert.equal(prodStore.triggerCleanReload({ manual: true }), true);
+  assert.equal(reloads.length, 2);
+
+  // A newer build_id resets eligibility for auto reload
+  prodStore.reportServerBuildId('build-v3');
+  assert.equal(prodStore.triggerCleanReload({ manual: false, targetPath: '/samples' }), true);
+  assert.equal(reloads.at(-1), '/samples');
+
+  // vite:preloadError calls preventDefault and triggers single-shot reload
+  const win = new EventTarget();
+  const preloadReloads = [];
+  const preloadStore = mod.createAppVersionStore({
+    currentBuildId: 'build-v1',
+    storage: makeStorage(),
+    reloadFn: (href) => preloadReloads.push(href),
+  });
+  const uninstall = preloadStore.installPreloadErrorRecovery(win);
+  let prevented = false;
+  const preloadEvent = new Event('vite:preloadError');
+  preloadEvent.preventDefault = () => { prevented = true; };
+  win.dispatchEvent(preloadEvent);
+  assert.equal(prevented, true);
+  assert.equal(preloadReloads.length, 1);
+  // Second preload error for same build is loop-guarded
+  win.dispatchEvent(preloadEvent);
+  assert.equal(preloadReloads.length, 1);
+  uninstall();
+});
+
+test('Task 4.2: AppVersionBanner preserves current page form state, auto-reloads on route change, and reloads immediately on manual click', async () => {
+  const entry = join(temp, 'app-version-banner.mjs');
+  await build({
+    stdin: {
+      resolveDir: root,
+      contents: `
+        export { default as AppVersionBanner } from '../src/components/AppVersionBanner.jsx';
+        export { createAppVersionStore } from '../src/services/appVersion.js';
+      `,
+    },
+    outfile: entry,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    define: { __APP_BUILD_ID__: JSON.stringify('build-v1'), 'import.meta.env': '{}' },
+    plugins: [{
+      name: 'banner-stubs',
+      setup(b) {
+        b.onResolve({ filter: /state\/PreferencesContext$|^react-router-dom$/ }, (a) => ({
+          path: a.path,
+          namespace: 'stub',
+        }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => {
+          if (path === 'react-router-dom') {
+            return {
+              resolveDir: root,
+              contents: `export const useLocation = () => globalThis.bannerLocation;`,
+            };
+          }
+          return {
+            resolveDir: root,
+            contents: `export const usePreferences = () => ({ lang: 'tr', t: (tr) => tr });`,
+          };
+        });
+      },
+    }],
+  });
+
+  const { AppVersionBanner, createAppVersionStore } = await import(pathToFileURL(entry));
+  const ss = makeStorage();
+  const reloads = [];
+  const store = createAppVersionStore({
+    currentBuildId: 'build-v1',
+    storage: ss,
+    reloadFn: (href) => reloads.push(href),
+    fetchFn: async () => ({ ok: true, headers: { get: () => 'build-v1' }, json: async () => ({ build_id: 'build-v1' }) }),
+  });
+
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  globalThis.bannerLocation = { pathname: '/samples', search: '', hash: '' };
+
+  let view;
+  await act(async () => {
+    view = create(React.createElement(AppVersionBanner, { store }));
+  });
+
+  try {
+    // Up to date -> hidden
+    assert.equal(view.toJSON(), null);
+
+    // Server deploys build-v2 while user is editing on /samples -> show banner, DO NOT reload yet!
+    await act(async () => {
+      store.reportServerBuildId('build-v2');
+    });
+    const banner = view.root.findByProps({ 'data-testid': 'app-version-update-banner' });
+    assert.match(nodeText(banner), /Yeni sürüm yüklendi/i);
+    assert.equal(reloads.length, 0, 'Active page must NOT reload mid-edit');
+
+    // User clicks another route (/planning) -> clean automatic reload to /planning!
+    globalThis.bannerLocation = { pathname: '/planning', search: '?view=weekly', hash: '' };
+    await act(async () => {
+      view.update(React.createElement(AppVersionBanner, { store }));
+    });
+    assert.deepEqual(reloads, ['/planning?view=weekly']);
+
+    // Manual button ("Şimdi Yenile") bypasses loop guard and triggers immediate reload
+    const btn = view.root.findByProps({ 'data-testid': 'app-version-reload-btn' });
+    await act(async () => {
+      btn.props.onClick();
+    });
+    assert.equal(reloads.length, 2);
+  } finally {
+    await act(async () => { view.unmount(); });
+  }
+});
+
+test('Task 4.3: api.js response and error interceptors feed X-App-Build-Id into appVersion store', async () => {
+  const entry = join(temp, 'api-version-wire.mjs');
+  await build({
+    stdin: {
+      resolveDir: root,
+      contents: `
+        export { default as api } from '../src/services/api.js';
+        export { getAppVersionState } from '../src/services/appVersion.js';
+      `,
+    },
+    outfile: entry,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    define: { __APP_BUILD_ID__: JSON.stringify('build-100'), 'import.meta.env': '{}' },
+  });
+
+  globalThis.localStorage = makeStorage();
+  globalThis.window = new EventTarget();
+  const { api, getAppVersionState } = await import(pathToFileURL(entry));
+
+  api.defaults.adapter = async (config) => ({
+    status: 200,
+    statusText: 'OK',
+    headers: { 'x-app-build-id': 'build-200' },
+    data: { ok: true },
+    config,
+  });
+
+  assert.equal(getAppVersionState().updateAvailable, false);
+  await api.get('/health');
+  assert.equal(getAppVersionState().updateAvailable, true);
+  assert.equal(getAppVersionState().latestBuildId, 'build-200');
+});
+

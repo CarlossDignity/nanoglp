@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { RefreshCw, ShieldAlert, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import UntitledShell from './components/UntitledShell';
+import AppVersionBanner from './components/AppVersionBanner';
 import ConflictAlert from './components/ConflictAlert';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
@@ -210,16 +211,6 @@ export default function App() {
     [conflicts]
   );
 
-  if (location.pathname === '/login') {
-    return (
-      <div key={lang}>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-        </Routes>
-      </div>
-    );
-  }
-
   const DashboardView = UntitledDashboard;
 
   const routesElement = (
@@ -319,7 +310,13 @@ export default function App() {
     </Routes>
   );
 
-  return (
+  const pageContent = location.pathname === '/login' ? (
+    <div key={lang}>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+      </Routes>
+    </div>
+  ) : (
     <ProtectedRoute>
       <div key={lang}>
         <UntitledShell badges={{ conflicts: confirmedConflictsCount }}>
@@ -327,5 +324,12 @@ export default function App() {
         </UntitledShell>
       </div>
     </ProtectedRoute>
+  );
+
+  return (
+    <>
+      <AppVersionBanner />
+      {pageContent}
+    </>
   );
 }

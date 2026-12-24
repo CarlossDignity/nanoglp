@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { ACTIVITY_STORAGE_KEY } from './activity';
 import { reportSessionHeaders } from './sessionIdle';
+import { reportServerBuildId } from './appVersion';
 
 export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
 export const USER_STORAGE_KEY = 'nanolab_glp_user';
@@ -37,10 +38,12 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => {
     reportSessionHeaders(response?.headers);
+    reportServerBuildId(response?.headers?.['x-app-build-id'] || response?.headers?.['X-App-Build-Id']);
     return response;
   },
   (error) => {
     reportSessionHeaders(error?.response?.headers);
+    reportServerBuildId(error?.response?.headers?.['x-app-build-id'] || error?.response?.headers?.['X-App-Build-Id']);
     const url = error?.config?.url || '';
     if (error?.response?.status === 401 && !url.includes('/auth/login')) {
       purgeLegacyAuthStorage();
