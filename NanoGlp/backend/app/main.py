@@ -186,6 +186,12 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=[
+            "X-App-Build-Id",
+            "X-Session-Expires-At",
+            "X-Session-Idle-Timeout",
+            "X-Auth-Reason",
+        ],
     )
 
     from app.services.audit_trail import (
@@ -198,6 +204,8 @@ def create_app(is_production: bool | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next):
+        from app.utils.security import clear_session_cookie, set_session_cookie
+
         audit_token = init_request_audit_context()
         try:
             response = await call_next(request)
@@ -208,6 +216,35 @@ def create_app(is_production: bool | None = None) -> FastAPI:
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-Developed-By"] = "Vioniqa"
+
+        req_path = (str(getattr(request.url, "path", "") or "")).rstrip("/").lower()
+        should_clear = bool(getattr(request.state, "clear_session_cookie", False))
+        if (
+            not should_clear
+            and response.status_code == 401
+            and settings.SESSION_COOKIE_NAME in request.cookies
+            and not req_path.endswith("/auth/login")
+        ):
+            should_clear = True
+
+        if should_clear:
+            # Ensure only one delete cookie header exists if logout() already cleared it
+            if not any(
+                k.lower() == "set-cookie" and settings.SESSION_COOKIE_NAME in v and "max-age=0" in v.lower()
+                for k, v in response.headers.items()
+            ):
+                clear_session_cookie(response, request)
+        else:
+            refreshed = getattr(request.state, "refreshed_token", None)
+            if refreshed:
+                set_session_cookie(response, request, refreshed)
+            sess_exp = getattr(request.state, "session_expires_at", None)
+            if sess_exp is not None:
+                response.headers["X-Session-Expires-At"] = sess_exp.isoformat()
+            idle_sec = getattr(request.state, "auth_idle_seconds", None)
+            if idle_sec is not None:
+                response.headers["X-Session-Idle-Timeout"] = str(idle_sec)
+
         return response
 
     application.include_router(api_router, prefix=settings.API_V1_STR)

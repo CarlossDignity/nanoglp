@@ -37,6 +37,7 @@ SENSITIVE_FIELDS: frozenset[str] = frozenset(
 EXCLUDED_TABLES: frozenset[str] = frozenset(
     {
         "audit_logs",
+        "auth_sessions",
         "user_access_logs",
         "user_activity_sessions",
         "user_activity_opens",

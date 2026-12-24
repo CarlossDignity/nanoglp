@@ -88,13 +88,12 @@ class UserAccessTests(unittest.TestCase):
         self.assertEqual(self.rows()[0]["full_name"], old)
         self.assertEqual(self.db.query(AuditLog).filter_by(action="LOGIN").count(), 1)
         self.assertEqual(self.client.post("/api/v1/auth/logout").status_code, 401)
-        # Logout logs intention; it deliberately does not revoke existing JWTs.
-        self.assertEqual(
-            self.client.get(
-                "/api/v1/auth/me", headers={"Authorization": "Bearer " + token}
-            ).status_code,
-            200,
+        # Logout now immediately revokes the server-side AuthSession so replaying the old JWT fails.
+        revoked_me = self.client.get(
+            "/api/v1/auth/me", headers={"Authorization": "Bearer " + token}
         )
+        self.assertEqual(revoked_me.status_code, 401)
+        self.assertEqual(revoked_me.headers.get("x-auth-reason"), "SESSION_REVOKED")
 
     def test_failed_records_survive_401_and_429_and_spoof_cannot_evade_limit(self):
         for i in range(5):

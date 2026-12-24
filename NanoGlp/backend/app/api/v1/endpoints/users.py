@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -567,6 +567,7 @@ def create_user(
 def update_user(
     user_id: int,
     user_in: UserUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_user_admin_write),
 ):
@@ -664,6 +665,14 @@ def update_user(
         user.max_daily_hours = user_in.max_daily_hours
     if user_in.password and user_in.password.strip():
         user.hashed_password = get_password_hash(user_in.password.strip())
+        from app.utils.security import revoke_user_sessions
+
+        exclude_sid = getattr(request.state, "auth_session_id", None) if user.id == current_user.id else None
+        revoke_user_sessions(db, user.id, reason="PASSWORD_CHANGED", exclude_sid=exclude_sid)
+    if user_in.is_active is False:
+        from app.utils.security import revoke_user_sessions
+
+        revoke_user_sessions(db, user.id, reason="USER_DEACTIVATED")
 
     current_custom_sp = dict(user.custom_screen_permissions or {})
     current_custom_caps = normalize_custom_capabilities(user.custom_capability_permissions)
@@ -750,6 +759,9 @@ def delete_user(
             arow.user_email = deleted_email
         arow.user_id = None
     db.flush()
+    from app.models.auth_session import AuthSession
+
+    db.query(AuthSession).filter(AuthSession.user_id == user_id).delete(synchronize_session=False)
     user.assigned_steps = []
     db.delete(user)
     db.add(

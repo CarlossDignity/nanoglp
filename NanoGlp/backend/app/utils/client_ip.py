@@ -12,15 +12,39 @@ def _address(value):
         return None
 
 
-def client_ip(request):
-    peer = _address(request.client.host if request.client else None)
-    fallback = str(peer) if peer else None
+def _trusted_networks():
     networks = []
     for value in settings.TRUSTED_PROXY_CIDRS.split(","):
         try:
             networks.append(ip_network(value.strip()))
         except ValueError:
             pass
+    return networks
+
+
+def is_trusted_proxy_peer(request) -> bool:
+    peer = _address(request.client.host if request.client else None)
+    if peer is None:
+        return False
+    return any(peer in net for net in _trusted_networks())
+
+
+def is_https_request(request) -> bool:
+    if request is None:
+        return False
+    if str(getattr(request.url, "scheme", "") or "").lower() == "https":
+        return True
+    if is_trusted_proxy_peer(request):
+        raw_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if raw_proto == "https":
+            return True
+    return False
+
+
+def client_ip(request):
+    peer = _address(request.client.host if request.client else None)
+    fallback = str(peer) if peer else None
+    networks = _trusted_networks()
 
     def trusted(address):
         return address is not None and any(address in n for n in networks)

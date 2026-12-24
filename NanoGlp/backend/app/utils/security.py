@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlparse
+import uuid
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -9,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
+from app.models.auth_session import AuthSession
 from app.models.role_permission import (
     VALID_ACCESS_LEVELS,
     build_screen_permissions,
@@ -16,6 +19,7 @@ from app.models.role_permission import (
     get_role_permission_map,
 )
 from app.models.user import User, UserRole, has_role, user_role_codes
+from app.utils.client_ip import is_https_request
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -104,13 +108,157 @@ def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
 
+SESSION_EXP_BUFFER_MINUTES = 15
+SESSION_TOUCH_THROTTLE_SECONDS = 30
+SESSION_COOKIE_SLIDE_MIN_ELAPSED_MINUTES = 5
+PASSIVE_POLL_SUFFIXES = (
+    "/auth/activity/heartbeat",
+    "/auth/activity/open",
+    "/notifications/my",
+    "/health",
+)
+UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_now_naive(now_utc: Optional[datetime] = None) -> datetime:
+    dt = now_utc or _utc_now()
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def session_idle_timeout_minutes() -> int:
+    return max(1, int(getattr(settings, "SESSION_IDLE_TIMEOUT_MINUTES", 120) or 120))
+
+
+def is_secure_cookie_request(request: Optional[Request]) -> bool:
+    explicit = getattr(settings, "SESSION_COOKIE_SECURE", None)
+    if explicit is not None:
+        return bool(explicit)
+    return is_https_request(request)
+
+
+def set_session_cookie(response: Response, request: Optional[Request], token: str) -> None:
+    response.set_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_cookie_request(request),
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, request: Optional[Request]) -> None:
+    response.delete_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_cookie_request(request),
+        path="/",
+    )
+
+
+def is_passive_poll(request: Optional[Request]) -> bool:
+    if request is None:
+        return False
+    if (request.headers.get("x-background-poll") or "").strip() == "1":
+        return True
+    path = (str(getattr(request.url, "path", "") or "")).rstrip("/").lower()
+    return any(path.endswith(suffix) for suffix in PASSIVE_POLL_SUFFIXES)
+
+
+def _assert_csrf_for_cookie_request(request: Request) -> None:
+    if (request.method or "").upper() not in UNSAFE_HTTP_METHODS:
+        return
+    if (request.headers.get("x-requested-with") or "").strip().lower() == "xmlhttprequest":
+        return
+    if (request.headers.get("sec-fetch-site") or "").strip().lower() == "same-origin":
+        return
+    origin = (request.headers.get("origin") or "").strip()
+    host = (request.headers.get("host") or "").strip().lower()
+    if origin and host:
+        parsed = urlparse(origin)
+        if (parsed.netloc or "").lower() == host:
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Güvenlik doğrulaması (CSRF) başarısız. Lütfen sayfayı yenileyip tekrar deneyin.",
+    )
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
+    now_utc = _utc_now()
+    expire = now_utc + (
         expires_delta if expires_delta is not None else timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def create_auth_session(db: Session, user: User) -> Tuple[AuthSession, str, datetime]:
+    """Create a server-side AuthSession and return (session, jwt_token, idle_expires_at_utc)."""
+    now_utc = _utc_now()
+    now_naive = _utc_now_naive(now_utc)
+    idle_min = session_idle_timeout_minutes()
+    sid = uuid.uuid4().hex
+    session = AuthSession(
+        id=sid,
+        user_id=user.id,
+        created_at=now_naive,
+        last_activity_at=now_naive,
+    )
+    db.add(session)
+    db.flush()
+
+    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+    token = create_access_token(
+        data={
+            "sub": str(user.id),
+            "username": user.username,
+            "full_name": user.full_name,
+            "role": role_val,
+            "sid": sid,
+        },
+        expires_delta=timedelta(minutes=idle_min + SESSION_EXP_BUFFER_MINUTES),
+    )
+    return session, token, now_utc + timedelta(minutes=idle_min)
+
+
+def revoke_auth_session(db: Session, sid: Optional[str], reason: str = "LOGOUT") -> None:
+    if not sid:
+        return
+    now_naive = _utc_now_naive()
+    db.query(AuthSession).filter(
+        AuthSession.id == sid,
+        AuthSession.revoked_at.is_(None),
+    ).update(
+        {AuthSession.revoked_at: now_naive, AuthSession.revoke_reason: reason},
+        synchronize_session=False,
+    )
+
+
+def revoke_user_sessions(
+    db: Session,
+    user_id: int,
+    reason: str,
+    *,
+    exclude_sid: Optional[str] = None,
+) -> None:
+    now_naive = _utc_now_naive()
+    q = db.query(AuthSession).filter(
+        AuthSession.user_id == user_id,
+        AuthSession.revoked_at.is_(None),
+    )
+    if exclude_sid:
+        q = q.filter(AuthSession.id != exclude_sid)
+    q.update(
+        {AuthSession.revoked_at: now_naive, AuthSession.revoke_reason: reason},
+        synchronize_session=False,
+    )
 
 
 def enrich_user_with_permissions(user: User, db: Session) -> User:
@@ -316,18 +464,38 @@ def require_capability(cap_key: str, detail: Optional[str] = None):
 
 
 def get_current_user(
+    request: Request,
     db: Session = Depends(get_db),
-    token: Optional[str] = Depends(oauth2_scheme),
+    bearer_token: Optional[str] = Depends(oauth2_scheme),
 ) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Oturum açmanız gerekiyor veya kimlik doğrulama anahtarı (JWT) geçersiz.",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    used_cookie = False
+    token = bearer_token
+    if not token and request is not None:
+        cookie_tok = request.cookies.get(settings.SESSION_COOKIE_NAME)
+        if cookie_tok:
+            token = cookie_tok
+            used_cookie = True
+
     if not token:
         raise credentials_exception
+
+    if used_cookie and request is not None:
+        _assert_csrf_for_cookie_request(request)
+
+    now_utc = _utc_now()
+    now_naive = _utc_now_naive(now_utc)
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"verify_exp": False},
+        )
         sub = payload.get("sub")
         if sub is None:
             raise credentials_exception
@@ -335,9 +503,118 @@ def get_current_user(
     except (JWTError, ValueError):
         raise credentials_exception
 
+    exp_raw = payload.get("exp")
+    jwt_expired = exp_raw is not None and now_utc.timestamp() > float(exp_raw)
+    sid = payload.get("sid")
+
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.is_active:
         raise credentials_exception
+
+    if sid:
+        idle_min = session_idle_timeout_minutes()
+        idle_delta = timedelta(minutes=idle_min)
+        session_row = (
+            db.query(AuthSession)
+            .filter(AuthSession.id == str(sid), AuthSession.user_id == user.id)
+            .first()
+        )
+        if session_row is None or session_row.revoked_at is not None:
+            reason_code = (
+                "SESSION_IDLE_EXPIRED"
+                if (session_row is not None and session_row.revoke_reason == "IDLE_TIMEOUT")
+                else "SESSION_REVOKED"
+            )
+            detail_msg = (
+                "2 saat hareketsizlik nedeniyle oturumunuz güvenlik amaçlı kapatıldı. Lütfen tekrar giriş yapın."
+                if reason_code == "SESSION_IDLE_EXPIRED"
+                else "Oturumunuz sonlandırıldı. Lütfen tekrar giriş yapın."
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=detail_msg,
+                headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": reason_code},
+            )
+
+        if session_row.last_activity_at is not None and (now_naive - session_row.last_activity_at) > idle_delta:
+            db.query(AuthSession).filter(
+                AuthSession.id == session_row.id,
+                AuthSession.user_id == user.id,
+                AuthSession.revoked_at.is_(None),
+            ).update(
+                {AuthSession.revoked_at: now_naive, AuthSession.revoke_reason: "IDLE_TIMEOUT"},
+                synchronize_session=False,
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="2 saat hareketsizlik nedeniyle oturumunuz güvenlik amaçlı kapatıldı. Lütfen tekrar giriş yapın.",
+                headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": "SESSION_IDLE_EXPIRED"},
+            )
+
+        if jwt_expired:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Oturum süreniz doldu. Lütfen tekrar giriş yapın.",
+                headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": "SESSION_EXPIRED"},
+            )
+
+        path_clean = (str(getattr(request.url, "path", "") or "")).rstrip("/").lower() if request is not None else ""
+        is_logout = path_clean.endswith("/auth/logout")
+        is_touch = path_clean.endswith("/auth/touch")
+        passive = is_passive_poll(request)
+
+        if request is not None:
+            request.state.auth_session_id = session_row.id
+            request.state.auth_idle_seconds = idle_min * 60
+
+        if not is_logout and not passive:
+            throttle_cutoff = now_naive - timedelta(seconds=SESSION_TOUCH_THROTTLE_SECONDS)
+            q_upd = db.query(AuthSession).filter(
+                AuthSession.id == session_row.id,
+                AuthSession.user_id == user.id,
+                AuthSession.revoked_at.is_(None),
+            )
+            if not is_touch:
+                q_upd = q_upd.filter(AuthSession.last_activity_at <= throttle_cutoff)
+            updated_rows = q_upd.update(
+                {AuthSession.last_activity_at: now_naive},
+                synchronize_session=False,
+            )
+            if is_touch and updated_rows != 1:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Oturumunuz sonlandırıldı. Lütfen tekrar giriş yapın.",
+                    headers={"WWW-Authenticate": "Bearer", "X-Auth-Reason": "SESSION_REVOKED"},
+                )
+            if updated_rows > 0:
+                db.commit()
+                effective_activity_utc = now_utc
+            else:
+                effective_activity_utc = session_row.last_activity_at.replace(tzinfo=timezone.utc)
+
+            if request is not None:
+                request.state.session_expires_at = effective_activity_utc + idle_delta
+                remaining_sec = (float(exp_raw) - now_utc.timestamp()) if exp_raw is not None else 0.0
+                slide_threshold_sec = (idle_min + SESSION_EXP_BUFFER_MINUTES - SESSION_COOKIE_SLIDE_MIN_ELAPSED_MINUTES) * 60
+                if is_touch or remaining_sec < slide_threshold_sec:
+                    role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+                    request.state.refreshed_token = create_access_token(
+                        data={
+                            "sub": str(user.id),
+                            "username": user.username,
+                            "full_name": user.full_name,
+                            "role": role_val,
+                            "sid": session_row.id,
+                        },
+                        expires_delta=timedelta(minutes=idle_min + SESSION_EXP_BUFFER_MINUTES),
+                    )
+        elif passive and request is not None:
+            request.state.session_expires_at = session_row.last_activity_at.replace(tzinfo=timezone.utc) + idle_delta
+    elif jwt_expired:
+        raise credentials_exception
+
     enriched = enrich_user_with_permissions(user, db)
     from app.services.audit_trail import set_audit_actor
 

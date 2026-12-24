@@ -1,3 +1,4 @@
+from app.models.auth_session import AuthSession
 from app.models.user_activity import UserActivitySession, UserActivityOpen
 from app.models.user_access_log import UserAccessLog
 from app.models.user import User, UserRole
@@ -74,6 +75,7 @@ __all__ = [
     "ConflictType",
     "ConflictSeverity",
     "AuditLog",
+    "AuthSession",
     "UserAccessLog",
     "UserActivitySession",
     "UserActivityOpen",

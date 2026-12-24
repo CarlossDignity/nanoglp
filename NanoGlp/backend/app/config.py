@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     TRUSTED_PROXY_CIDRS: str = ""
     SECRET_KEY: str = "glp_nanolab_secret_key_2026_edirne"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    SESSION_IDLE_TIMEOUT_MINUTES: int = 120
+    SESSION_COOKIE_NAME: str = "nanolab_glp_session"
+    SESSION_COOKIE_SECURE: Optional[bool] = None
     ALLOWED_ORIGINS: str = "*"
 
     OPENAI_API_KEY: Optional[str] = None
@@ -50,9 +53,19 @@ class Settings(BaseSettings):
     def allowed_origins_list(self) -> List[str]:
         raw = (self.ALLOWED_ORIGINS or "*").strip()
         if raw == "*":
-            return ["*"]
+            return [
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:8000",
+                "http://127.0.0.1:8000",
+            ]
         items = [o.strip() for o in raw.split(",") if o.strip()]
-        return items or ["*"]
+        return items or [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+        ]
 
     @field_validator("OPENAI_API_KEY")
     @classmethod

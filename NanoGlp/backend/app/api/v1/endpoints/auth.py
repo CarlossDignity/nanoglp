@@ -1,8 +1,8 @@
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func, or_
@@ -17,10 +17,15 @@ from app.models.role_permission import derive_menus_from_screen_permissions
 from app.models.user import User, has_role
 from app.schemas.user import UserOut
 from app.utils.security import (
-    create_access_token,
+    clear_session_cookie,
+    create_auth_session,
     enrich_user_with_permissions,
     get_current_user,
     get_password_hash,
+    revoke_auth_session,
+    revoke_user_sessions,
+    session_idle_timeout_minutes,
+    set_session_cookie,
     verify_password,
 )
 
@@ -87,6 +92,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+    idle_timeout_seconds: int = 7200
+    session_expires_at: Optional[str] = None
 
 
 def _verify_user_password(password: str, hashed_password: Optional[str]) -> bool:
@@ -125,7 +132,7 @@ async def _extract_credentials(request: Request) -> tuple[str, str]:
 
 
 @router.post("/login", response_model=TokenResponse, summary="JWT Oturum Açma (Kullanıcı Adı ile + Brute-Force Korumalı)")
-async def login(request: Request, db: Session = Depends(get_db)):
+async def login(request: Request, response: Response, db: Session = Depends(get_db)):
     client_ip = _get_client_ip(request)
     now = time.time()
 
@@ -213,14 +220,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
 
     record_access(db, request, "LOGIN", user, ident)
     role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
-    access_token = create_access_token(
-        data={
-            "sub": str(user.id),
-            "username": user.username,
-            "full_name": user.full_name,
-            "role": role_val,
-        }
-    )
+    _auth_sess, access_token, expires_at = create_auth_session(db, user)
 
     db.add(
         AuditLog(
@@ -234,16 +234,25 @@ async def login(request: Request, db: Session = Depends(get_db)):
     db.commit()
     enrich_user_with_permissions(user, db)
 
+    set_session_cookie(response, request, access_token)
+    idle_seconds = session_idle_timeout_minutes() * 60
+    expires_iso = expires_at.isoformat()
+    response.headers["X-Session-Expires-At"] = expires_iso
+    response.headers["X-Session-Idle-Timeout"] = str(idle_seconds)
+
     return {
         "access_token": access_token,
         "token_type": "bearer",
         "user": _session_user(user),
+        "idle_timeout_seconds": idle_seconds,
+        "session_expires_at": expires_iso,
     }
 
 
 @router.post("/change-password", summary="Aktif Kullanıcının Kendi Şifresini Değiştirmesi (FAZ 10)")
 def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -267,6 +276,8 @@ def change_password(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kullanıcı bulunamadı.")
 
     user_row.hashed_password = get_password_hash(new_pw)
+    current_sid = getattr(request.state, "auth_session_id", None)
+    revoke_user_sessions(db, user_row.id, reason="PASSWORD_CHANGED", exclude_sid=current_sid)
     db.add(
         AuditLog(
             user_id=user_row.id,
@@ -279,6 +290,20 @@ def change_password(
     )
     db.commit()
     return {"status": "success", "message": "Şifreniz başarıyla güncellendi."}
+
+
+@router.post("/touch", summary="Aktif Kullanıcı Etkileşiminde Hareketsizlik Süresini Yenile")
+def touch_session(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    expires_at = getattr(request.state, "session_expires_at", None)
+    idle_seconds = int(getattr(request.state, "auth_idle_seconds", session_idle_timeout_minutes() * 60))
+    return {
+        "status": "ok",
+        "idle_timeout_seconds": idle_seconds,
+        "session_expires_at": expires_at.isoformat() if expires_at else None,
+    }
 
 
 @router.get("/me", response_model=UserOut, summary="Mevcut Oturum Kullanıcı Bilgisi")
@@ -298,6 +323,7 @@ class ActivityOpenIn(ActivitySessionIn):
 class ActivityLogoutIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: Optional[UUID] = None
+    reason: Optional[Literal["LOGOUT", "IDLE_TIMEOUT"]] = None
 
 
 def _commit_activity(db, action):
@@ -335,14 +361,25 @@ def activity_heartbeat(
     ))
 
 
-@router.post("/logout", summary="Kullanıcının Açık Çıkış Eylemini Kaydet")
+@router.post("/logout", summary="Kullanıcının Açık Çıkış Eylemini Kaydet ve Oturumu Sonlandır")
 def logout(
-    request: Request, payload: Optional[ActivityLogoutIn] = None,
-    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+    request: Request,
+    response: Response,
+    payload: Optional[ActivityLogoutIn] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     def apply_logout():
         if payload is not None and payload.session_id is not None:
             close_activity(db, current_user, str(payload.session_id))
+        sid = getattr(request.state, "auth_session_id", None)
+        revoke_reason = (payload.reason if payload and payload.reason else "LOGOUT")
+        revoke_auth_session(db, sid, reason=revoke_reason)
         record_access(db, request, "LOGOUT", current_user)
         return {"status": "ok"}
-    return _commit_activity(db, apply_logout)
+
+    result = _commit_activity(db, apply_logout)
+    request.state.refreshed_token = None
+    request.state.clear_session_cookie = True
+    clear_session_cookie(response, request)
+    return result
