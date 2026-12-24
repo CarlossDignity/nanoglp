@@ -80,7 +80,7 @@ export default function Login() {
         <ThemeLanguageControls variant="login" />
       </div>
 
-      <div className="flex-1 flex items-center justify-center w-full">
+      <div className="flex-1 flex flex-col items-center justify-center w-full">
         <div className="w-full max-w-[392px] bg-white dark:bg-[#161B26] rounded-2xl border border-[#EAECF0] dark:border-[#1F242F] shadow-[0_12px_32px_rgba(16,24,40,0.08)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.6)] p-8">
         <div className="flex flex-col items-center text-center mb-7">
           <img
@@ -178,6 +178,18 @@ export default function Login() {
           </button>
         </form>
         </div>
+
+        <blockquote className="mt-6 max-w-[392px] px-3 text-center">
+          <p className="text-[13px] italic leading-relaxed text-[#667085] dark:text-[#94969C]">
+            {t(
+              '“Kalite, kimse bakmıyorken bile doğru olanı yapmaktır.”',
+              '“Quality means doing it right when no one is looking.”'
+            )}
+          </p>
+          <footer className="mt-1.5 text-xs font-medium text-[#98A2B3] dark:text-[#85888E]">
+            — Henry Ford
+          </footer>
+        </blockquote>
       </div>
 
       <footer className="pt-6 pb-2 text-center text-xs text-[#667085] dark:text-[#94969C]">
