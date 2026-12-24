@@ -43,9 +43,9 @@ export default function AppVersionBanner({ store = appVersionStore }) {
       role="status"
       aria-live="polite"
       data-testid="app-version-update-banner"
-      className="sticky top-0 z-[70] w-full bg-[#42307D] dark:bg-[#53389E] text-white border-b border-[#6941C6] shadow-sm"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] w-[min(92vw,760px)] rounded-xl bg-[#42307D] dark:bg-[#53389E] text-white border border-[#7F56D9] shadow-2xl"
     >
-      <div className="max-w-7xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 font-medium">
           <Sparkles className="w-4 h-4 text-[#D6BBFB] shrink-0" />
           <span>
