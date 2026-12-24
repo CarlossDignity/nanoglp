@@ -35,6 +35,7 @@ await build({
           export const getMe = async () => ({ data: {} });
           export const loginApi = async () => ({ data: {} });
           export const logoutApi = async () => ({});
+          export const touchSessionApi = async () => ({ data: { status: 'ok' } });
           export const openActivityApi = async () => ({});
           export const heartbeatActivityApi = async () => ({});
           export const activityId = () => 'id';

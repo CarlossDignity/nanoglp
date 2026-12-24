@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Lock, User, Loader2, Eye, EyeOff, ArrowRight } from 'lucide-react';
+import { Lock, User, Loader2, Eye, EyeOff, ArrowRight, Clock } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { ThemeLanguageControls, usePreferences } from '../state/PreferencesContext';
 import { extractError } from '../services/api';
+import { clearIdleNotice, DEFAULT_IDLE_NOTICE, readIdleNotice } from '../services/sessionIdle';
 
 export default function Login() {
   const { isAuthenticated, isTechnician, login, defaultHomeRoute } = useAuth();
-  const { theme, t, syncUserLanguagePreference } = usePreferences();
+  const { theme, lang, t, syncUserLanguagePreference } = usePreferences();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -16,6 +17,7 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [idleNotice, setIdleNotice] = useState(() => readIdleNotice());
 
   if (isAuthenticated) {
     const target = isTechnician ? '/my-tasks' : defaultHomeRoute || '/';
@@ -23,11 +25,18 @@ export default function Login() {
   }
 
   const logoSrc = theme === 'dark' ? '/nanolab-logo-dark.png' : '/nanolab-logo-light.png';
+  const renderedIdleNotice = idleNotice
+    ? (lang === 'en' && idleNotice === DEFAULT_IDLE_NOTICE
+      ? 'Your session was closed after 2 hours of inactivity for security. Please sign in again.'
+      : idleNotice)
+    : null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    clearIdleNotice();
+    setIdleNotice(null);
     try {
       const loggedUser = await login(username.trim(), password);
       if (loggedUser?.username) {
@@ -81,6 +90,17 @@ export default function Login() {
             {t('Giriş Yap', 'Sign In')}
           </h1>
         </div>
+
+        {renderedIdleNotice && !error && (
+          <div
+            role="status"
+            data-testid="login-idle-notice"
+            className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#FFFAEB] dark:bg-[#4E1D09]/40 border border-[#FEDF89] dark:border-[#93370D] text-xs text-[#B54708] dark:text-[#FEC84B] font-medium flex items-start gap-2"
+          >
+            <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{renderedIdleNotice}</span>
+          </div>
+        )}
 
         {error && (
           <div

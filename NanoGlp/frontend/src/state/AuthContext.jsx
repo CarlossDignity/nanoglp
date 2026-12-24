@@ -4,6 +4,7 @@ import {
   getMe,
   loginApi,
   logoutApi,
+  touchSessionApi,
   openActivityApi,
   heartbeatActivityApi,
   TOKEN_STORAGE_KEY,
@@ -14,6 +15,20 @@ import {
   ACTIVITY_STORAGE_KEY, activityId, ensureActivitySession,
   newActivitySession, readActivitySession, startActivityTracker,
 } from '../services/activity';
+
+import {
+  AUTH_SYNC_STORAGE_KEY,
+  DEFAULT_IDLE_NOTICE,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  broadcastAuthSync,
+  clearIdleNotice,
+  clearLastActivity,
+  parseAuthSyncEvent,
+  persistIdleNotice,
+  startIdleMonitor,
+  subscribeSessionHeaders,
+  writeLastActivity,
+} from '../services/sessionIdle';
 
 const AuthContext = createContext(null);
 
@@ -134,99 +149,93 @@ export function getDefaultRouteForRole(roleCode, allowedMenus = []) {
   return '/samples';
 }
 
-function readStoredUser() {
+function purgeLegacyKeys() {
   try {
-    const raw = localStorage.getItem(USER_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    globalThis.localStorage?.removeItem?.(TOKEN_STORAGE_KEY);
+    globalThis.localStorage?.removeItem?.(USER_STORAGE_KEY);
   } catch {
-    return null;
+    // Ignore storage errors or minimal test stubs.
   }
 }
 
 export function AuthProvider({ children }) {
   const location = useLocation();
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
-  const [user, setUser] = useState(() => readStoredUser());
-  const [authChecking, setAuthChecking] = useState(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
+  const [user, setUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [idleTimeoutMs, setIdleTimeoutMs] = useState(DEFAULT_IDLE_TIMEOUT_MS);
 
+  const userRef = useRef(null);
   const activityTracker = useRef(null);
   const activityOpening = useRef(null);
+  const idleMonitorRef = useRef(null);
 
-  const clearSession = useCallback(() => {
+  const clearSession = useCallback(({ broadcast = false, reason = null, idleMessage = null } = {}) => {
     activityTracker.current?.stop();
-    localStorage.removeItem(ACTIVITY_STORAGE_KEY);
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
-    localStorage.removeItem(USER_STORAGE_KEY);
-    setToken(null);
+    idleMonitorRef.current?.stop();
+    purgeLegacyKeys();
+    clearLastActivity();
+    try {
+      globalThis.localStorage?.removeItem?.(ACTIVITY_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+    if (reason === 'SESSION_IDLE_EXPIRED' || reason === 'IDLE_TIMEOUT') {
+      persistIdleNotice(idleMessage || DEFAULT_IDLE_NOTICE);
+    }
+    const wasAuthenticated = Boolean(userRef.current);
+    userRef.current = null;
     setUser(null);
     setAuthChecking(false);
+    if (broadcast && wasAuthenticated) {
+      broadcastAuthSync({ type: 'LOGOUT', reason: reason || 'LOGOUT' });
+    }
   }, []);
 
   useEffect(() => {
-    const onUnauthorized = () => clearSession();
+    const unsubscribe = subscribeSessionHeaders(({ idleTimeoutMs: nextMs }) => {
+      if (nextMs && nextMs > 0) {
+        setIdleTimeoutMs(nextMs);
+        idleMonitorRef.current?.setIdleTimeoutMs(nextMs);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = (event) => {
+      const detail = event?.detail || {};
+      clearSession({
+        broadcast: true,
+        reason: detail.reason || null,
+        idleMessage: detail.message || null,
+      });
+    };
     window.addEventListener('nanolab:unauthorized', onUnauthorized);
     return () => window.removeEventListener('nanolab:unauthorized', onUnauthorized);
   }, [clearSession]);
 
   useEffect(() => {
-    const syncAuth = event => {
-      if (event.key !== TOKEN_STORAGE_KEY && event.key !== null) return;
-      const nextToken = localStorage.getItem(TOKEN_STORAGE_KEY);
-      if (nextToken === token) return;
-      activityTracker.current?.stop();
-      setAuthChecking(Boolean(nextToken));
-      setUser(nextToken ? readStoredUser() : null);
-      setToken(nextToken);
-    };
-    window.addEventListener('storage', syncAuth);
-    return () => window.removeEventListener('storage', syncAuth);
-  }, [token]);
-
-  const logoutRequest = useRef(null);
-  const logout = useCallback(async () => {
-    if (logoutRequest.current) return logoutRequest.current;
-    activityTracker.current?.stop();
-    const session = readActivitySession();
-    const request = (async () => {
-      try {
-        if (localStorage.getItem(TOKEN_STORAGE_KEY)) await logoutApi(session?.id);
-      } catch {
-
-      } finally {
-        clearSession();
-      }
-    })();
-    logoutRequest.current = request;
-    try { await request; } finally { logoutRequest.current = null; }
-  }, [clearSession]);
-
-  const refreshUser = useCallback(async () => {
-    if (!token) return null;
-    try {
-      const res = await getMe();
-      setUser(res.data);
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.data));
-      return res.data;
-    } catch {
-      return null;
-    }
-  }, [token]);
-
-  useEffect(() => {
-    if (!token) {
-      setAuthChecking(false);
-      return;
-    }
     let active = true;
+    purgeLegacyKeys();
     getMe()
       .then((res) => {
         if (!active) return;
-        setUser(res.data);
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.data));
+        const me = res?.data;
+        if (!me || (me.id === undefined && !me.username)) {
+          clearSession({ broadcast: false });
+          return;
+        }
+        const headerIdle = Number(res?.headers?.['x-session-idle-timeout']);
+        if (Number.isFinite(headerIdle) && headerIdle > 0) {
+          setIdleTimeoutMs(headerIdle * 1000);
+        }
+        userRef.current = me;
+        setUser(me);
+        writeLastActivity(Date.now());
       })
       .catch(() => {
         if (!active) return;
-        clearSession();
+        clearSession({ broadcast: false });
       })
       .finally(() => {
         if (active) setAuthChecking(false);
@@ -234,22 +243,111 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [token, clearSession]);
+  }, [clearSession]);
+
+  useEffect(() => {
+    const syncAuth = (event) => {
+      if (event.key !== AUTH_SYNC_STORAGE_KEY && event.key !== null) return;
+      if (event.key === null) {
+        clearSession({ broadcast: false });
+        return;
+      }
+      const raw = event.newValue ?? (() => {
+        try { return globalThis.localStorage?.getItem?.(AUTH_SYNC_STORAGE_KEY); } catch { return null; }
+      })();
+      const payload = parseAuthSyncEvent(raw);
+      if (!payload) return;
+      if (payload.type === 'LOGOUT') {
+        clearSession({ broadcast: false, reason: payload.reason || null });
+        return;
+      }
+      if (payload.type === 'LOGIN') {
+        const incomingId = payload.userId !== undefined && payload.userId !== null ? String(payload.userId) : null;
+        const currentId = userRef.current?.id !== undefined && userRef.current?.id !== null ? String(userRef.current.id) : null;
+        if (!incomingId || incomingId !== currentId) {
+          getMe()
+            .then((res) => {
+              const me = res?.data;
+              if (me && (me.id !== undefined || me.username)) {
+                clearIdleNotice();
+                userRef.current = me;
+                setUser(me);
+                setAuthChecking(false);
+                writeLastActivity(Date.now());
+              }
+            })
+            .catch(() => {
+              clearSession({ broadcast: false });
+            });
+        }
+      }
+    };
+    window.addEventListener('storage', syncAuth);
+    return () => window.removeEventListener('storage', syncAuth);
+  }, [clearSession]);
+
+  const logoutRequest = useRef(null);
+  const logout = useCallback(async (reasonArg = 'LOGOUT') => {
+    if (logoutRequest.current) return logoutRequest.current;
+    const reason = reasonArg === 'IDLE_TIMEOUT' ? 'IDLE_TIMEOUT' : 'LOGOUT';
+    activityTracker.current?.stop();
+    idleMonitorRef.current?.stop();
+    const wasAuthenticated = Boolean(userRef.current);
+    const session = readActivitySession();
+    const request = (async () => {
+      try {
+        if (wasAuthenticated) {
+          await logoutApi(session?.id, reason);
+        }
+      } catch {
+        // Always finish local cleanup even when the backend returns 401 or network error.
+      } finally {
+        const alreadyCleared = !userRef.current;
+        clearSession({ broadcast: true, reason });
+        if (alreadyCleared && wasAuthenticated) {
+          broadcastAuthSync({ type: 'LOGOUT', reason });
+        }
+      }
+    })();
+    logoutRequest.current = request;
+    try { await request; } finally { logoutRequest.current = null; }
+  }, [clearSession]);
+
+  const refreshUser = useCallback(async () => {
+    if (!userRef.current) return null;
+    try {
+      const res = await getMe();
+      const me = res?.data;
+      if (me) {
+        userRef.current = me;
+        setUser(me);
+      }
+      return me || null;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const login = useCallback(async (username, password) => {
     const res = await loginApi(username, password);
-    const { access_token: newToken, user: loggedUser } = res.data;
+    const { user: loggedUser, idle_timeout_seconds: idleSec } = res.data;
+    purgeLegacyKeys();
+    clearIdleNotice();
     newActivitySession(loggedUser.id);
-    localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(loggedUser));
-    setToken(newToken);
+    writeLastActivity(Date.now());
+    if (Number.isFinite(Number(idleSec)) && Number(idleSec) > 0) {
+      setIdleTimeoutMs(Number(idleSec) * 1000);
+    }
+    userRef.current = loggedUser;
     setUser(loggedUser);
+    setAuthChecking(false);
+    broadcastAuthSync({ type: 'LOGIN', userId: loggedUser.id });
     return loggedUser;
   }, []);
 
   const activityUserId = user?.id;
   useEffect(() => {
-    if (!token || !activityUserId || authChecking) return;
+    if (!activityUserId || authChecking) return;
     const session = ensureActivitySession(activityUserId);
     if (activityOpening.current?.sessionId !== session.id) {
       activityOpening.current = { sessionId: session.id, id: activityId() };
@@ -259,7 +357,7 @@ export function AuthProvider({ children }) {
       openingId: activityOpening.current.id,
       open: openActivityApi,
       heartbeat: heartbeatActivityApi,
-      isCurrent: () => localStorage.getItem(TOKEN_STORAGE_KEY) === token
+      isCurrent: () => userRef.current?.id === activityUserId
         && readActivitySession()?.id === session.id,
     });
     activityTracker.current = tracker;
@@ -267,13 +365,29 @@ export function AuthProvider({ children }) {
       tracker.stop();
       if (activityTracker.current === tracker) activityTracker.current = null;
     };
-  }, [token, activityUserId, authChecking]);
+  }, [activityUserId, authChecking]);
+
+  useEffect(() => {
+    if (!activityUserId || authChecking) return;
+    const monitor = startIdleMonitor({
+      idleTimeoutMs,
+      onIdle: () => {
+        logout('IDLE_TIMEOUT');
+      },
+      onTouch: () => touchSessionApi(),
+    });
+    idleMonitorRef.current = monitor;
+    return () => {
+      monitor.stop();
+      if (idleMonitorRef.current === monitor) idleMonitorRef.current = null;
+    };
+  }, [activityUserId, authChecking, idleTimeoutMs, logout]);
 
   const value = useMemo(() => {
     const role = user?.role || null;
     const roles = getUserRoles(user);
     const hasRole = (...codes) => codes.some((code) => roles.includes(code));
-    const isAuthenticated = Boolean(token && user);
+    const isAuthenticated = Boolean(user);
     const screenPermissions = buildClientScreenPermissions(user);
     const allowedMenus = ALL_SCREEN_KEYS.filter((k) => screenPermissions[k] === 'READ' || screenPermissions[k] === 'WRITE');
     const readOnlyMenus = ALL_SCREEN_KEYS.filter((k) => screenPermissions[k] === 'READ');
@@ -310,7 +424,7 @@ export function AuthProvider({ children }) {
     const canManageUsers = isSysAdmin || allowedMenus.includes('users');
 
     return {
-      token,
+      token: null,
       user,
       role,
       roles,
@@ -342,7 +456,7 @@ export function AuthProvider({ children }) {
       logout,
       refreshUser,
     };
-  }, [token, user, authChecking, location?.pathname, login, logout, refreshUser]);
+  }, [user, authChecking, location?.pathname, login, logout, refreshUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

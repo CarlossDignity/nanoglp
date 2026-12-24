@@ -28,20 +28,23 @@ export function AccessPresence({ userFilter }) {
   useEffect(() => {
     let active = true;
     let busy = false;
-    const load = async () => {
+    const load = async (isBackground = false) => {
       if (busy) return;
       busy = true;
       try {
-        const response = await getAccessPresence({
+        const params = {
           ...(userFilter ? { user: userFilter } : {}), page, page_size: 50,
-        });
+        };
+        const response = isBackground
+          ? await getAccessPresence(params, { headers: { 'X-Background-Poll': '1' } })
+          : await getAccessPresence(params);
         if (active) { setData(response.data); setError(''); }
       } catch (e) {
         if (active) setError(extractError(e, 'Bağlantı bilgisi alınamadı.'));
       } finally { busy = false; }
     };
-    load();
-    const timer = setInterval(load, 30_000);
+    load(false);
+    const timer = setInterval(() => load(true), 30_000);
     return () => { active = false; clearInterval(timer); };
   }, [userFilter, page]);
   return <section className="space-y-2" aria-label="Güncel bağlantı bilgisi">
@@ -92,11 +95,13 @@ export default function AccessLogs() {
     setError('');
     const params = Object.fromEntries(Object.entries(query).filter(([, value]) => value !== ''));
     let busy = false;
-    const load = async () => {
+    const load = async (isBackground = false) => {
       if (busy) return;
       busy = true;
       try {
-        const response = await getAccessLogs(params);
+        const response = isBackground
+          ? await getAccessLogs(params, { headers: { 'X-Background-Poll': '1' } })
+          : await getAccessLogs(params);
         if (active) { setData(response.data); setError(''); }
       } catch (e) {
         if (active) setError(extractError(e, 'Kayıtlar alınamadı.'));
@@ -105,8 +110,8 @@ export default function AccessLogs() {
         if (active) setLoading(false);
       }
     };
-    load();
-    const timer = setInterval(load, 30_000);
+    load(false);
+    const timer = setInterval(() => load(true), 30_000);
     return () => { active = false; clearInterval(timer); };
   }, [allowed, query]);
 

@@ -60,7 +60,9 @@ async function open({ admin = false, role = admin ? "ADMIN" : "QA", samples = []
     };
     else if (config.url === '/planning/export-excel') {
       assert.equal(config.responseType, 'blob');
-      assert.equal(config.headers.Authorization, 'Bearer fixture-token');
+      assert.equal(config.withCredentials, true);
+      assert.equal(config.headers['X-Requested-With'], 'XMLHttpRequest');
+      assert.equal(config.headers.Authorization, undefined);
       if (f.block) await f.block;
       if (f.fail) throw { response: { data: new Blob([JSON.stringify({detail: 'İndirme reddedildi'})]) } };
       data = new Blob(['xlsx-fixture']);

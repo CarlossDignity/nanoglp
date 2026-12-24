@@ -13,7 +13,7 @@ after(()=>rm(temp,{recursive:true,force:true}));
 const entry=join(temp,'access.mjs');
 await build({stdin:{resolveDir:root,contents:`export {AuthProvider,useAuth} from '../src/state/AuthContext.jsx'; export {default as AccessLogs,formatAccessTime,accessEventLabels,connectionLabels} from '../src/pages/AccessLogs.jsx'; export {default as Guard} from '../src/components/ProtectedRoute.jsx'; export {default as Sidebar} from '../src/components/Sidebar.jsx';`},outfile:entry,bundle:true,platform:'node',format:'esm',packages:'external',plugins:[{name:'boundaries',setup(b){
  b.onResolve({filter:/services\/api$|^react-router-dom$/},a=>({path:a.path,namespace:'fixture'}));
- b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({resolveDir:root,contents:path==='react-router-dom'?`import React from 'react'; export const useLocation=()=>({pathname:'/access-logs'}); export const Navigate=()=>React.createElement('span',null,'Redirect'); export const NavLink=({to,children})=>React.createElement('a',{href:to},typeof children==='function'?children({isActive:false}):children);`:`export const TOKEN_STORAGE_KEY='token'; export const USER_STORAGE_KEY='user'; export const getMe=()=>globalThis.accessFixture.getMe(); export const openActivityApi=(...a)=>globalThis.accessFixture.open(...a); export const heartbeatActivityApi=(...a)=>globalThis.accessFixture.heartbeat(...a); export const getAccessPresence=params=>globalThis.accessFixture.presence(params); export const loginApi=()=>{}; export const logoutApi=(...a)=>globalThis.accessFixture.logout(...a); export const getAccessLogs=params=>globalThis.accessFixture.logs(params); export const extractError=(_,fallback)=>fallback;`}));
+ b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({resolveDir:root,contents:path==='react-router-dom'?`import React from 'react'; export const useLocation=()=>({pathname:'/access-logs'}); export const Navigate=()=>React.createElement('span',null,'Redirect'); export const NavLink=({to,children})=>React.createElement('a',{href:to},typeof children==='function'?children({isActive:false}):children);`:`export const TOKEN_STORAGE_KEY='token'; export const USER_STORAGE_KEY='user'; export const getMe=()=>globalThis.accessFixture.getMe(); export const touchSessionApi=async()=>({data:{status:'ok'}}); export const openActivityApi=(...a)=>globalThis.accessFixture.open(...a); export const heartbeatActivityApi=(...a)=>globalThis.accessFixture.heartbeat(...a); export const getAccessPresence=(params,cfg)=>globalThis.accessFixture.presence(params,cfg); export const loginApi=()=>{}; export const logoutApi=(...a)=>globalThis.accessFixture.logout(...a); export const getAccessLogs=(params,cfg)=>globalThis.accessFixture.logs(params,cfg); export const extractError=(_,fallback)=>fallback;`}));
 }}]});
 const {AuthProvider,useAuth,AccessLogs,formatAccessTime,accessEventLabels,connectionLabels,Guard,Sidebar}=await import(pathToFileURL(entry));
 const txt=n=>n.children.map(c=>typeof c==='string'?c:txt(c)).join('');
@@ -27,7 +27,7 @@ function setup(role='SYSADMIN'){
 function Probe(){const a=useAuth();return React.createElement('button',{onClick:a.logout},a.isAuthenticated?'Signed in':'Signed out');}
 async function mount(child){let v;await act(async()=>{v=create(React.createElement(AuthProvider,null,child));});return v;}
 test('explicit logout sends request before clearing and still clears on failure/401 without loops',async()=>{
- const f=setup();f.logout=async()=>{f.logoutCalls++;assert.equal(localStorage.getItem('token'),'jwt');window.dispatchEvent(new Event('nanolab:unauthorized'));throw new Error('401');};
+ const f=setup();f.logout=async()=>{f.logoutCalls++;window.dispatchEvent(new Event('nanolab:unauthorized'));throw new Error('401');};
  const v=await mount(React.createElement(Probe));
  try{await act(async()=>v.root.findByType('button').props.onClick());assert.equal(f.logoutCalls,1);assert.equal(localStorage.getItem('token'),null);assert.equal(txt(v.root),'Signed out');}finally{await act(async()=>v.unmount());}
 });
@@ -91,8 +91,10 @@ test('explicit logout sends the shared browser session id',async()=>{
 test('another tab logout updates this tab without another LOGOUT request',async()=>{
  const f=setup();const v=await mount(React.createElement(Probe));
  try{
-  localStorage.removeItem('token');localStorage.removeItem('user');localStorage.removeItem('nanolab_glp_activity_session');
-  const event=new Event('storage');Object.defineProperty(event,'key',{value:'token'});
+  localStorage.removeItem('nanolab_glp_activity_session');
+  const event=new Event('storage');
+  Object.defineProperty(event,'key',{value:'nanolab_glp_auth_sync'});
+  Object.defineProperty(event,'newValue',{value:JSON.stringify({type:'LOGOUT',reason:'LOGOUT',ts:Date.now()})});
   await act(async()=>window.dispatchEvent(event));
   assert.equal(txt(v.root),'Signed out');assert.equal(f.logoutCalls,0);
  }finally{await act(async()=>v.unmount());}

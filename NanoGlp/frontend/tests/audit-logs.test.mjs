@@ -104,6 +104,7 @@ await build({
             export const TOKEN_STORAGE_KEY = 'token';
             export const USER_STORAGE_KEY = 'user';
             export const getMe = () => globalThis.auditFixture.getMe();
+            export const touchSessionApi = async () => ({ data: { status: 'ok' } });
             export const openActivityApi = async () => ({ data: {} });
             export const heartbeatActivityApi = async () => ({ data: {} });
             export const loginApi = async () => ({ data: {} });

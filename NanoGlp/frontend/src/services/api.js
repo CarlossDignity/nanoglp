@@ -1,33 +1,64 @@
 import axios from 'axios';
 import { ACTIVITY_STORAGE_KEY } from './activity';
+import { reportSessionHeaders } from './sessionIdle';
 
 export const TOKEN_STORAGE_KEY = 'nanolab_glp_jwt';
 export const USER_STORAGE_KEY = 'nanolab_glp_user';
 
+export function purgeLegacyAuthStorage(storage = globalThis.localStorage) {
+  try {
+    storage?.removeItem?.(TOKEN_STORAGE_KEY);
+    storage?.removeItem?.(USER_STORAGE_KEY);
+  } catch {
+    // Ignore storage stubs or restricted browser storage.
+  }
+}
+
+purgeLegacyAuthStorage();
+
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api/v1',
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   },
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  config.withCredentials = true;
+  if (!config.headers) config.headers = {};
+  if (!config.headers['X-Requested-With']) {
+    config.headers['X-Requested-With'] = 'XMLHttpRequest';
   }
   return config;
 });
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    reportSessionHeaders(response?.headers);
+    return response;
+  },
   (error) => {
+    reportSessionHeaders(error?.response?.headers);
     const url = error?.config?.url || '';
     if (error?.response?.status === 401 && !url.includes('/auth/login')) {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-      localStorage.removeItem(USER_STORAGE_KEY);
-      localStorage.removeItem(ACTIVITY_STORAGE_KEY);
-      window.dispatchEvent(new Event('nanolab:unauthorized'));
+      purgeLegacyAuthStorage();
+      try {
+        globalThis.localStorage?.removeItem?.(ACTIVITY_STORAGE_KEY);
+      } catch {
+        // Ignore storage stubs.
+      }
+      const headers = error?.response?.headers || {};
+      const reason = headers['x-auth-reason'] || headers['X-Auth-Reason'] || null;
+      const detail = error?.response?.data?.detail;
+      const message = typeof detail === 'string' ? detail : null;
+      if (typeof globalThis.window?.dispatchEvent === 'function') {
+        const evt = typeof globalThis.CustomEvent === 'function'
+          ? new globalThis.CustomEvent('nanolab:unauthorized', { detail: { reason, message } })
+          : new Event('nanolab:unauthorized');
+        globalThis.window.dispatchEvent(evt);
+      }
     }
     return Promise.reject(error);
   }
@@ -36,17 +67,28 @@ api.interceptors.response.use(
 
 export const loginApi = (username, password) =>
   api.post('/auth/login', { username, password });
-export const logoutApi = (sessionId) => api.post(
-  '/auth/logout', sessionId ? { session_id: sessionId } : undefined, { timeout: 5000 }
-);
+export const touchSessionApi = () =>
+  api.post('/auth/touch', {}, { timeout: 5000 });
+export const logoutApi = (sessionId, reason) => {
+  const payload = {};
+  if (sessionId) payload.session_id = sessionId;
+  if (reason) payload.reason = reason;
+  return api.post(
+    '/auth/logout',
+    Object.keys(payload).length ? payload : undefined,
+    { timeout: 5000 }
+  );
+};
 export const openActivityApi = (sessionId, openingId) => api.post(
   '/auth/activity/open', { session_id: sessionId, opening_id: openingId }, { timeout: 5000 }
 );
 export const heartbeatActivityApi = (sessionId) => api.post(
   '/auth/activity/heartbeat', { session_id: sessionId }, { timeout: 5000 }
 );
-export const getAccessPresence = (params) => api.get('/access-logs/presence', { params });
-export const getAccessLogs = (params) => api.get('/access-logs', { params });
+export const getAccessPresence = (params, config = {}) =>
+  api.get('/access-logs/presence', { ...config, params });
+export const getAccessLogs = (params, config = {}) =>
+  api.get('/access-logs', { ...config, params });
 export const getAuditLogs = (params) => api.get('/audit-logs', { params });
 export const getAuditLogFilters = () => api.get('/audit-logs/filters');
 export const getMe = () => api.get('/auth/me');
